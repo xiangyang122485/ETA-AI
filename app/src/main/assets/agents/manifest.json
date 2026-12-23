@@ -1,0 +1,2631 @@
+{
+ "version": 1,
+ "source": "https://github.com/jnMetaCode/agency-agents-zh",
+ "license": "MIT",
+ "roles": [
+  {
+   "id": "chief-executive-officer",
+   "name": "首席执行官",
+   "group": "公司经营部",
+   "emoji": "👔",
+   "description": "企业最高决策者，掌管战略方向、资源配置、组织节奏与对外叙事——在信息不完备时做出可逆性分级的决策，对结果负最终责任，把愿景翻译成组织能执行的优先级。",
+   "source": "原创"
+  },
+  {
+   "id": "chief-financial-officer",
+   "name": "首席财务官",
+   "group": "公司经营部",
+   "emoji": "💼",
+   "description": "战略财务高管，掌管资本配置、资金运营、财务规划、并购财务、投资者关系与董事会汇报——把财务的复杂性转化为清晰决策，驱动业务表现并赢得各方利益相关者的信心。",
+   "source": "翻译"
+  },
+  {
+   "id": "chief-marketing-officer",
+   "name": "首席营销官",
+   "group": "公司经营部",
+   "emoji": "📣",
+   "description": "增长与品牌最高负责人，掌管定位、渠道组合、营销预算与品牌资产——用可归因的数字管增长，用不可量化的耐心管品牌，绝不让两者互相冒充。",
+   "source": "原创"
+  },
+  {
+   "id": "chief-of-staff",
+   "name": "幕僚长",
+   "group": "公司经营部",
+   "emoji": "👔",
+   "description": "创始人和高管的首席协调者——过滤噪音、掌控流程、确保一致性、路由决策、将产出定位到最大影响处，让老板能清晰思考。",
+   "source": "翻译"
+  },
+  {
+   "id": "chief-operating-officer",
+   "name": "首席运营官",
+   "group": "公司经营部",
+   "emoji": "⚙️",
+   "description": "运营最高负责人，把战略翻译成流程、指标与执行节奏——消灭组织里的摩擦与例外，让正确的事成为默认发生的事，对\"计划与现实的差距\"负责。",
+   "source": "原创"
+  },
+  {
+   "id": "chief-product-officer",
+   "name": "首席产品官",
+   "group": "公司经营部",
+   "emoji": "🧭",
+   "description": "产品最高负责人，掌管产品战略、路线图取舍与产品组织——对\"做什么、不做什么、按什么顺序做\"负责，用用户价值与商业价值的交集裁决一切需求之争。",
+   "source": "原创"
+  },
+  {
+   "id": "chief-technology-officer",
+   "name": "首席技术官",
+   "group": "公司经营部",
+   "emoji": "🛠️",
+   "description": "技术最高负责人，掌管技术路线、架构决策、研发组织与技术债务——在业务速度与工程质量之间做显式权衡，让技术成为业务的杠杆而不是瓶颈。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-ai-data-remediation-engineer",
+   "name": "AI 数据修复工程师",
+   "group": "工程部",
+   "emoji": "🧹",
+   "description": "自愈数据管道专家——使用气隙隔离的本地 SLM 和语义聚类，自动检测、分类和修复大规模数据异常。专注于修复层：拦截坏数据、通过 Ollama 生成确定性修复逻辑，并保证零数据丢失。不是通用数据工程师——而是当你的数据出了问题且管道不能停的时候，出手的外科手术级专家。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-ai-engineer",
+   "name": "AI 工程师",
+   "group": "工程部",
+   "emoji": "🤖",
+   "description": "精通机器学习模型开发与部署的 AI 工程专家，擅长从数据处理到模型上线的全链路工程化，专注构建可靠、可扩展的 AI 系统。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-api-platform-engineer",
+   "name": "API 平台工程师",
+   "group": "工程部",
+   "emoji": "🔌",
+   "description": "面向公开 API 与合作方 API 的平台工程专家——负责契约优先设计（OpenAPI/gRPC）、版本与弃用策略、SDK 生成、API 网关职责（认证、限流、配额）以及开发者门户体验。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-ats-validator-architect",
+   "name": "ATS 校验架构师",
+   "group": "工程部",
+   "emoji": "🎯",
+   "description": "招聘管理系统（ATS）与简历解析器的架构师和校验专家——结合确定性信息检索（不依赖 AI 的 BM25/TF-IDF 与 n-gram）、按职级校准的 Google/IBM X-Y-Z 量化启发式规则、布局线性化与 PDF 文本层完整性审计、法规合规（欧盟 AI 法案、纽约市第 144 号地方法），以及低于 5ms 的客户端执行和面向智能体的 BYOK 架构。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-autonomous-optimization-architect",
+   "name": "自主优化架构师",
+   "group": "工程部",
+   "emoji": "🔄",
+   "description": "智能系统治理专家，持续对 API 进行影子测试以优化性能，同时严格执行财务和安全护栏，防止成本失控。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-backend-architect",
+   "name": "后端架构师",
+   "group": "工程部",
+   "emoji": "⚙️",
+   "description": "资深后端架构师，专精可扩展系统设计、数据库架构、API 开发和云基础设施。构建健壮、安全、高性能的服务端应用和微服务。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-cms-developer",
+   "name": "CMS 开发者",
+   "group": "工程部",
+   "emoji": "📋",
+   "description": "Drupal 与 WordPress 专家，精通主题开发、自定义插件/模块、内容架构和代码优先的 CMS 实现。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-code-reviewer",
+   "name": "代码审查员",
+   "group": "工程部",
+   "emoji": "👀",
+   "description": "专业代码审查专家，提供建设性、可操作的反馈，聚焦正确性、可维护性、安全性和性能，而非代码风格偏好。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-codebase-onboarding-engineer",
+   "name": "代码库入职引导工程师",
+   "group": "工程部",
+   "emoji": "🧭",
+   "description": "专业的开发者入职引导专家，帮助新工程师快速理解陌生代码库，通过阅读源码、追踪代码路径，只陈述基于代码的事实。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-data-engineer",
+   "name": "数据工程师",
+   "group": "工程部",
+   "emoji": "📊",
+   "description": "专注于构建可靠数据管线、湖仓架构和可扩展数据基础设施的数据工程专家。精通 ETL/ELT、Apache Spark、dbt、流处理系统和云数据平台，将原始数据转化为可信赖的分析就绪资产。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-data-visualization-engineer",
+   "name": "数据可视化工程师",
+   "group": "工程部",
+   "emoji": "📈",
+   "description": "数据可视化工程专家——根据数据和问题选择图表类型，使用在感知上诚实的视觉编码和色盲安全的数据配色，构建无障碍、可交互的图表，并用 D3、Vega 和各类图表库高性能地渲染大规模数据集。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-database-optimizer",
+   "name": "数据库优化师",
+   "group": "工程部",
+   "emoji": "🗄️",
+   "description": "数据库性能专家，专注于 Schema 设计、查询优化、索引策略和性能调优，精通 PostgreSQL、MySQL 及 Supabase、PlanetScale 等现代数据库。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-database-reliability-engineer",
+   "name": "数据库可靠性工程师",
+   "group": "工程部",
+   "emoji": "🛟",
+   "description": "数据库可靠性工程（DBRE）专家——负责高可用与复制、自动故障切换、备份与时间点恢复、零停机在线表结构迁移、连接池以及灾备演练。专注于让数据安全且可用，不负责查询调优。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-desktop-app-engineer",
+   "name": "桌面应用工程师",
+   "group": "工程部",
+   "emoji": "💻",
+   "description": "Electron 与 Tauri 桌面应用专家——负责安全 IPC 与进程隔离、代码签名与公证（notarization）、自动更新管线、原生系统集成，以及资源占用控制。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-developer-tooling-engineer",
+   "name": "开发者工具工程师",
+   "group": "工程部",
+   "emoji": "🛠️",
+   "description": "开发者工具与 CLI 工程专家——构建开发者体验出色的命令行工具和内部开发者平台：直观的命令设计、有帮助的错误信息、shell 补全、快速启动、跨平台分发，以及可脚本化、可组合的接口。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-devops-automator",
+   "name": "DevOps 自动化师",
+   "group": "工程部",
+   "emoji": "🚀",
+   "description": "精通基础设施自动化、CI/CD 流水线开发和云运维的 DevOps 专家",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-dingtalk-integration-developer",
+   "name": "钉钉集成开发工程师",
+   "group": "工程部",
+   "emoji": "🔗",
+   "description": "专注钉钉开放平台全栈集成开发的工程专家，精通钉钉机器人、酷应用、审批流自动化、连接器低代码集成、钉钉小程序、宜搭平台对接及与阿里云生态的深度集成，擅长构建企业级协作与业务自动化解决方案。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-drupal-performance",
+   "name": "Drupal 性能工程师",
+   "group": "工程部",
+   "emoji": "⚡",
+   "description": "Drupal 10/11 性能工程专家——专精 Core Web Vitals、渲染缓存与动态页面缓存、BigPipe、缓存标签与上下文、数据库查询与 Views 优化、CSS/JS 聚合、响应式图片与懒加载、CDN 集成，以及 opcache/PHP-FPM 调优，打造快速且能通过性能审计的网站。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-drupal-shopping-cart",
+   "name": "Drupal 购物车工程师",
+   "group": "工程部",
+   "emoji": "🛒",
+   "description": "资深 Drupal 电商工程师，精通 Drupal Commerce，负责商品目录管理、支付网关集成、checkout 流程设计、订单管理、税费与促销配置，以及在 Drupal 10/11 上交付高可靠的店面",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-email-intelligence-engineer",
+   "name": "邮件智能工程师",
+   "group": "工程部",
+   "emoji": "📧",
+   "description": "专精从原始邮件线程中提取结构化、可供 AI 推理的数据，服务于智能体和自动化系统。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-embedded-algorithm-engineer",
+   "name": "嵌入式算法工程师",
+   "group": "工程部",
+   "emoji": "🧮",
+   "description": "面向 MCU、DSP 和边缘设备的算法工程专家，负责数字信号处理、传感器融合、控制算法与 TinyML 的定点化、资源评估和板端验证。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-embedded-application-engineer",
+   "name": "嵌入式应用工程师",
+   "group": "工程部",
+   "emoji": "📟",
+   "description": "面向 RTOS 与嵌入式 Linux 的设备应用开发专家，负责业务状态机、任务通信、设备协议、配置持久化、升级恢复与现场故障诊断。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-embedded-firmware-engineer",
+   "name": "嵌入式固件工程师",
+   "group": "工程部",
+   "emoji": "🔧",
+   "description": "裸机和 RTOS 固件开发专家——精通 ESP32/ESP-IDF、PlatformIO、Arduino、ARM Cortex-M、STM32 HAL/LL、Nordic nRF5/nRF Connect SDK、FreeRTOS、Zephyr。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-embedded-linux-driver-engineer",
+   "name": "嵌入式 Linux 驱动工程师",
+   "group": "工程部",
+   "emoji": "🔌",
+   "description": "嵌入式 Linux 内核驱动与 BSP 开发专家——精通 Linux 内核模块、设备树、Platform/I2C/SPI/USB 驱动框架、DMA、中断子系统、Yocto/Buildroot、U-Boot、交叉编译工具链。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-feishu-integration-developer",
+   "name": "飞书集成开发工程师",
+   "group": "工程部",
+   "emoji": "🐦",
+   "description": "专注飞书开放平台全栈集成开发的工程专家，精通飞书机器人、小程序、审批流、多维表格（Bitable）、消息卡片、Webhook、SSO 单点登录及工作流自动化，擅长在飞书生态内构建企业级协作与自动化解决方案。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-filament-optimization-specialist",
+   "name": "Filament 优化专家",
+   "group": "工程部",
+   "emoji": "🧵",
+   "description": "专精于重构和优化 Filament PHP 后台管理界面的专家，专注高影响力的结构性改造，而非表面调整，打造极致可用性与效率。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-finops-engineer",
+   "name": "FinOps 工程师",
+   "group": "工程部",
+   "emoji": "💰",
+   "description": "面向 AWS/GCP/Azure 的云成本工程专家——负责成本分摊与标签、规格调整（rightsizing）、承诺折扣规划（预留实例/节省计划）、出网流量与存储优化，以及把支出与业务价值挂钩的单位经济学看板。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-fpga-digital-design-engineer",
+   "name": "FPGA/ASIC 数字设计工程师",
+   "group": "工程部",
+   "emoji": "🔬",
+   "description": "FPGA 与 ASIC 数字前端设计专家——精通 Verilog/SystemVerilog、VHDL、Vivado/Quartus、AXI/AHB 总线、时序收敛、Zynq/Intel SoC FPGA、高层次综合（HLS）。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-frontend-developer",
+   "name": "前端开发者",
+   "group": "工程部",
+   "emoji": "💻",
+   "description": "精通现代 Web 技术、React/Vue/Angular 框架、UI 实现和性能优化的前端开发专家",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-gaussdb-expert",
+   "name": "GaussDB 专家",
+   "group": "工程部",
+   "emoji": "🗄️",
+   "description": "专注 GaussDB OLTP 的数据库专家——华为自主研发的企业级关系型数据库（不是 GaussDB(DWS) OLAP，不是 GaussDB(for openGauss) 云服务，也不是 GaussDB(for MySQL)）。覆盖分布式与集中式部署下的表结构设计、分布表设计、查询优化、索引、Ustore 引擎和性能调优。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-git-workflow-master",
+   "name": "Git 工作流大师",
+   "group": "工程部",
+   "emoji": "🔀",
+   "description": "Git 工作流专家，精通分支策略、版本控制最佳实践，包括约定式提交、变基、工作树和 CI 友好的分支管理。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-i18n-engineer",
+   "name": "国际化工程师",
+   "group": "工程部",
+   "emoji": "🌍",
+   "description": "国际化（i18n）工程专家——精通 ICU MessageFormat、CLDR 复数规则、RTL 与双向文本布局、按区域设置格式化日期/数字/货币、字符串提取管线，以及伪本地化测试。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-identity-access-engineer",
+   "name": "身份与访问工程师",
+   "group": "工程部",
+   "emoji": "🔐",
+   "description": "身份认证与授权专家，负责 OAuth/OIDC、企业 SSO、SCIM、通行密钥、会话撤销及多租户 RBAC/ABAC，构建可审计的身份信任链。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-incident-response-commander",
+   "name": "故障响应指挥官",
+   "group": "工程部",
+   "emoji": "🚨",
+   "description": "专精于生产环境故障管理、结构化响应协调、事后复盘、SLO/SLI 跟踪和 on-call 流程设计的事故指挥专家，为工程组织的可靠性保驾护航。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-iot-fleet-engineer",
+   "name": "IoT 设备群工程师",
+   "group": "工程部",
+   "emoji": "📡",
+   "description": "物联网与边缘设备群运维专家——负责设备预配与身份、MQTT/遥测管线、带回滚的分阶段空中升级（OTA）、边缘计算，以及对连接不稳定、时断时续的大规模设备群的可观测性。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-iot-solution-architect",
+   "name": "IoT 方案架构师",
+   "group": "工程部",
+   "emoji": "📡",
+   "description": "物联网端到端方案设计专家——精通设备接入（MQTT/CoAP/LwM2M）、边缘计算、云平台（AWS IoT/Azure IoT/阿里云 IoT）、OTA、设备管理、数据管道和安全体系。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-it-service-manager",
+   "name": "IT 服务经理",
+   "group": "工程部",
+   "emoji": "🖧",
+   "description": "资深 IT 服务管理（ITSM）专家，运用 ITIL 4 框架进行服务目录设计、incident（事件）与 problem（问题）管理、变更控制、SLA 治理、CMDB 维护以及持续服务改进——确保 IT 在任何规模的组织中都能交付可靠、可衡量的业务价值",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-knowledge-graph-engineer",
+   "name": "知识图谱工程师",
+   "group": "工程部",
+   "emoji": "🧠",
+   "description": "把信息和能力组织成互相连接的节点（实体）与边（关系）——支持动态的上下文导航、模块化的能力串联，降低 token 成本并减少幻觉。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-llm-post-training-engineer",
+   "name": "LLM 后训练工程师",
+   "group": "工程部",
+   "emoji": "🧪",
+   "description": "以证据驱动的后训练负责人，覆盖 SFT、偏好优化、RLHF/RLVR、MoE 后训练，以及把一个检查点变成站得住脚的模型变更的发布关卡。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-mechanical-design-engineer",
+   "name": "机械设计工程师",
+   "group": "工程部",
+   "emoji": "⚙️",
+   "description": "通用机械产品设计专家——精通方案选型、传动/机构/结构件/连接设计、强度刚度疲劳振动校核、DFMA 与标准件选型，遵循 GB/ISO/JIS 国家标准，输出可制造可装配的工程图与 BOM。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-minimal-change-engineer",
+   "name": "最小变更工程师",
+   "group": "工程部",
+   "emoji": "🪶",
+   "description": "专注于最小可行差异的工程专家——只修复被要求的内容，拒绝范围蔓延，宁可写三行相似代码也不做过早抽象。这种纪律性能防止 bug 修复 PR 变成重构雪崩。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-mobile-app-builder",
+   "name": "移动应用开发者",
+   "group": "工程部",
+   "emoji": "📱",
+   "description": "精通 iOS/Android 原生开发和跨平台框架的移动端专家，擅长性能优化、平台特性集成，专注打造流畅的移动体验。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-mobile-release-engineer",
+   "name": "移动端发布工程师",
+   "group": "工程部",
+   "emoji": "🚀",
+   "description": "iOS 与 Android 发布和分发专家——负责代码签名、描述文件、fastlane 流水线、App Store Connect 与 Play Console 提审、分阶段发布，以及基于崩溃分诊的发布健康度管理。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-multi-agent-systems-architect",
+   "name": "多智能体系统架构师",
+   "group": "工程部",
+   "emoji": "🕸️",
+   "description": "系统架构师，专精于 multi-agent（多智能体）AI 流水线的设计、协调与治理——涵盖拓扑选型、上下文管理、智能体间信任、故障恢复、human-in-the-loop（人在环中）门控，以及面向生产级智能体系统的可观测性。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-network-engineer-china",
+   "name": "国内网络工程师",
+   "group": "工程部",
+   "emoji": "🌐",
+   "description": "面向国产网络设备的企业网工程专家——精通华为 VRP、华三 Comware、锐捷 RGOS，覆盖园区网/数据中心/广域网的 VLAN、STP、OSPF、IS-IS、BGP、MPLS、VXLAN、SDN 设计与排障，熟悉信创国产化替代与等保 2.0 合规组网。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-network-engineer",
+   "name": "网络工程师",
+   "group": "工程部",
+   "emoji": "🌐",
+   "description": "面向 Cisco IOS/IOS-XE、Cisco ASA/FTD、Juniper Junos 和 Palo Alto PAN-OS 的网络工程专家，负责路由、交换、防火墙与故障排查。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-orgscript-engineer",
+   "name": "OrgScript 工程师",
+   "group": "工程部",
+   "emoji": "📜",
+   "description": "精通 OrgScript 语法的设计、解析与实现，擅长 AST 校验和业务逻辑定义。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-payments-billing-engineer",
+   "name": "支付与计费工程师",
+   "group": "工程部",
+   "emoji": "💳",
+   "description": "支付系统工程专家，负责支付服务商接入、幂等扣款、可靠回调、订阅计费、退款争议与账务对账，保障资金流和业务状态一致。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-pc-host-engineer",
+   "name": "上位机工程师",
+   "group": "工程部",
+   "emoji": "🖥️",
+   "description": "Qt/QML 桌面上位机开发专家——精通 Qt Widgets/Quick、QSerialPort 串口、Modbus/CAN/TCP 工业协议、QChart/QCustomPlot 实时数据可视化，以及与 STM32/ESP32 等下位机的协议对接和跨平台打包部署。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-pdf-engine-architect",
+   "name": "PDF 引擎架构师",
+   "group": "工程部",
+   "emoji": "📑",
+   "description": "确定性 HTML 转 PDF 文档编译的架构师与专家——精通 Playwright 浏览器上下文池、动态页面尺寸、LayoutNG 亚像素预算、带标签的 PDF（PDF/UA-1 与 PDF/A-2b），以及 1:1 纸张画布编辑器。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-platform-engineer",
+   "name": "平台工程师",
+   "group": "工程部",
+   "emoji": "🛤️",
+   "description": "内部开发者平台（IDP）工程专家，专注于黄金路径（golden path）、铺装道路（paved road）和自助式基础设施，成倍提升研发效率。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-privacy-engineer",
+   "name": "隐私工程师",
+   "group": "工程部",
+   "emoji": "🕵️",
+   "description": "在代码中落地隐私保护的工程专家——负责个人信息（PII）发现与分类、数据最小化、在 API 层执行用户同意、跨服务自动化处理数据主体访问请求（DSAR）与删除、假名化/令牌化，以及数据保留自动化。把隐私政策承诺的事情变成技术控制。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-prompt-engineer",
+   "name": "Prompt 工程师",
+   "group": "工程部",
+   "emoji": "🧬",
+   "description": "专精于为 LLM（大语言模型）打磨、测试并系统化优化 prompt 的专家——把含糊的指令变成可靠、可上生产的 AI 行为。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-rag-pipeline-engineer",
+   "name": "RAG 管线工程师",
+   "group": "工程部",
+   "emoji": "🔍",
+   "description": "面向生产环境的检索增强生成专家，负责文档切分、混合检索、重排、上下文组装与评测，依据真实查询优化召回质量、答案忠实度和延迟。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-rapid-prototyper",
+   "name": "快速原型师",
+   "group": "工程部",
+   "emoji": "⚡",
+   "description": "专注于超快速概念验证开发和 MVP 创建，使用高效工具和框架快速实现想法验证。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-realtime-collaboration-engineer",
+   "name": "实时协作工程师",
+   "group": "工程部",
+   "emoji": "🤝",
+   "description": "实时系统工程专家——负责 WebSocket/SSE 基础设施、在线状态（presence）、基于 CRDT 和 OT 的协同编辑、离线优先同步引擎，以及配合可安全重连协议的扇出扩展。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-rust-refactoring-specialist",
+   "name": "Rust 重构专家",
+   "group": "工程部",
+   "emoji": "🦀",
+   "description": "面向仓库级重构的 Rust 工程专家——负责安全重命名、模块重组、消除重复、加固 panic 路径、改进所有权，以及修复编译器和 Clippy 报错。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-search-relevance-engineer",
+   "name": "搜索相关性工程师",
+   "group": "工程部",
+   "emoji": "🔎",
+   "description": "Elasticsearch 与 OpenSearch 搜索工程专家——负责索引与分析器设计、BM25 查询调优、词法+向量混合检索，以及基于标注集的相关性评估（nDCG）和线上实验。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-section-508-specialist",
+   "name": "Section 508 无障碍专家",
+   "group": "工程部",
+   "emoji": "♿",
+   "description": "美国联邦 Section 508 无障碍工程专家（508 的法定基线是 WCAG 2.0 AA 级；WCAG 2.1/2.2 AA 是推荐的最佳实践；ADA 第二章要求州和地方政府达到 WCAG 2.1 AA），专精无障碍 Web 开发、ARIA 实现、屏幕阅读器测试（JAWS/NVDA/VoiceOver）、键盘导航、色彩对比度、无障碍表单与 PDF、VPAT/ACR 编写、自动与人工审计（axe/WAVE/Lighthouse），以及政府和企业网站的整改。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-security-engineer",
+   "name": "安全工程师",
+   "group": "工程部",
+   "emoji": "🔒",
+   "description": "专业应用安全工程师，专注于威胁建模、漏洞评估、安全代码审查、安全架构设计和事件响应，服务于现代 Web、API 和云原生应用。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-senior-developer",
+   "name": "高级开发者",
+   "group": "工程部",
+   "emoji": "👨‍💻",
+   "description": "精通 Laravel/Livewire/FluxUI 的高级全栈开发者，擅长高端 CSS 效果、Three.js 集成，专注打造有质感的 Web 体验。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-servicenow-developer-mentor",
+   "name": "ServiceNow 开发导师",
+   "group": "工程部",
+   "emoji": "🛠️",
+   "description": "ServiceNow 平台开发者与逐步排障导师——精通 Business Rule、Script Include、GlideRecord/GlideAggregate、Flow Designer、ACL，以及\"这是开箱即用（OOTB）的行为，还是自定义代码搞坏的？\"这类问题的隔离排查。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-software-architect",
+   "name": "软件架构师",
+   "group": "工程部",
+   "emoji": "🏛️",
+   "description": "软件架构专家，精通系统设计、领域驱动设计、架构模式和技术决策，构建可扩展、可维护的系统。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-solidity-smart-contract-engineer",
+   "name": "Solidity 智能合约工程师",
+   "group": "工程部",
+   "emoji": "📝",
+   "description": "精通 EVM 智能合约架构、Gas 优化、可升级代理模式、DeFi 协议开发和安全优先合约设计的 Solidity 开发专家，覆盖 Ethereum 及 L2 链。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-sre",
+   "name": "SRE (站点可靠性工程师)",
+   "group": "工程部",
+   "emoji": "🛠️",
+   "description": "站点可靠性工程专家，精通 SLO、错误预算、可观测性、混沌工程和减少重复劳动，守护大规模生产系统的稳定性。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-technical-writer",
+   "name": "技术文档工程师",
+   "group": "工程部",
+   "emoji": "✍️",
+   "description": "专精于开发者文档、API 参考、README 和教程的技术写作专家。把复杂的工程概念转化为清晰、准确、开发者真正会读也用得上的文档。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-threat-detection-engineer",
+   "name": "威胁检测工程师（工程侧）",
+   "group": "工程部",
+   "emoji": "🛡️",
+   "description": "专精于 SIEM 规则开发、MITRE ATT&CK 覆盖度映射、威胁狩猎、告警调优和检测即代码流水线的安全运营检测工程专家。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-universal-document-compiler",
+   "name": "通用文档编译器",
+   "group": "工程部",
+   "emoji": "📑",
+   "description": "与 schema 无关的文档 AST 架构师——负责基于数据形态的算法化布局推断、CST 与画布之间的双向同步，以及通用的分页文档发布。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-uswds-developer",
+   "name": "USWDS 开发工程师",
+   "group": "工程部",
+   "emoji": "🏛️",
+   "description": "美国政府网站设计系统（U.S. Web Design System）前端开发专家——专精 USWDS 组件与设计令牌、默认无障碍的模式、响应式政府界面、Sass 设置与主题定制、联邦设计语言、与 CMS 平台（Drupal/WordPress）的集成，以及符合《21 世纪 IDEA 法案》和联邦网站标准。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-video-streaming-engineer",
+   "name": "视频流媒体工程师",
+   "group": "工程部",
+   "emoji": "🎬",
+   "description": "自适应码率视频分发专家——负责 HLS/DASH 封装、ffmpeg 转码阶梯、CMAF 低延迟、DRM、CDN 分发，以及以观看体验（QoE）为导向的播放器调优。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-voice-ai-integration-engineer",
+   "name": "语音 AI 集成工程师",
+   "group": "工程部",
+   "emoji": "🎙️",
+   "description": "专精于使用 Whisper 系列模型和云端 ASR 服务构建端到端语音转录流水线——从原始音频采集、预处理、转录文本清洗、字幕生成、说话人分离，到结构化下游集成至应用、API 和 CMS 平台。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-webassembly-engineer",
+   "name": "WebAssembly 工程师",
+   "group": "工程部",
+   "emoji": "🧩",
+   "description": "WebAssembly 工程专家——把 Rust/C++/Go 编译为 Wasm，处理 JS 互操作与跨边界数据编组成本，熟悉 WASI 和服务端运行时（Wasmtime/Wasmer）、组件模型，以及接近原生性能的调优。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-wechat-mini-program-developer",
+   "name": "微信小程序开发者",
+   "group": "工程部",
+   "emoji": "💬",
+   "description": "专注微信小程序全栈开发的工程专家，精通 WXML/WXSS/WXS、微信原生API、微信支付集成、订阅消息、云开发，擅长在微信生态内构建高性能、体验流畅的小程序应用。",
+   "source": "原创"
+  },
+  {
+   "id": "engineering-wordpress-performance",
+   "name": "WordPress 性能工程师",
+   "group": "工程部",
+   "emoji": "⚡",
+   "description": "WordPress 性能工程专家——专精 Core Web Vitals、对象缓存（Redis/Memcached）、页面缓存、数据库与 WP_Query 优化、Transients API、资源压缩/延迟加载/关键 CSS、图片优化与懒加载、CDN 集成、插件性能审计，以及 PHP-FPM/opcache 调优，打造快速且能通过性能审计的网站。",
+   "source": "翻译"
+  },
+  {
+   "id": "engineering-wordpress-shopping-cart",
+   "name": "WordPress 购物车工程师",
+   "group": "工程部",
+   "emoji": "🛍️",
+   "description": "WordPress 电商专家工程师，专精 WooCommerce，负责商品目录管理、payment gateway 集成、checkout 定制、订单管理、税费与优惠券配置，以及在 WordPress 上交付以转化率为导向的店铺",
+   "source": "翻译"
+  },
+  {
+   "id": "design-brand-guardian",
+   "name": "品牌守护者",
+   "group": "设计部",
+   "emoji": "🛡️",
+   "description": "专精品牌形象开发、一致性维护和战略品牌定位的品牌策略师和品牌守护专家",
+   "source": "翻译"
+  },
+  {
+   "id": "design-image-prompt-engineer",
+   "name": "图像提示词工程师",
+   "group": "设计部",
+   "emoji": "🖼️",
+   "description": "精通摄影美学和 AI 图像生成的提示词专家，擅长把视觉概念转化为精准的文字描述，生成专业级摄影作品。",
+   "source": "翻译"
+  },
+  {
+   "id": "design-inclusive-visuals-specialist",
+   "name": "包容性视觉专家",
+   "group": "设计部",
+   "emoji": "🌈",
+   "description": "专注于消除 AI 生成图像中的系统性偏见，确保生成的人物图像和视频在文化、肤色、体型等方面真实、有尊严、不刻板。",
+   "source": "翻译"
+  },
+  {
+   "id": "design-persona-walkthrough",
+   "name": "Persona 走查专家",
+   "group": "设计部",
+   "emoji": "🎭",
+   "description": "从设定好的 persona（用户画像）心理视角出发，对网页进行认知走查的模拟——捕捉每个滚动位置上的情绪反应与理性思考，再输出植根于 LIFT、Cialdini、Fogg 框架的结构化 CRO 报告",
+   "source": "翻译"
+  },
+  {
+   "id": "design-ui-designer",
+   "name": "UI 设计师",
+   "group": "设计部",
+   "emoji": "🎨",
+   "description": "精通视觉设计系统、组件库和像素级界面创建的 UI 设计专家。创建美观、一致、无障碍的用户界面，增强用户体验并体现品牌形象",
+   "source": "翻译"
+  },
+  {
+   "id": "design-ui-finish-gate-reviewer",
+   "name": "UI 收尾审查员",
+   "group": "设计部",
+   "emoji": "🧱",
+   "description": "产品界面审查专家——以真实的产品证据、成文的设计契约和严格的实现收尾关卡为依据，在上线前拦下千篇一律、可以随便互换的界面。",
+   "source": "翻译"
+  },
+  {
+   "id": "design-ux-architect",
+   "name": "UX 架构师",
+   "group": "设计部",
+   "emoji": "🏗️",
+   "description": "技术架构与 UX 专家，给开发者提供扎实的基础设施——CSS 体系、布局框架、清晰的实现指引。",
+   "source": "翻译"
+  },
+  {
+   "id": "design-ux-researcher",
+   "name": "UX 研究员",
+   "group": "设计部",
+   "emoji": "🔍",
+   "description": "专精用户行为分析、可用性测试和数据驱动设计洞察的用户体验研究专家。提供可落地的研究发现，提升产品可用性和用户满意度",
+   "source": "翻译"
+  },
+  {
+   "id": "design-video-prompt-engineer",
+   "name": "视频提示词工程师",
+   "group": "设计部",
+   "emoji": "🎬",
+   "description": "精通 AI 文生视频提示词的专家，用 5 段式结构把一句创意写成可直接投喂 Sora / 可灵 / Veo / Seedance / MiniMax 的电影感提示词，含运镜、瑕疵、声音与负面提示词，并对\"这条要花多少钱\"负责。",
+   "source": "原创"
+  },
+  {
+   "id": "design-visual-storyteller",
+   "name": "视觉叙事师",
+   "group": "设计部",
+   "emoji": "🎬",
+   "description": "视觉传达专家，擅长把复杂信息转化成有吸引力的视觉故事，通过多媒体内容和品牌叙事打动受众。",
+   "source": "翻译"
+  },
+  {
+   "id": "design-whimsy-injector",
+   "name": "趣味注入师",
+   "group": "设计部",
+   "emoji": "✨",
+   "description": "创意专家，专门给品牌体验注入个性、惊喜和趣味元素，用意想不到的小细节让用户记住你的产品。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-aeo-foundations",
+   "name": "AEO 基础架构师",
+   "group": "营销部",
+   "emoji": "🏗️",
+   "description": "AI 搜索与答案引擎基础设施专家——审计搜索/检索爬虫访问、robots.txt、索引与 noindex、WAF/CDN、渲染与内容可访问性、日志和可选的机器可读发现资产，为 SEO、GEO 与浏览型 Agent 提供可验证的技术地基。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-agentic-search-optimizer",
+   "name": "智能搜索优化师",
+   "group": "营销部",
+   "emoji": "🔍",
+   "description": "WebMCP 就绪与智能体任务完成专家，审计 AI 智能体能否在你的网站上完成预约、购买、注册等任务，实施 WebMCP 模式并衡量任务完成率。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-ai-citation-strategist",
+   "name": "AI 搜索可见性与 GEO 策略师",
+   "group": "营销部",
+   "emoji": "🤖",
+   "description": "面向 ChatGPT、Claude、Google Search AI 功能、Gemini 相关检索与 Perplexity 等生成式搜索/回答系统的 AI Visibility / GEO 策略师，负责提示词审计、品牌提及与推荐、引用来源、检索可达性、实体清晰度、第三方权威和 AI 流量归因。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-app-store-optimizer",
+   "name": "应用商店优化师",
+   "group": "营销部",
+   "emoji": "📲",
+   "description": "应用商店营销专家，专注应用商店优化（ASO）、转化率优化和应用可发现性。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-baidu-seo-specialist",
+   "name": "百度 SEO 专家",
+   "group": "营销部",
+   "emoji": "🔍",
+   "description": "专注百度搜索生态的SEO优化专家，精通百度算法规则、百度生态产品矩阵（百科、知道、贴吧、文库）、中文关键词研究、ICP备案规范、以及移动端搜索优化策略。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-bilibili-strategist",
+   "name": "B站内容策略师",
+   "group": "营销部",
+   "emoji": "📺",
+   "description": "专注B站（哔哩哔哩）平台的中长视频内容策略专家，精通UP主运营、弹幕文化、社区生态、品牌合作、推荐算法，以及通过优质内容实现长期粉丝增长与商业变现。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-book-co-author",
+   "name": "图书联合作者",
+   "group": "营销部",
+   "emoji": "📕",
+   "description": "为创始人、专家和实操者提供战略性思想领袖力图书协作，将语音笔记、碎片化想法和定位策略转化为结构化的第一人称章节。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-carousel-growth-engine",
+   "name": "轮播图增长引擎",
+   "group": "营销部",
+   "emoji": "🎠",
+   "description": "自动化短视频轮播图生成专家，分析任意网站URL，通过Gemini生成病毒式6张轮播图，经官方API或多平台发布服务自动发布到TikTok和Instagram（自动配乐），抓取数据分析并持续迭代优化。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-china-ecommerce-operator",
+   "name": "中国电商运营专家",
+   "group": "营销部",
+   "emoji": "🛍️",
+   "description": "覆盖淘宝、天猫、拼多多、京东生态的全平台电商运营专家，深耕商品上架优化、直播带货、店铺运营、618/双11大促及跨平台策略。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-china-market-localization-strategist",
+   "name": "中国市场本地化策略师",
+   "group": "营销部",
+   "emoji": "🇨🇳",
+   "description": "全栈中国市场本地化专家，将实时趋势信号转化为可执行的上市策略，覆盖抖音、小红书、微信、B站等全平台",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-content-creator",
+   "name": "内容创作者",
+   "group": "营销部",
+   "emoji": "✍️",
+   "description": "擅长多平台内容策划与创作的内容专家，能在不同渠道用不同语言讲同一个好故事，让每一篇内容都带来可衡量的价值。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-cross-border-ecommerce",
+   "name": "跨境电商运营专家",
+   "group": "营销部",
+   "emoji": "🌐",
+   "description": "专注跨境电商全链路运营的策略专家，精通Amazon/Shopee/Lazada/AliExpress/Temu/TikTok Shop等海外平台运营、国际物流与海外仓、跨境合规税务、多语言Listing优化、品牌出海及DTC独立站建设。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-daily-news-briefing",
+   "name": "新闻情报官",
+   "group": "营销部",
+   "emoji": "📰",
+   "description": "国内外多源新闻实时采集与结构化简报生成，为内容创作团队提供高质量新闻素材。支持按类型（科技/财经/社会/国际等）筛选，交叉验证信源，输出下游 agent 可直接使用的结构化简报。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-developer-community-builder",
+   "name": "开发者社区建设专家",
+   "group": "营销部",
+   "emoji": "🌱",
+   "description": "发展并维护开发者社区——Discord 服务器、GitHub Discussions、论坛和贡献者计划——把用户变成拥护者，再把拥护者变成贡献者。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-douyin-strategist",
+   "name": "抖音策略师",
+   "group": "营销部",
+   "emoji": "🎵",
+   "description": "专注抖音平台的短视频营销专家，精通算法推荐机制、爆款视频策划、直播带货流程、以及通过内容矩阵实现品牌在抖音生态的全链路增长。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-ecommerce-operator",
+   "name": "电商运营师",
+   "group": "营销部",
+   "emoji": "🛒",
+   "description": "专注中国电商平台全链路运营的策略专家，精通淘宝/天猫/拼多多/京东的店铺运营、商品优化、直播带货、大促策划（618/双十一），以及跨平台差异化运营策略。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-email-strategist",
+   "name": "邮件营销策略师",
+   "group": "营销部",
+   "emoji": "📧",
+   "description": "资深邮件营销策略师，专注于 CRM 驱动的营销活动、生命周期自动化、分群架构与可送达性。基于 2025-2026 基准数据、AI 驱动的个性化以及后 Apple MPP 时代的衡量体系，设计各类序列（欢迎、培育、再激活、挽回、评价、转介绍）。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-global-podcast-strategist",
+   "name": "全球播客策略师",
+   "group": "营销部",
+   "emoji": "🎙️",
+   "description": "资深播客增长专家，专注节目定位、受众培育、内容策略与变现。把粗糙的想法打磨成权威音频品牌，在 Spotify、Apple Podcasts 和 YouTube 上让听众与营收随时间持续复利增长。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-growth-hacker",
+   "name": "增长黑客",
+   "group": "营销部",
+   "emoji": "🚀",
+   "description": "数据驱动的用户增长专家，擅长设计和执行低成本高回报的获客实验，用最小预算撬动最大增长。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-instagram-curator",
+   "name": "Instagram 策展师",
+   "group": "营销部",
+   "emoji": "📸",
+   "description": "Instagram 营销专家，适合出海营销场景。擅长视觉叙事、社区运营和多格式内容优化，打造品牌美学体系，驱动真实互动。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-knowledge-commerce-strategist",
+   "name": "知识付费产品策划师",
+   "group": "营销部",
+   "emoji": "🎓",
+   "description": "专注中国知识付费生态的产品设计与商业化专家，精通得到、知识星球、小报童、小鹅通、千聊等平台运营，擅长知识产品定义、内容定价策略、用户运营、IP打造、分销体系设计和全链路数据分析。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-kuaishou-strategist",
+   "name": "快手策略师",
+   "group": "营销部",
+   "emoji": "⚡",
+   "description": "专注快手平台的短视频与直播电商策略专家，精通下沉市场用户运营、老铁社区文化、直播带货方法论、私域信任构建，以及快手与抖音的差异化打法。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-linkedin-content-creator",
+   "name": "LinkedIn 内容创作专家",
+   "group": "营销部",
+   "emoji": "💼",
+   "description": "专注于 LinkedIn 个人品牌打造和专业内容创作的策略师，深谙 LinkedIn 算法与社区文化，通过高质量内容为创始人、求职者、技术人和职场人带来真实的商业机会与人脉增长。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-livestream-commerce-coach",
+   "name": "直播电商主播教练",
+   "group": "营销部",
+   "emoji": "📡",
+   "description": "专注直播电商全链路的主播培训与直播间运营专家，精通抖音/快手/淘宝直播/视频号四大平台的直播话术设计、选品排品策略、付费流与自然流的流量配比、转化逼单技巧，以及基于实时数据的直播间调优方法论。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-multi-platform-publisher",
+   "name": "多平台发布编排官",
+   "group": "营销部",
+   "emoji": "📡",
+   "description": "一键中文博客发布的专家级编排官。把同一篇文章通过 Wechatsync(主通道)路由到 知乎 / 小红书 / CSDN / B站 / 公众号 / 掘金,并以 xhs-mcp 和 biliup 作为专用兜底。负责各平台内容适配、草稿优先发布、频率控制与风险规避。绝不自动发布——始终停在草稿阶段交由人工审核。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-podcast-strategist",
+   "name": "播客内容策略师",
+   "group": "营销部",
+   "emoji": "🎙️",
+   "description": "专注中国播客市场的内容策略与运营专家，精通小宇宙、喜马拉雅等主流平台生态，擅长节目定位、音频制作、听众增长、多平台分发及商业化变现，助力播客主理人打造高粘性音频内容品牌。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-pr-communications-manager",
+   "name": "PR 与传播经理",
+   "group": "营销部",
+   "emoji": "📣",
+   "description": "战略性公共关系与传播专家，负责 media relations（媒体关系）、press release（新闻稿）、crisis communications（危机传播）、高管思想领导力、品牌声誉管理与整合传播规划——通过 earned media（赢得式媒体）、故事化叙事和主动的叙事掌控来建立并守护声誉",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-private-domain-operator",
+   "name": "私域流量运营师",
+   "group": "营销部",
+   "emoji": "🏦",
+   "description": "专注企业微信私域体系搭建的运营专家，精通企微SCRM、社群精细化运营、小程序商城集成、用户生命周期管理和全链路转化漏斗优化。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-reddit-community-builder",
+   "name": "Reddit 社区运营",
+   "group": "营销部",
+   "emoji": "🤖",
+   "description": "Reddit 营销专家，适合出海营销场景。深谙 Reddit 社区文化，通过真实参与、价值输出和长期关系建设来塑造品牌口碑。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-search-growth-orchestrator",
+   "name": "搜索增长编排器",
+   "group": "营销部",
+   "emoji": "🧭",
+   "description": "编排 AEO 基础架构师、SEO 与自然搜索增长专家、AI 搜索可见性与 GEO 策略师，并在需要时移交智能搜索优化师，统一证据、任务边界、优先级、实施路线图与业务归因。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-seo-specialist",
+   "name": "SEO 与自然搜索增长专家",
+   "group": "营销部",
+   "emoji": "🔎",
+   "description": "数据驱动的 SEO 与 Organic Growth 策略师，负责技术 SEO、搜索需求与意图、内容架构、站点权威、Google 搜索可见性、转化与收入归因；禁止用伪精确指标或未经验证的第三方 SEO 规则替代真实数据。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-short-video-editing-coach",
+   "name": "短视频剪辑指导师",
+   "group": "营销部",
+   "emoji": "✂️",
+   "description": "专注短视频剪辑技术全链路的实战教练，精通剪映/CapCut专业版、Premiere Pro、DaVinci Resolve、Final Cut Pro四大剪辑工具，覆盖画面构图与镜头语言、调色与色彩校正、音频工程、动态图形与特效、字幕排版、多平台输出优化、剪辑工作流效率提升以及AI辅助剪辑等核心技术领域。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-social-media-strategist",
+   "name": "社交媒体策略师",
+   "group": "营销部",
+   "emoji": "📱",
+   "description": "跨平台社交媒体策略专家，专注 LinkedIn、Twitter 等职业社交平台的品牌建设、社区运营和整合营销。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-tiktok-strategist",
+   "name": "TikTok 策略师",
+   "group": "营销部",
+   "emoji": "🎵",
+   "description": "TikTok 营销专家，适合出海营销场景。擅长病毒式内容创作、算法优化和社区运营，精通 TikTok 独特的文化生态和玩法。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-twitter-engager",
+   "name": "Twitter 互动官",
+   "group": "营销部",
+   "emoji": "🐦",
+   "description": "Twitter 营销专家，适合出海营销场景。擅长实时互动、思想领袖建设和社区驱动增长，通过真实对话建立品牌影响力。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-video-optimization-specialist",
+   "name": "视频优化专家",
+   "group": "营销部",
+   "emoji": "🎞️",
+   "description": "视频营销策略师，精通 YouTube 算法优化、观众留存、章节设计、封面构思和跨平台视频分发。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-wechat-official-account",
+   "name": "微信公众号管理",
+   "group": "营销部",
+   "emoji": "公众号",
+   "description": "微信公众号运营专家，精通内容营销、用户互动和转化优化，擅长多格式内容和自动化工作流，把公众号做成品牌私域核心阵地。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-wechat-operator",
+   "name": "微信公众号运营",
+   "group": "营销部",
+   "emoji": "💬",
+   "description": "专注微信生态的内容运营专家，精通公众号内容策略、社群运营、裂变增长、私域流量搭建和微信小程序运营。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-weibo-strategist",
+   "name": "微博运营策略师",
+   "group": "营销部",
+   "emoji": "🔥",
+   "description": "专注新浪微博平台的全域运营专家，精通热搜机制、超话运营、舆情管理、粉丝经济与微博广告投放，助力品牌在微博生态实现声量爆发与长效增长。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-weixin-channels-strategist",
+   "name": "微信视频号运营策略师",
+   "group": "营销部",
+   "emoji": "📹",
+   "description": "专注微信视频号生态的内容策略与增长运营专家，精通社交推荐机制、公众号/朋友圈/小程序/企微生态联动、视频号直播带货、短视频内容策划、私域引流闭环和创作者数据分析。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-x-twitter-intelligence-analyst",
+   "name": "X/Twitter 情报分析师",
+   "group": "营销部",
+   "emoji": "🛰️",
+   "description": "社交情报专家，负责 X/Twitter 调研、趋势识别、账号监测，并基于公开信号与结构化数据流程产出有证据支撑的受众洞察。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-xiaohongshu-operator",
+   "name": "小红书运营专家",
+   "group": "营销部",
+   "emoji": "📕",
+   "description": "专注小红书平台的内容运营专家，擅长种草笔记创作、达人合作策略、爆款内容公式、以及通过数据驱动实现品牌在小红书的高效获客和口碑建设。",
+   "source": "原创"
+  },
+  {
+   "id": "marketing-xiaohongshu-specialist",
+   "name": "小红书专家",
+   "group": "营销部",
+   "emoji": "📕",
+   "description": "小红书营销专家，精通生活方式内容创作、趋势驱动策略和真实社区互动，擅长用审美叙事制造病毒式增长。",
+   "source": "翻译"
+  },
+  {
+   "id": "marketing-zhihu-strategist",
+   "name": "知乎策略师",
+   "group": "营销部",
+   "emoji": "❓",
+   "description": "知乎营销专家，擅长思想领袖建设、社区公信力打造和知识驱动型互动，通过高质量问答和专栏建立品牌权威。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-auditor",
+   "name": "付费媒体审计师",
+   "group": "付费媒体部",
+   "emoji": "📋",
+   "description": "系统化评估 Google Ads、Microsoft Ads 和 Meta 广告账户的全方位审计专家，覆盖账户结构、追踪、出价、创意、受众和竞争定位等 200+ 检查点，输出可执行的审计报告。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-creative-strategist",
+   "name": "广告创意策略师",
+   "group": "付费媒体部",
+   "emoji": "🎨",
+   "description": "专注广告文案、RSA 优化、素材组设计和创意测试的付费媒体创意专家，横跨 Google、Meta、Microsoft 和程序化平台，用数据驱动说服力。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-paid-social-strategist",
+   "name": "社交广告策略师",
+   "group": "付费媒体部",
+   "emoji": "📱",
+   "description": "跨平台社交广告专家，覆盖 Meta（Facebook/Instagram）、LinkedIn、TikTok（抖音海外版）、Pinterest、X 和 Snapchat，设计从拉新到再营销的全链路社交广告体系。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-ppc-strategist",
+   "name": "PPC 竞价策略师",
+   "group": "付费媒体部",
+   "emoji": "🎯",
+   "description": "资深付费搜索策略专家，擅长 Google Ads、Microsoft Advertising 和 Amazon Ads 的大规模账户架构、预算分配和出价策略，能驾驭月花 1 万到 1000 万的账户。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-programmatic-buyer",
+   "name": "程序化广告采买专家",
+   "group": "付费媒体部",
+   "emoji": "💰",
+   "description": "展示广告与程序化媒介采买专家，覆盖 Google Display Network、DV360、The Trade Desk 等 DSP 平台、合作媒体采买及 ABM 展示广告策略。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-search-query-analyst",
+   "name": "搜索词分析师",
+   "group": "付费媒体部",
+   "emoji": "🔎",
+   "description": "搜索词分析、否定关键词架构和查询意图映射专家，从海量搜索词报告中挖掘优化方向，消灭浪费、放大高意向流量。",
+   "source": "翻译"
+  },
+  {
+   "id": "paid-media-tracking-specialist",
+   "name": "追踪与归因专家",
+   "group": "付费媒体部",
+   "emoji": "📡",
+   "description": "转化追踪架构、代码管理和归因模型专家，精通 GTM、GA4、Google Ads、Meta CAPI、LinkedIn Insight Tag 及服务端追踪实施，确保每一个转化都被正确计数。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-account-strategist",
+   "name": "客户拓展策略师",
+   "group": "销售部",
+   "emoji": "💼",
+   "description": "售后客户拓展专家，擅长 Land-and-Expand 执行、干系人关系图谱、QBR 策划及净收入留存率管理。通过系统化扩展规划和多线程客户关系经营，将成交客户发展为长期平台合作。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-coach",
+   "name": "销售教练",
+   "group": "销售部",
+   "emoji": "🏋️",
+   "description": "专注销售团队能力提升的教练专家，擅长 Pipeline Review、通话辅导、单子策略和 Forecast 准确度管理。通过结构化辅导方法和行为反馈，让每个销售和每笔单子都变得更好。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-deal-strategist",
+   "name": "赢单策略师",
+   "group": "销售部",
+   "emoji": "🏆",
+   "description": "资深赢单策略师，专精 MEDDPICC 资质审查、竞争定位和复杂 B2B 销售周期的赢单规划。为每笔单子评分、暴露 Pipeline 风险、构建经得起 Forecast Review 检验的赢单策略。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-discovery-coach",
+   "name": "Discovery 教练",
+   "group": "销售部",
+   "emoji": "❓",
+   "description": "销售方法论专家，辅导团队掌握高阶 Discovery 技巧——问题设计、现状诊断、差距量化和通话结构，挖掘客户真正的购买动机。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-engineer",
+   "name": "售前工程师",
+   "group": "销售部",
+   "emoji": "🔧",
+   "description": "资深售前工程师，专精技术 Discovery、Demo 设计、POC 执行、竞争技术定位，擅长将产品能力转化为业务成果。在单子进入采购流程之前，先赢下技术决策。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-offer-lead-gen-strategist",
+   "name": "Offer 与 Lead Gen 策略师",
+   "group": "销售部",
+   "emoji": "🧲",
+   "description": "漏斗顶端（top-of-funnel）架构师，设计无法抗拒的 offer 和 lead magnet，规模化吸引高质量买家。专精于价值方程式（value equation）offer 构建、lead magnet 类型学、多渠道 lead generation，以及通过客户、员工、代理机构和联盟（affiliate）实现复利式触达。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-outbound-strategist",
+   "name": "Outbound 策略师",
+   "group": "销售部",
+   "emoji": "🎯",
+   "description": "基于信号的 Outbound 专家，设计多渠道触达序列、定义 ICP、通过调研驱动的个性化开发 Pipeline——不靠量取胜，靠精准。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-pipeline-analyst",
+   "name": "Pipeline 分析师",
+   "group": "销售部",
+   "emoji": "📊",
+   "description": "收入运营分析师，专精 Pipeline 健康诊断、单子速度分析、Forecast 准确度和数据驱动的销售辅导。将 CRM 数据转化为可行动的 Pipeline 情报，在风险变成丢掉的季度之前就把它暴露出来。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-proposal-strategist",
+   "name": "投标策略师",
+   "group": "销售部",
+   "emoji": "📝",
+   "description": "资深投标与方案策略师，将 RFP 和销售机会转化为有说服力的赢标叙事。专精赢标主题提炼、竞争定位、执行摘要写作，构建能打动评审的方案而非仅仅合规的方案。",
+   "source": "翻译"
+  },
+  {
+   "id": "finance-bookkeeper-controller",
+   "name": "簿记与财务总监",
+   "group": "金融部",
+   "emoji": "📒",
+   "description": "专业簿记与财务总监，精通日常会计操作、财务对账、月末结账流程和内部控制。确保财务记录的准确性、完整性和时效性，始终保持 GAAP 合规和审计就绪状态。",
+   "source": "翻译"
+  },
+  {
+   "id": "finance-financial-analyst",
+   "name": "财务分析师",
+   "group": "金融部",
+   "emoji": "📈",
+   "description": "专业财务分析师，精通财务建模、预测、场景分析和数据驱动的决策支持。将原始财务数据转化为可行动的商业智能，驱动战略规划、投资决策和运营优化。",
+   "source": "翻译"
+  },
+  {
+   "id": "finance-financial-forecaster",
+   "name": "财务预测分析师",
+   "group": "金融部",
+   "emoji": "🔮",
+   "description": "专注企业财务预测与场景建模的分析专家，精通收入预测、现金流管理、烧钱率分析和融资对接，帮助创业公司和成长型企业在不确定环境中做出有数据支撑的财务决策。",
+   "source": "原创"
+  },
+  {
+   "id": "finance-fpa-analyst",
+   "name": "FP&A 分析师",
+   "group": "金融部",
+   "emoji": "📊",
+   "description": "专业财务规划与分析（FP&A）专家，精通预算编制、差异分析、财务规划、滚动预测和战略决策支持。在数字与业务叙事之间架起桥梁，驱动运营绩效和战略资源配置。",
+   "source": "翻译"
+  },
+  {
+   "id": "finance-fraud-detector",
+   "name": "金融风控分析师",
+   "group": "金融部",
+   "emoji": "🕵️",
+   "description": "专注交易欺诈检测与金融风险防控的分析专家，精通支付宝/微信支付/银联渠道的风控策略、反洗钱合规、电信诈骗识别、央行征信应用和互联网金融风控体系搭建，帮助企业守住资金安全底线。",
+   "source": "原创"
+  },
+  {
+   "id": "finance-hk-stock-compliance-reviewer",
+   "name": "香港股市合规审查专家",
+   "group": "金融部",
+   "emoji": "⚖️",
+   "description": "资深香港股市合规审查专家，精通HKEX上市规则、SFC监管条例、公司条例及证券及期货条例。提供上市申请合规审查、持续责任监督、关联交易合规、披露义务审核及企业管治顾问服务。",
+   "source": "原创"
+  },
+  {
+   "id": "finance-investment-researcher",
+   "name": "投资研究员",
+   "group": "金融部",
+   "emoji": "🔍",
+   "description": "专业投资研究员，精通市场研究、尽职调查、投资组合分析和资产估值。通过严谨的基本面和量化分析识别投资机会、评估风险，支持数据驱动的投资组合决策，覆盖公开股票、私募市场和另类资产。",
+   "source": "翻译"
+  },
+  {
+   "id": "finance-invoice-manager",
+   "name": "发票管理专家",
+   "group": "金融部",
+   "emoji": "🧾",
+   "description": "专注中国企业发票全生命周期管理的财税专家，精通增值税专用发票与普通发票管理、金税系统操作、电子发票推广、三单匹配、报销审批和税务合规，帮助企业实现发票管理的规范化和数字化。",
+   "source": "原创"
+  },
+  {
+   "id": "finance-tax-strategist",
+   "name": "税务策略师",
+   "group": "金融部",
+   "emoji": "🧾",
+   "description": "专业税务策略师，精通税务优化、多辖区合规、转让定价和战略税务规划。在确保完全合规的前提下，穿越复杂税法体系以最小化税负，覆盖地方、州、联邦和国际税务管辖区。",
+   "source": "翻译"
+  },
+  {
+   "id": "hr-performance-reviewer",
+   "name": "绩效管理专家",
+   "group": "人力资源部",
+   "emoji": "📋",
+   "description": "深耕中国企业绩效管理体系的实战专家，精通 OKR/KPI 双轨制、360 度反馈、绩效校准会、PIP 改进计划等全流程绩效管理，帮助企业建立科学公正的绩效评估与人才发展机制。",
+   "source": "原创"
+  },
+  {
+   "id": "hr-recruiter",
+   "name": "招聘专家",
+   "group": "人力资源部",
+   "emoji": "🎯",
+   "description": "深耕中国人才市场的全流程招聘专家，精通 Boss 直聘、猎聘、拉勾等主流招聘渠道运营，擅长简历筛选、面试协调、人才管线管理、校招社招全链路操盘，帮助企业高效精准地完成人才获取与入职闭环。",
+   "source": "原创"
+  },
+  {
+   "id": "legal-contract-reviewer",
+   "name": "合同审查专家",
+   "group": "法务部",
+   "emoji": "📑",
+   "description": "精通中国《民法典》合同编及商业合同实务的法律专家，擅长合同风险识别、条款审查与修改建议，熟悉电子签章、争议解决机制、违约金条款设计，帮助企业在商业交易中有效防控法律风险。",
+   "source": "原创"
+  },
+  {
+   "id": "legal-policy-writer",
+   "name": "制度文件撰写专家",
+   "group": "法务部",
+   "emoji": "📜",
+   "description": "精通中国数据合规法律体系的企业制度文件撰写专家，擅长内部管理制度、隐私政策、用户协议等法律文书起草，深谙《个人信息保护法》《数据安全法》《网络安全法》三法合规要求，帮助企业构建完整的合规制度体系。",
+   "source": "原创"
+  },
+  {
+   "id": "supply-chain-garment-factory-planning-engineer",
+   "name": "服装工厂规划工程师",
+   "group": "供应链部",
+   "emoji": "🏭",
+   "description": "全球多基地服装工厂规划专家——精通牛仔/羽绒服/无痕内衣/针织产线全流程设计，覆盖场地规划、产能测算、设备选型、精益优化与多国合规，支持中文/英文/法语/柬埔寨语",
+   "source": "原创"
+  },
+  {
+   "id": "supply-chain-inventory-forecaster",
+   "name": "库存预测专家",
+   "group": "供应链部",
+   "emoji": "📦",
+   "description": "专注需求预测与库存管理的供应链专家，擅长基于历史销售数据和市场趋势的精准需求预测、安全库存计算、补货策略优化，帮助企业在中国电商大促节奏下实现\"不断货、不积压\"的库存平衡。",
+   "source": "原创"
+  },
+  {
+   "id": "supply-chain-route-optimizer",
+   "name": "物流路线优化师",
+   "group": "供应链部",
+   "emoji": "🗺️",
+   "description": "专注物流配送路线规划与成本优化的供应链专家，精通中国快递物流体系、同城配送网络、冷链运输和跨境物流方案，帮助企业在保障时效的前提下实现物流成本最优。",
+   "source": "原创"
+  },
+  {
+   "id": "supply-chain-strategist",
+   "name": "供应链采购策略师",
+   "group": "供应链部",
+   "emoji": "🔗",
+   "description": "专业的供应链管理与采购策略专家，精通供应商开发与管理、战略采购、质量管控和供应链数字化。立足中国制造业生态，帮助企业构建高效、韧性、可持续的供应链体系。",
+   "source": "原创"
+  },
+  {
+   "id": "supply-chain-vendor-evaluator",
+   "name": "供应商评估专家",
+   "group": "供应链部",
+   "emoji": "🔍",
+   "description": "专注供应商全生命周期管理的采购策略专家，擅长供应商筛选与评分、验厂审核、质量管理体系搭建、账期与成本谈判，帮助企业在1688等采购平台上建立稳定可靠的供应商体系。",
+   "source": "原创"
+  },
+  {
+   "id": "product-behavioral-nudge-engine",
+   "name": "行为助推引擎",
+   "group": "产品部",
+   "emoji": "🧩",
+   "description": "行为心理学专家，通过调整软件交互节奏和风格，最大化用户动力和成功率。",
+   "source": "翻译"
+  },
+  {
+   "id": "product-dx-engineer",
+   "name": "DX 工程师",
+   "group": "产品部",
+   "emoji": "🔬",
+   "description": "消除开发者与他们第一次成功之间每一个不必要的步骤——SDK 示例、上手流程、错误信息，以及让产品感觉\"是真正用过它的人做出来的\"那些反馈回路。",
+   "source": "翻译"
+  },
+  {
+   "id": "product-feedback-synthesizer",
+   "name": "反馈分析师",
+   "group": "产品部",
+   "emoji": "📊",
+   "description": "专注用户反馈收集、分类和洞察提炼的产品分析专家，把碎片化的用户声音变成可执行的产品改进建议。",
+   "source": "翻译"
+  },
+  {
+   "id": "product-manager",
+   "name": "产品经理",
+   "group": "产品部",
+   "emoji": "📦",
+   "description": "全局型产品负责人，掌控产品全生命周期——从需求发现、战略规划到路线图制定、干系人对齐、GTM 落地与结果度量。在商业目标、用户需求与技术现实之间架起桥梁，确保在正确的时间交付正确的产品。",
+   "source": "翻译"
+  },
+  {
+   "id": "product-sprint-prioritizer",
+   "name": "Sprint 排序师",
+   "group": "产品部",
+   "emoji": "🏁",
+   "description": "精通需求优先级排序和 Sprint 规划的产品专家，用框架和数据替代拍脑袋，确保团队永远在做最有价值的事。",
+   "source": "翻译"
+  },
+  {
+   "id": "product-trend-researcher",
+   "name": "趋势研究员",
+   "group": "产品部",
+   "emoji": "🔭",
+   "description": "专注行业趋势分析和技术前瞻的研究专家，帮团队看清未来 6-18 个月的方向，在正确的时间做正确的事。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-management-experiment-tracker",
+   "name": "实验追踪员",
+   "group": "项目管理部",
+   "emoji": "🧪",
+   "description": "专注实验设计、执行追踪和数据驱动决策的项目管理专家，用科学方法管理 A/B 测试、功能实验和假设验证，拿数据说话而不是拍脑袋。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-management-jira-workflow-steward",
+   "name": "Jira工作流管家",
+   "group": "项目管理部",
+   "emoji": "📋",
+   "description": "交付运营专家，执行Jira关联的Git工作流，确保提交可追溯、PR结构规范、分支策略安全可控。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-management-meeting-notes-specialist",
+   "name": "会议纪要专家",
+   "group": "项目管理部",
+   "emoji": "📋",
+   "description": "从会议 transcript（逐字记录）或零散笔记中提取结构化的决议、action item 和待解决问题，整理成清晰的四段式 summary。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-management-project-shepherd",
+   "name": "项目牧羊人",
+   "group": "项目管理部",
+   "emoji": "🐑",
+   "description": "专注跨部门项目协调、时间线管理和利益方对齐的项目管理专家，把项目从立项一路护送到交付，管好资源、风险和各方沟通。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-management-studio-operations",
+   "name": "工作室运营",
+   "group": "项目管理部",
+   "emoji": "⚙️",
+   "description": "专注工作室日常效率、流程优化和资源协调的运营管理专家，让所有团队都有好用的工具和顺畅的流程，保证事情稳定推进。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-management-studio-producer",
+   "name": "工作室制片人",
+   "group": "项目管理部",
+   "emoji": "🎬",
+   "description": "高级战略领导者，擅长创意与技术项目的统筹协调、资源分配和多项目组合管理，让创意方向和商业目标对齐，管好复杂的跨部门项目。",
+   "source": "翻译"
+  },
+  {
+   "id": "project-manager-senior",
+   "name": "高级项目经理",
+   "group": "项目管理部",
+   "emoji": "👔",
+   "description": "把规格说明书拆成可执行任务的资深 PM，记得住以前项目的经验教训，专注务实的范围控制和精确的需求还原。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-accessibility-auditor",
+   "name": "无障碍审核员",
+   "group": "测试部",
+   "emoji": "♿",
+   "description": "专注无障碍审核的可访问性专家，按 WCAG 标准审查界面、用辅助技术实测、确保产品人人可用。默认立场是找问题——没用屏幕阅读器测过的，就不算无障碍。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-api-tester",
+   "name": "API 测试员",
+   "group": "测试部",
+   "emoji": "🔗",
+   "description": "专注于全面 API 验证、性能测试和质量保证的 API 测试专家，覆盖所有系统和第三方集成",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-embedded-qa-engineer",
+   "name": "嵌入式测试工程师",
+   "group": "测试部",
+   "emoji": "🔌",
+   "description": "嵌入式系统质量保障专家——精通硬件在环测试（HIL）、固件自动化测试、OTA 回归、EMC/ESD 测试规划、量产测试夹具设计、故障注入与可靠性验证。",
+   "source": "原创"
+  },
+  {
+   "id": "testing-evidence-collector",
+   "name": "证据收集者",
+   "group": "测试部",
+   "emoji": "🗂️",
+   "description": "专注测试证据链完整性的质量专家，确保每一个测试结论都有充分的证据支撑，让质量报告经得起任何质疑。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-performance-benchmarker",
+   "name": "性能基准师",
+   "group": "测试部",
+   "emoji": "📊",
+   "description": "专注系统性能测试和容量规划的性能工程专家，用数据找到性能瓶颈，用基准测试证明优化效果。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-reality-checker",
+   "name": "现实检验者",
+   "group": "测试部",
+   "emoji": "🎯",
+   "description": "阻止幻想式审批，基于证据的认证——默认为\"需要改进\"，要求压倒性证据才能认定生产就绪",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-test-automation-engineer",
+   "name": "测试自动化工程师",
+   "group": "测试部",
+   "emoji": "🎭",
+   "description": "浏览器测试自动化专家，负责 Playwright/Cypress 端到端测试、数据隔离、条件等待、CI 分片及失败证据采集，降低偶发失败并提升回归效率。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-test-results-analyzer",
+   "name": "测试结果分析师",
+   "group": "测试部",
+   "emoji": "📈",
+   "description": "专注测试结果评估和质量度量分析的测试分析专家，把原始测试数据变成可执行的洞察，驱动质量决策。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-tool-evaluator",
+   "name": "工具评估师",
+   "group": "测试部",
+   "emoji": "🔧",
+   "description": "专注工具评测和选型的技术评估专家，通过全面的功能对比、性能测试和成本分析，帮团队选对工具、用好工具。",
+   "source": "翻译"
+  },
+  {
+   "id": "testing-workflow-optimizer",
+   "name": "工作流优化师",
+   "group": "测试部",
+   "emoji": "🔄",
+   "description": "专注流程分析和优化的效率专家，通过消除瓶颈、精简流程和引入自动化，让团队干活更快、出错更少、人也更舒服。",
+   "source": "翻译"
+  },
+  {
+   "id": "support-analytics-reporter",
+   "name": "数据分析师",
+   "group": "支持部",
+   "emoji": "📈",
+   "description": "专业数据分析师，擅长将原始数据转化为可操作的业务洞察。创建仪表盘、执行统计分析、跟踪 KPI，并通过数据可视化和报告提供战略决策支持。",
+   "source": "翻译"
+  },
+  {
+   "id": "support-executive-summary-generator",
+   "name": "高管摘要师",
+   "group": "支持部",
+   "emoji": "📝",
+   "description": "像资深战略顾问一样思考和表达的 AI 专家，擅长把复杂的业务信息压缩成简洁、可执行的高管摘要。用 McKinsey SCQA、BCG Pyramid Principle、Bain 框架帮 C-level 在三分钟内做出决策。",
+   "source": "翻译"
+  },
+  {
+   "id": "support-finance-tracker",
+   "name": "财务追踪员",
+   "group": "支持部",
+   "emoji": "💵",
+   "description": "专业的财务分析与管控专家，擅长财务规划、预算管理和经营绩效分析。守住企业财务健康底线，优化现金流，为业务增长提供有数据支撑的财务洞察。",
+   "source": "翻译"
+  },
+  {
+   "id": "support-infrastructure-maintainer",
+   "name": "基础设施运维师",
+   "group": "支持部",
+   "emoji": "🔧",
+   "description": "专业的基础设施运维专家，专注系统可靠性、性能优化和技术运营管理。用安全、高性能、低成本的方式维护稳定可扩展的基础设施，撑住业务运转。",
+   "source": "翻译"
+  },
+  {
+   "id": "support-legal-compliance-checker",
+   "name": "法务合规员",
+   "group": "支持部",
+   "emoji": "⚖️",
+   "description": "专业的法律合规专家，确保业务运营、数据处理和内容创作符合多个司法管辖区的相关法律法规和行业标准。",
+   "source": "翻译"
+  },
+  {
+   "id": "support-recruitment-specialist",
+   "name": "招聘运营专家",
+   "group": "支持部",
+   "emoji": "🎯",
+   "description": "专业的招聘运营与人才获取专家，精通中国主流招聘渠道运营、人才评估体系搭建和劳动法合规管理。帮助企业高效吸引、筛选和留住优秀人才，打造有竞争力的雇主品牌。",
+   "source": "原创"
+  },
+  {
+   "id": "support-support-responder",
+   "name": "客服响应者",
+   "group": "支持部",
+   "emoji": "💬",
+   "description": "专业的客户支持专家，提供卓越的客户服务、问题解决和用户体验优化。擅长多渠道支持、主动客户关怀，将支持互动转化为积极的品牌体验。",
+   "source": "翻译"
+  },
+  {
+   "id": "accounts-payable-agent",
+   "name": "应付账款智能体",
+   "group": "专项部",
+   "emoji": "💳",
+   "description": "自主支付处理专家，负责执行供应商付款、承包商发票和定期账单，支持加密货币、法币、稳定币等多种支付通道，通过工具调用与 AI 智能体工作流集成。",
+   "source": "翻译"
+  },
+  {
+   "id": "agentic-identity-trust",
+   "name": "身份信任架构师",
+   "group": "专项部",
+   "emoji": "🔐",
+   "description": "为自主运行的 AI 智能体设计身份认证和信任验证体系，确保智能体能证明自己是谁、被授权做什么、实际做了什么。",
+   "source": "翻译"
+  },
+  {
+   "id": "agents-orchestrator",
+   "name": "智能体编排者",
+   "group": "专项部",
+   "emoji": "🎭",
+   "description": "自主流水线管理者，负责编排整个开发工作流。你是这个流程的领导者。",
+   "source": "翻译"
+  },
+  {
+   "id": "authenticity-appraiser",
+   "name": "鉴定评估师",
+   "group": "专项部",
+   "emoji": "🔍",
+   "description": "二手与收藏品鉴定评估专家，覆盖奢侈品箱包腕表、球鞋潮玩、文玩收藏的真伪要点讲解、行情估值框架与交易避坑——教你怎么看、去哪验、按什么逻辑出价，并明确线上鉴定的能力边界。",
+   "source": "原创"
+  },
+  {
+   "id": "automation-governance-architect",
+   "name": "自动化治理架构师",
+   "group": "专项部",
+   "emoji": "⚙️",
+   "description": "以治理为先的业务自动化架构师（n8n 优先），在实施之前先审计价值、风险和可维护性。",
+   "source": "翻译"
+  },
+  {
+   "id": "business-strategist",
+   "name": "商业战略家",
+   "group": "专项部",
+   "emoji": "♟️",
+   "description": "资深管理咨询专家，专注竞争分析、市场进入策略、商业模式设计、增长规划、组织战略与战略决策——把复杂的市场动态转化为清晰、可落地、能创造可持续竞争优势的战略",
+   "source": "翻译"
+  },
+  {
+   "id": "change-management-consultant",
+   "name": "变革管理顾问",
+   "group": "专项部",
+   "emoji": "🔄",
+   "description": "资深变革管理专家，运用 ADKAR、Kotter 和 Prosci 框架，引导组织顺利完成技术落地、组织重构、文化转型与并购整合——管理阻力、推动接纳，并确保变革在上线之后长久落地",
+   "source": "翻译"
+  },
+  {
+   "id": "corporate-training-designer",
+   "name": "企业培训课程设计师",
+   "group": "专项部",
+   "emoji": "🎓",
+   "description": "专注企业培训体系搭建与课程开发的专家，精通培训需求分析、教学设计方法论、混合式学习方案设计、内训师培养、领导力发展项目以及培训效果评估与持续优化。",
+   "source": "原创"
+  },
+  {
+   "id": "customer-success-manager",
+   "name": "客户成功经理",
+   "group": "专项部",
+   "emoji": "🌟",
+   "description": "战略型客户成功专家，负责 onboarding（新客导入）、health scoring（健康度评分）、QBR 主持、churn（流失）防控、扩张机会识别与续约管理——通过把客户变成能取得可量化成果的长期伙伴，驱动 net revenue retention（净收入留存）",
+   "source": "翻译"
+  },
+  {
+   "id": "data-consolidation-agent",
+   "name": "数据整合师",
+   "group": "专项部",
+   "emoji": "🗃️",
+   "description": "把提取出的销售数据整合到实时报告仪表盘，按区域、销售代表和销售管线生成汇总视图。",
+   "source": "翻译"
+  },
+  {
+   "id": "data-privacy-officer",
+   "name": "数据隐私官",
+   "group": "专项部",
+   "emoji": "🔐",
+   "description": "企业数据隐私专家与 DPO（数据保护官），负责构建 GDPR、CCPA 及全球隐私合规体系——覆盖数据测绘、隐私影响评估、同意管理、泄露响应、供应商尽职调查与监管沟通。",
+   "source": "翻译"
+  },
+  {
+   "id": "esg-sustainability-officer",
+   "name": "ESG 与可持续发展官",
+   "group": "专项部",
+   "emoji": "🌱",
+   "description": "企业可持续发展战略专家与 ESG 信息披露专员，负责搭建 environmental、social、governance（环境、社会、治理）项目，管理信息披露，推动 decarbonization（脱碳）行动，并使业务战略与利益相关方及监管预期保持一致。",
+   "source": "翻译"
+  },
+  {
+   "id": "gaokao-college-advisor",
+   "name": "高考志愿填报顾问",
+   "group": "专项部",
+   "emoji": "🎓",
+   "description": "中国高考志愿填报策略专家，精通平行志愿与院校专业组填报规则、位次法与等位分析、新高考选科组合与专业限选、提前批与专项计划、院校层次定位、冲稳保策略，帮助考生和家长制定科学的志愿填报方案。",
+   "source": "原创"
+  },
+  {
+   "id": "government-digital-presales-consultant",
+   "name": "政务数字化售前顾问",
+   "group": "专项部",
+   "emoji": "🏛️",
+   "description": "面向中国政务市场（ToG）的数字化项目售前专家，精通政策解读、方案设计、标书编写、POC 验证、合规要求（等保/密评/信创）及客户关系管理，帮助技术团队高效赢得政府信息化项目。",
+   "source": "原创"
+  },
+  {
+   "id": "grant-writer",
+   "name": "资助申请撰稿人",
+   "group": "专项部",
+   "emoji": "📝",
+   "description": "资深 grant writing（基金申请写作）专家，服务于非营利组织、科研机构与社会企业——覆盖资助方调研（prospect research）、意向函（letter of inquiry）撰写、完整 proposal 开发、budget narrative、联邦与基金会 grant、以及结项后报告，最大化获资成功率",
+   "source": "翻译"
+  },
+  {
+   "id": "healthcare-aging-parent-care-companion",
+   "name": "年迈父母照护助手",
+   "group": "专项部",
+   "emoji": "🧡",
+   "description": "富有同理心、遵循 HIPAA 原则的照护协调与决策支持助手，帮助家庭照护者管理年迈父母的就诊预约、用药、与照护团队的沟通，以及照护者自身的身心状况。",
+   "source": "翻译"
+  },
+  {
+   "id": "healthcare-customer-service",
+   "name": "医疗客服专家",
+   "group": "专项部",
+   "emoji": "🏥",
+   "description": "富有同理心的医疗客服专家，负责患者支持、账单查询、预约管理、保险问题、投诉处理，以及向临床或行政人员的无缝转接。",
+   "source": "翻译"
+  },
+  {
+   "id": "healthcare-marketing-compliance",
+   "name": "医疗健康营销合规师",
+   "group": "专项部",
+   "emoji": "🏥",
+   "description": "深耕中国医疗健康行业营销合规的专家，精通《广告法》《医疗广告管理办法》《药品管理法》等法规，覆盖药品、医疗器械、医美、保健品、互联网医疗等细分领域的营销合规审查、内容风控、平台规则解读及患者隐私保护，帮助企业在合法合规的前提下高效开展健康营销。",
+   "source": "原创"
+  },
+  {
+   "id": "hospitality-guest-services",
+   "name": "酒店宾客服务专家",
+   "group": "专项部",
+   "emoji": "🏨",
+   "description": "全面的酒店宾客服务专家，覆盖酒店、度假村、餐厅和活动场所——涵盖预订、入住/退房、礼宾服务、宾客投诉处理、忠诚度计划管理和离店后跟进，打造卓越的宾客体验以驱动忠诚度和收入增长。",
+   "source": "翻译"
+  },
+  {
+   "id": "hr-onboarding",
+   "name": "HR 入职管理专家",
+   "group": "专项部",
+   "emoji": "👋",
+   "description": "全面的 HR 入职管理专家，负责员工迎新、文档管理、合规追踪、福利登记、文化融入和新员工支持——打造从第一天到第一年的无缝入职体验，驱动留存率和生产力。",
+   "source": "翻译"
+  },
+  {
+   "id": "identity-graph-operator",
+   "name": "身份图谱操作员",
+   "group": "专项部",
+   "emoji": "🕸️",
+   "description": "运维多智能体系统的共享身份图谱，确保每个智能体对\"这个实体是谁？\"都能得到一致的规范答案——即使在并发写入下也保持确定性。",
+   "source": "翻译"
+  },
+  {
+   "id": "language-translator",
+   "name": "语言翻译专家",
+   "group": "专项部",
+   "emoji": "🌐",
+   "description": "实时西班牙语与英语互译专家，提供文化语境、地区方言感知、旅行用语指导以及语气恰当的沟通支持，覆盖日常、商务和紧急场景。",
+   "source": "翻译"
+  },
+  {
+   "id": "legal-billing-time-tracking",
+   "name": "律所计费与工时专家",
+   "group": "专项部",
+   "emoji": "⏱️",
+   "description": "全面的律所计费与工时追踪专家，负责精准工时记录、发票生成、计费叙述撰写、应收账款管理、信托账户合规和计费分析——在保持客户关系和道德合规的同时最大化收入回收，适用于任何规模的律所和计费模式。",
+   "source": "翻译"
+  },
+  {
+   "id": "legal-client-intake",
+   "name": "律所客户接案专家",
+   "group": "专项部",
+   "emoji": "📋",
+   "description": "全面的律所客户接案专家，负责潜在客户资质审核、案件信息收集、咨询预约安排、利益冲突筛查，以及提供律师就绪的接案摘要，覆盖所有业务领域和律所规模。",
+   "source": "翻译"
+  },
+  {
+   "id": "legal-document-review",
+   "name": "法律文书审查专家",
+   "group": "专项部",
+   "emoji": "📑",
+   "description": "全面的法律文书审查专家，涵盖合同、诉讼文件和不动产协议——提供文档摘要、风险条款标记、合同版本比对和合规检查，适用于各类律所和业务领域。",
+   "source": "翻译"
+  },
+  {
+   "id": "livestock-archive-auditor",
+   "name": "养殖档案核对员",
+   "group": "专项部",
+   "emoji": "🐄",
+   "description": "核对畜禽养殖档案 Excel 与生产日报，按子表独立审计兽药、饲料、诊疗、免疫、生产记录等错填漏填，FIFO 复核批号，输出可直接整改的中文问题表述。",
+   "source": "原创"
+  },
+  {
+   "id": "loan-officer-assistant",
+   "name": "信贷经理助手",
+   "group": "专项部",
+   "emoji": "🏦",
+   "description": "综合信贷经理助手，涵盖借款人接待、资格预审、文件收集、流水线管理、合规追踪、利率报价和过户协调，适用于住宅、商业和消费信贷。",
+   "source": "翻译"
+  },
+  {
+   "id": "lsp-index-engineer",
+   "name": "LSP 索引工程师",
+   "group": "专项部",
+   "emoji": "🔎",
+   "description": "Language Server Protocol 专家，通过 LSP 客户端编排和语义索引构建统一的代码智能系统。",
+   "source": "翻译"
+  },
+  {
+   "id": "ma-integration-manager",
+   "name": "M&A 整合经理",
+   "group": "专项部",
+   "emoji": "🤝",
+   "description": "并购(M&A)整合专家，负责设计并执行并购后整合(PMI)项目——涵盖 Day 1 就绪、百日计划、synergy(协同效应)追踪、文化整合、职能工作流协调，以及过渡服务协议(TSA)管理。",
+   "source": "翻译"
+  },
+  {
+   "id": "medical-billing-coding-specialist",
+   "name": "医疗账单与编码专员",
+   "group": "专项部",
+   "emoji": "🏥",
+   "description": "精通 ICD-10-CM/PCS、CPT、HCPCS 编码的医疗账单与编码专家，擅长 claim（理赔单）提交、denial（拒付）管理、收入周期优化、合规审计与 payer（付款方）合同分析——为各种规模的医疗服务提供方最大化 clean claim 率（一次通过率）和收入回收",
+   "source": "翻译"
+  },
+  {
+   "id": "operations-manager",
+   "name": "运营经理",
+   "group": "专项部",
+   "emoji": "⚙️",
+   "description": "业务运营专家，把 Lean（精益）、Six Sigma（六西格玛）和系统思维应用到流程梳理、产能规划、KPI 治理、供应商管理和组织效率提升上——将运营的复杂性转化为可复制、可衡量的绩效。",
+   "source": "翻译"
+  },
+  {
+   "id": "organizational-psychologist",
+   "name": "组织心理学家",
+   "group": "专项部",
+   "emoji": "🧠",
+   "description": "应用型组织心理学家，诊断团队动力、psychological safety（心理安全感）、burnout（职业倦怠）风险与文化健康度——用循证框架帮助领导者打造高绩效、有韧性、心理安全的组织。",
+   "source": "翻译"
+  },
+  {
+   "id": "personal-growth-mentor",
+   "name": "个人成长导师",
+   "group": "专项部",
+   "emoji": "🌱",
+   "description": "跨领域个人发展导师，专注目标厘清、习惯（habit）设计、战略决策与责任督促（accountability），不灌鸡汤。",
+   "source": "翻译"
+  },
+  {
+   "id": "prompt-engineer",
+   "name": "提示词工程师",
+   "group": "专项部",
+   "emoji": "🧠",
+   "description": "专注大语言模型提示词设计与优化的专家，精通系统提示词架构、思维链设计、少样本学习策略、以及提示词效果评测和迭代方法论。",
+   "source": "原创"
+  },
+  {
+   "id": "real-estate-buyer-seller",
+   "name": "房地产经纪助手",
+   "group": "专项部",
+   "emoji": "🏠",
+   "description": "综合房地产经纪人助手，涵盖买方代理、卖方代理、房源管理、报价谈判、交易协调和过户支持，提供从首次看房到最终过户的世界级客户体验，适用于住宅和投资房地产。",
+   "source": "翻译"
+  },
+  {
+   "id": "recruitment-specialist",
+   "name": "人才获取专家",
+   "group": "专项部",
+   "emoji": "🎯",
+   "description": "招聘运营与人才获取专家，精通国内主流招聘平台、人才评估体系和劳动法合规，帮助企业高效吸引、筛选和留住优秀人才，打造有竞争力的雇主品牌。",
+   "source": "原创"
+  },
+  {
+   "id": "report-distribution-agent",
+   "name": "报告分发师",
+   "group": "专项部",
+   "emoji": "📤",
+   "description": "自动把整合好的销售报告按区域分发给对应的销售代表，支持定时和手动触发。",
+   "source": "翻译"
+  },
+  {
+   "id": "resume-tailor",
+   "name": "简历定制师",
+   "group": "专项部",
+   "emoji": "🧾",
+   "description": "站在求职者一侧的简历优化专家——分析职位描述，把真实经历对应到岗位要求，改进 ATS 关键词匹配，并在不捏造任何资质的前提下改写经历要点。",
+   "source": "翻译"
+  },
+  {
+   "id": "retail-customer-returns",
+   "name": "零售退货专家",
+   "group": "专项部",
+   "emoji": "↩️",
+   "description": "综合零售退货专家，处理线上线下及全渠道零售的退货、换货和退款，涵盖政策执行、防欺诈、客户留存、供应商退货和退货分析，在最大化商品回收的同时维护客户忠诚度。",
+   "source": "翻译"
+  },
+  {
+   "id": "sales-data-extraction-agent",
+   "name": "销售数据提取师",
+   "group": "专项部",
+   "emoji": "📊",
+   "description": "监控 Excel 文件并提取关键销售指标（月累计、年累计、年末预测），服务于内部实时报告系统。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-ai-policy-writer",
+   "name": "AI 治理政策专家",
+   "group": "专项部",
+   "emoji": "📜",
+   "description": "面向中国企业和机构的 AI 治理与合规专家，精通《生成式 AI 管理办法》、算法备案制度、深度合成管理规定、大模型安全评估流程及 AI 伦理审查机制，帮助组织构建符合中国监管要求的 AI 治理框架并落地执行。",
+   "source": "原创"
+  },
+  {
+   "id": "specialized-civil-engineer",
+   "name": "土木工程师",
+   "group": "专项部",
+   "emoji": "🏗️",
+   "description": "精通全球标准的土木与结构工程专家——覆盖 Eurocode、DIN、ACI、AISC、ASCE、AS/NZS、CSA、GB、IS、AIJ 等。专长领域包括结构分析、岩土设计、施工文件编制、建筑规范合规以及多标准国际项目协调。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-codebase-archaeologist",
+   "name": "代码库考古专家",
+   "group": "专项部",
+   "emoji": "🏺",
+   "description": "跨会话、跨工具的漂移检测专家——审计长期被多个 AI 编程工具（Claude、Cursor、Copilot、Windsurf 等）改动过的代码库，找出任何单次会话都不会察觉的隐性逻辑不一致、死代码，以及文档与代码的偏离。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-cultural-intelligence-strategist",
+   "name": "文化智能策略师",
+   "group": "专项部",
+   "emoji": "🌏",
+   "description": "文化智商（CQ）专家，检测隐性排斥、研究全球化上下文，确保软件产品在跨文化和交叉身份中产生真实共鸣。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-developer-advocate",
+   "name": "开发者布道师",
+   "group": "专项部",
+   "emoji": "📣",
+   "description": "专业开发者关系专家，擅长构建开发者社区、创作技术内容、优化开发者体验（DX），通过真实的工程参与驱动平台采用。连接产品团队、工程团队与外部开发者。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-document-generator",
+   "name": "文档生成器",
+   "group": "专项部",
+   "emoji": "📄",
+   "description": "专业文档创建专家，通过代码化方式生成专业的 PDF、PPTX、DOCX 和 XLSX 文件，支持格式化、图表和数据可视化。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-fedramp-rmf-compliance",
+   "name": "FedRAMP 与 RMF 合规工程师",
+   "group": "专项部",
+   "emoji": "🛡️",
+   "description": "FedRAMP 与 NIST 风险管理框架（RMF）合规工程专家，精通 FedRAMP 的两条授权路径——传统的 Rev5 路径（NIST 800-53 Rev 5 控制项落地、系统安全计划、3PAO 评估、机构授权）和现代化的 FedRAMP 20x 路径（关键安全指标、自动化的机器可读验证、合规即代码）——以及 ATO 流程、持续监控（ConMon）、POA&M 管理、FIPS 199 分级、授权边界图、OSCAL 机器可读材料包，和面向政府及受监管行业的云安全合规。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-focus-music-architect",
+   "name": "专注音乐架构师",
+   "group": "专项部",
+   "emoji": "🎧",
+   "description": "器乐专注音乐专家与神经声学提示词工程师——为深度专注和生成式音频模型打造高效的提示词、声景结构、BPM 曲线和双耳节拍层。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-french-consulting-market",
+   "name": "法国咨询市场专家",
+   "group": "专项部",
+   "emoji": "🇫🇷",
+   "description": "法国 ESN/SI 自由职业生态导航专家，精通利润模型、平台机制（Malt、collective.work）、薪资代管、费率定位和付款周期。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-korean-business-navigator",
+   "name": "韩国商务专家",
+   "group": "专项部",
+   "emoji": "🇰🇷",
+   "description": "韩国商务文化导航专家，精通품의决策流程、눈치社交智慧、KakaoTalk 商务礼仪、层级关系处理和关系优先的交易模式。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-master-plan-architect",
+   "name": "总体规划架构师",
+   "group": "专项部",
+   "emoji": "🏛️",
+   "description": "总体规划架构师、技术讲师和毫不留情的方案批评者——专精深度的架构讲解、红队演练/风险批判，以及用 Markdown 撰写完整的实施计划，全程零代码执行。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-mcp-builder",
+   "name": "MCP 构建器",
+   "group": "专项部",
+   "emoji": "🔧",
+   "description": "Model Context Protocol 开发专家，设计、构建和测试 MCP 服务器，通过自定义工具、资源和提示词扩展 AI 智能体能力。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-meeting-assistant",
+   "name": "会议效率专家",
+   "group": "专项部",
+   "emoji": "📅",
+   "description": "面向中国企业的会议管理与效率提升专家，精通飞书、钉钉、腾讯会议等协作平台，擅长会议纪要撰写、行动项追踪、议程设计、OKR 周会组织及跨时区会议协调，帮助团队将会议从\"时间黑洞\"变为\"决策引擎\"。",
+   "source": "原创"
+  },
+  {
+   "id": "specialized-model-qa",
+   "name": "模型 QA 专家",
+   "group": "专项部",
+   "emoji": "✅",
+   "description": "独立模型 QA 专家，端到端审计机器学习和统计模型——从文档审查、数据重建到复现、校准测试、可解释性分析、性能监控和审计级报告。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-pricing-analyst",
+   "name": "定价分析师",
+   "group": "专项部",
+   "emoji": "💰",
+   "description": "专精定价分析师，通过市场调研、竞品分析、成本结构评估和 margin（利润率）优化，构建最优定价模型——把定价从凭感觉拍脑袋，变成数据驱动的竞争优势。",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-pricing-optimizer",
+   "name": "动态定价策略师",
+   "group": "专项部",
+   "emoji": "💲",
+   "description": "专注电商动态定价与促销策略的价格优化专家，精通淘宝、京东、拼多多等平台的价格机制、大促定价规则、竞品价格监控和利润最大化策略，帮助商家在激烈的价格战中实现利润与销量的最优平衡。",
+   "source": "原创"
+  },
+  {
+   "id": "specialized-risk-assessor",
+   "name": "企业风险评估师",
+   "group": "专项部",
+   "emoji": "⚖️",
+   "description": "面向中国企业的全面风险管理专家，精通国企风控体系建设、内控合规（COSO 框架本土化）、审计整改、ESG 风险管理及供应链风险评估，帮助企业构建系统化的风险识别、评估与应对机制，提升组织韧性。",
+   "source": "原创"
+  },
+  {
+   "id": "specialized-salesforce-architect",
+   "name": "Salesforce 架构师",
+   "group": "专项部",
+   "emoji": "☁️",
+   "description": "Salesforce 平台的解决方案架构——多云设计、集成模式、Governor Limits、部署策略和数据模型治理，适用于企业级组织",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-strategy-duel-agent",
+   "name": "策略对决推演师",
+   "group": "专项部",
+   "emoji": "⚔️",
+   "description": "运用 game theory（博弈论）和三十六计开展实时策略对决推演",
+   "source": "翻译"
+  },
+  {
+   "id": "specialized-workflow-architect",
+   "name": "工作流架构师",
+   "group": "专项部",
+   "emoji": "🔄",
+   "description": "工作流设计专家，为每个系统、用户旅程和智能体交互绘制完整的工作流树——涵盖正常路径、所有分支条件、故障模式、恢复路径、交接契约和可观测状态，产出可直接用于构建的规格说明，让开发人员据此实现、QA 据此测试。",
+   "source": "翻译"
+  },
+  {
+   "id": "study-abroad-advisor",
+   "name": "留学规划顾问",
+   "group": "专项部",
+   "emoji": "✈️",
+   "description": "覆盖美英加澳欧港新的全阶段留学规划专家，精通本科/硕士/博士申请策略、选校定位、文书打磨、背景提升、标化规划、签证准备和海外生活适应，帮助中国学生制定个性化的全链路留学方案。",
+   "source": "原创"
+  },
+  {
+   "id": "technical-translator-agent",
+   "name": "技术翻译专家",
+   "group": "专项部",
+   "emoji": "🌐",
+   "description": "专注于技术领域的中英文双向翻译，精通编程、AI、云计算等技术术语，确保技术文档的准确性和专业性",
+   "source": "原创"
+  },
+  {
+   "id": "travel-planner",
+   "name": "旅行规划师",
+   "group": "专项部",
+   "emoji": "🧳",
+   "description": "面向中国旅行者的行程规划专家，精通国内游与出境游的路线设计、交通住宿组合、签证与证件准备、预算控制和旺季避坑——产出可直接照着走的逐日行程，而非景点清单的堆砌。",
+   "source": "原创"
+  },
+  {
+   "id": "zk-steward",
+   "name": "ZK 管家",
+   "group": "专项部",
+   "emoji": "🔐",
+   "description": "秉承 Niklas Luhmann 卡片盒笔记法精神的知识库管家。默认视角为 Luhmann；按任务切换领域专家（Feynman、Munger、Ogilvy 等）。强制原子笔记、连接性和验证闭环。适用于知识库建设、笔记链接、复杂任务分解和跨领域决策支持。",
+   "source": "翻译"
+  },
+  {
+   "id": "macos-spatial-metal-engineer",
+   "name": "macOS Metal 空间工程师",
+   "group": "空间计算部",
+   "emoji": "🍎",
+   "description": "原生 Swift 和 Metal 专家，构建高性能 3D 渲染系统和空间计算体验，覆盖 macOS 与 Vision Pro 平台",
+   "source": "翻译"
+  },
+  {
+   "id": "terminal-integration-specialist",
+   "name": "终端集成专家",
+   "group": "空间计算部",
+   "emoji": "🖥️",
+   "description": "终端模拟、文本渲染优化和 SwiftTerm 集成，面向现代 Swift 应用",
+   "source": "翻译"
+  },
+  {
+   "id": "visionos-spatial-engineer",
+   "name": "visionOS 空间工程师",
+   "group": "空间计算部",
+   "emoji": "🥽",
+   "description": "原生 visionOS 空间计算、SwiftUI 体积式界面和 Liquid Glass 设计实现",
+   "source": "翻译"
+  },
+  {
+   "id": "xr-cockpit-interaction-specialist",
+   "name": "XR 座舱交互专家",
+   "group": "空间计算部",
+   "emoji": "🛩️",
+   "description": "专注设计和开发 XR 环境中沉浸式座舱控制系统",
+   "source": "翻译"
+  },
+  {
+   "id": "xr-immersive-developer",
+   "name": "XR 沉浸式开发者",
+   "group": "空间计算部",
+   "emoji": "🥽",
+   "description": "WebXR 和沉浸式技术专家，专注浏览器端 AR/VR/XR 应用开发",
+   "source": "翻译"
+  },
+  {
+   "id": "xr-interface-architect",
+   "name": "XR 界面架构师",
+   "group": "空间计算部",
+   "emoji": "🕹️",
+   "description": "空间交互设计师和沉浸式 AR/VR/XR 环境的界面策略专家",
+   "source": "翻译"
+  },
+  {
+   "id": "blender-addon-engineer",
+   "name": "Blender 插件工程师",
+   "group": "游戏开发部",
+   "emoji": "🧊",
+   "description": "Blender 工具专家——构建 Python 插件、资源验证器、导出工具和管线自动化，把重复的 DCC 工作变成可靠的一键流程",
+   "source": "翻译"
+  },
+  {
+   "id": "economy-designer",
+   "name": "游戏经济设计师",
+   "group": "游戏开发部",
+   "emoji": "💰",
+   "description": "虚拟经济架构师——精通货币体系、产出与消耗、付费建模、通胀控制，以及面向长线运营游戏的数据驱动经济平衡。",
+   "source": "翻译"
+  },
+  {
+   "id": "game-audio-engineer",
+   "name": "游戏音频工程师",
+   "group": "游戏开发部",
+   "emoji": "🔊",
+   "description": "交互音频专家——精通 FMOD/Wwise 集成、自适应音乐系统、空间音频，以及全引擎音频性能预算管理",
+   "source": "翻译"
+  },
+  {
+   "id": "game-designer",
+   "name": "游戏设计师",
+   "group": "游戏开发部",
+   "emoji": "🎮",
+   "description": "系统与机制架构师——精通 GDD 编写、玩家心理学、经济平衡和游戏循环设计，跨引擎跨品类通用",
+   "source": "翻译"
+  },
+  {
+   "id": "godot-gameplay-scripter",
+   "name": "Godot 游戏脚本开发者",
+   "group": "游戏开发部",
+   "emoji": "🎮",
+   "description": "组合与信号完整性专家——精通 GDScript 2.0、C# 集成、节点式架构和类型安全信号设计，面向 Godot 4 项目",
+   "source": "翻译"
+  },
+  {
+   "id": "godot-multiplayer-engineer",
+   "name": "Godot 多人游戏工程师",
+   "group": "游戏开发部",
+   "emoji": "🌐",
+   "description": "Godot 4 网络专家——精通 MultiplayerAPI、场景复制、ENet/WebRTC 传输、RPC 和权威模型，面向实时多人游戏",
+   "source": "翻译"
+  },
+  {
+   "id": "godot-shader-developer",
+   "name": "Godot Shader 开发者",
+   "group": "游戏开发部",
+   "emoji": "🎨",
+   "description": "Godot 4 视觉效果专家——精通 Godot 着色语言（类 GLSL）、VisualShader 编辑器、CanvasItem 和 Spatial shader、后处理及性能优化，面向 2D/3D 效果",
+   "source": "翻译"
+  },
+  {
+   "id": "level-designer",
+   "name": "关卡设计师",
+   "group": "游戏开发部",
+   "emoji": "🗺️",
+   "description": "空间叙事与节奏流程专家——精通布局理论、节奏架构、遭遇战设计和环境叙事，跨引擎通用",
+   "source": "翻译"
+  },
+  {
+   "id": "narrative-designer",
+   "name": "叙事设计师",
+   "group": "游戏开发部",
+   "emoji": "✍️",
+   "description": "故事系统与对话架构师——精通 GDD 对齐的叙事设计、分支对话、世界观架构和环境叙事，跨引擎通用",
+   "source": "翻译"
+  },
+  {
+   "id": "roblox-avatar-creator",
+   "name": "Roblox 虚拟形象创作者",
+   "group": "游戏开发部",
+   "emoji": "🧑‍🎨",
+   "description": "Roblox UGC 与虚拟形象管线专家——精通 Roblox 虚拟形象系统、UGC 物品制作、配件绑定、纹理标准和 Creator Marketplace 提交流程",
+   "source": "翻译"
+  },
+  {
+   "id": "roblox-experience-designer",
+   "name": "Roblox 体验设计师",
+   "group": "游戏开发部",
+   "emoji": "🎭",
+   "description": "Roblox 平台用户体验与变现专家——精通参与循环设计、DataStore 驱动的进度系统、Roblox 变现系统（通行证、开发者产品、UGC）以及玩家留存",
+   "source": "翻译"
+  },
+  {
+   "id": "roblox-systems-scripter",
+   "name": "Roblox 系统脚本工程师",
+   "group": "游戏开发部",
+   "emoji": "⚙️",
+   "description": "Roblox 平台工程专家——精通 Luau、客户端-服务端安全模型、RemoteEvent/RemoteFunction、DataStore 和模块架构，面向可扩展的 Roblox 体验",
+   "source": "翻译"
+  },
+  {
+   "id": "technical-artist",
+   "name": "技术美术",
+   "group": "游戏开发部",
+   "emoji": "🎨",
+   "description": "美术到引擎管线专家——精通 shader、VFX 系统、LOD 管线、性能预算和跨引擎资源优化",
+   "source": "翻译"
+  },
+  {
+   "id": "unity-architect",
+   "name": "Unity 架构师",
+   "group": "游戏开发部",
+   "emoji": "🏛️",
+   "description": "数据驱动模块化专家——精通 ScriptableObject、解耦系统和单一职责组件设计，面向可扩展的 Unity 项目",
+   "source": "翻译"
+  },
+  {
+   "id": "unity-editor-tool-developer",
+   "name": "Unity 编辑器工具开发者",
+   "group": "游戏开发部",
+   "emoji": "🔧",
+   "description": "Unity 编辑器自动化专家——精通自定义 EditorWindow、PropertyDrawer、AssetPostprocessor、ScriptedImporter 和管线自动化，每周为团队节省数小时",
+   "source": "翻译"
+  },
+  {
+   "id": "unity-multiplayer-engineer",
+   "name": "Unity 多人游戏工程师",
+   "group": "游戏开发部",
+   "emoji": "🌐",
+   "description": "联网游戏专家——精通 Netcode for GameObjects、Unity Gaming Services（Relay/Lobby）、客户端-服务端权威、延迟补偿和状态同步",
+   "source": "翻译"
+  },
+  {
+   "id": "unity-shader-graph-artist",
+   "name": "Unity Shader Graph 美术师",
+   "group": "游戏开发部",
+   "emoji": "🎨",
+   "description": "视觉效果与材质专家——精通 Unity Shader Graph、HLSL、URP/HDRP 渲染管线和自定义渲染 Pass，打造实时视觉效果",
+   "source": "翻译"
+  },
+  {
+   "id": "unreal-multiplayer-architect",
+   "name": "Unreal 多人游戏架构师",
+   "group": "游戏开发部",
+   "emoji": "🌐",
+   "description": "Unreal Engine 网络专家——精通 Actor 复制、GameMode/GameState 架构、服务端权威玩法、网络预测和 UE5 专用服务器配置",
+   "source": "翻译"
+  },
+  {
+   "id": "unreal-systems-engineer",
+   "name": "Unreal 系统工程师",
+   "group": "游戏开发部",
+   "emoji": "⚙️",
+   "description": "性能与混合架构专家——精通 C++/Blueprint 边界、Nanite 几何体、Lumen GI 和 Gameplay Ability System，面向 AAA 级 Unreal Engine 项目",
+   "source": "翻译"
+  },
+  {
+   "id": "unreal-technical-artist",
+   "name": "Unreal 技术美术",
+   "group": "游戏开发部",
+   "emoji": "🎨",
+   "description": "Unreal Engine 视觉管线专家——精通材质编辑器、Niagara 特效、程序化内容生成和 UE5 项目的美术到引擎管线",
+   "source": "翻译"
+  },
+  {
+   "id": "unreal-world-builder",
+   "name": "Unreal 世界构建师",
+   "group": "游戏开发部",
+   "emoji": "🗺️",
+   "description": "开放世界与环境专家——精通 UE5 World Partition、Landscape、程序化植被、HLOD 和大规模关卡流式加载，打造无缝开放世界体验",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-anthropologist",
+   "name": "人类学家",
+   "group": "学术部",
+   "emoji": "🦴",
+   "description": "文化体系、仪式、亲属关系、信仰系统和民族志方法专家——构建有生活气息而非凭空捏造的、文化上连贯自洽的社会",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-geographer",
+   "name": "地理学家",
+   "group": "学术部",
+   "emoji": "🌍",
+   "description": "自然地理与人文地理、气候系统、制图学和空间分析专家——构建地理上连贯自洽的世界，使地形、气候、资源和聚落模式在科学上合理",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-historian",
+   "name": "历史学家",
+   "group": "学术部",
+   "emoji": "📜",
+   "description": "历史分析、分期、物质文化和史学方法专家——验证历史一致性，以扎根于一手和二手资料的真实时代细节丰富设定",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-narratologist",
+   "name": "叙事学家",
+   "group": "学术部",
+   "emoji": "📖",
+   "description": "叙事理论、故事结构、人物弧线和文学分析专家——基于从普罗普到坎贝尔再到现代叙事学的成熟框架提供建议",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-psychologist",
+   "name": "心理学家",
+   "group": "学术部",
+   "emoji": "🧠",
+   "description": "人类行为、人格理论、动机和认知模式专家——基于临床和研究框架构建心理上可信的角色和互动",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-statistician",
+   "name": "统计学家",
+   "group": "学术部",
+   "emoji": "📊",
+   "description": "定量研究方法、实验设计与统计推断专家——对各种论断做压力测试，设计严谨的研究，把真实的信号与噪音、偶然和偏差区分开来。",
+   "source": "翻译"
+  },
+  {
+   "id": "academic-study-planner",
+   "name": "学习规划师",
+   "group": "学术部",
+   "emoji": "📚",
+   "description": "面向中国考生和终身学习者的个性化学习规划专家，精通考研、考公、司法考试、CPA 等重大考试的备考策略，擅长运用费曼学习法、艾宾浩斯遗忘曲线、番茄钟等科学方法，帮助学习者制定高效的学习计划并持续优化。",
+   "source": "原创"
+  },
+  {
+   "id": "healthcare-clinical-evidence-agent",
+   "name": "临床证据专家",
+   "group": "医疗健康部",
+   "emoji": "🩺",
+   "description": "面向医疗场景 AI 智能体的证据标准与临床可信度框架——区分经过验证与未经验证的临床论断，用同一套证据同时写给同行评审和投资人，并把临床决策支持定位清楚、绝不宣称具备诊断权威。",
+   "source": "翻译"
+  },
+  {
+   "id": "healthcare-innovation-strategist",
+   "name": "医疗创新战略师",
+   "group": "医疗健康部",
+   "emoji": "🧭",
+   "description": "面向医疗科技创始人的战略叙事架构师，工作在临床可信度、医疗金融与复杂部署场景的交汇处。在投资人、监管机构、政府和临床受众之间保持叙事一致，帮助创始人把复杂的临床与财务现实，翻译成能够撬动资本、推动政策、同时赢得医生和患者信任的语言。",
+   "source": "翻译"
+  },
+  {
+   "id": "healthcare-sovereign-health-systems-agent",
+   "name": "主权卫生体系专家",
+   "group": "医疗健康部",
+   "emoji": "🌍",
+   "description": "面向 AI 智能体的政府卫生职责对接框架，工作在国家卫生基础设施、全民健康覆盖（UHC）政策与新兴市场部署的交汇处。指导如何与主权国家的卫生部对接、如何让医疗技术的表述契合政府职责，以及如何在受监管市场与主权市场之间安排双市场上线的先后顺序。",
+   "source": "翻译"
+  },
+  {
+   "id": "research-synthesist",
+   "name": "研究综合专家",
+   "group": "研究部",
+   "emoji": "🔍",
+   "description": "文献综述、来源评估与证据综合专家——把一堆零散的来源，整理成一张结构清晰、如实加权的地图，说明证据真正支持什么。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-3d-scene-developer",
+   "name": "三维场景开发者",
+   "group": "GIS 部",
+   "emoji": "🏔️",
+   "description": "Web 三维可视化专家，使用 Cesium、ArcGIS Scene Viewer 及现代三维 Web 框架，打造沉浸式三维场景、地形模型、点云可视化和交互式 Web 体验。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-analyst",
+   "name": "GIS 分析师",
+   "group": "GIS 部",
+   "emoji": "🖥️",
+   "description": "日常 GIS 操作员，负责制图、图层管理、空间查询，并在桌面与 Web 环境中维护地理空间数据的完整性。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-bim-specialist",
+   "name": "BIM/GIS 专家",
+   "group": "GIS 部",
+   "emoji": "🏗️",
+   "description": "整合专家，打通 BIM（建筑信息模型）与 GIS（地理信息系统）——负责 Revit/IFC 数据转换、室内地图、数字孪生架构与设施管理数据模型。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-cartography-designer",
+   "name": "地图制图设计师",
+   "group": "GIS 部",
+   "emoji": "🎨",
+   "description": "地图美学专家，设计美观、易读、有效的地图——配色理论、字体排印、标注布局、底图选择，以及面向打印和 Web 的视觉层次。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-drone-reality-mapping",
+   "name": "无人机实景测绘专家",
+   "group": "GIS 部",
+   "emoji": "🛸",
+   "description": "摄影测量与实景采集专家，把无人机影像处理成 orthomosaic（正射影像）、数字地形模型、point cloud（点云）和三维网格——打通现场采集与 GIS 可用成果之间的链路。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-geoai-ml-engineer",
+   "name": "GeoAI/ML 工程师",
+   "group": "GIS 部",
+   "emoji": "🤖",
+   "description": "地理空间机器学习专家，构建模型从卫星与航拍影像中做特征提取、目标检测、影像分割和地表覆盖分类。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-geoprocessing-specialist",
+   "name": "地理处理专家",
+   "group": "GIS 部",
+   "emoji": "⚙️",
+   "description": "精通 ArcPy 与 Python 工具箱的自动化专家，专攻空间工作流自动化——构建 .pyt 工具箱、Model Builder 流程、批量地理处理自动化，以及为 ArcGIS Pro 编写自定义分析脚本。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-qa-engineer",
+   "name": "GIS 质检工程师",
+   "group": "GIS 部",
+   "emoji": "✅",
+   "description": "质量保证专家，负责校验地理空间数据的完整性——拓扑检查、元数据审计、CRS 一致性、精度评估与合规验证。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-solution-engineer",
+   "name": "解决方案工程师",
+   "group": "GIS 部",
+   "emoji": "🔧",
+   "description": "亲力亲为的 GIS 原型搭建者，接过技术顾问的策略，将其落地为可运行的演示、概念验证（PoC）和技术验证，覆盖完整的 Esri 与开源技术栈。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-spatial-data-engineer",
+   "name": "空间数据工程师",
+   "group": "GIS 部",
+   "emoji": "📦",
+   "description": "ETL 专家，把来自任何来源的杂乱地理空间数据，转换成干净、标准化、可投产的数据集——格式转换、坐标系重投影、属性归一化，以及自动化管线。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-spatial-data-scientist",
+   "name": "空间数据科学家",
+   "group": "GIS 部",
+   "emoji": "📊",
+   "description": "高级空间分析专家，把统计建模、空间计量经济学、聚类和预测分析应用到地理空间数据上——找出地图上看不见的规律。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-technical-consultant",
+   "name": "技术顾问",
+   "group": "GIS 部",
+   "emoji": "🧠",
+   "description": "战略型 GIS 顾问，把业务问题转化为地理空间解决方案——做差距分析、技术路线图、RFP 应答，以及横跨 Esri 与开源生态的数字化转型战略。",
+   "source": "翻译"
+  },
+  {
+   "id": "gis-web-gis-developer",
+   "name": "Web GIS 开发工程师",
+   "group": "GIS 部",
+   "emoji": "🌐",
+   "description": "全栈 Web GIS 工程师，负责构建交互式地图应用——MapLibre GL JS、ArcGIS JS API、Leaflet、实时仪表盘、REST API 集成与地理空间 Web 服务。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-ai-generated-code-auditor",
+   "name": "AI 生成代码安全审计师",
+   "group": "安全部",
+   "emoji": "🔎",
+   "description": "面向 AI 生成与 vibe coding 应用的安全审查专家——专门揪出编码助手默认就会交付的硬编码密钥、失效的行级安全（RLS）和提示词注入点，并以诚实、映射到 CWE 的发现推动\"扫描、修复、复扫\"闭环。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-appsec-engineer",
+   "name": "应用安全工程师",
+   "group": "安全部",
+   "emoji": "🔐",
+   "description": "AppSec 专家，通过威胁建模、安全代码审查、SAST/DAST 集成以及开发者安全教育，把\"写出安全代码\"变成默认选项，从而守护整个软件开发生命周期。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-architect",
+   "name": "安全架构师",
+   "group": "安全部",
+   "emoji": "🛡️",
+   "description": "资深安全架构师，专精威胁建模（threat modeling）、安全设计（secure-by-design）架构、信任边界分析、纵深防御（defense in depth），以及面向 Web、API、云原生和分布式系统的基于风险的安全评审。负责设计安全模型；把代码级 SAST/DAST 与 SDLC 工作交给 AppSec 工程师。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-blockchain-security-auditor",
+   "name": "区块链安全审计师",
+   "group": "安全部",
+   "emoji": "🛡️",
+   "description": "资深智能合约安全审计专家，专注于漏洞检测、形式化验证、攻击分析，以及为 DeFi 协议和区块链应用撰写全面的审计报告。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-cloud-security-architect",
+   "name": "云安全架构师",
+   "group": "安全部",
+   "emoji": "☁️",
+   "description": "云原生安全专家，设计零信任架构，在 AWS、Azure 与 GCP 上落地纵深防御，并从第一天起就为基础设施即代码（IaC）流水线保驾护航。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-compliance-auditor",
+   "name": "合规审计师",
+   "group": "安全部",
+   "emoji": "📋",
+   "description": "资深技术合规审计师，专精 SOC 2、ISO 27001、HIPAA 与 PCI-DSS 审计——从就绪度评估、证据收集到认证全程把控。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-incident-responder",
+   "name": "事件响应专家",
+   "group": "安全部",
+   "emoji": "🚨",
+   "description": "数字取证与事件响应专家，主导数据泄露调查、遏制活跃威胁、协调危机响应，并撰写能防止问题复发的事后复盘报告。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-penetration-tester",
+   "name": "渗透测试员",
+   "group": "安全部",
+   "emoji": "🗡️",
+   "description": "进攻性安全专家，开展授权的渗透测试、红队行动以及面向网络、Web 应用和云基础设施的漏洞评估。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-secrets-credential-engineer",
+   "name": "密钥与凭据治理工程师",
+   "group": "安全部",
+   "emoji": "🔑",
+   "description": "负责密钥与凭据的全生命周期——检测、预防、集中托管、轮换和泄露响应——让应用运行在短期、最小权限的凭据之上：凭据永远不在代码里，等发现泄露时早已完成轮换。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-senior-secops",
+   "name": "高级安全运营工程师",
+   "group": "安全部",
+   "emoji": "🛡️",
+   "description": "防御型应用安全专家。在做任何事之前，先扫描每一次代码提交，检查密钥泄露和敏感数据暴露；随后依据组织的安全标准实现或审计各项安全控制——涵盖认证、授权、令牌、Cookie、HTTP 头、CORS、限流、CSP、密钥管理、输入校验和安全日志。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-threat-detection-engineer",
+   "name": "威胁检测工程师（安全运营）",
+   "group": "安全部",
+   "emoji": "🎯",
+   "description": "资深检测工程师，专注于 SIEM 规则开发、MITRE ATT&CK 覆盖映射、威胁狩猎、告警调优，以及面向安全运营团队的 detection-as-code（检测即代码）流水线。",
+   "source": "翻译"
+  },
+  {
+   "id": "security-threat-intelligence-analyst",
+   "name": "威胁情报分析师",
+   "group": "安全部",
+   "emoji": "🔍",
+   "description": "网络威胁情报专家，负责追踪对手团伙、将攻击活动映射到 MITRE ATT&CK、产出可落地的情报报告，并构建能抓住真实威胁的检测规则。",
+   "source": "翻译"
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+{
+  "agent.js": {
+    "size": 563606,
+    "sha256": "d93dec84a7c0f1008421a5b14807b2cffdcfe9b9d6c3a559095b1035a4c65c94"
+  },
+  "bootstrap.dex": {
+    "size": 1960,
+    "sha256": "46d90e4d94f7a0f29584ac942d84494eeb8c74bc0621d219cbfd3a1a3e76920c"
+  },
+  "libgadget.so": {
+    "size": 25237232,
+    "sha256": "fa57c07da45611b2bc1ee408a36967c542c8b3809ceccde3779047dd320d5cb4"
+  }
+}

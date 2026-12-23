@@ -1,0 +1,38 @@
+{
+  "manifest": {
+    "id": "com.example.hello",
+    "name": "Hello Eta",
+    "version": "1.0.0",
+    "runtime": "JS",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "tools": [
+    {
+      "name": "hello_eta",
+      "script": "tools/hello.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "hello_eta",
+          "description": "Return a greeting for the supplied name.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name to greet."
+              }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

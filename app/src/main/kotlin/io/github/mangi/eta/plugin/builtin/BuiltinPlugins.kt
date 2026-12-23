@@ -1,0 +1,174 @@
+package io.github.mangi.eta.plugin.builtin
+
+import io.github.mangi.eta.plugin.EtaPlugin
+import io.github.mangi.eta.plugin.PluginContext
+import io.github.mangi.eta.plugin.PluginCapability
+import io.github.mangi.eta.plugin.policy.DefaultReflectionPolicy
+import io.github.mangi.eta.plugin.policy.ReflectionPolicy
+import io.github.mangi.eta.plugin.policy.DefaultCompactionPolicy
+import io.github.mangi.eta.plugin.policy.CompactionPolicy
+import io.github.mangi.eta.plugin.policy.DefaultPromptPolicy
+import io.github.mangi.eta.plugin.policy.PromptPolicy
+import io.github.mangi.eta.plugin.PluginManifest
+import io.github.mangi.eta.plugin.PluginRuntime
+import io.github.mangi.eta.plugin.PluginComposition
+import io.github.mangi.eta.plugin.PluginCompositionEntry
+import io.github.mangi.eta.plugin.PluginCompositionId
+import io.github.mangi.eta.plugin.PluginCompositionSpec
+
+/**
+ * 把宿主原有的反思行为包成插件：行为不变，只是注册点从硬编码变成服务表。
+ * 插件被停用或安全模式跳过时，内核回落到同一份默认实现。
+ */
+internal object CoreReflectionPlugin : EtaPlugin {
+    val manifest = PluginManifest(
+        id = "core.reflection",
+        name = "反思注入",
+        version = "1.0.0",
+        runtime = PluginRuntime.BUILTIN,
+        defaultEnabled = true,
+        capabilities = setOf(PluginCapability.SERVICES),
+    )
+
+    override fun enable(context: PluginContext) {
+        context.provide(ReflectionPolicy::class.java, DefaultReflectionPolicy)
+    }
+}
+
+/** 把上下文压缩预算包成插件；停用后回落默认预算。 */
+internal object CoreCompactionPlugin : EtaPlugin {
+    val manifest = PluginManifest(
+        id = "core.compaction",
+        name = "上下文压缩预算",
+        version = "1.0.0",
+        runtime = PluginRuntime.BUILTIN,
+        defaultEnabled = true,
+        capabilities = setOf(PluginCapability.SERVICES),
+    )
+
+    override fun enable(context: PluginContext) {
+        val config = context.config()
+        context.provide(
+            CompactionPolicy::class.java,
+            object : CompactionPolicy {
+                override val toolLedgerMaxEntries = config.optInt(
+                    "toolLedgerMaxEntries",
+                    DefaultCompactionPolicy.toolLedgerMaxEntries,
+                )
+                override val toolLedgerBudgetChars = config.optInt(
+                    "toolLedgerBudgetChars",
+                    DefaultCompactionPolicy.toolLedgerBudgetChars,
+                )
+                override val compactLedgerMaxEntries = config.optInt(
+                    "compactLedgerMaxEntries",
+                    DefaultCompactionPolicy.compactLedgerMaxEntries,
+                )
+                override val compactLedgerBudgetChars = config.optInt(
+                    "compactLedgerBudgetChars",
+                    DefaultCompactionPolicy.compactLedgerBudgetChars,
+                )
+                override val maxSummaryChars = config.optInt(
+                    "maxSummaryChars",
+                    DefaultCompactionPolicy.maxSummaryChars,
+                )
+            },
+        )
+    }
+}
+
+/** 让插件可以整体替换核心提示词；默认实现沿用内置规则，开发者覆盖仍优先。 */
+internal object CorePromptPlugin : EtaPlugin {
+    val manifest = PluginManifest(
+        id = "core.prompt",
+        name = "提示词策略",
+        version = "1.0.0",
+        runtime = PluginRuntime.BUILTIN,
+        defaultEnabled = true,
+        capabilities = setOf(PluginCapability.SERVICES),
+    )
+
+    override fun enable(context: PluginContext) {
+        context.provide(PromptPolicy::class.java, DefaultPromptPolicy)
+    }
+}
+
+/** 一期内置插件清单；后续内置能力只在这里追加，不在内核里写死。 */
+internal object BuiltinPlugins {
+    internal val implementations = listOf(
+        CoreReflectionPlugin.manifest,
+        CoreCompactionPlugin.manifest,
+        CorePromptPlugin.manifest,
+        CoreAndroidExecutionEnvironment.manifest,
+        CoreLinuxExecutionEnvironment.manifest,
+    ).associateBy { it.id }
+
+    val defaultComposition = PluginCompositionSpec(
+        base = listOf(
+            CoreReflectionPlugin.manifest,
+            CoreCompactionPlugin.manifest,
+            CorePromptPlugin.manifest,
+            CoreAndroidExecutionEnvironment.manifest,
+            CoreLinuxExecutionEnvironment.manifest,
+        ).map { manifest ->
+            PluginCompositionEntry(PluginCompositionId(manifest.id), manifest.id, manifest)
+        },
+    )
+
+    // These policies are looked up globally by service type, not by composition owner.
+    private val singletonServiceImplementations = setOf(
+        CoreReflectionPlugin.manifest.id,
+        CoreCompactionPlugin.manifest.id,
+        CorePromptPlugin.manifest.id,
+    )
+
+    internal fun validateComposition(composition: PluginCompositionSpec): List<PluginCompositionEntry> {
+        val resolved = PluginComposition.requireValid(composition, implementations)
+        val conflicts = resolved.filter { it.enabled && it.implementationId in singletonServiceImplementations }
+            .groupBy { it.implementationId }.filterValues { it.size > 1 }
+        require(conflicts.isEmpty()) {
+            "invalid plugin composition: " + conflicts.entries.joinToString("; ") { (implementation, entries) ->
+                "SINGLETON_SERVICE_CONFLICT:$implementation (enabled instances: ${entries.joinToString { it.instanceId.value }})"
+            }
+        }
+        return resolved
+    }
+
+    fun registerAll(
+        host: io.github.mangi.eta.plugin.PluginHost,
+        context: android.content.Context,
+        composition: PluginCompositionSpec = defaultComposition,
+    ) {
+        val resolved = validateComposition(composition)
+        val applicationContext = context.applicationContext
+        for (entry in resolved) {
+            if (!entry.enabled) continue
+            val plugin = when (entry.implementationId) {
+                CoreReflectionPlugin.manifest.id -> CoreReflectionPlugin
+                CoreCompactionPlugin.manifest.id -> CoreCompactionPlugin
+                CorePromptPlugin.manifest.id -> CorePromptPlugin
+                CoreAndroidExecutionEnvironment.manifest.id -> CoreAndroidExecutionEnvironment(applicationContext)
+                CoreLinuxExecutionEnvironment.manifest.id -> CoreLinuxExecutionEnvironment(applicationContext)
+                else -> error("validated builtin implementation is missing")
+            }
+            host.register(entry, plugin)
+        }
+    }
+
+    val trustedCapabilities = mapOf(
+        CoreReflectionPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
+        CoreCompactionPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
+        CorePromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
+        CoreAndroidExecutionEnvironment.ID to setOf(
+            io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,
+            io.github.mangi.eta.plugin.PluginCapability.TERMINAL,
+            io.github.mangi.eta.plugin.PluginCapability.MCP,
+            io.github.mangi.eta.plugin.PluginCapability.NETWORK,
+        ),
+        CoreLinuxExecutionEnvironment.ID to setOf(
+            io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,
+            io.github.mangi.eta.plugin.PluginCapability.TERMINAL,
+            io.github.mangi.eta.plugin.PluginCapability.MCP,
+            io.github.mangi.eta.plugin.PluginCapability.NETWORK,
+        ),
+    )
+}

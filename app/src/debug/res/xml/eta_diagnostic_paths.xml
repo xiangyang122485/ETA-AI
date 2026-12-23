@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只暴露应用私有 files 目录里的诊断日志，供用户手动导出。 -->
+<paths>
+    <files-path name="diagnostics" path="." />
+</paths>

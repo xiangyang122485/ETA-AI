@@ -1,0 +1,83 @@
+# Eta 外部插件开发指南（ETAP）
+
+这份指南带你从空目录制作第一个可导入的 Eta 插件。通常只需要编辑 `manifest.json` 和一个 JavaScript 文件；不需要 Android Studio、Kotlin 或服务端。
+
+## 先选对插件类型
+
+本文讲的是 **外部 ETAP 插件**：以 `.etap` ZIP 文件安装，由 Eta 的 JS 沙箱与宿主扩展点运行。它不是随 Eta 编译的 Kotlin 内置插件。`BUILTIN`、Compose/View 注入、任意 Android API、任意进程/Dex/Web runtime 都不是外部 ETAP 开发接口。
+
+外部插件默认不启用；使用者必须在 Eta 中明确授予清单声明的能力，再手动启用。只申请完成任务所需的最小能力。撤销授权会影响运行时可见的贡献，但不要把本地 SHA-256 内容 pin 当作发布者身份认证。
+
+## 五分钟起步
+
+需要 Python 3；开发工具只使用 Python 标准库，不安装第三方包。
+
+在仓库根目录运行：
+
+```text
+python tools/etap-devkit/etap.py init com.example.hello "Hello Eta" --out hello-eta
+python tools/etap-devkit/etap.py validate hello-eta
+python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
+```
+
+将 `hello-eta.etap` 复制到设备，在 Eta 的「设置 → 插件 → 导入插件」中选择它。对模板显式授权 **Agent Tools**，手动启用，然后让 Agent 调用 `hello_eta`。导入通过只表示包结构被接受；仍需在目标 Eta 版本/设备验证实际行为。
+
+## 只需理解两个文件
+
+### `manifest.json`
+
+- `manifest.id`：稳定、唯一、反向域名风格 ID；限定小写字母、数字、点、下划线、连字符。
+- `manifest.version`：插件版本字符串。升级时递增版本，但当前本地重复导入需要先卸载旧包。
+- `runtime` 必须为 `JS`；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。
+- `capabilities` 是插件申请的能力，不是自动授予。工具的 `requiredCapabilities` 也必须包含在清单能力里。
+- 工具 schema 的 function 名称必须与工具 `name` 相同；必须声明唯一执行器：`script`、受限 `browserAction` 或受限 `fileOperation`。
+
+### `tools/*.js`
+
+脚本作为隔离执行器运行，输入通过 `args` 提供，返回值交给宿主。模板只做纯输入/输出处理，不接触 Android API、文件、网络或用户数据。不要假设 Node.js、DOM、Compose 或任意 npm 包存在。
+
+## 本地检查与打包
+
+`tools/etap-devkit/etap.py` 提供三个命令：
+
+- `init <id> <name> [--out 目录]`：只在空目录创建最小模板，不覆盖已有文件。
+- `validate <目录>`：检查 ZIP 路径白名单、大小限制、manifest 基础字段、capability 配对、工具 schema、脚本存在性及 Skill 大小。
+- `pack <目录> [--out 文件.etap]`：检查成功后生成 `.etap` ZIP。
+
+这个轻量工具用于降低常见格式错误，不是 Eta Kotlin loader 的完整副本。任何未覆盖、运行时依赖或版本差异仍以目标 Eta 版本导入结果为准。错误会指出文件或字段；修复后重新执行 `validate`。
+
+## 可用扩展面概览
+
+| 外部扩展面 | 清单能力 | payload | 备注 |
+| --- | --- | --- | --- |
+| Agent 工具 | `agent_tools` | `tools` | JS、受限浏览器动作或受限文件操作三选一；单包最多 16 个 |
+| Skills | `skills` | `skills` | instructions 随包内嵌；不是任意 Skill 文件系统访问 |
+| UI 页面/功能/主题 | `ui` | `uiPages`、`features`、`browserUi`、`themes`、`startupAnimations` | 宿主声明式渲染；不能注入 Compose/View/WebView |
+| MCP server | `mcp` + `network` | `mcpServers` | 远端 HTTP 定义；不是在插件中启动任意本地服务 |
+| 静态上下文 | `context` | `context` | 包作者提供的固定文本，不会自动获得会话/历史数据 |
+| Prompt | `prompt` / `prompt_override` | `promptSegments` / `promptPresets` | 分别为片段与预设；谨慎避免覆盖用户意图 |
+| Hooks/observer/workflow | 对应 `agent_hooks`、`agent_observer`、`agent_workflow` | 对应 payload | 事件与脚本须遵循 loader 白名单及运行时合同 |
+| 调度/后台事件 | `scheduler`、`event` + `background_events` | `scheduler` | 事件类型与订阅受限，任务必须匹配已声明订阅 |
+| Provider adapter | `model` + `network` | `providerAdapters` | base URL 与脚本由宿主 broker/策略控制 |
+| 执行环境/backend | 对应 `execution_environment`、`execution_backend` 等 | 对应 payload | 部分能力受宿主功能、profile 和用户授权限制；backend 不接受 command=true |
+| TTS | `tts` | `tts` | 外部注册路径；需目标版本与设备验证 |
+| Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
+
+完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
+
+## 安全与发布清单
+
+- 只声明当前插件实际使用的 capability；解释为什么需要每项权限。
+- 工具 schema 使用 `additionalProperties: false`，输入只做必要处理；拒绝默认执行写入/网络/设备操作。
+- 所有外部输入都视为不可信；不得将凭据写入 manifest、脚本、Skill 正文、日志或发布仓库。
+- 不提交真实 API key、访问令牌、私钥、设备地址、个人数据或本机路径。
+- 本地 SHA-256 pin 用于安装后的内容完整性，不是发布者签名。发布者认证/信任状态须按市场实际流程另行验证。
+- 在 Eta 中导入、审阅能力请求、明确授权、启用后逐项验证；撤权、停用和卸载也要验证。
+- 发布 `.etap`、可读源码、清单与版本说明；对第三方代码/资源保留许可证与署名。
+
+## 常见问题
+
+- **ETAP 里能直接写 Kotlin 吗？** 不能。外部 ETAP 当前必须是 `runtime: "JS"`。
+- **为何 `validate` 通过，Eta 仍拒绝？** 校验工具只覆盖高频合同子集；loader 对 payload schema、字段白名单、ID、URL、容量及能力组合还有更细检查。以 Eta 错误码和 loader 实现为准。
+- **插件导入后为什么没出现工具？** 检查是否已明确授予 `agent_tools`、手动启用插件，并确认脚本/manifest 中名称完全一致。
+- **我想新增 SDK API 或原生界面？** 这是宿主产品能力/架构提案，不是当前 ETAP 插件的可用能力；先确认外部合同与安全边界，再扩展 loader 和宿主运行时。

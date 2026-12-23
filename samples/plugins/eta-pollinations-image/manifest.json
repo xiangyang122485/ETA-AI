@@ -1,0 +1,86 @@
+{
+  "manifest": {
+    "id": "eta.pollinations.image",
+    "name": "Pollinations Image Generator",
+    "version": "1.0.0",
+    "runtime": "JS",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools", "skills", "secrets", "image_generation", "network"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "settings": {
+    "version": 1,
+    "fields": [
+      {
+        "key": "default_model",
+        "label": "Default image model",
+        "description": "Optional model name for the legacy anonymous image URL path.",
+        "type": "text",
+        "default": "flux",
+        "required": false,
+        "maxLength": 120
+      },
+      {
+        "key": "api_key",
+        "label": "Pollinations API key",
+        "description": "Optional user-provided key for the current authenticated API path. Never put a key in the plugin package.",
+        "type": "secret",
+        "default": "",
+        "required": false,
+        "maxLength": 4096
+      }
+    ]
+  },
+  "tools": [
+    {
+      "name": "pollinations_image_url",
+      "script": "tools/pollinations_image_url.js",
+      "risk": "READ_ONLY",
+      "requiredCapabilities": ["network", "image_generation"],
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "pollinations_image_url",
+          "description": "Build a Pollinations image generation request. Returns an anonymous-compatible image URL by default and never downloads or executes remote content.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "string",
+                "description": "Image prompt."
+              },
+              "width": {
+                "type": "integer",
+                "description": "Optional width, normally 256 to 2048."
+              },
+              "height": {
+                "type": "integer",
+                "description": "Optional height, normally 256 to 2048."
+              },
+              "model": {
+                "type": "string",
+                "description": "Optional Pollinations model name."
+              },
+              "seed": {
+                "type": "integer",
+                "description": "Optional deterministic seed."
+              }
+            },
+            "required": ["prompt"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ],
+  "skills": [
+    {
+      "id": "eta.pollinations.image.guide",
+      "name": "Pollinations Image Guide",
+      "description": "Use the Pollinations image URL tool with explicit disclosure of anonymous compatibility and authenticated API limits.",
+      "instructions": "# Pollinations Image Guide\n\nWhen the user asks for an image:\n1. Ask for or refine the visual prompt and optional size/model/seed.\n2. Call `pollinations_image_url`; it returns a URL and does not download or execute remote content.\n3. Tell the user whether the result uses the anonymous-compatible legacy URL or their configured API key. Do not claim that anonymous access is guaranteed; it may be rate-limited or retired.\n4. Never expose, print, or copy the configured secret.\n5. Do not claim an image was generated until the returned URL is actually opened by the user or a trusted host flow.\n"
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+package io.github.mangi.eta.plugin
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 插件可申请的能力。宿主只授予集合内的能力，未授予的能力在插件侧不可见。 */
+object PluginCapability {
+    const val NETWORK = "network"
+    const val FILES = "files"
+    const val TERMINAL = "terminal"
+    const val MCP = "mcp"
+    const val MODEL = "model"
+    const val SECRETS = "secrets"
+    const val UI_AUTOMATION = "ui_automation"
+    const val DEVICE = "device"
+    const val IMAGE_GENERATION = "image_generation"
+    const val STORAGE = "storage"
+    const val UI = "ui"
+    const val PROMPT = "prompt"
+    const val PROMPT_OVERRIDE = "prompt_override"
+    const val SKILLS = "skills"
+    const val SERVICES = "services"
+    const val SCHEDULER = "scheduler"
+    const val EVENT = "event"
+
+    /**
+     * 后台事件订阅能力。与 [SCHEDULER] 相互独立；外部 ETAP 事件回调还必须声明并获授 [EVENT]。
+     */
+    const val BACKGROUND_EVENTS = "background_events"
+    const val TTS = "tts"
+    /** Static, package-embedded text context sources; they receive no user/session data. */
+    const val CONTEXT = "context"
+    const val AGENT_TOOLS = "agent_tools"
+    const val AGENT_HOOKS = "agent_hooks"
+    const val AGENT_OBSERVER = "agent_observer"
+    /** Per-round workflow advisor; it can return host-validated guidance, never tool calls. */
+    const val AGENT_WORKFLOW = "agent_workflow"
+    const val EXECUTION_ENVIRONMENT = "execution_environment"
+    const val EXECUTION_BACKEND = "execution_backend"
+
+    val agentToolRequirements: Set<String> = setOf(FILES, TERMINAL, NETWORK, DEVICE, UI_AUTOMATION, IMAGE_GENERATION)
+
+    val all: Set<String> = setOf(
+        NETWORK, FILES, TERMINAL, MCP, MODEL, UI_AUTOMATION, DEVICE, IMAGE_GENERATION, STORAGE, UI, PROMPT, PROMPT_OVERRIDE, SKILLS, SERVICES,
+        AGENT_TOOLS, AGENT_HOOKS, AGENT_OBSERVER, AGENT_WORKFLOW, EXECUTION_ENVIRONMENT, SCHEDULER, EVENT, BACKGROUND_EVENTS, CONTEXT,
+        TTS, EXECUTION_BACKEND, SECRETS,
+    )
+}
+
+/**
+ * 插件清单。`.etap` 包内的 manifest.json 解析后与内置插件的声明同构，
+ * 宿主只根据清单决定是否能装、能启用什么，不读取包内其它文件来决定权限。
+ */
+enum class PluginRuntimeRequirementState {
+    SATISFIED,
+    MISSING,
+    VERSION_MISMATCH,
+    PLATFORM_MISMATCH,
+    REMOTE_UNAVAILABLE,
+    BUNDLE_INVALID,
+}
+
+data class PluginRuntimeAvailability(
+    val id: String,
+    val version: String?,
+    val executable: String?,
+    val platform: String? = null,
+    val architecture: String? = null,
+)
+
+data class PluginRuntimeRequirementResult(
+    val requirement: PluginRuntimeRequirement,
+    val state: PluginRuntimeRequirementState,
+    val available: PluginRuntimeAvailability? = null,
+)
+
+data class PluginRuntimeRequirement(
+    val id: String,
+    val version: String? = null,
+    val executable: String? = null,
+    val source: String = "host",
+    val bundlePath: String? = null,
+    val terminalProfileId: String? = null,
+    val platform: String? = null,
+    val architecture: String? = null,
+    val sha256: String? = null,
+) {
+    init {
+        require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id)) { "invalid runtime requirement id: $id" }
+        require(version == null || version.length <= 128) { "runtime requirement version is too long" }
+        require(source in setOf("host", "bundled", "eta_runtime", "external", "remote")) {
+            "invalid runtime requirement source"
+        }
+        require(executable == null || Regex("^[a-zA-Z0-9._+-]{1,128}$").matches(executable)) {
+            "invalid runtime requirement executable"
+        }
+        require(bundlePath == null || Regex("^[A-Za-z0-9._/-]{1,256}$").matches(bundlePath) &&
+            !bundlePath.split('/').any { it == "." || it == ".." }) { "invalid runtime bundle path" }
+        require(terminalProfileId == null || Regex("^[a-z][a-z0-9._-]{1,63}$").matches(terminalProfileId)) {
+            "invalid runtime terminal profile id"
+        }
+        require(terminalProfileId == null || source == "eta_runtime") {
+            "terminal profile id requires eta_runtime source"
+        }
+        require(platform == null || Regex("^[a-z0-9._-]{1,32}$").matches(platform)) { "invalid runtime platform" }
+        require(architecture == null || Regex("^[a-z0-9._-]{1,32}$").matches(architecture)) { "invalid runtime architecture" }
+        require(sha256 == null || Regex("^[0-9a-f]{64}$").matches(sha256)) { "invalid runtime digest" }
+    }
+}
+
+data class PluginManifest(
+    val id: String,
+    val name: String,
+    val version: String,
+    val runtime: PluginRuntime,
+    val entry: String? = null,
+    val defaultEnabled: Boolean = false,
+    val essential: Boolean = false,
+    val capabilities: Set<String> = emptySet(),
+    val requires: Set<String> = emptySet(),
+    val runtimeRequirements: List<PluginRuntimeRequirement> = emptyList(),
+    /** 同一插件累计崩溃达到该次数就自动停用；1 表示一次崩溃即停用。 */
+    val maxCrashes: Int = 1,
+) {
+    init {
+        require(ID_PATTERN.matches(id)) { "invalid plugin id: $id" }
+        require(version.isNotBlank()) { "plugin $id: version is blank" }
+        require(maxCrashes >= 1) { "plugin $id: maxCrashes must be >= 1" }
+        val unknown = capabilities - PluginCapability.all
+        require(unknown.isEmpty()) { "plugin $id: unknown capabilities $unknown" }
+        require(id !in requires) { "plugin $id: requires itself" }
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name)
+        .put("version", version)
+        .put("runtime", runtime.name)
+        .put("entry", entry)
+        .put("defaultEnabled", defaultEnabled)
+        .put("essential", essential)
+        .put("capabilities", JSONArray(capabilities.sorted()))
+        .put("requires", JSONArray(requires.sorted()))
+        .put("runtimeRequirements", JSONArray(runtimeRequirements.map { requirement ->
+            JSONObject()
+                .put("id", requirement.id)
+                .put("version", requirement.version)
+                .put("executable", requirement.executable)
+                .put("source", requirement.source)
+                .put("bundlePath", requirement.bundlePath)
+                .put("terminalProfileId", requirement.terminalProfileId)
+                .put("platform", requirement.platform)
+                .put("architecture", requirement.architecture)
+                .put("sha256", requirement.sha256)
+        }))
+        .put("maxCrashes", maxCrashes)
+
+    companion object {
+        private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+
+        fun fromJson(json: JSONObject): PluginManifest {
+            val runtimeName = json.optString("runtime", "")
+            val runtime = PluginRuntime.entries.firstOrNull { it.name == runtimeName }
+                ?: throw IllegalArgumentException("unknown runtime: $runtimeName")
+            fun stringSet(key: String): Set<String> {
+                val array = json.optJSONArray(key) ?: return emptySet()
+                return (0 until array.length()).mapNotNull { index ->
+                    array.optString(index).takeIf { it.isNotBlank() }
+                }.toSet()
+            }
+            val runtimeRequirements = (0 until (json.optJSONArray("runtimeRequirements")?.length() ?: 0)).map { index ->
+                val item = json.getJSONArray("runtimeRequirements").getJSONObject(index)
+                PluginRuntimeRequirement(
+                    id = item.getString("id"),
+                    version = item.optString("version").takeIf { it.isNotBlank() },
+                    executable = item.optString("executable").takeIf { it.isNotBlank() },
+                    source = item.optString("source", "host"),
+                    bundlePath = item.optString("bundlePath").takeIf { it.isNotBlank() },
+                    terminalProfileId = item.optString("terminalProfileId").takeIf { it.isNotBlank() },
+                    platform = item.optString("platform").takeIf { it.isNotBlank() },
+                    architecture = item.optString("architecture").takeIf { it.isNotBlank() },
+                    sha256 = item.optString("sha256").takeIf { it.isNotBlank() },
+                )
+            }
+            require(runtimeRequirements.map { it.id }.distinct().size == runtimeRequirements.size) {
+                "duplicate runtime requirement"
+            }
+            return PluginManifest(
+                id = json.optString("id"),
+                name = json.optString("name", json.optString("id")),
+                version = json.optString("version", "0.0.0"),
+                runtime = runtime,
+                entry = json.optString("entry").takeIf { it.isNotBlank() },
+                defaultEnabled = json.optBoolean("defaultEnabled", false),
+                essential = json.optBoolean("essential", false),
+                capabilities = stringSet("capabilities"),
+                requires = stringSet("requires"),
+                runtimeRequirements = runtimeRequirements,
+                maxCrashes = json.optInt("maxCrashes", 1),
+            )
+        }
+    }
+}
