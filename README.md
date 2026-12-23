@@ -18,6 +18,8 @@
 - **ETAP 外部插件系统**：插件以 `.etap` ZIP 包分发，通过 `manifest.json` 声明能力；默认不启用，必须由用户在 Eta 中显式授权并手动启用。支持崩溃阈值 `maxCrashes = 1` 自动停用、本地安装内容 SHA-256 校验、更新预检与回滚历史。
 - **多种插件安装来源**：支持本地导入 `.etap` 包、HTTPS 直达 `.etap` 文件链接、GitHub 仓库（读取 latest Release 中唯一的 `.etap` 资产）、npm 包（`npm:包名` 或 `npm:包名@精确版本`，校验 registry 提供的 SHA-512 integrity），以及内置插件市场目录。
 - **隔离 JS 插件运行时**：外部 ETAP 插件运行在独立隔离进程的 QuickJS 沙箱中（不是 Kotlin 内置插件，也不能直接调用任意 Android API）；宿主提供 Agent 工具、Skills、UI 页面/功能/主题/启动动画、MCP、静态上下文、Prompt 与覆盖预设、Hooks/Observer/Workflow、定时与后台事件、Provider Adapter、执行环境/后端、TTS、Secret 设置等扩展点。
+- **内置连接器目录（MCP Connectors）**：内置 193 条连接器目录（含自定义入口），分为办公文档、邮箱、开发工具、数据与云、协作任务、设计、商业支付、云盘、机器人/IM、本地工具等分类；支持 OAuth 浏览器登录（含动态注册与 PKCE 回环）、令牌/自定义 Header、Bearer、URL Key、公开端点、本机 stdio 命令、云盘账号登录、手动配置以及自定义 HTTP/命令。邮箱支持浏览器登录、密码、应用专用密码与授权码，并支持网页登录取 Cookie、内置云盘/机器人/云搜索等适配器。覆盖 Notion、Linear、Figma、Slack、GitHub、GitLab、Supabase、Vercel、腾讯文档、飞书、企业微信、钉钉、金数据、高德/百度地图、Gitee、支付宝等国内外服务。
+- **ADB 无线执行身份（无需 Root）**：在「系统增强」中开启「ADB 无线执行身份」后，Eta 会查找本机 `adbd` 端口并完成无线调试配对（输入开发者选项里的 6 位配对码），以 adb shell 身份执行命令，获得写入系统设置、读取系统日志与系统统计等能力；支持自动重连、连接状态显示，并可作为后台虚拟屏等需要 root/adb 身份功能的执行身份。关闭开关时不生成密钥、不发起连接。
 - **`image_generation` 能力与示例插件**：新增 `image_generation` 能力，插件工具可据此声明并调用联网生图能力；仓库附带 `samples/plugins/eta-pollinations-image`（Pollinations 生图示例）与 `samples/plugins/eta-text-checklist`。
 - **插件开发工具链**：`tools/etap-devkit/etap.py` 提供 `init / validate / pack` 三个命令；开发说明、能力清单与安全发布要求见 [docs/ETAP_PLUGIN_DEVELOPMENT.md](docs/ETAP_PLUGIN_DEVELOPMENT.md)。
 - **发布清理**：统一应用包名为 `io.github.mangi.eta`（Debug 为 `.dev`），移除内部应用标识、私有路径、真实设备型号等与开源无关的内容，并补齐随包第三方组件许可声明。
@@ -140,22 +142,13 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 
 ## 关于 PR 与贡献
 
-本项目已关闭外部 PR，只接受协作者提交。
+**本 Fork 接受 Pull Requests 和 Issues**，欢迎提交功能改进、Bug 修复、连接器/插件示例和文档补充。提 PR 前请：
 
-AI 时代下，处理外部 PR 变得比以往更加困难：大量由 AI 生成的 PR 中，模型能力与提交者水平参差不齐，容易混入不少 AI slop。加上处理流程繁琐，不仅要来回沟通、对齐项目架构，还要自己 Review 代码、跑测试验证——实在太累了，成本远高于拿到 Issue 后直接在内部用 AI 实现，还不如自己写。
+- 说明改动目的、影响的模块和自测结果；
+- 不要提交任何 API Key、访问令牌、私钥、个人信息或本机私有路径；
+- 涉及第三方代码或素材的，请保留原始许可证与署名。
 
-新功能需求、问题反馈或功能贡献，欢迎直接在 [Issues](https://github.com/Mangi-11/Eta/issues) 及评论区提交你的思路或 **Prompt**，方便 AI 直接读取上下文完成实现。谢谢大家的理解与支持！
-
-## Star History
-
-<p align="center">
-  <a href="https://www.star-history.com/#Mangi-11/Eta&Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mangi-11/Eta&type=Date&theme=dark">
-      <img src="https://api.star-history.com/svg?repos=Mangi-11/Eta&type=Date" alt="Eta Star History" width="800">
-    </picture>
-  </a>
-</p>
+上游 [Mangi-11/Eta](https://github.com/Mangi-11/Eta) 的 PR 政策以原仓库为准，与本 Fork 无关。问题反馈和功能建议可以直接在本仓库提 [Issue](https://github.com/xiangyang122485/ETA-AI/issues)。
 
 ## 参考与致谢
 
