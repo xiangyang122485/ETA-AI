@@ -1,14 +1,40 @@
-# Eta
+# ETA AI
 
 **简体中文** | [English](README_EN.md)
 
-[![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
-[![GitHub Releases 累计下载量](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
-![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
-![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
-[![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
+> **本仓库是 [Mangi-11/Eta](https://github.com/Mangi-11/Eta) 的第三方 Fork（非官方衍生版），不是 Eta 官方仓库，也不代表原作者发布。** 原项目版权归原作者与贡献者所有，本仓库的修改同样按 GPL-3.0 许可发布。
+>
+> 本 Fork 当前 `versionName` 为 `4.0.0.r1`，与官方版共用 `applicationId = io.github.mangi.eta`（Debug 为 `.dev`）；如果要和官方版同时安装，请注意签名与包名冲突，安装前先备份数据。本仓库目前只提供源码，不提供 APK 下载；下文出现的“下载 APK / Releases”等链接均指向上游原版。
 
-<a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin 日榜" width="250" height="55"></a>
+![minSdk 31](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
+![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
+[![Fork of Mangi-11/Eta](https://img.shields.io/badge/Fork%20of-Mangi--11%2FEta-1677FF)](https://github.com/Mangi-11/Eta)
+[![GPL-3.0 License](https://img.shields.io/github/license/xiangyang122485/ETA-AI?color=1677FF)](LICENSE)
+
+## 这个 Fork 有什么不同
+
+本仓库在 Eta 原有系统级 Agent 能力之上，主要新增并强化了 **ETAP 开放插件架构**，并做了面向公开仓库的源码清理：
+
+- **ETAP 外部插件系统**：插件以 `.etap` ZIP 包分发，通过 `manifest.json` 声明能力；默认不启用，必须由用户在 Eta 中显式授权并手动启用。支持崩溃阈值 `maxCrashes = 1` 自动停用、本地安装内容 SHA-256 校验、更新预检与回滚历史。
+- **多种插件安装来源**：支持本地导入 `.etap` 包、HTTPS 直达 `.etap` 文件链接、GitHub 仓库（读取 latest Release 中唯一的 `.etap` 资产）、npm 包（`npm:包名` 或 `npm:包名@精确版本`，校验 registry 提供的 SHA-512 integrity），以及内置插件市场目录。
+- **隔离 JS 插件运行时**：外部 ETAP 插件运行在独立隔离进程的 QuickJS 沙箱中（不是 Kotlin 内置插件，也不能直接调用任意 Android API）；宿主提供 Agent 工具、Skills、UI 页面/功能/主题/启动动画、MCP、静态上下文、Prompt 与覆盖预设、Hooks/Observer/Workflow、定时与后台事件、Provider Adapter、执行环境/后端、TTS、Secret 设置等扩展点。
+- **`image_generation` 能力与示例插件**：新增 `image_generation` 能力，插件工具可据此声明并调用联网生图能力；仓库附带 `samples/plugins/eta-pollinations-image`（Pollinations 生图示例）与 `samples/plugins/eta-text-checklist`。
+- **插件开发工具链**：`tools/etap-devkit/etap.py` 提供 `init / validate / pack` 三个命令；开发说明、能力清单与安全发布要求见 [docs/ETAP_PLUGIN_DEVELOPMENT.md](docs/ETAP_PLUGIN_DEVELOPMENT.md)。
+- **发布清理**：统一应用包名为 `io.github.mangi.eta`（Debug 为 `.dev`），移除内部应用标识、私有路径、真实设备型号等与开源无关的内容，并补齐随包第三方组件许可声明。
+
+## 继承自上游 Eta 的核心能力
+
+除上述 Fork 改动外，本仓库保留上游 Eta 的主要能力：
+
+- **系统级助手与个人上下文**：通知、短信验证码、通话、日历、相册文字/画面搜图、录音摘要、剪贴板、健康数据、聊天图片，以及 ColorOS 小布记忆 / DMP 聚合搜索数据检索。
+- **系统与一方应用原生操作**：日历日程、闹钟计时器、便签、亮度/音量/勿扰/手电筒/Wi-Fi/蓝牙/热点/NFC/应用冻结等系统控制；Root / LSPosed 下支持后台受信任虚拟屏跨应用执行与接管。
+- **原生数字助理入口**：设为系统默认数字助理后长按电源键带屏直唤，支持 Android 16+ 实时活动/流体云、电源键路由与 Google 一圈即搜适配。
+- **Agent Runtime 与移动工具箱**：并发 Subagent、定时任务、移动端 PTY 终端与 Alpine/Debian Linux（PRoot/chroot）、网页搜索与内置浏览器、AI 生图、长期记忆、Skills、MCP。
+- **模型与交互**：BYOK、OpenAI/Anthropic/Gemini/Vertex AI 协议、12 家内置服务商、Codex/Grok 订阅登录、酒馆（SillyTavern）角色卡与情感陪伴、运行中插话/对话分支/LaTeX 渲染，以及基于 Miuix 的原生界面与简/繁/英三语。
+
+---
+
+> 以下为上游 Eta 的详细能力说明，随 Fork 保留以方便阅读。
 
 **大模型时代的 Android 系统级 AI 助手与移动设备 Agent。**
 

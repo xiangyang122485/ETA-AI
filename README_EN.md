@@ -1,14 +1,40 @@
-# Eta
+# ETA AI
 
 [简体中文](README.md) | **English**
 
-[![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
-[![Total GitHub Releases downloads](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
-![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
-![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
-[![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
+> **This repository is a third-party fork of [Mangi-11/Eta](https://github.com/Mangi-11/Eta) and is not the official Eta repository or an official release.** Copyright in the original project belongs to its author and contributors; modifications in this fork are likewise released under GPL-3.0.
+>
+> This fork currently uses `versionName` `4.0.0.r1` and shares `applicationId = io.github.mangi.eta` (`.dev` for debug builds) with upstream. Back up your data and watch for package/signature conflicts if installing alongside the official app. This repository provides source code only and does not publish APK downloads; "Download APK / Releases" links below point to the upstream project.
 
-<a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin Daily" width="250" height="55"></a>
+![minSdk 31](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
+![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
+[![Fork of Mangi-11/Eta](https://img.shields.io/badge/Fork%20of-Mangi--11%2FEta-1677FF)](https://github.com/Mangi-11/Eta)
+[![GPL-3.0 License](https://img.shields.io/github/license/xiangyang122485/ETA-AI?color=1677FF)](LICENSE)
+
+## What This Fork Adds
+
+On top of Eta's system-level agent capabilities, this fork mainly adds and strengthens the **open ETAP plugin architecture**, plus source cleanup for public release:
+
+- **ETAP external plugin system**: plugins are distributed as `.etap` ZIP packages and declare capabilities in `manifest.json`. They are disabled by default and require explicit user grants plus manual activation. Supports automatic disabling after crashes (`maxCrashes = 1`), local SHA-256 content pinning, update preflight checks, and rollback history.
+- **Multiple plugin installation sources**: local `.etap` import, a direct HTTPS link to a `.etap` file, a GitHub repository (the single `.etap` asset in its latest Release), npm packages (`npm:name` or `npm:name@exact-version`, verified against the registry's SHA-512 integrity), and a built-in plugin marketplace catalog.
+- **Isolated JS plugin runtime**: external ETAP plugins run in a QuickJS sandbox in an isolated process (not compiled-in Kotlin plugins, with no arbitrary Android API access). The host exposes extension points for agent tools, Skills, UI pages/features/themes/startup animations, MCP, static context, prompts and override presets, hooks/observer/workflow, scheduled and background events, provider adapters, execution environments/backends, TTS, and secret settings.
+- **`image_generation` capability and sample plugins**: adds the `image_generation` capability so plugin tools can declare and use networked image generation. Includes `samples/plugins/eta-pollinations-image` (Pollinations image example) and `samples/plugins/eta-text-checklist`.
+- **Plugin developer toolchain**: `tools/etap-devkit/etap.py` provides `init / validate / pack`; see [docs/ETAP_PLUGIN_DEVELOPMENT.md](docs/ETAP_PLUGIN_DEVELOPMENT.md) for the capability list and security/release checklist.
+- **Release cleanup**: unified the application ID to `io.github.mangi.eta` (`.dev` for debug), removed internal app identifiers, private paths, real device model names and other non-public artifacts, and completed third-party license notices.
+
+## Core Capabilities Inherited from Upstream Eta
+
+Beyond the fork changes above, this repository retains upstream Eta's main capabilities:
+
+- **System-level assistant and personal context**: notifications, SMS OTPs, calls, calendar, photo text/visual search, recording summaries, clipboard, health data, chat images, and ColorOS Xiaobu Memory / DMP aggregated search data.
+- **Native system and first-party actions**: calendar events, alarms and timers, notes, brightness/volume/DND/flashlight/Wi-Fi/Bluetooth/hotspot/NFC/app freezing controls; with Root/LSPosed, cross-app tasks can run on a trusted background virtual display with takeover support.
+- **Native digital assistant entry points**: set as the system default digital assistant to wake with screen context via a power-button long press; supports Android 16+ Live Updates/Fluid Cloud, power-button routing, and Google Circle to Search on compatible ROMs.
+- **Agent Runtime and mobile toolbox**: parallel Subagents, scheduled tasks, a mobile PTY terminal and Alpine/Debian Linux (PRoot/chroot), web search and built-in browser, AI image generation, long-term memory, Skills, and MCP.
+- **Models and interaction**: BYOK, OpenAI/Anthropic/Gemini/Vertex AI protocols, 12 built-in providers, Codex/Grok subscription sign-in, SillyTavern character cards and companionship, mid-run steering, conversation branching, LaTeX rendering, and a native Miuix UI with English/Simplified/Traditional Chinese localization.
+
+---
+
+> The detailed capability documentation below comes from upstream Eta and is kept here for convenience.
 
 **A system-level AI assistant and mobile agent for Android in the LLM era.**
 
