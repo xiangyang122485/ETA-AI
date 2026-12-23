@@ -18,6 +18,8 @@ On top of Eta's system-level agent capabilities, this fork mainly adds and stren
 - **ETAP external plugin system**: plugins are distributed as `.etap` ZIP packages and declare capabilities in `manifest.json`. They are disabled by default and require explicit user grants plus manual activation. Supports automatic disabling after crashes (`maxCrashes = 1`), local SHA-256 content pinning, update preflight checks, and rollback history.
 - **Multiple plugin installation sources**: local `.etap` import, a direct HTTPS link to a `.etap` file, a GitHub repository (the single `.etap` asset in its latest Release), npm packages (`npm:name` or `npm:name@exact-version`, verified against the registry's SHA-512 integrity), and a built-in plugin marketplace catalog.
 - **Isolated JS plugin runtime**: external ETAP plugins run in a QuickJS sandbox in an isolated process (not compiled-in Kotlin plugins, with no arbitrary Android API access). The host exposes extension points for agent tools, Skills, UI pages/features/themes/startup animations, MCP, static context, prompts and override presets, hooks/observer/workflow, scheduled and background events, provider adapters, execution environments/backends, TTS, and secret settings.
+- **Built-in connector catalog (MCP Connectors)**: ships a catalog of 193 connectors (including a custom entry), grouped into Office & Docs, Email, Developer Tools, Data & Cloud, Tasks & Teams, Design & Content, Business & Payments, Cloud Drives, Bots/IM, and Local Tools; supports OAuth browser sign-in (dynamic registration and PKCE loopback), pasted token/custom headers, Bearer, URL API keys, public endpoints, local stdio commands, cloud-drive account sign-in, manual setup, and custom HTTP/command. Email supports browser sign-in, password, app password, and authorization code; also supports web-login Cookie capture and built-in cloud-drive/bot/cloud-search adapters. Covers services such as Notion, Linear, Figma, Slack, GitHub, GitLab, Supabase, Vercel, Tencent Docs, Feishu, WeCom, DingTalk, Jinshuju, Amap/Baidu Maps, Gitee, Alipay, and more.
+- **ADB wireless execution identity (no Root required)**: enable "ADB wireless identity" under System Enhancements and Eta discovers the local `adbd` port and pairs via Wireless debugging (enter the 6-digit pairing code from Developer options), then runs commands as the adb shell user with access to system settings writes, system logs, and system accounting data; supports automatic reconnect and connection status, and can serve as the execution identity for features that require root or adb (such as the background virtual display). When disabled, no key is generated and no connection is initiated.
 - **`image_generation` capability and sample plugins**: adds the `image_generation` capability so plugin tools can declare and use networked image generation. Includes `samples/plugins/eta-pollinations-image` (Pollinations image example) and `samples/plugins/eta-text-checklist`.
 - **Plugin developer toolchain**: `tools/etap-devkit/etap.py` provides `init / validate / pack`; see [docs/ETAP_PLUGIN_DEVELOPMENT.md](docs/ETAP_PLUGIN_DEVELOPMENT.md) for the capability list and security/release checklist.
 - **Release cleanup**: unified the application ID to `io.github.mangi.eta` (`.dev` for debug), removed internal app identifiers, private paths, real device model names and other non-public artifacts, and completed third-party license notices.
@@ -142,22 +144,13 @@ See [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) for full details.
 
 ## Pull Requests and Contributing
 
-External pull requests are closed; only collaborator commits are accepted.
+**This fork welcomes and accepts Pull Requests and Issues**, including feature improvements, bug fixes, connector/plugin examples, and documentation updates. Before opening a PR:
 
-In the AI era, handling external PRs has become harder than before: among the many AI-generated PRs, model capabilities and contributor skill levels vary widely, making it easy for AI slop to slip in. Coupled with a tedious workflow—aligning on architecture, going back and forth in discussions, and still having to review the code and test it ourselves—it is exhausting and costs far more than implementing an issue internally with AI. It is easier to just write it ourselves.
+- Describe the purpose, affected modules, and your test results.
+- Never include API keys, access tokens, private keys, personal information, or private local paths.
+- Preserve original licenses and attribution for any third-party code or assets.
 
-For feature requests, bug reports, or contributions, feel free to share your ideas or **prompts** directly in [Issues](https://github.com/Mangi-11/Eta/issues) and issue comments so AI can read the context and implement them directly. Thank you for your understanding and support!
-
-## Star History
-
-<p align="center">
-  <a href="https://www.star-history.com/#Mangi-11/Eta&amp;Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mangi-11/Eta&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=Mangi-11/Eta&amp;type=Date" alt="Eta Star History" width="800">
-    </picture>
-  </a>
-</p>
+The PR policy of upstream [Mangi-11/Eta](https://github.com/Mangi-11/Eta) applies to the original repository, not this fork. Please report bugs and suggest features via [Issues](https://github.com/xiangyang122485/ETA-AI/issues) in this repository.
 
 ## References and Acknowledgements
 
