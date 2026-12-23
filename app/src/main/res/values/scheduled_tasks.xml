@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scheduled_task_channel">Scheduled tasks</string>
+    <string name="scheduled_task_done">%1$s · Finished</string>
+    <string name="scheduled_task_failed">%1$s · Failed</string>
+    <string name="scheduled_task_done_body">The task finished.</string>
+    <string name="scheduled_task_failed_body">The task did not finish. Open Eta for details.</string>
+
+    <string name="route_scheduled_tasks">Scheduled tasks</string>
+    <string name="scheduled_tasks_empty_title">No scheduled tasks</string>
+    <string name="scheduled_tasks_empty_summary">Ask the assistant in chat to schedule a task. Tasks run once at that moment and post the result as a notification.</string>
+    <string name="scheduled_tasks_exact_alarm_summary">Exact alarms are not allowed for Eta. Triggers may be delayed by a few minutes.</string>
+    <string name="scheduled_tasks_exact_alarm_action">Open settings</string>
+    <string name="scheduled_tasks_saved">Saved</string>
+    <string name="scheduled_tasks_deleted">Deleted</string>
+    <string name="scheduled_tasks_run_started">Started in the background</string>
+    <string name="scheduled_tasks_action_failed">The action failed. Try again.</string>
+    <string name="scheduled_tasks_run_now">Run now</string>
+    <string name="scheduled_tasks_refresh">Refresh</string>
+    <string name="scheduled_tasks_enabled">Enabled</string>
+    <string name="scheduled_tasks_delete">Delete</string>
+    <string name="scheduled_tasks_delete_title">Delete scheduled task</string>
+    <string name="scheduled_tasks_delete_summary">It will not trigger again. Past results stay only in notifications.</string>
+    <string name="scheduled_tasks_kind_daily">Every day %1$s</string>
+    <string name="scheduled_tasks_kind_once">At %1$s</string>
+    <string name="scheduled_tasks_kind_countdown">After %1$d minutes</string>
+    <string name="scheduled_tasks_kind_every_minutes">Every %1$d minutes</string>
+    <string name="scheduled_tasks_next">Next %1$s</string>
+    <string name="scheduled_tasks_no_next">Not scheduled</string>
+    <string name="scheduled_tasks_status_running">Running</string>
+    <string name="scheduled_tasks_status_done">Done</string>
+    <string name="scheduled_tasks_status_failed">Failed</string>
+    <string name="scheduled_tasks_status_idle">No runs yet</string>
+    <string name="scheduled_tasks_kind_event_power_connected">When charging starts</string>
+    <string name="scheduled_tasks_kind_event_power_disconnected">When charging stops</string>
+    <string name="scheduled_tasks_kind_event_battery_low">When battery is low</string>
+    <string name="scheduled_tasks_kind_event_boot_completed">After the device restarts</string>
+    <string name="scheduled_tasks_waiting_event">Waiting for the event</string>
+    <string name="scheduled_tasks_kind_event_notification">When a notification from %1$s arrives</string>
+    <string name="scheduled_tasks_kind_event_notification_keyword">When %1$s notifies about “%2$s”</string>
+</resources>

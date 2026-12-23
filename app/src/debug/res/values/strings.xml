@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+    <!-- 调试包与官方包并存：图标下显示的名字必须能一眼区分。 -->
+    <string name="app_name">Eta AI DEV</string>
+</resources>

@@ -1,0 +1,1599 @@
+package io.github.mangi.eta.agent.runtime
+
+import android.content.Context
+import android.os.SystemClock
+import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
+import io.github.mangi.eta.agent.approval.AgentApprovalCenter
+import io.github.mangi.eta.agent.extension.AgentExtensionPackageBuilder
+import io.github.mangi.eta.agent.extension.AgentExtensionToolCatalog
+import io.github.mangi.eta.agent.approval.AgentApprovalRequestToolCatalog
+import io.github.mangi.eta.agent.approval.McpToolApprovalInfo
+import io.github.mangi.eta.agent.askuser.AgentAskUserCenter
+import io.github.mangi.eta.agent.model.AgentAskUserToolCatalog
+import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
+import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
+import io.github.mangi.eta.agent.evolution.EvolutionEvidenceCollector
+import io.github.mangi.eta.agent.evolution.EvolutionRunEvidence
+import io.github.mangi.eta.agent.evolution.EvolutionRuntime
+import io.github.mangi.eta.config.AgentApprovalMode
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
+import io.github.mangi.eta.agent.model.catalog.ToolCatalogSplit
+import io.github.mangi.eta.agent.tool.chat.ConversationHistoryTool
+import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentHttpClient
+import io.github.mangi.eta.agent.model.AgentLoop
+import io.github.mangi.eta.agent.plan.TaskPlanStore
+import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
+import io.github.mangi.eta.agent.imagegen.PluginImageToolBridge
+import io.github.mangi.eta.agent.memory.AgentMemoryContext
+import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
+import io.github.mangi.eta.agent.memory.ConversationMemoryPins
+import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
+import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
+import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
+import io.github.mangi.eta.agent.subagent.RoleBindingRunContext
+import io.github.mangi.eta.agent.subagent.SubagentExecutor
+import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
+import io.github.mangi.eta.agent.subagent.SubagentSessionStore
+import io.github.mangi.eta.agent.mcp.McpRunSnapshot
+import io.github.mangi.eta.agent.mcp.McpOAuth
+import io.github.mangi.eta.agent.mcp.McpServerManager
+import io.github.mangi.eta.data.model.McpAuthorizationType
+import io.github.mangi.eta.data.model.McpProcessHost
+import io.github.mangi.eta.data.model.McpProtocolMode
+import io.github.mangi.eta.data.model.McpServerSetting
+import io.github.mangi.eta.data.model.McpTransportKind
+import io.github.mangi.eta.data.repository.McpServerRepository
+import io.github.mangi.eta.agent.mcp.McpToolExecutor
+import io.github.mangi.eta.agent.mcp.RoutingToolExecutor
+import io.github.mangi.eta.plugin.AgentLifecycleEvent
+import io.github.mangi.eta.plugin.AgentLifecycleEventType
+import io.github.mangi.eta.plugin.AgentToolContribution
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.PluginCapability
+import io.github.mangi.eta.plugin.PluginException
+import io.github.mangi.eta.plugin.PluginToolRisk
+import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
+import io.github.mangi.eta.agent.skill.SkillCompatibilityChecker
+import io.github.mangi.eta.agent.skill.SkillContext
+import io.github.mangi.eta.agent.skill.SkillRuntime
+import io.github.mangi.eta.agent.skill.PublicGitHubSkillSource
+import io.github.mangi.eta.agent.tool.AgentLocalTools
+import io.github.mangi.eta.agent.tool.AgentToolRequirements
+import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.tool.PendingSkillConflictCapabilityParser
+import io.github.mangi.eta.agent.tool.ToolExecutionDecision
+import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.data.repository.AgentMemoryRepository
+import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
+import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
+import io.github.mangi.eta.agent.runtime.archive.AgentRunArchiveStore
+import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointRecorder
+import io.github.mangi.eta.agent.runtime.archive.AgentRunCheckpointStore
+import io.github.mangi.eta.agent.runtime.archive.recoveryProjection
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
+import java.io.File
+
+internal fun AgentEvent.toPluginLifecycleEvent(sessionId: String, runId: String): AgentLifecycleEvent? {
+    val type = when (this) {
+        is AgentEvent.RunStarted -> AgentLifecycleEventType.RUN_STARTED
+        is AgentEvent.RunFinished -> AgentLifecycleEventType.RUN_FINISHED
+        is AgentEvent.RunFailed -> AgentLifecycleEventType.RUN_FAILED
+        is AgentEvent.ContextCompaction -> when (phase) {
+            AgentEvent.ContextCompaction.PHASE_STARTED -> AgentLifecycleEventType.COMPACTION_STARTED
+            AgentEvent.ContextCompaction.PHASE_COMPLETED -> AgentLifecycleEventType.COMPACTION_FINISHED
+            else -> return null
+        }
+        is AgentEvent.RoundStarted -> AgentLifecycleEventType.ROUND_STARTED
+        is AgentEvent.ProviderRequestStarted -> AgentLifecycleEventType.MODEL_REQUEST_STARTED
+        is AgentEvent.ProviderResponseStarted -> AgentLifecycleEventType.MODEL_RESPONSE_STARTED
+        is AgentEvent.AssistantReceived -> AgentLifecycleEventType.ASSISTANT_RECEIVED
+        is AgentEvent.ToolStarted -> AgentLifecycleEventType.TOOL_STARTED
+        is AgentEvent.ToolFinished -> AgentLifecycleEventType.TOOL_FINISHED
+        else -> return null
+    }
+    val round = when (this) {
+        is AgentEvent.RunFinished -> round
+        is AgentEvent.RoundStarted -> round
+        is AgentEvent.ProviderRequestStarted -> round
+        is AgentEvent.ProviderResponseStarted -> round
+        is AgentEvent.AssistantReceived -> round
+        is AgentEvent.ToolStarted -> round
+        is AgentEvent.ToolFinished -> round
+        else -> null
+    }
+    val toolName = when (this) {
+        is AgentEvent.ToolStarted -> name
+        is AgentEvent.ToolFinished -> name
+        else -> null
+    }
+    val success = when (this) {
+        is AgentEvent.ToolFinished -> success
+        else -> null
+    }
+    return AgentLifecycleEvent(
+        sessionId = sessionId,
+        runId = runId,
+        type = type,
+        round = round,
+        toolName = toolName,
+        success = success,
+    )
+}
+
+/**
+ * 单次 Runtime run 的阻塞执行器。
+ *
+ * 它只拥有模型、工具和终态提交，不持有 Service、Messenger、Compose 或 WindowManager 状态。
+ * 所有外部副作用都通过窄回调交回宿主。
+ */
+internal class AgentRuntimeRunExecutor(
+    context: Context,
+    private val currentPermissions: () -> AgentRuntimePolicy.Permissions,
+    private val snapshotRequest: (AgentRuntimeWire.RunRequest) -> AgentRuntimeWire.RunRequest,
+    private val guiControl: GuiControlCoordinator,
+    private val onAcceptedEvent: (AgentEvent, EntrySurfaceGuard?) -> Unit,
+    private val persistArtifacts: (
+        AgentRuntimeWire.RunRequest,
+        AgentRuntimeWire.RunResult,
+        List<AgentEvent>,
+    ) -> Unit,
+) {
+    data class Outcome(
+        val result: AgentRuntimeWire.RunResult,
+        val entrySurfaceGuard: EntrySurfaceGuard?,
+        val completedRequest: AgentRuntimeWire.RunRequest? = null,
+        val response: AgentModelClient.ModelResponse.Text? = null,
+        val shouldUpdateHost: Boolean,
+    )
+
+    private val appContext = context.applicationContext
+
+    fun execute(
+        session: AgentRuntimeSession,
+        request: AgentRuntimeWire.RunRequest,
+    ): Outcome {
+        val runController = session.controller
+        val handoverGate = AgentHandoverToolGate(request.runId, isCancelled = { runController.isCancelled })
+        val archivedEvents = AgentRunArchiveStore.createEventBuffer(request.handoff)
+        var entrySurfaceGuard: EntrySurfaceGuard? = null
+        var toolExecutor: AutoCloseable? = null
+        var toolsBinding: AgentRunController.ResourceBinding? = null
+        var steeringBinding: AgentRunController.ResourceBinding? = null
+        var guiRun: GuiControlCoordinator.RunControl? = null
+        var browserBinding: AutoCloseable? = null
+        var response: AgentModelClient.ModelResponse.Text? = null
+        var cancelled = false
+        var checkpointRecorder: AgentRunCheckpointRecorder? = null
+        val timing = AgentRunTiming(AndroidAgentLogger)
+        val evolutionEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_EVOLUTION_ENABLED)
+        val evidenceCollector = EvolutionEvidenceCollector(request.runId, System.currentTimeMillis())
+            .also { it.firstUserMessage(request.prompt) }
+        // 补充指令只走控制器入队，不经过模型事件的 complete 回调；直接从接收点接进证据账，
+        // 否则「用户中途纠正」永远到不了触发判定。
+        steeringBinding = runController.observeSteering { text -> evidenceCollector.userCorrection(text) }
+
+        // 失败清理需要在 try 外拿到会话 id。
+        var memoryConversationId: String? = null
+        val result = try {
+            val contextWindow = request.config.knownContextWindow
+            checkpointRecorder = AgentRunCheckpointRecorder.create(appContext, request)
+            entrySurfaceGuard = EntrySurfaceGuard.from(
+                handoff = request.handoff,
+                logger = AndroidAgentLogger,
+                etaVoiceSurfaceDismissal = {
+                    EtaAssistantOverlayService.dismissForForegroundOperation(appContext)
+                },
+            )
+            val skillIndexService = SkillRuntime.createIndexService(appContext)
+            val skillLoader = SkillRuntime.createLoader(appContext)
+            val skillResourceReader = SkillRuntime.createResourceReader(appContext)
+            val skillPackageInstaller = SkillRuntime.createPackageInstaller(appContext)
+            val githubSkillSource = PublicGitHubSkillSource(
+                cacheRoot = appContext.cacheDir,
+                baseClient = AgentHttpClient.toolClient,
+            )
+            val appInstalled = SkillCompatibilityChecker.appInstalledChecker(appContext)
+            // 插件技能与磁盘技能同一索引：listing、角色白名单、读取正文都走同一条路。
+            val diskSkills = skillIndexService.listInstalledSkills()
+            val diskSkillIds = diskSkills.mapTo(mutableSetOf()) {
+                io.github.mangi.eta.agent.skill.SkillParser.normalizeSkillLookup(it.id)
+            }
+            val pluginSkills = EtaKernel.skillEntries()
+            val installedSkills = diskSkills + pluginSkills.filterNot {
+                io.github.mangi.eta.agent.skill.SkillParser.normalizeSkillLookup(it.id) in diskSkillIds
+            }
+            val skillContext = SkillContext(
+                installedSkills = installedSkills,
+                // 依赖应用缺失的 Skill 仍留在索引里：模型要知道"装了什么、为什么这会儿读不了"，
+                // 而不是整条消失。
+                missingAppsBySkillId = installedSkills
+                    .mapNotNull { entry ->
+                        SkillCompatibilityChecker.missingApps(entry, appInstalled)
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { entry.id to it }
+                    }
+                    .toMap(),
+            )
+            timing.mark("skills")
+            val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
+            val uiPayload = request.handoff
+                ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
+                ?.let { AgentUiHandoffPayload.from(it.payload) }
+            val scheduledRunContext = request.handoff
+                ?.takeIf { it.source == AgentRuntimeWire.SCHEDULED_TASK_HANDOFF_SOURCE }
+                ?.let { AgentExternalArchivePayload.from(it.payload)?.adapterPayload }
+                ?.let(ScheduledTaskRunContext::fromAdapterPayload)
+            val conversationId = uiPayload?.conversationId
+                ?.takeIf { it.isNotBlank() }
+            memoryConversationId = conversationId
+            val roleplayContext = conversationId?.let { id ->
+                runBlocking { RoleplayRunContext.resolve(appContext, id, contextWindow, memoryEnabled) }
+            }
+            // 角色会话由人物卡定型，会话角色只在非角色扮演时注入。
+            val roleProfile = if (roleplayContext == null) {
+                scheduledRunContext?.roleId?.let { SubagentProfileCatalog.get(it) }
+                    ?: conversationId?.let { runBlocking { RoleBindingRunContext.profileForConversation(appContext, it) } }
+            } else null
+            val roleGuidance = roleProfile?.let(RoleBindingRunContext::guidanceFor)
+            // 角色声明的 Skill 白名单只收窄索引；未声明时原样放行。
+            val effectiveSkillContext = if (roleProfile?.skillIds == null) {
+                skillContext
+            } else {
+                SkillContext(
+                    installedSkills = skillContext.installedSkills.filter { roleProfile.allowsSkill(it.id) },
+                    missingAppsBySkillId = skillContext.missingAppsBySkillId
+                        .filterKeys { roleProfile.allowsSkill(it) },
+                )
+            }
+            val effectivePluginSkills = effectiveSkillContext.installedSkills.filter {
+                it.source.startsWith("plugin:")
+            }
+            if (request.operation == AgentRuntimeWire.OP_REWRITE_REPLY) {
+                require(roleplayContext != null) {
+                    AppStrings.get(R.string.runtime_err_rewrite_roleplay_only, "只有角色会话可以改写角色回复")
+                }
+                val target = request.rewriteTargetMessageId?.takeIf { it.isNotBlank() && it.length <= 256 }
+                    ?: throw IllegalArgumentException(
+                        AppStrings.get(R.string.runtime_err_rewrite_target_missing, "缺少有效的角色回复目标")
+                    )
+                require(runBlocking {
+                    EtaDatabase.get(appContext).conversationDao().hasAssistantMessage(conversationId, target)
+                }) {
+                    AppStrings.get(
+                        R.string.runtime_err_rewrite_target_not_found,
+                        "角色回复目标不存在或不属于当前会话",
+                    )
+                }
+            }
+            val characterMemoryTools = roleplayContext?.let { roleplay ->
+                CharacterMemoryTools(appContext, roleplay.characterId) {
+                    runBlocking { AgentMemoryRepository.isEnabled() }
+                }
+            }
+            val memoryContext = if (memoryEnabled) {
+                runCatching {
+                    ConversationMemoryPins.contextFor(
+                        conversationId = conversationId,
+                        snapshot = AgentMemoryRepository.snapshot(),
+                        contextWindow = request.config.contextWindow,
+                    )
+                }.getOrElse { throwable ->
+                    AndroidAgentLogger.warnThrottled("agent_memory_context_failed") {
+                        "Agent memory context unavailable: type=${throwable.safeLogType()}"
+                    }
+                    AgentMemoryContextBuilder.unavailable(
+                        contextWindow = request.config.contextWindow,
+                        reason = AgentMemoryContextBuilder.readFailureReason(throwable),
+                    )
+                }
+            } else {
+                AgentMemoryContext.DISABLED
+            }
+            timing.mark("memory")
+            if (request.config.terminalTools || request.config.deviceDirectTools) {
+                // 启动探测由 App 拥有；模型首轮等待其结果，并在历史曾授权但临时未就绪时自动复检。
+                runController.throwIfCancelled()
+                io.github.mangi.eta.agent.device.RootAccess.awaitOrRetryIfPreviouslyGranted(appContext)
+            }
+            timing.mark("root")
+            val pendingSkillConflict = PendingSkillConflictCapabilityParser.parse(request.history)
+            val mcpSnapshot = if (scheduledRunContext?.capabilities?.mcpTools == false) {
+                McpRunSnapshot.EMPTY
+            } else {
+                runBlocking {
+                    runCatching {
+                        McpRunSnapshot.load(
+                            isCancelled = { runController.isCancelled },
+                            waitForRefresh = false,
+                        )
+                    }.getOrElse { throwable ->
+                        AndroidAgentLogger.warnThrottled("agent_mcp_snapshot_failed") {
+                            "MCP tool snapshot unavailable: type=${throwable.safeLogType()}"
+                        }
+                        McpRunSnapshot.EMPTY
+                    }
+                }
+            }
+            timing.mark("mcp")
+            // 角色的 MCP 白名单只收窄本轮目录；未声明时原样放行。
+            val effectiveMcpSnapshot = if (roleProfile?.mcpServers == null) {
+                mcpSnapshot
+            } else {
+                val allowedServers = roleProfile.mcpServers
+                McpRunSnapshot(
+                    tools = mcpSnapshot.tools.filter { it.server.name in allowedServers },
+                    usageNotes = mcpSnapshot.usageNotes.filter { it.serverName in allowedServers },
+                    idleServers = mcpSnapshot.idleServers.filter { it in allowedServers },
+                )
+            }
+            val mcpTools = JSONArray().also(effectiveMcpSnapshot::appendModelTools)
+            val browserKey = AgentConversationIdentity.fromHandoff(request.handoff, request.runId)
+            browserBinding = BrowserSessionRegistry.acquireRun(browserKey, request.runId)
+            timing.mark("browser")
+            guiRun = guiControl.openRun(request.runId, runController) { status ->
+                acceptEvent(
+                    session, request.effectiveModelSessionId, AgentEvent.GuiControlChanged(status), archivedEvents,
+                    entrySurfaceGuard, checkpointRecorder,
+                )
+            }
+            timing.mark("gui")
+            // read_tool_sources 读这份引用：它是本轮真正发给模型的目录（含附加工具），
+            // 每轮目录重算时由 AgentModelClient 回填，避免自省结果与实际可用工具不一致。
+            val runToolCatalog = java.util.concurrent.atomic.AtomicReference<JSONArray?>(null)
+            val pluginToolCandidates = EtaKernel.agentToolBindings()
+            val pluginToolsByName = linkedMapOf<String, EtaKernel.AgentToolBinding>()
+            fun pluginToolExposed(name: String): Boolean {
+                val catalog = runToolCatalog.get() ?: return false
+                for (index in 0 until catalog.length()) {
+                    if (catalog.optJSONObject(index)?.optJSONObject("function")?.optString("name") == name) {
+                        return true
+                    }
+                }
+                return false
+            }
+            fun pluginToolBinding(name: String): EtaKernel.AgentToolBinding? =
+                pluginToolsByName[name]?.takeIf { pluginToolExposed(name) }
+            fun pluginToolAllowed(binding: EtaKernel.AgentToolBinding): Boolean {
+                val required = binding.contribution.requiredCapabilities
+                val permissions = currentPermissions()
+                val roleAllows = roleProfile?.conversationAllowsTool(binding.contribution.name) ?: true
+                return EtaKernel.isAgentToolAuthorized(binding) &&
+                    Prefs.isToolEnabled(binding.modelName) &&
+                    Prefs.isToolEnabled(binding.contribution.name) &&
+                    roleAllows &&
+                    (PluginCapability.TERMINAL !in required || request.config.terminalTools && permissions.terminalTools) &&
+                    (PluginCapability.FILES !in required || request.config.terminalTools && permissions.terminalTools) &&
+                    (PluginCapability.NETWORK !in required || request.config.browserTools && permissions.browserTools) &&
+                    (binding.contribution.browserAction == null || request.config.browserTools && permissions.browserTools) &&
+                    (PluginCapability.DEVICE !in required ||
+                        (request.config.deviceDirectTools && permissions.deviceDirectTools) ||
+                        (request.config.deviceSensitiveReadTools && permissions.deviceSensitiveReadTools) ||
+                        (request.config.deviceSensitiveActionTools && permissions.deviceSensitiveActionTools)) &&
+                    (PluginCapability.UI_AUTOMATION !in required || scheduledRunContext?.capabilities?.guiTools != false) &&
+                    (scheduledRunContext == null ||
+                        (PluginCapability.TERMINAL !in required || scheduledRunContext.capabilities.terminalTools) &&
+                        (PluginCapability.FILES !in required || scheduledRunContext.capabilities.terminalTools) &&
+                        (PluginCapability.NETWORK !in required || scheduledRunContext.capabilities.browserTools) &&
+                        (PluginCapability.MCP !in required || scheduledRunContext.capabilities.mcpTools) &&
+                        (binding.contribution.browserAction == null || scheduledRunContext.capabilities.browserTools) &&
+                        (PluginCapability.DEVICE !in required || scheduledRunContext.capabilities.deviceActionTools) &&
+                        (PluginCapability.UI_AUTOMATION !in required || scheduledRunContext.capabilities.guiTools))
+            }
+            // 已保存的界面流程：每轮把宏工具追加进目录，重放与保存都以这份仓库为准。
+            val guiFunctionStore = io.github.mangi.eta.agent.function.GuiFunctionStore()
+            // 工具与收尾自检共用同一份计划账：定时任务等无会话入口时只活在内存里。
+            val planLedger = TaskPlanStore(appContext, memoryConversationId)
+            val executor = AgentLocalTools(
+                context = appContext,
+                logger = AndroidAgentLogger,
+                browserRunId = request.runId,
+                sharedPlanStore = planLedger,
+                browserSession = BrowserSessionRegistry.get(browserKey),
+                guiControl = guiRun,
+                beforeToolDispatch = handoverGate::beforeTool,
+                imageBudgetProvider = {
+                    io.github.mangi.eta.agent.media.ModelImageBudget.forProviderType(request.config.providerType)
+                },
+                browserToolsEnabled = {
+                    request.config.browserTools && currentPermissions().browserTools
+                },
+                terminalToolsEnabled = {
+                    request.config.terminalTools && currentPermissions().terminalTools
+                },
+                deviceDirectToolsEnabled = {
+                    request.config.deviceDirectTools && currentPermissions().deviceDirectTools
+                },
+                deviceSensitiveReadToolsEnabled = {
+                    request.config.deviceSensitiveReadTools &&
+                        currentPermissions().deviceSensitiveReadTools
+                },
+                deviceSensitiveActionToolsEnabled = {
+                    request.config.deviceSensitiveActionTools &&
+                        currentPermissions().deviceSensitiveActionTools
+                },
+                memoryToolsEnabled = {
+                    runBlocking { AgentMemoryRepository.isEnabled() }
+                },
+                memoryWritable = roleplayContext == null,
+                knowledgeToolsEnabled = {
+                    io.github.mangi.eta.config.Prefs.isEnabled(
+                        io.github.mangi.eta.config.Prefs.Keys.AGENT_KNOWLEDGE_TOOLS
+                    )
+                },
+                knowledgeWritable = roleplayContext == null,
+                cloudDriveToolsEnabled = {
+                    io.github.mangi.eta.config.Prefs.isEnabled(
+                        io.github.mangi.eta.config.Prefs.Keys.AGENT_CLOUD_DRIVE_TOOLS
+                    )
+                },
+                screenshotExcludedPackages = {
+                    entrySurfaceGuard?.consumeScreenshotExcludedPackages().orEmpty()
+                },
+                beforeToolExecution = { toolName ->
+                    val requiresAccessibility =
+                        AgentToolRequirements.requiresAccessibility(toolName)
+                    if (
+                        !requiresAccessibility &&
+                        !AgentOverlayVisibilityPolicy.requiresEntrySurfaceDismissal(toolName)
+                    ) {
+                        ToolExecutionDecision.Allow
+                    } else {
+                        val accessibility = if (requiresAccessibility) {
+                            AgentAccessibilityKeeper.ensureEnabledForGuiOperation(appContext)
+                        } else {
+                            null
+                        }
+                        when {
+                            accessibility != null && !accessibility.available ->
+                                ToolExecutionDecision.Reject(
+                                    code = accessibility.code,
+                                    message = accessibility.message,
+                                )
+                            entrySurfaceGuard?.dismissOnce() == false ->
+                                ToolExecutionDecision.Reject(
+                                    code = "ENTRY_SURFACE_NOT_READY",
+                                    message = "入口窗口关闭未完成；本次工具未执行，请勿在当前任务中重复调用",
+                                )
+                            else -> ToolExecutionDecision.Allow
+                        }
+                    }
+                },
+                skillIndexService = skillIndexService,
+                skillLoader = skillLoader,
+                skillResourceReader = skillResourceReader,
+                pluginSkillEntriesProvider = { effectivePluginSkills },
+                githubSkillSource = githubSkillSource,
+                skillPackageInstaller = skillPackageInstaller,
+                runAvailableSkillIds = effectiveSkillContext.installedSkills.mapTo(mutableSetOf()) { it.id },
+                pendingSkillConflict = pendingSkillConflict,
+                toolCatalogProvider = { runToolCatalog.get() },
+                guiFunctionStore = guiFunctionStore,
+                virtualDisplayEnabled = { currentPermissions().virtualDisplay },
+            )
+            val baseTerminalContext = executor.terminalExecutionContext
+            val projectContext = conversationId?.let { id ->
+                runBlocking { io.github.mangi.eta.agent.project.ProjectRunContext.resolve(appContext, id, baseTerminalContext) }
+            }
+            val effectiveTerminalContext = projectContext?.applyTo(baseTerminalContext) ?: baseTerminalContext
+            val routingExecutor = RoutingToolExecutor(
+                local = executor,
+                mcp = McpToolExecutor(effectiveMcpSnapshot),
+                snapshot = effectiveMcpSnapshot,
+            )
+            toolExecutor = routingExecutor
+            toolsBinding = runController.register(routingExecutor::close)
+            timing.mark("tools")
+            timing.preparationFinished(effectiveSkillContext.installedSkills.size)
+            // 手动压缩复用主会话工具目录以保持 Provider 前缀缓存，必须暴露与 OP_CHAT 一致的 conversation_history。
+            val historyTool = if (supportsHistoryTool(request.operation)) {
+                val id = conversationId
+                if (id != null) {
+                    ConversationHistoryTool {
+                        val checkpoint = runBlocking { EtaDatabase.get(appContext).conversationDao().contextCheckpoint(id) }
+                        val journal = AgentConversationCodec.decodeTranscript(checkpoint?.journalJson)
+                            .ifEmpty { AgentConversationCodec.decodeTranscript(checkpoint?.historyJson) }
+                        journal + session.transcript
+                    }
+                } else {
+                    val baseHistory = request.history + listOfNotNull(
+                        request.prompt.takeIf { it.isNotBlank() || request.images.isNotEmpty() }?.let { prompt ->
+                            AgentModelClient.buildUserHistoryMessage(prompt, request.images)
+                                .copy(messageId = "user-${request.runId}")
+                        },
+                    )
+                    ConversationHistoryTool { baseHistory + session.transcript }
+                }
+            } else null
+            val approvalMode = Prefs.agentApprovalMode()
+            // 审批门对「主模型」和「Subagent 内部工具」用同一份判定：Subagent 只换模型与工具白名单，
+            // 不换权限——否则并发派发就成了绕过审批的后门。
+            val gateToolCall: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult? = gate@ { rawCall ->
+                // mcp_call 只是大目录入口：审批与交接按内层工具判断，"总是允许"也只记住这一个工具。
+                val pluginBinding = pluginToolBinding(rawCall.name)
+                if (pluginBinding != null && !pluginToolAllowed(pluginBinding)) {
+                    return@gate AgentModelClient.ToolResult(
+                        JSONObject()
+                            .put("ok", false)
+                            .put("code", "PLUGIN_TOOL_DISABLED")
+                            .put("message", "插件工具 ${rawCall.name} 当前不在允许范围内，本次未执行")
+                            .toString(),
+                    )
+                }
+                val call = run {
+                    if (rawCall.name != McpRunSnapshot.DIRECTORY_CALL_TOOL) return@run rawCall
+                    val target = effectiveMcpSnapshot.resolveRequested(rawCall.name, rawCall.argumentsJson)
+                        ?: return@run rawCall
+                    val parsed = runCatching {
+                        org.json.JSONObject(rawCall.argumentsJson.ifBlank { "{}" })
+                    }.getOrNull() ?: return@run rawCall
+                    val innerArguments = when (val value = parsed.opt("arguments")) {
+                        is org.json.JSONObject -> value.toString()
+                        is String -> value.ifBlank { "{}" }
+                        else -> "{}"
+                    }
+                    rawCall.copy(name = target.modelName, argumentsJson = innerArguments)
+                }
+                handoverGate.beforeTool(call)?.let { return@gate it }
+                val approval = AgentApprovalCenter.gate(
+                    mode = Prefs.agentApprovalMode(),
+                    runId = request.runId,
+                    toolCall = call,
+                    isCancelled = { runController.isCancelled },
+                    mainScreenReturnAllowed = VirtualScreenCoordinator.settingsState.value.allowMainScreenReturn,
+                    mcpTool = effectiveMcpSnapshot.resolveRequested(call.name, call.argumentsJson)?.let { tool ->
+                        McpToolApprovalInfo(
+                            serverName = tool.server.name,
+                            toolName = tool.definition.name,
+                            toolTitle = tool.definition.title,
+                            readOnlyHint = tool.definition.readOnlyHint,
+                        )
+                    },
+                    pluginName = pluginBinding?.ownerId,
+                    pluginRisk = pluginBinding?.contribution?.risk,
+                    onWait = evidenceCollector::approvalWait,
+                )
+                if (approval != null) return@gate approval
+                handoverGate.beforeTool(call)
+            }
+            val subagentAllowed = {
+                request.config.subagentTools && currentPermissions().subagentTools
+            }
+            val subagentBaseToolExecutor = AgentModelClient.ToolExecutor { call ->
+                val initialGate = gateToolCall(call)
+                if (initialGate != null) {
+                    initialGate
+                } else {
+                    val review = EtaKernel.pluginHost()?.reviewAgentToolCall(call.name, call.argumentsJson, call.id) {
+                        runController.isCancelled
+                    }
+                    when {
+                        review?.rejectionJson != null -> AgentModelClient.ToolResult(review.rejectionJson)
+                        review != null && review.argumentsJson != call.argumentsJson -> {
+                            val transformed = call.copy(argumentsJson = review.argumentsJson)
+                            gateToolCall(transformed) ?: routingExecutor.execute(transformed)
+                        }
+                        else -> routingExecutor.execute(call)
+                    }
+                }
+            }
+            val forkHistoryProviderRef = java.util.concurrent.atomic.AtomicReference<
+                () -> List<AgentModelClient.ConversationMessage>
+                > { request.history }
+            val subagentExtraSystemContext = listOfNotNull(
+                projectContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() },
+                scheduledRunContext?.buildSystemGuidance(),
+                roleGuidance,
+            ).filter { it.isNotBlank() }.joinToString("\n\n")
+            val subagentExecutor = SubagentExecutor(
+                conversationKey = browserKey,
+                parentRunId = request.runId,
+                context = appContext,
+                conversationId = conversationId,
+                parentController = runController,
+                settingsProvider = {
+                    runBlocking { RuntimeConfigRepository.subagentSettings() }
+                },
+                configProvider = { forked ->
+                    val rawSubagentConfig = runBlocking {
+                        RuntimeConfigRepository.subagentRuntimeConfig(request.config, forked)
+                    }
+                    AgentRuntimePolicy.constrain(rawSubagentConfig, currentPermissions())
+                },
+                capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
+                baseToolExecutor = subagentBaseToolExecutor,
+                scopedToolsFactory = { _, _, _ -> subagentBaseToolExecutor },
+                skillContext = effectiveSkillContext,
+                memoryContext = memoryContext,
+                roleplayContext = roleplayContext,
+                extraSystemContext = subagentExtraSystemContext,
+                mcpTools = mcpTools,
+                forkHistoryProvider = { forkHistoryProviderRef.get().invoke() },
+                executionContext = effectiveTerminalContext,
+                toolResultSpillRoot = File(appContext.cacheDir, "tool-results"),
+                onProgress = { progressEvent ->
+                    acceptEvent(
+                        session,
+                        request.effectiveModelSessionId,
+                        progressEvent,
+                        archivedEvents,
+                        entrySurfaceGuard,
+                        checkpointRecorder,
+                    )
+                },
+            )
+            val scheduledToolExecutor = ScheduledTaskToolExecutor(
+                context = appContext,
+                activeRunContext = scheduledRunContext,
+            )
+            val imageGenEnabled = runBlocking {
+                runCatching { ImageGenSettingsRepository.settings().enabled }.getOrDefault(false)
+            } && Prefs.isToolEnabled(ImageGenToolCatalog.TOOL_NAME) &&
+                request.operation == AgentRuntimeWire.OP_CHAT
+            val isVoiceOverlay = request.handoff?.source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE
+            val imageGenToolExecutor = ImageGenToolExecutor(
+                context = appContext,
+                conversationId = conversationId,
+                sessionKey = conversationId ?: request.effectiveModelSessionId,
+                currentTurnUserImages = {
+                    // 助手浮层自动采集的屏幕截图不属于用户授权附件，避免误传给第三方生图服务。
+                    if (isVoiceOverlay) emptyList()
+                    else request.images.filterNot { it.preserveOriginal }
+                },
+                runController = runController,
+            )
+            val runTools = buildRunTools(
+                mcpTools = mcpTools,
+                subagentAllowed = subagentAllowed(),
+                includeHistoryTool = historyTool != null,
+                includeCharacterMemoryTools = characterMemoryTools != null && memoryEnabled,
+                includeScheduledManageTool = scheduledRunContext == null &&
+                    supportsHistoryTool(request.operation),
+                includeScheduledSelfRunTools = scheduledRunContext != null,
+                includeImageGenTool = imageGenEnabled,
+            )
+            if (scheduledRunContext == null) runTools.put(AgentExtensionToolCatalog.schema())
+            val toolNames = mutableSetOf<String>().apply {
+                for (index in 0 until runTools.length()) {
+                    runTools.optJSONObject(index)?.optJSONObject("function")?.optString("name")
+                        ?.takeIf(String::isNotBlank)?.let(::add)
+                }
+                add(ToolCatalogSplit.TOOLS_ENABLE_NAME)
+            }
+            pluginToolCandidates.forEach { binding ->
+                val name = binding.modelName
+                if (name !in toolNames && pluginToolAllowed(binding)) {
+                    runTools.put(EtaKernel.agentToolSchema(binding))
+                    pluginToolsByName[name] = binding
+                    toolNames += name
+                }
+            }
+            val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
+                if (scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools) {
+                    { sourceTools ->
+                        JSONArray().also { filtered ->
+                            for (index in 0 until sourceTools.length()) {
+                                val tool = sourceTools.getJSONObject(index)
+                                val name = tool.optJSONObject("function")?.optString("name").orEmpty()
+                                val pluginBinding = pluginToolsByName[name]
+                                if (pluginBinding != null) {
+                                    if (pluginToolAllowed(pluginBinding)) filtered.put(tool)
+                                } else if (!AgentToolRequirements.requiresGuiControl(name)) {
+                                    filtered.put(tool)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+            // 角色只做收窄：工具白名单/禁用表与调度过滤串联，先按调度裁、再按角色裁。
+            val roleToolFilter: ((JSONArray) -> JSONArray)? =
+                if (roleProfile == null ||
+                    (roleProfile.explicitTools == null && roleProfile.disallowedTools.isEmpty())
+                ) {
+                    null
+                } else {
+                    { sourceTools ->
+                        JSONArray().also { filtered ->
+                            for (index in 0 until sourceTools.length()) {
+                                val tool = sourceTools.getJSONObject(index)
+                                val name = tool.optJSONObject("function")?.optString("name").orEmpty()
+                                val binding = pluginToolsByName[name]
+                                if (if (binding == null) roleProfile.conversationAllowsTool(name)
+                                    else roleProfile.conversationAllowsTool(binding.contribution.name)
+                                ) filtered.put(tool)
+                            }
+                        }
+                    }
+                }
+            val combinedToolFilter: ((JSONArray) -> JSONArray)? = when {
+                roleToolFilter == null -> scheduledToolFilter
+                scheduledToolFilter == null -> roleToolFilter
+                else -> { sourceTools -> roleToolFilter(scheduledToolFilter(sourceTools)) }
+            }
+            // 只有会问的档位才声明这条工具：完全访问那一档它永远不会用到。
+            if (approvalMode != AgentApprovalMode.FULL_ACCESS) {
+                runTools.put(AgentApprovalRequestToolCatalog.schema())
+            }
+            // 冷工具启用只把工具从目录里"拿出来"，许可仍按同一套口径再判一次：
+            // 角色白名单/禁用表、定时任务的 GUI 限制、全局工具开关。
+            val coldToolAllowed: (String) -> Boolean = { name ->
+                (roleProfile?.conversationAllowsTool(name) ?: true) &&
+                    (scheduledRunContext == null ||
+                        scheduledRunContext.capabilities.guiTools ||
+                        !AgentToolRequirements.requiresGuiControl(name)) &&
+                    Prefs.isToolEnabled(name)
+            }
+            // 本次 run 的冷工具启用集：新 run 重置，保证每个 run 的前缀一致。
+            val toolActivation = ToolCatalogSplit.ToolActivation()
+            val runToolExecutor = AgentModelClient.ToolExecutor { originalCall ->
+                var call = originalCall
+                evidenceCollector.roundStarted(call.round)
+                // 冷工具启用只改目录，没有外部副作用，不进入审批门。
+                var gateResult = if (call.name == ToolCatalogSplit.TOOLS_ENABLE_NAME) null else gateToolCall(call)
+                val reviewResult = if (gateResult != null || call.name == ToolCatalogSplit.TOOLS_ENABLE_NAME) null else
+                    EtaKernel.pluginHost()?.reviewAgentToolCall(call.name, call.argumentsJson, call.id) {
+                        runController.isCancelled
+                    }
+                if (reviewResult != null && reviewResult.rejectionJson == null && reviewResult.argumentsJson != call.argumentsJson) {
+                    call = call.copy(argumentsJson = reviewResult.argumentsJson)
+                    gateResult = gateToolCall(call)
+                }
+                val toolStartedAt = SystemClock.elapsedRealtime()
+                var pluginBindingForCommit: EtaKernel.AgentToolBinding? = null
+                val toolResult = if (reviewResult?.rejectionJson != null) {
+                    AgentModelClient.ToolResult(reviewResult.rejectionJson)
+                } else if (call.name == ToolCatalogSplit.TOOLS_ENABLE_NAME) {
+                    AgentModelClient.ToolResult(
+                        ToolCatalogSplit.enableResultJson(toolActivation, call.argumentsJson, coldToolAllowed),
+                    )
+                } else if (gateResult != null) {
+                    gateResult
+                } else if (call.name in ImageGenToolCatalog.names) {
+                    if (!Prefs.isToolEnabled(call.name)) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("code", "TOOL_DISABLED")
+                                .put("message", "工具 ${call.name} 已在工具列表中关闭，本次未执行")
+                                .toString(),
+                        )
+                    } else {
+                        imageGenToolExecutor.execute(call)
+                    }
+                } else if (call.name in ScheduledTaskToolCatalog.manageNames) {
+                    scheduledToolExecutor.executeManage(call)
+                } else if (call.name in ScheduledTaskToolCatalog.selfRunNames) {
+                    scheduledToolExecutor.executeSelfRun(call)
+                } else if (scheduledRunContext != null &&
+                    !scheduledRunContext.capabilities.guiTools &&
+                    AgentToolRequirements.requiresGuiControl(call.name)
+                ) {
+                    AgentModelClient.ToolResult(
+                        JSONObject()
+                            .put("ok", false)
+                            .put("code", "GUI_DISABLED_IN_SCHEDULED_TASK")
+                            .put("message", "当前定时任务未开启应用界面（GUI）操作权限，本次未执行")
+                            .toString(),
+                    )
+                } else if (call.name == AgentExtensionToolCatalog.NAME) {
+                    if (scheduledRunContext != null) {
+                        AgentModelClient.ToolResult(JSONObject().put("ok", false)
+                            .put("code", "EXTENSION_MANAGEMENT_REQUIRES_CHAT").toString())
+                    } else executeExtensionTool(call, request.runId, runController)
+                } else if (call.name == AgentApprovalRequestToolCatalog.NAME) {
+                    AgentApprovalCenter.requestFromModel(
+                        mode = Prefs.agentApprovalMode(),
+                        runId = request.runId,
+                        argumentsJson = call.argumentsJson,
+                        isCancelled = { runController.isCancelled },
+                    )
+                } else if (call.name == AgentAskUserToolCatalog.NAME) {
+                    AgentAskUserCenter.ask(
+                        runId = request.runId,
+                        argumentsJson = call.argumentsJson,
+                        isCancelled = { runController.isCancelled },
+                    )
+                } else if (call.name in AgentSubagentToolCatalog.names) {
+                    if (!subagentAllowed()) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("code", "SUBAGENT_DISABLED")
+                                .put("message", "Subagent 权限已关闭")
+                                .toString(),
+                        )
+                    } else if (call.name == AgentSubagentToolCatalog.PROFILE_TOOL_NAME) {
+                        subagentExecutor.executeProfileManagement(call)
+                    } else {
+                        subagentExecutor.execute(call.round, call)
+                    }
+                } else if (call.name == AgentConversationToolCatalog.READ_HISTORY && historyTool != null) {
+                    historyTool.execute(call)
+                } else if (call.name in CharacterMemoryTools.NAMES && characterMemoryTools != null) {
+                    if (!Prefs.isToolEnabled(call.name)) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("code", "TOOL_DISABLED")
+                                .put("message", "工具 ${call.name} 已在工具列表中关闭，本次未执行")
+                                .toString(),
+                        )
+                    } else {
+                        characterMemoryTools.execute(call)
+                    }
+                } else if (pluginToolBinding(call.name) != null) {
+                    val binding = pluginToolsByName.getValue(call.name)
+                    val pluginResult = EtaKernel.executeAgentTool(
+                        call,
+                        binding,
+                        isCancelled = { runController.isCancelled },
+                        browserActionExecutor = { action, argumentsJson, toolCallId ->
+                            executor.executePluginBrowserAction(action, argumentsJson, toolCallId) {
+                                if (runController.isCancelled) throw AgentRunCancelledException()
+                                if (!EtaKernel.isAgentToolAuthorized(binding)) throw PluginException(
+                                    "PLUGIN_DISABLED",
+                                    "plugin ${binding.ownerId} is no longer active",
+                                )
+                            }
+                        },
+                        fileOperationExecutor = { operation, argumentsJson, checkActive ->
+                            executor.executePluginFileOperation(
+                                operation,
+                                argumentsJson,
+                                checkCancellation = {
+                                    checkActive()
+                                    if (!EtaKernel.isAgentToolAuthorized(binding)) throw PluginException(
+                                        "PLUGIN_DISABLED",
+                                        "plugin ${binding.ownerId} is no longer active",
+                                    )
+                                },
+                                backendOwnerId = binding.ownerId,
+                                backendGeneration = binding.activationGeneration,
+                            )
+                        },
+                    ) ?: AgentModelClient.ToolResult(
+                        JSONObject().put("ok", false).put("code", "PLUGIN_TOOL_UNAVAILABLE").toString(),
+                    )
+                    pluginBindingForCommit = binding
+                    PluginImageToolBridge.adapt(
+                        result = pluginResult,
+                        binding = binding,
+                        context = appContext,
+                        sessionKey = conversationId ?: request.effectiveModelSessionId,
+                        runController = runController,
+                    )
+                } else routingExecutor.execute(call).also { result ->
+                    if (call.name == "memory_write") {
+                        runCatching { JSONObject(result.content) }.getOrNull()
+                            ?.takeIf { it.optBoolean("ok") }
+                            ?.let { ConversationMemoryPins.recordOwnWrite(conversationId, it.optString("revision")) }
+                    }
+                }
+
+                val committedToolResult = pluginBindingForCommit?.let { binding ->
+                    recordPluginToolResultIfCurrent(call.name, binding, toolResult) { committed ->
+                        evidenceCollector.recordToolResult(
+                            toolName = call.name,
+                            resultJson = committed.content,
+                            durationMillis = SystemClock.elapsedRealtime() - toolStartedAt,
+                            argumentsJson = call.argumentsJson,
+                            round = call.round,
+                        )
+                    }
+                } ?: toolResult.also { result ->
+                    evidenceCollector.recordToolResult(
+                        toolName = call.name,
+                        resultJson = result.content,
+                        durationMillis = SystemClock.elapsedRealtime() - toolStartedAt,
+                        argumentsJson = call.argumentsJson,
+                        round = call.round,
+                    )
+                }
+                committedToolResult
+            }
+            val completedResponse = AgentModelClient.complete(
+                config = request.config,
+                sessionId = request.effectiveModelSessionId,
+                operationId = request.runId,
+                initialWorkflowStateJson = conversationId?.let { id ->
+                    runBlocking { EtaDatabase.get(appContext).conversationDao().workflowStatesJson(id) }
+                } ?: "{}",
+                onWorkflowStateChanged = { stateJson ->
+                    conversationId?.let { id ->
+                        runBlocking { EtaDatabase.get(appContext).conversationDao().mergeWorkflowStatesJson(id, stateJson) }
+                    }
+                },
+                initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
+                initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,
+                roleplayContext = roleplayContext,
+                rewriteReply = request.operation == AgentRuntimeWire.OP_REWRITE_REPLY,
+                compactOnly = request.operation == AgentRuntimeWire.OP_COMPACT,
+                onContextSnapshot = { snapshot ->
+                    // 压缩会把历史里的记忆写入摘要掉，下一轮需要重新注入最新记忆。
+                    ConversationMemoryPins.forget(conversationId)
+                    val committed = snapshot.copy(operationId = request.runId)
+                    AgentRunCheckpointStore.saveContext(appContext, request.runId, committed)
+                    session.updateContext(committed)
+                },
+                onTranscript = { transcript ->
+                    AgentRunCheckpointStore.saveTranscript(appContext, request.runId, transcript)
+                    session.updateTranscript(transcript)
+                },
+                capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
+                prompt = request.prompt,
+                assistantScreenContext = request.assistantScreenContext,
+                explicitContextReference = request.explicitContextReference,
+                workflowId = request.workflowId,
+                extraSystemContext = listOfNotNull(projectContext?.buildSystemGuidance()?.takeIf { it.isNotBlank() }, scheduledRunContext?.buildSystemGuidance(), roleGuidance)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n"),
+                toolFilter = combinedToolFilter,
+                toolExecutor = runToolExecutor,
+                images = request.images,
+                history = request.history,
+                runController = runController,
+                skillContext = effectiveSkillContext,
+                memoryContext = memoryContext,
+                additionalTools = runTools,
+                toolActivation = toolActivation,
+                coldToolAllowed = coldToolAllowed,
+                unknownToolHint = { name ->
+                    // 权限拒绝优先于"冷工具未启用"：否则会引导模型去 tools_enable，而那条路同样被拦。
+                    if (ToolCatalogSplit.familyOf(name) != null && !coldToolAllowed(name)) {
+                        "$name is outside this role's or scheduled task's tool permissions and stays unavailable this run; " +
+                            "do not retry it under another name — tell the user why it is unavailable."
+                    } else {
+                        ToolCatalogSplit.coldToolHint(name, toolActivation)
+                            ?: effectiveMcpSnapshot.unavailableToolHint(name)
+                    }
+                },
+                executionContext = effectiveTerminalContext,
+                subagentsDigestProvider = {
+                    SubagentSessionStore.formatCompactionDigest(appContext, browserKey)
+                },
+                onForkHistoryProviderReady = { provider ->
+                    forkHistoryProviderRef.set(provider)
+                },
+                evolutionEnabled = evolutionEnabled,
+                promptPreset = Prefs.agentPromptPreset(),
+                mcpInstructions = effectiveMcpSnapshot.usageNotes,
+                onToolCatalog = { runToolCatalog.set(it) },
+                dynamicTools = { io.github.mangi.eta.agent.model.AgentGuiFunctionToolCatalog.macroTools(guiFunctionStore) },
+                stepBudget = AgentLoop.DEFAULT_STEP_BUDGET,
+                toolResultSpillRoot = File(appContext.cacheDir, "tool-results"),
+                finalCheckNudge = { hadToolFailure ->
+                    val plan = planLedger.load()
+                    when {
+                        plan != null && plan.unfinished -> buildString {
+                            append("收尾自检：计划账还有未完成项。\n")
+                            append(plan.render())
+                            append("\n请逐项核对：确实完成的用 task_plan 更新为 done；")
+                            append("无法继续的改为 blocked 并在最终答复里说明原因；")
+                            append("有剩下的工作就继续做，做完再答复。")
+                        }
+                        hadToolFailure ->
+                            "收尾自检：上一批工具调用中有失败。请确认目标是否真的达成：" +
+                                "未达成就继续处理或换一种方法；仍未解决的在最终答复里说明失败点和已完成的进展。"
+                        else -> null
+                    }
+                },
+            ) { event ->
+                when (event) {
+                    is AgentEvent.RoundStarted -> evidenceCollector.roundStarted(event.round)
+                    // 运行中途用户追加的话都是对当前方向的介入，按纠正记；取最后一条。
+                    is AgentEvent.UserSupplementReceived -> evidenceCollector.userCorrection(event.text)
+                    else -> Unit
+                }
+                timing.accept(event)
+                acceptEvent(
+                    session,
+                    request.effectiveModelSessionId,
+                    event,
+                    archivedEvents,
+                    entrySurfaceGuard,
+                    checkpointRecorder,
+                )
+            }
+            response = completedResponse
+            AgentRuntimeWire.RunResult(
+                runId = request.runId,
+                ok = true,
+                content = completedResponse.content,
+                reasoningContent = completedResponse.reasoningContent,
+                transcript = completedResponse.transcript,
+                contextSnapshot = completedResponse.contextSnapshot?.copy(operationId = request.runId),
+                operation = request.operation,
+                rewriteTargetMessageId = request.rewriteTargetMessageId,
+            )
+        } catch (throwable: Throwable) {
+            // 失败时历史是否完整落盘不确定，放弃固定的记忆快照；记忆未变时重新注入的内容逐字节相同。
+            ConversationMemoryPins.forget(memoryConversationId)
+            cancelled = runController.isCancelled || throwable is AgentRunCancelledException
+            val modelFailure = throwable as? AgentModelExecutionException
+            val message = if (cancelled) {
+                AppStrings.get(R.string.runtime_err_stopped, "已停止")
+            } else {
+                throwable.message ?: throwable.javaClass.simpleName
+            }
+            if (cancelled) {
+                AndroidAgentLogger.info("Agent runtime stopped")
+            } else {
+                val requestFailure = modelFailure?.cause as? AgentModelFailure
+                AndroidAgentLogger.error(
+                    "Agent runtime failed: type=${throwable.safeLogType()}, " +
+                        "model_code=${requestFailure?.code.orEmpty()}, " +
+                        "cause_type=${requestFailure?.cause?.safeLogType().orEmpty()}" +
+                        // 服务商 400 的形状只在这里落 logcat / 诊断文件，不进 UI 文案。
+                        requestFailure?.diagnostic?.let { ", $it" }.orEmpty()
+                )
+                val event = AgentEvent.RunFailed(message)
+                runCatching {
+                    acceptEvent(
+                        session,
+                        request.effectiveModelSessionId,
+                        event,
+                        archivedEvents,
+                        entrySurfaceGuard,
+                        checkpointRecorder,
+                    )
+                }.onFailure { checkpointFailure ->
+                    AndroidAgentLogger.error(
+                        "Agent runtime failure checkpoint failed: " +
+                            "type=${checkpointFailure.safeLogType()}"
+                    )
+                    session.emit(event)
+                }
+            }
+            AgentRuntimeWire.RunResult(
+                runId = request.runId,
+                ok = false,
+                content = "",
+                error = message,
+                reasoningContent = modelFailure?.reasoningContent.orEmpty(),
+                transcript = modelFailure?.transcript.orEmpty(),
+                contextSnapshot = modelFailure?.contextSnapshot?.copy(operationId = request.runId) ?: session.contextSnapshot,
+                operation = request.operation,
+                rewriteTargetMessageId = request.rewriteTargetMessageId,
+            )
+        } finally {
+            runCatching { steeringBinding?.close() }
+            runCatching { toolsBinding?.close() }
+            runCatching { toolExecutor?.close() }
+            VirtualScreenCoordinator.releaseToolRun(request.runId)
+            AgentApprovalCenter.clearRun(request.runId)
+            AgentAskUserCenter.clearRun(request.runId)
+            runCatching { guiRun?.close() }
+            runCatching { browserBinding?.close() }
+        }
+
+        // 证据账在收尾定稿；提炼在后台线程跑，不拖慢本轮结果的交付。
+        if (evolutionEnabled) {
+            val evidence = evidenceCollector.build(
+                status = when {
+                    cancelled -> EvolutionRunEvidence.STATUS_CANCELLED
+                    result.ok -> EvolutionRunEvidence.STATUS_COMPLETED
+                    else -> EvolutionRunEvidence.STATUS_FAILED
+                },
+                finishedAtMillis = System.currentTimeMillis(),
+            )
+            runCatching {
+                EvolutionRuntime.scheduleAnalysis(
+                    appContext, evidence, memoryConversationId.orEmpty(), request.config,
+                )
+            }
+                .onFailure { throwable ->
+                    AndroidAgentLogger.warnThrottled("evolution_schedule_failed") {
+                        "Evolution analysis not scheduled: type=${throwable.safeLogType()}"
+                    }
+                }
+        }
+
+        if (cancelled && session.isTerminal) {
+            runCatching {
+                persistArtifacts(
+                    snapshotRequest(request.copy(explicitContextReference = null)),
+                    result,
+                    snapshotArchivedEvents(archivedEvents),
+                )
+            }.onFailure { throwable ->
+                AndroidAgentLogger.error(
+                    "Agent runtime cancelled result persistence failed: " +
+                        "type=${throwable.safeLogType()}"
+                )
+            }
+            return Outcome(
+                result = result,
+                entrySurfaceGuard = entrySurfaceGuard,
+                shouldUpdateHost = true,
+            )
+        }
+
+        val completedRequest = runCatching { snapshotRequest(request.copy(explicitContextReference = null)) }
+            .getOrElse { throwable ->
+                AndroidAgentLogger.error(
+                    "Agent runtime request snapshot failed: type=${throwable.safeLogType()}"
+                )
+                request
+            }
+        val committed = session.complete(result) {
+            runCatching { checkpointRecorder?.seal() }
+                .onFailure { throwable ->
+                    AndroidAgentLogger.error(
+                        "Agent runtime checkpoint seal failed: type=${throwable.safeLogType()}"
+                    )
+                }
+            runCatching { persistArtifacts(completedRequest, result, snapshotArchivedEvents(archivedEvents)) }
+                .onFailure { throwable ->
+                    AndroidAgentLogger.error(
+                        "Agent runtime artifact persistence failed: type=${throwable.safeLogType()}"
+                    )
+                }
+        }
+        return Outcome(
+            result = result,
+            entrySurfaceGuard = entrySurfaceGuard,
+            completedRequest = completedRequest.takeIf { committed },
+            response = response.takeIf { committed },
+            shouldUpdateHost = committed,
+        )
+    }
+
+    private fun executeExtensionTool(
+        call: AgentModelClient.ToolCall,
+        runId: String,
+        runController: AgentRunController,
+    ): AgentModelClient.ToolResult {
+        val isCancelled = { runController.isCancelled }
+        fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString())
+        val args = runCatching { JSONObject(call.argumentsJson) }.getOrNull()
+            ?: return result(JSONObject().put("ok", false).put("code", "INVALID_ARGUMENTS"))
+        return try {
+            when (args.optString("action")) {
+                "list" -> {
+                    val host = EtaKernel.pluginHost()
+                    val plugins = host?.status().orEmpty().filter { it.external }.map { status ->
+                        JSONObject()
+                            .put("id", status.id)
+                            .put("state", status.state.name)
+                            .put("external", status.external)
+                            .put("crashes", status.crashCount)
+                            .put("declaredCapabilities", JSONArray(host?.declaredCapabilities(status.id)?.sorted().orEmpty()))
+                            .put("grantedCapabilities", JSONArray(host?.grantedCapabilities(status.id)?.sorted().orEmpty()))
+                    }
+                    result(JSONObject().put("ok", true).put("plugins", JSONArray(plugins)))
+                }
+                "list_mcp_servers" -> {
+                    val servers = runBlocking { McpServerRepository.servers() }.map { server ->
+                        JSONObject()
+                            .put("id", server.id)
+                            .put("name", server.name)
+                            .put("transport", server.transport)
+                            .put("url", server.url)
+                            .put("enabled", server.enabled)
+                            .put("toolCount", server.tools.size)
+                            .put("enabledToolCount", server.enabledToolNames.size)
+                            .put("authorizationType", server.authorizationType)
+                    }
+                    result(JSONObject().put("ok", true).put("servers", JSONArray(servers)))
+                }
+                "add_mcp_server" -> {
+                    val name = args.optString("serverName").trim()
+                    val transportChoice = args.optString("serverTransport", "http").lowercase()
+                    val command = args.optString("serverCommand").trim()
+                    val processHost = args.optString("serverProcessHost", McpProcessHost.NATIVE)
+                    require(transportChoice != "stdio" || processHost in setOf(McpProcessHost.NATIVE, McpProcessHost.LINUX)) {
+                        "MCP_PROCESS_HOST_INVALID"
+                    }
+                    val environmentText = args.optString("serverEnvironment")
+                    require(environmentText.length <= 32_768) { "MCP_ENVIRONMENT_TOO_LARGE" }
+                    val environment = if (transportChoice == "stdio") {
+                        io.github.mangi.eta.agent.mcp.McpCommandLine.parseEnvironment(environmentText)
+                    } else emptyMap()
+                    val authChoice = args.optString("serverAuth", "none").lowercase()
+                    val browserOAuth = authChoice == "browser_oauth"
+                    val bearerToken = args.optString("serverBearerToken")
+                    require(name.isNotBlank() && name.length <= 128) { "MCP_SERVER_NAME_INVALID" }
+                    require(transportChoice in setOf("http", "sse", "stdio")) { "MCP_TRANSPORT_INVALID" }
+                    require(authChoice in setOf("none", "bearer", "browser_oauth")) { "MCP_AUTH_INVALID" }
+                    require(transportChoice != "stdio" || authChoice == "none") { "MCP_STDIO_AUTH_INVALID" }
+                    require(authChoice != "bearer" || bearerToken.isNotBlank()) { "MCP_BEARER_TOKEN_REQUIRED" }
+                    require(bearerToken.length <= 4096) { "MCP_BEARER_TOKEN_TOO_LARGE" }
+                    require(authChoice == "bearer" || bearerToken.isEmpty()) { "MCP_UNEXPECTED_BEARER_TOKEN" }
+                    val transport = when (transportChoice) {
+                        "stdio" -> McpTransportKind.STDIO
+                        "sse" -> McpTransportKind.SSE
+                        else -> McpTransportKind.HTTP
+                    }
+                    val validatedCommand = if (transport == McpTransportKind.STDIO) {
+                        io.github.mangi.eta.agent.mcp.McpCommandLine.normalize(command)
+                    } else ""
+                    val url = if (transport == McpTransportKind.STDIO) "" else
+                        AgentExtensionPackageBuilder.validateMcpEndpoint(args.optString("serverUrl"))
+                    val server = McpServerSetting(
+                        id = java.util.UUID.randomUUID().toString(),
+                        name = name,
+                        url = url,
+                        transport = transport,
+                        command = validatedCommand,
+                        processHost = processHost,
+                        enabled = true,
+                        protocolMode = McpProtocolMode.AUTO,
+                        authorizationType = when (authChoice) {
+                            "browser_oauth" -> McpAuthorizationType.OAUTH2
+                            "bearer" -> McpAuthorizationType.BEARER
+                            else -> McpAuthorizationType.NONE
+                        },
+                    )
+                    val target = if (transport == McpTransportKind.STDIO) validatedCommand else url
+                    val approval = AgentApprovalCenter.requestMcpServerAdd(
+                        runId = runId,
+                        serverName = name,
+                        serverTransport = transportChoice,
+                        serverTarget = target,
+                        browserOAuth = browserOAuth,
+                        processHost = processHost,
+                        environmentNames = environment.keys.toList(),
+                        isCancelled = isCancelled,
+                        hasBearerToken = authChoice == "bearer",
+                    )
+                    val approved = runCatching { JSONObject(approval.content).optBoolean("allowed", false) }
+                        .getOrDefault(false)
+                    if (!approved || isCancelled()) {
+                        result(JSONObject().put("ok", false).put("code", "INSTALL_NOT_APPROVED"))
+                    } else {
+                        val controller = AgentRunController()
+                        val runBinding = runController.register { controller.cancel() }
+                        try {
+                            val login = if (browserOAuth) {
+                                McpOAuth.login(
+                                    endpoint = server.url,
+                                    controller = controller,
+                                    onAuthorize = { authorizationUrl ->
+                                        controller.throwIfCancelled()
+                                        appContext.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse(authorizationUrl),
+                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    },
+                                )
+                            } else null
+                            controller.throwIfCancelled()
+                            val discovered = McpServerManager.discover(
+                                server,
+                                bearerToken = if (browserOAuth) login?.accessToken else bearerToken.takeIf { authChoice == "bearer" },
+                                environment = environment,
+                                followRedirects = false,
+                                controller = controller,
+                            )
+                            controller.throwIfCancelled()
+                            runBlocking {
+                                val stored = McpServerRepository.add(
+                                    server,
+                                    bearerToken = login?.accessToken ?: bearerToken.takeIf { authChoice == "bearer" }.orEmpty(),
+                                    environment = environment,
+                                    oauth = login,
+                                )
+                                try {
+                                    McpServerRepository.updateDiscovery(discovered.copy(id = stored.id))
+                                } catch (failure: Throwable) {
+                                    runCatching { McpServerRepository.delete(stored.id) }
+                                        .exceptionOrNull()?.let(failure::addSuppressed)
+                                    throw failure
+                                }
+                            }
+                            result(JSONObject()
+                                .put("ok", true)
+                                .put("id", server.id)
+                                .put("name", server.name)
+                                .put("transport", transportChoice)
+                                .put("browserOAuth", browserOAuth)
+                                .put("enabledToolCount", discovered.tools.size))
+                        } finally {
+                            runBinding.close()
+                        }
+                    }
+                }
+                "list_skills" -> {
+                    val entries = SkillRuntime.createIndexService(appContext)
+                        .listSkillsForManagement(forceRefresh = true)
+                        .map { skill ->
+                            JSONObject()
+                                .put("id", skill.id)
+                                .put("name", skill.name)
+                                .put("description", skill.description)
+                                .put("enabled", skill.enabled)
+                                .put("installed", skill.installed)
+                                .put("source", skill.source)
+                        }
+                    result(JSONObject().put("ok", true).put("skills", JSONArray(entries)))
+                }
+                "disable" -> {
+                    val id = args.optString("pluginId").trim()
+                    require(id.isNotBlank()) { "PLUGIN_ID_REQUIRED" }
+                    val host = EtaKernel.pluginHost() ?: error("PLUGIN_HOST_UNAVAILABLE")
+                    require(host.status().any { it.id == id && it.external }) { "EXTERNAL_PLUGIN_NOT_FOUND" }
+                    host.disable(id)
+                    result(JSONObject().put("ok", true).put("pluginId", id).put("state", "DISABLED"))
+                }
+                "install_skill" -> {
+                    val id = args.optString("skillId").trim()
+                    val name = args.optString("skillName").trim()
+                    val description = args.optString("skillDescription").trim().ifBlank { name }
+                    val instructions = args.optString("skillInstructions")
+                    require(name.isNotBlank() && name.length <= 80) { "SKILL_NAME_INVALID" }
+                    val archive = AgentExtensionPackageBuilder.buildSkillArchive(id, description, instructions)
+                    val preview = when (val inspected = SkillRuntime.createPackageInstaller(appContext)
+                        .inspectRepositoryZip({ java.io.ByteArrayInputStream(archive) }, isCancelled)) {
+                        is io.github.mangi.eta.agent.skill.SkillArchiveInspectionResult.Success -> {
+                            require(inspected.candidates.size == 1 && inspected.candidates.single().id == id) {
+                                "SKILL_INSTALL_ID_MISMATCH"
+                            }
+                            inspected.candidates.single()
+                        }
+                        is io.github.mangi.eta.agent.skill.SkillArchiveInspectionResult.Failure ->
+                            error(inspected.error.code.name)
+                    }
+                    val sha256 = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(archive).joinToString("") { "%02x".format(it) }
+                    val approval = AgentApprovalCenter.requestSkillInstall(
+                        runId = runId,
+                        skillId = id,
+                        skillName = preview.name,
+                        description = preview.description,
+                        contentSha256 = sha256,
+                        isCancelled = isCancelled,
+                    )
+                    if (runCatching { JSONObject(approval.content).optBoolean("allowed", false) }.getOrDefault(false).not() || isCancelled()) {
+                        result(JSONObject().put("ok", false).put("code", "INSTALL_NOT_APPROVED"))
+                    } else {
+                        when (val installed = SkillRuntime.createPackageInstaller(appContext).installLocalZip(
+                            openStream = { java.io.ByteArrayInputStream(archive) },
+                            isCancelled = isCancelled,
+                        )) {
+                            is io.github.mangi.eta.agent.skill.SkillInstallResult.Success -> {
+                                require(installed.installed.size == 1 && installed.installed.single().id == id) {
+                                    "SKILL_INSTALL_ID_MISMATCH"
+                                }
+                                val enabled = SkillRuntime.createIndexService(appContext).setSkillEnabled(id, true)
+                                result(JSONObject()
+                                    .put("ok", true)
+                                    .put("id", enabled.id)
+                                    .put("name", enabled.name)
+                                    .put("enabled", enabled.enabled))
+                            }
+                            is io.github.mangi.eta.agent.skill.SkillInstallResult.Conflict -> result(
+                                JSONObject().put("ok", false).put("code", "SKILL_CONFLICT")
+                                    .put("conflicts", JSONArray(installed.conflicts.map { it.id })),
+                            )
+                            is io.github.mangi.eta.agent.skill.SkillInstallResult.Failure -> result(
+                                JSONObject().put("ok", false).put("code", installed.error.code.name)
+                                    .put("message", installed.error.message),
+                            )
+                        }
+                    }
+                }
+                "inspect_etap", "install_enable_etap" -> {
+                    val manifestJson = args.optJSONObject("manifest") ?: error("ETAP_MANIFEST_REQUIRED")
+                    val files = args.optJSONObject("files") ?: JSONObject()
+                    val contributions = args.optJSONObject("contributions") ?: JSONObject()
+                    val assetsBase64 = args.optJSONObject("assetsBase64") ?: JSONObject()
+                    val archive = AgentExtensionPackageBuilder.build(manifestJson, files, contributions, assetsBase64)
+                    val temp = File.createTempFile("eta-agent-extension-", ".etap", appContext.cacheDir)
+                    try {
+                        temp.writeBytes(archive)
+                        val loaded = io.github.mangi.eta.plugin.EtapPackageLoader.load(temp)
+                        val manifest = loaded.manifest
+                        if (args.optString("action") == "inspect_etap") {
+                            result(JSONObject()
+                                .put("ok", true)
+                                .put("id", manifest.id)
+                                .put("name", manifest.name)
+                                .put("version", manifest.version)
+                                .put("capabilities", JSONArray(manifest.capabilities.sorted()))
+                                .put("toolCount", loaded.tools.size)
+                                .put("fileCount", files.length() - (if (files.has("tools.json")) 1 else 0) + assetsBase64.length() + 1))
+                        } else {
+                            require(EtaKernel.pluginHost()?.status()?.none { it.id == manifest.id } != false) {
+                                "PLUGIN_ID_ALREADY_REGISTERED"
+                            }
+                            require(!EtaKernel.isEtapPackageInstalled(manifest.id)) {
+                                "ETAP_PACKAGE_ALREADY_INSTALLED"
+                            }
+                            val approval = AgentApprovalCenter.requestExtensionInstall(
+                                runId = runId,
+                                packageId = manifest.id,
+                                packageName = manifest.name,
+                                version = manifest.version,
+                                capabilities = manifest.capabilities,
+                                fileCount = files.length() - (if (files.has("tools.json")) 1 else 0) + assetsBase64.length() + 1,
+                                packageSha256 = java.security.MessageDigest.getInstance("SHA-256")
+                                    .digest(archive)
+                                    .joinToString("") { "%02x".format(it) },
+                                contributionSummary = buildList {
+                                    if (loaded.tools.isNotEmpty()) add("Agent 工具 ${loaded.tools.joinToString { it.name }}")
+                                    if (loaded.skills.isNotEmpty()) add("Skill ${loaded.skills.joinToString { it.name }}")
+                                    if (loaded.mcpServers.isNotEmpty()) add("MCP ${loaded.mcpServers.joinToString { it.definitionJson.optString("name", it.id) }}")
+                                    if (loaded.themes.isNotEmpty()) add("主题 ${loaded.themes.joinToString { it.label }}")
+                                    if (loaded.startupAnimations.isNotEmpty()) add("启动动画 ${loaded.startupAnimations.joinToString { it.label }}")
+                                    if (assetsBase64.length() > 0) add("图片素材 ${assetsBase64.length()} 项")
+                                    if (loaded.uiPages.isNotEmpty()) add("UI 页面 ${loaded.uiPages.size} 项")
+                                    if (loaded.features.isNotEmpty()) add("静态功能 ${loaded.features.size} 项")
+                                    if (loaded.promptSegments.isNotEmpty()) add("提示词 ${loaded.promptSegments.size} 项")
+                                    if (loaded.hooks.isNotEmpty()) add("Hooks ${loaded.hooks.size} 项")
+                                    if (loaded.executionBackends.isNotEmpty()) add("执行后端 ${loaded.executionBackends.size} 项")
+                                    if (loaded.settingsSchema != null) add("设置表单")
+                                }.joinToString("；").ifBlank { "无可见贡献" }.take(300),
+                                isCancelled = isCancelled,
+                            )
+                            val approved = runCatching { JSONObject(approval.content) }.getOrNull()
+                                ?.optBoolean("allowed", false) == true
+                            if (!approved || isCancelled()) {
+                                result(JSONObject().put("ok", false).put("code", "INSTALL_NOT_APPROVED"))
+                            } else {
+                                val installed = EtaKernel.installAndEnableApprovedEtapPackage(archive)
+                                result(JSONObject()
+                                    .put("ok", true)
+                                    .put("id", installed.id)
+                                    .put("name", installed.name)
+                                    .put("version", installed.version)
+                                    .put("state", "ENABLED")
+                                    .put("grantedCapabilities", JSONArray(manifest.capabilities.sorted())))
+                            }
+                        }
+                    } finally {
+                        temp.delete()
+                    }
+                }
+                else -> result(JSONObject().put("ok", false).put("code", "ACTION_UNSUPPORTED"))
+            }
+        } catch (failure: Throwable) {
+            result(JSONObject()
+                .put("ok", false)
+                .put("code", failure.message ?: "EXTENSION_OPERATION_FAILED")
+                .put("message", failure.message ?: "扩展操作失败"))
+        }
+    }
+
+    private fun acceptEvent(
+        session: AgentRuntimeSession,
+        sessionId: String,
+        event: AgentEvent,
+        archivedEvents: MutableList<AgentEvent>?,
+        entrySurfaceGuard: EntrySurfaceGuard?,
+        checkpointRecorder: AgentRunCheckpointRecorder?,
+    ) {
+        checkpointRecorder?.accept(event)
+        if (!session.emit(event)) return
+        event.toPluginLifecycleEvent(sessionId, session.runId)?.let { lifecycleEvent ->
+            EtaKernel.pluginHost()?.dispatchAgentLifecycleEvent(lifecycleEvent)
+        }
+        // 多 Subagent 并发会跨线程回调 acceptEvent；只缓存可落盘事件，避免瞬态进度堆积内存。
+        if (archivedEvents != null) {
+            event.recoveryProjection()?.let { durable ->
+                synchronized(archivedEvents) {
+                    archivedEvents.add(durable)
+                }
+            }
+        }
+        if (event is AgentEvent.ModelRetryScheduled) {
+            AndroidAgentLogger.warn("Agent runtime event: ${event.toLogLine()}")
+        } else if (event !is AgentEvent.AssistantBlockDelta) {
+            AndroidAgentLogger.debug { "Agent runtime event: ${event.toLogLine()}" }
+        }
+        runCatching { onAcceptedEvent(event, entrySurfaceGuard) }
+            .onFailure { throwable ->
+                AndroidAgentLogger.warnThrottled("runtime_event_projection_failed") {
+                    "Agent runtime event projection failed: type=${throwable.safeLogType()}"
+                }
+            }
+    }
+
+    private fun snapshotArchivedEvents(archivedEvents: MutableList<AgentEvent>?): List<AgentEvent> {
+        if (archivedEvents == null) return emptyList()
+        return synchronized(archivedEvents) { archivedEvents.toList() }
+    }
+
+    companion object {
+        internal fun commitPluginToolResult(
+            toolName: String,
+            binding: EtaKernel.AgentToolBinding,
+            result: AgentModelClient.ToolResult?,
+            host: io.github.mangi.eta.plugin.PluginHost? = EtaKernel.pluginHost(),
+        ): AgentModelClient.ToolResult {
+            val unavailable = unavailablePluginToolResult(toolName)
+            val activeHost = host ?: return unavailable
+            return synchronized(activeHost) {
+                when {
+                    result == null -> unavailable
+                    EtaKernel.isAgentToolAuthorized(binding, activeHost) -> result
+                    else -> unavailable
+                }
+            }
+        }
+
+        internal fun recordPluginToolResultIfCurrent(
+            toolName: String,
+            binding: EtaKernel.AgentToolBinding,
+            result: AgentModelClient.ToolResult?,
+            host: io.github.mangi.eta.plugin.PluginHost? = EtaKernel.pluginHost(),
+            record: (AgentModelClient.ToolResult) -> Unit,
+        ): AgentModelClient.ToolResult {
+            val activeHost = host
+            if (activeHost == null) {
+                val unavailable = unavailablePluginToolResult(toolName)
+                record(unavailable)
+                return unavailable
+            }
+            return synchronized(activeHost) {
+                val committed = when {
+                    result == null -> unavailablePluginToolResult(toolName)
+                    EtaKernel.isAgentToolAuthorized(binding, activeHost) -> result
+                    else -> unavailablePluginToolResult(toolName)
+                }
+                record(committed)
+                committed
+            }
+        }
+
+        private fun unavailablePluginToolResult(toolName: String) = AgentModelClient.ToolResult(
+            JSONObject()
+                .put("ok", false)
+                .put("code", "PLUGIN_TOOL_UNAVAILABLE")
+                .put("message", "插件工具 $toolName 已停用，本次未执行")
+                .toString(),
+        )
+
+        internal fun supportsHistoryTool(operation: String): Boolean =
+            operation == AgentRuntimeWire.OP_CHAT || operation == AgentRuntimeWire.OP_COMPACT
+
+        internal fun buildRunTools(
+            mcpTools: JSONArray,
+            subagentAllowed: Boolean,
+            includeHistoryTool: Boolean,
+            includeCharacterMemoryTools: Boolean,
+            isToolEnabled: (String) -> Boolean = Prefs::isToolEnabled,
+            includeScheduledManageTool: Boolean = false,
+            includeScheduledSelfRunTools: Boolean = false,
+            includeImageGenTool: Boolean = false,
+        ): JSONArray = JSONArray(mcpTools.toString()).also { tools ->
+            if (subagentAllowed) AgentSubagentToolCatalog.appendSchemas(tools)
+            if (includeHistoryTool) tools.put(AgentConversationToolCatalog.schema())
+            if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools)
+            if (includeScheduledSelfRunTools) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
+            if (includeImageGenTool) ImageGenToolCatalog.appendTo(tools)
+            if (includeCharacterMemoryTools) {
+                val temp = JSONArray().also(CharacterMemoryTools::appendSchemas)
+                for (index in 0 until temp.length()) {
+                    val schema = temp.getJSONObject(index)
+                    val name = schema.getJSONObject("function").getString("name")
+                    if (isToolEnabled(name)) {
+                        tools.put(schema)
+                    }
+                }
+            }
+        }
+    }
+}

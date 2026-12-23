@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+  <string name="role_library_title">Role plaza</string>
+  <string name="role_library_search">Search agents or departments</string>
+  <string name="role_library_entry_title">Role plaza</string>
+  <string name="role_library_entry_summary">328 expert roles grouped by department</string>
+  <string name="role_library_empty">No matching agents</string>
+  <string name="role_library_bind">Use as conversation role</string>
+  <string name="role_library_section_title">Roles</string>
+  <string name="role_library_start_chat">Start new chat</string>
+  <string name="role_library_bind_current">Bind to current conversation</string>
+  <string name="role_editor_title">Edit configuration</string>
+  <string name="role_editor_field_denied">Denied tools</string>
+  <string name="role_add_menu_title">Add</string>
+  <string name="role_add_menu_invite">Invite role</string>
+  <string name="role_add_menu_invite_summary">Pick an expert from the role plaza and bind it to this conversation</string>
+  <string name="character_add_create_summary">Create or import a character card for roleplay</string>
+  <string name="role_invite_picker_title">Invite role</string>
+  <string name="role_picker_title">Conversation role</string>
+  <string name="role_picker_none">No role (default assistant)</string>
+  <string name="scheduled_task_role_follow_none">No role</string>
+  <string name="role_picker_roleplay_unavailable">Roleplay conversations use the character card instead of a role</string>
+  <string name="role_editor_model_title">Model</string>
+  <string name="role_editor_model_follow">Follow conversation model</string>
+  <string name="role_editor_skills_title">Skills</string>
+  <string name="role_editor_mcp_title">MCP servers</string>
+  <string name="role_editor_all">All (unrestricted)</string>
+  <string name="role_editor_selected_count">%1$d selected</string>
+  <string name="role_editor_capability_section">Capabilities this role may use</string>
+  <string name="role_editor_cap_terminal">Terminal</string>
+  <string name="role_editor_cap_browser">Browser</string>
+  <string name="role_editor_cap_device">Device access</string>
+  <string name="role_editor_cap_sensitive_read">Sensitive reads</string>
+  <string name="role_editor_cap_sensitive_action">Sensitive actions</string>
+  <string name="role_editor_cap_subagent">Subagents</string>
+</resources>

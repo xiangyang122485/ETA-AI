@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scheduled_task_channel">定时任务</string>
+    <string name="scheduled_task_done">%1$s · 已完成</string>
+    <string name="scheduled_task_failed">%1$s · 执行失败</string>
+    <string name="scheduled_task_done_body">任务已执行完成。</string>
+    <string name="scheduled_task_failed_body">任务未完成。打开 Eta 可查看原因。</string>
+
+    <string name="route_scheduled_tasks">定时任务</string>
+    <string name="scheduled_tasks_empty_title">还没有定时任务</string>
+    <string name="scheduled_tasks_empty_summary">在对话里让助手安排任务。任务到点执行一次，结果以通知给出。</string>
+    <string name="scheduled_tasks_exact_alarm_summary">系统未允许 Eta 使用精确闹钟，到点可能晚几分钟触发。</string>
+    <string name="scheduled_tasks_exact_alarm_action">去设置</string>
+    <string name="scheduled_tasks_saved">已保存</string>
+    <string name="scheduled_tasks_deleted">已删除</string>
+    <string name="scheduled_tasks_run_started">已在后台开始执行</string>
+    <string name="scheduled_tasks_action_failed">操作失败，请重试。</string>
+    <string name="scheduled_tasks_run_now">立即运行</string>
+    <string name="scheduled_tasks_refresh">刷新</string>
+    <string name="scheduled_tasks_enabled">启用</string>
+    <string name="scheduled_tasks_delete">删除</string>
+    <string name="scheduled_tasks_delete_title">删除定时任务</string>
+    <string name="scheduled_tasks_delete_summary">删除后不再触发，历次结果只保留在通知里。</string>
+    <string name="scheduled_tasks_kind_daily">每天 %1$s</string>
+    <string name="scheduled_tasks_kind_once">定时 %1$s</string>
+    <string name="scheduled_tasks_kind_countdown">%1$d 分钟后</string>
+    <string name="scheduled_tasks_kind_every_minutes">每隔 %1$d 分钟</string>
+    <string name="scheduled_tasks_next">下次 %1$s</string>
+    <string name="scheduled_tasks_no_next">未排期</string>
+    <string name="scheduled_tasks_status_running">运行中</string>
+    <string name="scheduled_tasks_status_done">成功</string>
+    <string name="scheduled_tasks_status_failed">失败</string>
+    <string name="scheduled_tasks_status_idle">尚未运行</string>
+    <string name="scheduled_tasks_kind_event_power_connected">插入充电时</string>
+    <string name="scheduled_tasks_kind_event_power_disconnected">拔出充电时</string>
+    <string name="scheduled_tasks_kind_event_battery_low">电量低时</string>
+    <string name="scheduled_tasks_kind_event_boot_completed">设备重启后</string>
+    <string name="scheduled_tasks_waiting_event">等待事件</string>
+    <string name="scheduled_tasks_kind_event_notification">收到 %1$s 的通知时</string>
+    <string name="scheduled_tasks_kind_event_notification_keyword">收到 %1$s 含“%2$s”的通知时</string>
+</resources>

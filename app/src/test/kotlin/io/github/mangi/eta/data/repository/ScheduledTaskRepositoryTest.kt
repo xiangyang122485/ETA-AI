@@ -1,0 +1,358 @@
+package io.github.mangi.eta.data.repository
+
+import android.app.Application
+import android.content.Context
+import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.model.ScheduledTask
+import io.github.mangi.eta.data.model.ScheduledTaskDeliveryMode
+import io.github.mangi.eta.data.model.ScheduledTaskRun
+import io.github.mangi.eta.data.model.ScheduledTaskRunStatus
+import io.github.mangi.eta.data.model.ScheduledTaskSchedule
+import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
+import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
+import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = Application::class)
+class ScheduledTaskRepositoryTest {
+    private lateinit var context: Context
+    private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
+
+    @Before
+    fun setUp() {
+        EtaDatabase.closeForTests()
+        context = RuntimeEnvironment.getApplication()
+        ScheduledTaskRepository.init(context)
+    }
+
+    @After
+    fun tearDown() {
+        EtaDatabase.closeForTests()
+        context.deleteDatabase("eta.db")
+    }
+
+    @Test
+    fun saveUpdateMemoAndAutoDisableAfterConsecutiveFailures() = runBlocking {
+        val nowMs = ZonedDateTime.of(2026, 11, 19, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val created = ScheduledTaskRepository.saveTask(
+            task = ScheduledTask(
+                id = "task-watch",
+                name = "网页雷达",
+                prompt = "检查价格变化",
+                schedule = ScheduledTaskSchedule(kind = ScheduledTaskTriggerKind.INTERVAL, intervalMinutes = 60),
+                deliveryMode = ScheduledTaskDeliveryMode.ON_CHANGE,
+                sessionMode = ScheduledTaskSessionMode.ISOLATED,
+            ),
+            nowMs = nowMs,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertTrue(created.enabled)
+        assertFalse(created.showRunningNotification)
+        assertNotNull(created.nextRunAt)
+
+        val withProgress = ScheduledTaskRepository.saveTask(
+            task = created.copy(showRunningNotification = true),
+            nowMs = nowMs + 500,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertTrue(withProgress.showRunningNotification)
+        assertTrue(ScheduledTaskRepository.getTask(created.id, context)?.showRunningNotification == true)
+
+        assertTrue(ScheduledTaskRepository.updateMemo(created.id, "last_price=299", nowMs + 1000, context))
+        assertEquals("last_price=299", ScheduledTaskRepository.getTask(created.id, context)?.memo)
+
+        var lastCommit: ScheduledTaskRepository.FinishedRunCommit? = null
+        repeat(ScheduledTask.MAX_CONSECUTIVE_FAILURES) { index ->
+            val t = nowMs + (index + 1) * 60_000L
+            lastCommit = ScheduledTaskRepository.recordRunFinished(
+                run = ScheduledTaskRun(
+                    id = "run-$index",
+                    taskId = created.id,
+                    triggerSource = ScheduledTaskTriggerSource.SCHEDULE,
+                    scheduledForAt = t,
+                    startedAt = t,
+                    finishedAt = t + 2_000L,
+                    status = ScheduledTaskRunStatus.FAILED,
+                    summary = "HTTP 500",
+                ),
+                advanceSchedule = true,
+                nowMs = t + 2_000L,
+                defaultZone = zone,
+                rescheduleAlarm = false,
+                context = context,
+            )
+        }
+        val commit = requireNotNull(lastCommit)
+        assertTrue(commit.autoDisabledNow)
+        assertFalse(commit.task.enabled)
+        assertNull(commit.task.nextRunAt)
+        assertNotNull(commit.task.autoDisabledReason)
+
+        // 手动重新开启后应清零失败计数并恢复排期。
+        val reenabled = ScheduledTaskRepository.setEnabled(
+            taskId = created.id,
+            enabled = true,
+            nowMs = nowMs + 10 * 60_000L,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertNotNull(reenabled)
+        assertTrue(reenabled!!.enabled)
+        assertEquals(0, reenabled.consecutiveFailures)
+        assertNull(reenabled.autoDisabledReason)
+        assertNotNull(reenabled.nextRunAt)
+    }
+
+    @Test
+    fun pluginOwnerAndGenerationRoundTripAndSurviveUpdates() = runBlocking {
+        val nowMs = 1_794_600_000_000L
+        val taskId = "plugin-${UUID.randomUUID()}"
+        val runId = "plugin-run-${UUID.randomUUID()}"
+        val pluginGrants = setOf(
+            io.github.mangi.eta.plugin.PluginCapability.AGENT_TOOLS,
+            io.github.mangi.eta.plugin.PluginCapability.DEVICE,
+            io.github.mangi.eta.plugin.PluginCapability.TERMINAL,
+            io.github.mangi.eta.plugin.PluginCapability.MCP,
+        )
+        val created = ScheduledTaskRepository.savePluginTask(
+            task = ScheduledTask(id = taskId, name = "插件任务", prompt = "执行"),
+            ownerId = "demo.plugin",
+            activationGeneration = 7L,
+            grantedCapabilities = pluginGrants,
+            isCurrent = { true },
+            nowMs = nowMs,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertEquals("demo.plugin", created.pluginOwnerId)
+        assertEquals(7L, created.pluginActivationGeneration)
+        assertEquals(created, ScheduledTaskRepository.getTask(created.id, context))
+
+        val updated = ScheduledTaskRepository.savePluginTask(
+            task = created.copy(name = "修改后"),
+            ownerId = "demo.plugin",
+            activationGeneration = 7L,
+            grantedCapabilities = pluginGrants,
+            isCurrent = { true },
+            nowMs = nowMs + 1,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertEquals("demo.plugin", updated.pluginOwnerId)
+        assertEquals(7L, updated.pluginActivationGeneration)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                ScheduledTaskRepository.saveTask(
+                    task = updated.copy(pluginOwnerId = null, pluginActivationGeneration = null),
+                    nowMs = nowMs + 2,
+                    defaultZone = zone,
+                    rescheduleAlarm = false,
+                    context = context,
+                )
+            }
+        }
+
+        val rebound = ScheduledTaskRepository.savePluginTask(
+            task = updated.copy(name = "新代际显式接管"),
+            ownerId = "demo.plugin",
+            activationGeneration = 8L,
+            grantedCapabilities = pluginGrants,
+            isCurrent = { true },
+            nowMs = nowMs + 3,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertEquals(8L, rebound.pluginActivationGeneration)
+        val hostDisabled = ScheduledTaskRepository.savePluginTask(
+            task = rebound.copy(enabled = false),
+            ownerId = "demo.plugin",
+            activationGeneration = 8L,
+            grantedCapabilities = pluginGrants,
+            isCurrent = { true },
+            nowMs = nowMs + 4,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        assertFalse(hostDisabled.enabled)
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                ScheduledTaskRepository.saveTask(
+                    task = hostDisabled.copy(enabled = true),
+                    nowMs = nowMs + 5,
+                    defaultZone = zone,
+                    rescheduleAlarm = false,
+                    context = context,
+                )
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                ScheduledTaskRepository.savePluginTask(
+                    task = hostDisabled.copy(name = "越权重绑"),
+                    ownerId = "another.plugin",
+                    activationGeneration = 1L,
+                    grantedCapabilities = pluginGrants,
+                    isCurrent = { true },
+                    nowMs = nowMs + 6,
+                    defaultZone = zone,
+                    rescheduleAlarm = false,
+                    context = context,
+                )
+            }
+        }
+
+        val staleStarted = ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = runId,
+                taskId = rebound.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = nowMs + 4,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            context = context,
+            expectedPluginOwnerId = "demo.plugin",
+            expectedPluginActivationGeneration = 7L,
+        )
+        assertFalse(staleStarted)
+        assertEquals(8L, ScheduledTaskRepository.getTask(rebound.id, context)?.pluginActivationGeneration)
+        val revokedSameGenerationStart = ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = "$runId-revoked-start",
+                taskId = rebound.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = nowMs + 4,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            context = context,
+            expectedPluginOwnerId = "demo.plugin",
+            expectedPluginActivationGeneration = 8L,
+            isCurrentBinding = { false },
+        )
+        assertFalse(revokedSameGenerationStart)
+        assertNull(ScheduledTaskRepository.getRun("$runId-revoked-start", context))
+        val staleFinish = ScheduledTaskRepository.recordRunFinished(
+            run = ScheduledTaskRun(
+                id = "$runId-stale-finish",
+                taskId = rebound.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = nowMs + 4,
+                finishedAt = nowMs + 5,
+                status = ScheduledTaskRunStatus.DELIVERED,
+                summary = "late result",
+            ),
+            advanceSchedule = false,
+            rescheduleAlarm = false,
+            context = context,
+            expectedPluginOwnerId = "demo.plugin",
+            expectedPluginActivationGeneration = 8L,
+            isCurrentBinding = { false },
+        )
+        assertNull(staleFinish)
+        assertNull(ScheduledTaskRepository.getRun("$runId-stale-finish", context))
+        assertEquals(8L, ScheduledTaskRepository.getTask(rebound.id, context)?.pluginActivationGeneration)
+
+        val started = ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = "$runId-current",
+                taskId = rebound.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = nowMs + 5,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            context = context,
+            expectedPluginOwnerId = "demo.plugin",
+            expectedPluginActivationGeneration = 8L,
+        )
+        assertTrue(started)
+        assertTrue(ScheduledTaskRepository.deletePluginTask(rebound.id, "demo.plugin", 8L, false, context))
+        assertNull(ScheduledTaskRepository.getTask(rebound.id, context))
+        assertNull(ScheduledTaskRepository.getRun("$runId-current", context))
+    }
+
+    @Test
+    fun rejectsIncompleteOrInvalidPluginOwnership() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ScheduledTask(id = "bad-owner", name = "n", prompt = "p", pluginOwnerId = "demo.plugin")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ScheduledTask(id = "bad-generation", name = "n", prompt = "p", pluginActivationGeneration = 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ScheduledTask(id = "blank-owner", name = "n", prompt = "p", pluginOwnerId = "", pluginActivationGeneration = 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ScheduledTask(id = "zero-generation", name = "n", prompt = "p", pluginOwnerId = "demo.plugin", pluginActivationGeneration = 0L)
+        }
+    }
+
+    @Test
+    fun reconcileMarksDanglingRunningRunsAsFailed() = runBlocking {
+        val nowMs = ZonedDateTime.of(2026, 11, 19, 10, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val task = ScheduledTaskRepository.saveTask(
+            task = ScheduledTask(
+                id = "task-reconcile",
+                name = "测试任务",
+                prompt = "执行检查",
+                schedule = ScheduledTaskSchedule(kind = ScheduledTaskTriggerKind.DAILY, hour = 21, minute = 0),
+            ),
+            nowMs = nowMs,
+            defaultZone = zone,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        ScheduledTaskRepository.recordRunStarted(
+            run = ScheduledTaskRun(
+                id = "run-dangling",
+                taskId = task.id,
+                triggerSource = ScheduledTaskTriggerSource.MANUAL,
+                scheduledForAt = null,
+                startedAt = nowMs + 1000L,
+                status = ScheduledTaskRunStatus.RUNNING,
+            ),
+            context = context,
+        )
+        ScheduledTaskRepository.reconcileAfterRestartOrClockChange(
+            nowMs = nowMs + 5000L,
+            defaultZone = zone,
+            recomputeAllSchedules = true,
+            rescheduleAlarm = false,
+            context = context,
+        )
+        val run = ScheduledTaskRepository.getRun("run-dangling", context)
+        assertEquals(ScheduledTaskRunStatus.FAILED, run?.status)
+        val reloaded = ScheduledTaskRepository.getTask(task.id, context)
+        assertEquals(ScheduledTaskRunStatus.FAILED, reloaded?.lastStatus)
+        assertNotNull(reloaded?.nextRunAt)
+    }
+}

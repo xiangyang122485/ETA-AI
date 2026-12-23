@@ -1,0 +1,13 @@
+# Gradle / Android build caches
+.gradle/
+.kotlin/
+.localrelease/
+build/
+.cxx/
+*.iml
+.idea/
+local.properties
+
+# OS / editor
+.DS_Store
+Thumbs.db

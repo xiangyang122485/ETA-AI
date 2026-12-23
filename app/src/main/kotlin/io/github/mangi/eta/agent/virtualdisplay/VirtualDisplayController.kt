@@ -1,0 +1,930 @@
+package io.github.mangi.eta.agent.virtualdisplay
+
+import android.app.ActivityOptions
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.view.Display
+import android.view.WindowManager
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.scale
+import io.github.mangi.eta.EtaApp
+import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
+import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
+import io.github.mangi.eta.agent.device.DeviceToolContract
+import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.display.VirtualDisplayIdentity
+import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
+import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.safeLogType
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+
+/**
+ * 虚拟屏会话与生命周期中枢。
+ *
+ * 画面通过常驻 [ImageReader] 接收：
+ * - 收起态（仅胶囊微缩取景器可见）按 ~6fps 节流更新，兼顾真实动感与低功耗；
+ * - 展开态（画廊装裱视窗 / 用户手动接管）提升至 ~30fps 实时更新；
+ * - Agent 调用 observe_screen(include_screenshot=true) 时直接提取最新原尺寸 Bitmap，无需等待无障碍截图冷却。
+ */
+internal object VirtualDisplayController {
+
+    private val lock = Any()
+    private val creationLock = Any()
+    private val sessionState = VirtualDisplaySessionState()
+    private val mutableSnapshots = MutableStateFlow(VirtualDisplaySnapshot.Inactive)
+    val snapshots: StateFlow<VirtualDisplaySnapshot> = mutableSnapshots.asStateFlow()
+
+    private val frameSequenceGenerator = AtomicLong(0L)
+    private val touchSequenceGenerator = AtomicLong(0L)
+
+    @Volatile
+    private var highFrequencyPreview: Boolean = false
+
+    private var displayResources: VirtualDisplaySessionResources? = null
+    private var latestFullBitmap: Bitmap? = null
+    private var lastUiFrameAtElapsedMs: Long = 0L
+    private val mutedPackages = linkedSetOf<String>()
+
+    /**
+     * 外部屏（adb 建的 eta-vd）接管快照流时的屏号；-1 = 没有外部屏在接管。
+     *
+     * 这块屏不归本类的 [ImageReader] 管，画面要靠 [publishExternalFrame] 从外面喂进来。
+     * 两者只有一个能写快照：进程内会话在时外部屏一律让位（[ensureVirtualDisplay] 的语义不变）。
+     */
+    private var externalDisplayId: Int = -1
+    private var externalIdentity: VirtualDisplayIdentity? = null
+    private var externalAppName: String = ""
+
+    fun isBackendAvailable(rootAvailable: Boolean, lsposedAvailable: Boolean): Boolean =
+        rootAvailable || lsposedAvailable
+
+    fun setStageExpanded(expanded: Boolean) {
+        highFrequencyPreview = expanded
+    }
+
+    /** 胶囊画布是否展开：外部屏截帧泵据此决定要不要跑，收起时把截图门让给代理。 */
+    fun isStageExpanded(): Boolean = highFrequencyPreview
+
+    fun setUserControlling(controlling: Boolean) {
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (!current.active || current.userControlling == controlling) return
+            mutableSnapshots.value = current.copy(userControlling = controlling)
+            if (controlling) highFrequencyPreview = true
+        }
+    }
+
+    fun currentDisplayId(): Int = synchronized(lock) {
+        sessionState.active?.displayId ?: Display.DEFAULT_DISPLAY
+    }
+
+    /**
+     * 确保受信任虚拟屏已就绪并返回其 displayId；不可用时返回 null，由调用方平滑回退至物理主屏。
+     */
+    fun ensureVirtualDisplay(
+        context: Context,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ): Int? {
+        val appContext = context.applicationContext
+        val manager = appContext.getSystemService(DisplayManager::class.java) ?: return null
+        // 创建可包含 Binder 与 Root 等待；发布状态和释放不等待这把创建锁。
+        synchronized(creationLock) {
+            val existing = synchronized(lock) { sessionState.active }
+            if (existing != null) {
+                val bridge = synchronized(lock) { displayResources?.bridge }
+                if ((bridge == null || bridge.isAlive) && isDisplayUsable(manager, existing.displayId)) {
+                    synchronized(lock) {
+                        if (sessionState.isCurrent(existing.token)) return existing.displayId
+                    }
+                }
+                releaseSession(appContext, rootAvailable, existing.token)
+            }
+            val token = synchronized(lock) { sessionState.begin() }
+            val frameWorker = HandlerThread("eta-virtual-display-frame")
+            var reader: ImageReader? = null
+            var inProcessDisplay: VirtualDisplay? = null
+            var rootBridge: RootVirtualDisplayBridge? = null
+            var listener: DisplayManager.DisplayListener? = null
+            var accepted = false
+            try {
+                val (width, height, densityDpi) = resolvePhysicalDisplayMetrics(appContext)
+                frameWorker.start()
+                val frames = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+                reader = frames
+                val handler = Handler(frameWorker.looper)
+                frames.setOnImageAvailableListener(::onFrameAvailable, handler)
+                if (rootAvailable()) {
+                    rootBridge = RootVirtualDisplayBridge.create(
+                        appContext, frames.surface, width, height, densityDpi, rootAvailable,
+                    ) { process ->
+                        val ownsSession = synchronized(lock) {
+                            sessionState.isCurrent(token) && displayResources?.bridge?.process === process
+                        }
+                        if (ownsSession) releaseSession(appContext, rootAvailable, token)
+                    }
+                }
+                val id = rootBridge?.displayId ?: run {
+                    if (EtaApp.serviceInstance == null) return null
+                    inProcessDisplay = tryCreateInProcessVirtualDisplay(
+                        appContext, frames.surface, width, height, densityDpi,
+                    )
+                    inProcessDisplay?.display?.displayId ?: return null
+                }
+                listener = object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
+                    override fun onDisplayChanged(displayId: Int) {
+                        if (displayId == id && !isDisplayUsable(manager, id)) {
+                            releaseSession(appContext, rootAvailable, token)
+                        }
+                    }
+                    override fun onDisplayRemoved(displayId: Int) {
+                        if (displayId == id) releaseSession(appContext, rootAvailable, token)
+                    }
+                }
+                manager.registerDisplayListener(listener, handler)
+                if (!isDisplayUsable(manager, id)) {
+                    val display = runCatching { manager.getDisplay(id) }.getOrNull()
+                    val flags = display?.flags ?: 0
+                    AndroidAgentLogger.warn(
+                        "Virtual display rejected: displayId=$id reason=DISPLAY_NOT_USABLE " +
+                            "present=${display != null} valid=${display?.isValid == true} " +
+                            "flags=0x${Integer.toHexString(flags)} " +
+                            "missing=${CanvasRoutingPolicy.missingDisplayFlagsDescription(flags)}",
+                    )
+                    return null
+                }
+                synchronized(lock) {
+                    if (rootBridge?.isAlive == false || !sessionState.activate(token, id)) return null
+                    displayResources = VirtualDisplaySessionResources(
+                        frames, frameWorker, inProcessDisplay, rootBridge, manager, listener,
+                    )
+                    mutableSnapshots.value = VirtualDisplaySnapshot(
+                        active = true,
+                        displayId = id,
+                        width = width,
+                        height = height,
+                    )
+                    accepted = true
+                }
+                AndroidAgentLogger.info("Virtual display ready: displayId=$id size=${width}x$height")
+                return id
+            } catch (exception: Exception) {
+                AndroidAgentLogger.warn("Virtual display creation failed: type=${exception.safeLogType()}")
+                return null
+            } finally {
+                if (!accepted) {
+                    synchronized(lock) { sessionState.invalidate(token) }
+                    VirtualDisplaySessionResources(
+                        reader, frameWorker, inProcessDisplay, rootBridge, manager, listener,
+                    ).close()
+                }
+            }
+        }
+    }
+
+    private fun isDisplayUsable(manager: DisplayManager, displayId: Int): Boolean = try {
+        val display = manager.getDisplay(displayId)
+        display != null && display.isValid && CanvasRoutingPolicy.hasRequiredDisplayFlags(display.flags)
+    } catch (exception: Exception) {
+        AndroidAgentLogger.warnThrottled("virtual_display_validation_failed") {
+            "Virtual display validation failed: type=${exception.safeLogType()}"
+        }
+        false
+    }
+
+    /**
+     * 在虚拟屏上启动指定应用，并对其施加后台音频焦点静默保护。
+     */
+    fun launchAppOnVirtualDisplay(
+        context: Context,
+        packageName: String,
+        appName: String,
+        launchIntent: Intent,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+        checkCancellation: () -> Unit = {},
+    ): Int? {
+        checkCancellation()
+        val displayId = ensureVirtualDisplay(context, rootAvailable) ?: return null
+        checkCancellation()
+        val appContext = context.applicationContext
+        mutePackageAudioFocusIfPossible(appContext, packageName, rootAvailable)
+
+        var launchedByRoot = false
+        if (rootAvailable()) {
+            val userId = DeviceToolContract.appUserId(appContext)
+            val component = launchIntent.component?.flattenToShortString()
+            if (!component.isNullOrBlank()) {
+                val cmd = "am start --user $userId --display $displayId -n ${DeviceToolContract.quote(component)}"
+                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+                try {
+                    launchedByRoot = exec.execute(cmd, timeoutMillis = 6_000L).exitCode == 0
+                } finally {
+                    exec.close()
+                }
+            }
+        }
+
+        if (!launchedByRoot) {
+            checkCancellation()
+            val startedInProcess = runCatching {
+                val intent = Intent(launchIntent).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                }
+                val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+                appContext.startActivity(intent, options.toBundle())
+                true
+            }.getOrElse { throwable ->
+                AndroidAgentLogger.debug {
+                    "Virtual display startActivity in-process fallback: type=${throwable.safeLogType()}"
+                }
+                false
+            }
+            if (!startedInProcess) return null
+        }
+
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (current.active && current.displayId == displayId) {
+                mutableSnapshots.value = current.copy(
+                    appName = appName,
+                    packageName = packageName,
+                    materializingToMain = false,
+                )
+            }
+        }
+        return displayId
+    }
+
+    /**
+     * 在虚拟屏上打开外部 URI。
+     */
+    fun openUriOnVirtualDisplay(
+        context: Context,
+        intent: Intent,
+        targetLabel: String,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+        checkCancellation: () -> Unit = {},
+    ): Int? {
+        checkCancellation()
+        val displayId = ensureVirtualDisplay(context, rootAvailable) ?: return null
+        checkCancellation()
+        val appContext = context.applicationContext
+        val started = runCatching {
+            val launch = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+            appContext.startActivity(launch, options.toBundle())
+            true
+        }.getOrDefault(false)
+
+        if (!started && rootAvailable()) {
+            checkCancellation()
+            val uriString = intent.dataString ?: return null
+            val userId = DeviceToolContract.appUserId(appContext)
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            val ok = try {
+                exec.execute(
+                    "am start --user $userId --display $displayId -a android.intent.action.VIEW -d ${DeviceToolContract.quote(uriString)}",
+                    timeoutMillis = 20_000L,
+                ).exitCode == 0
+            } finally {
+                exec.close()
+            }
+            if (!ok) return null
+        } else if (!started) {
+            return null
+        }
+
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (current.active && current.displayId == displayId) {
+                mutableSnapshots.value = current.copy(
+                    appName = targetLabel.ifBlank { current.appName },
+                    materializingToMain = false,
+                )
+            }
+        }
+        return displayId
+    }
+
+    /**
+     * 将虚拟屏中正在运行的应用无缝破壁移交到物理主屏（DEFAULT_DISPLAY）。
+     * 先触发 UI 层的 260ms 全屏放大贴合过渡，同时在底层原位迁移 RootTask。
+     */
+    fun handoffToMainDisplay(
+        context: Context,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ): Boolean {
+        val snapshot = synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (!current.active || !CanvasRoutingPolicy.isVirtualDisplay(current.displayId)) {
+                return false
+            }
+            mutableSnapshots.value = current.copy(
+                userControlling = false,
+                materializingToMain = true,
+            )
+            highFrequencyPreview = true
+            current
+        }
+
+        val appContext = context.applicationContext
+        restoreMutedPackages(appContext, rootAvailable)
+
+        val moved = moveVirtualTaskToMainDisplay(
+            context = appContext,
+            displayId = snapshot.displayId,
+            packageName = snapshot.packageName,
+            rootAvailable = rootAvailable,
+        )
+
+        // 留出 260ms 让 VirtualDisplayMaterializeOverlay 完成从画板到物理全屏的弹簧贴合动画
+        try {
+            Thread.sleep(260L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+
+        release(appContext, rootAvailable)
+        return moved
+    }
+
+    /**
+     * 当虚拟屏内部发生跨应用跳转（如从应用 A 跳往应用 B 或拉起授权页）时，同步更新当前虚拟屏承载的包名与应用名。
+     */
+    fun onTopPackageObserved(
+        context: Context,
+        observedPackage: String,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ) {
+        val pkg = observedPackage.trim()
+        if (pkg.isBlank() || pkg == "android" || pkg == "com.android.systemui" || pkg == context.packageName) return
+        val current = synchronized(lock) { mutableSnapshots.value }
+        if (!current.active || current.packageName == pkg) return
+        val appContext = context.applicationContext
+        val resolvedName = runCatching {
+            val pm = appContext.packageManager
+            val info = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(info).toString().trim().takeIf { it.isNotBlank() }
+        }.getOrNull() ?: pkg
+        mutePackageAudioFocusIfPossible(appContext, pkg, rootAvailable)
+        synchronized(lock) {
+            val latest = mutableSnapshots.value
+            if (latest.active && latest.packageName != pkg) {
+                mutableSnapshots.value = latest.copy(
+                    packageName = pkg,
+                    appName = resolvedName,
+                )
+            }
+        }
+    }
+    fun captureScreenshotBitmap(waitUpToMs: Long = 450L): Bitmap? {
+        val deadline = SystemClock.elapsedRealtime() + waitUpToMs.coerceAtLeast(0L)
+        while (true) {
+            synchronized(lock) {
+                val bmp = latestFullBitmap
+                if (bmp != null && !bmp.isRecycled) {
+                    return runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                }
+                if (sessionState.active == null) return null
+            }
+            if (SystemClock.elapsedRealtime() >= deadline) return null
+            try {
+                Thread.sleep(40L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+    }
+
+    /**
+     * 让 adb 虚拟屏接管快照流：屏号/尺寸来自设备侧账本，画面随后由 [publishExternalFrame] 喂。
+     *
+     * 只在没有进程内会话时接管。接管之后官方胶囊微缩镜、画廊画布、涟漪坐标换算都照常复用；
+     * 唯一区别是帧不是本类解码出来的，而是外部抓帧/推流。
+     */
+    fun publishExternalDisplay(
+        displayId: Int,
+        width: Int,
+        height: Int,
+        identity: VirtualDisplayIdentity?,
+    ) {
+        if (displayId <= 0 || width <= 0 || height <= 0 || identity == null) return
+        synchronized(lock) {
+            if (sessionState.active != null) return
+            externalDisplayId = displayId
+            val current = mutableSnapshots.value
+            if (current.active && current.displayId == displayId && current.identity == identity) {
+                if (current.width != width || current.height != height) {
+                    mutableSnapshots.value = current.copy(width = width, height = height)
+                }
+                return
+            }
+            externalIdentity = identity
+            externalAppName = ""
+            mutableSnapshots.value = VirtualDisplaySnapshot(
+                active = true,
+                displayId = displayId,
+                width = width,
+                height = height,
+                identity = identity,
+            )
+        }
+    }
+
+    /**
+     * 外部屏的一帧。已在快照里被画着的那张不回收——Compose 可能还压在渲染队列里；
+     * 交给 GC 处理比冒一次 "trying to use a recycled bitmap" 稳定。
+     */
+    fun publishExternalFrame(
+        bitmap: Bitmap,
+        appPackage: String,
+        appName: String = "",
+        identity: VirtualDisplayIdentity?,
+    ) {
+        synchronized(lock) {
+            val accepted = sessionState.active == null && externalDisplayId > 0 && identity != null &&
+                externalIdentity == identity &&
+                mutableSnapshots.value.let { it.active && it.identity == identity && it.displayId == externalDisplayId }
+            if (!accepted) {
+                if (!bitmap.isRecycled) bitmap.recycle()
+                return
+            }
+            if (appName.isNotBlank()) externalAppName = appName
+            val current = mutableSnapshots.value
+            mutableSnapshots.value = current.copy(
+                frame = bitmap.asImageBitmap(),
+                frameSequence = frameSequenceGenerator.incrementAndGet(),
+                packageName = appPackage.ifBlank { current.packageName },
+                appName = externalAppName.ifBlank { current.appName },
+            )
+        }
+    }
+
+    /** adb 屏收掉了/降载了：快照回到 Inactive，胶囊与画布跟着收。 */
+    fun clearExternalDisplay() {
+        synchronized(lock) {
+            if (externalDisplayId < 0) return
+            externalDisplayId = -1
+            externalIdentity = null
+            externalAppName = ""
+            if (sessionState.active == null) {
+                mutableSnapshots.value = VirtualDisplaySnapshot.Inactive
+            }
+        }
+    }
+
+    fun emitTapEffect(x: Int, y: Int, longPress: Boolean = false) {
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (!current.active || current.width <= 0 || current.height <= 0) return
+            val nx = (x.toFloat() / current.width).coerceIn(0f, 1f)
+            val ny = (y.toFloat() / current.height).coerceIn(0f, 1f)
+            val effect = VirtualTouchEffect.Tap(
+                sequence = touchSequenceGenerator.incrementAndGet(),
+                createdAtMs = SystemClock.uptimeMillis(),
+                normalizedX = nx,
+                normalizedY = ny,
+                longPress = longPress,
+            )
+            mutableSnapshots.value = current.copy(touchEffect = effect)
+        }
+    }
+
+    fun emitSwipeEffect(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 420) {
+        synchronized(lock) {
+            val current = mutableSnapshots.value
+            if (!current.active || current.width <= 0 || current.height <= 0) return
+            val effect = VirtualTouchEffect.Swipe(
+                sequence = touchSequenceGenerator.incrementAndGet(),
+                createdAtMs = SystemClock.uptimeMillis(),
+                startX = (x1.toFloat() / current.width).coerceIn(0f, 1f),
+                startY = (y1.toFloat() / current.height).coerceIn(0f, 1f),
+                endX = (x2.toFloat() / current.width).coerceIn(0f, 1f),
+                endY = (y2.toFloat() / current.height).coerceIn(0f, 1f),
+                durationMs = durationMs.coerceIn(160, 1_500),
+            )
+            mutableSnapshots.value = current.copy(touchEffect = effect)
+        }
+    }
+
+    /**
+     * 用户在画廊视窗画布上直接触摸时，将归一化坐标注入虚拟屏。
+     */
+    fun dispatchUserTapOnCanvas(
+        normalizedX: Float,
+        normalizedY: Float,
+        longPress: Boolean = false,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ) {
+        val snapshot = mutableSnapshots.value
+        if (!snapshot.active || !CanvasRoutingPolicy.isVirtualDisplay(snapshot.displayId)) return
+        if (!canvasIdentityCurrent(snapshot.identity)) return
+        val x = (normalizedX.coerceIn(0f, 1f) * (snapshot.width - 1)).roundToInt()
+        val y = (normalizedY.coerceIn(0f, 1f) * (snapshot.height - 1)).roundToInt()
+        emitTapEffect(x, y, longPress = longPress)
+        thread(name = "eta-vd-user-tap", isDaemon = true) {
+            if (!canvasIdentityCurrent(snapshot.identity)) return@thread
+            val duration = if (longPress) 650L else 55L
+            val dispatched = AgentAccessibilityService.current()
+                ?.gestureTap(x.toFloat(), y.toFloat(), durationMs = duration, displayId = snapshot.displayId)
+                ?.ok == true
+            if (!dispatched && canvasIdentityCurrent(snapshot.identity) && rootAvailable()) {
+                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+                try {
+                    val cmd = if (longPress) {
+                        "input -d ${snapshot.displayId} swipe $x $y $x $y 650"
+                    } else {
+                        "input -d ${snapshot.displayId} tap $x $y"
+                    }
+                    exec.execute(cmd, timeoutMillis = 5_000L)
+                } finally {
+                    exec.close()
+                }
+            }
+        }
+    }
+
+    fun dispatchUserSwipeOnCanvas(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Int = 320,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ) {
+        val snapshot = mutableSnapshots.value
+        if (!snapshot.active || !CanvasRoutingPolicy.isVirtualDisplay(snapshot.displayId)) return
+        if (!canvasIdentityCurrent(snapshot.identity)) return
+        val x1 = (startX.coerceIn(0f, 1f) * (snapshot.width - 1)).roundToInt()
+        val y1 = (startY.coerceIn(0f, 1f) * (snapshot.height - 1)).roundToInt()
+        val x2 = (endX.coerceIn(0f, 1f) * (snapshot.width - 1)).roundToInt()
+        val y2 = (endY.coerceIn(0f, 1f) * (snapshot.height - 1)).roundToInt()
+        val safeDuration = durationMs.coerceIn(140, 1_000)
+        emitSwipeEffect(x1, y1, x2, y2, safeDuration)
+        thread(name = "eta-vd-user-swipe", isDaemon = true) {
+            if (!canvasIdentityCurrent(snapshot.identity)) return@thread
+            val dispatched = AgentAccessibilityService.current()
+                ?.gestureSwipe(
+                    x1.toFloat(),
+                    y1.toFloat(),
+                    x2.toFloat(),
+                    y2.toFloat(),
+                    durationMs = safeDuration.toLong(),
+                    displayId = snapshot.displayId,
+                )?.ok == true
+            if (!dispatched && canvasIdentityCurrent(snapshot.identity) && rootAvailable()) {
+                val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+                try {
+                    exec.execute(
+                        "input -d ${snapshot.displayId} swipe $x1 $y1 $x2 $y2 $safeDuration",
+                        timeoutMillis = 5_000L,
+                    )
+                } finally {
+                    exec.close()
+                }
+            }
+        }
+    }
+
+    private fun canvasIdentityCurrent(identity: VirtualDisplayIdentity?): Boolean = synchronized(lock) {
+        if (externalDisplayId < 0) return@synchronized identity == null
+        if (identity == null || externalIdentity != identity) return@synchronized false
+        val state = VirtualScreenCoordinator.displayState.value ?: return@synchronized false
+        state.isHolding && state.isAlive() && !state.parked &&
+            state.displayId == identity.displayId && state.pid == identity.ownerPid &&
+            VirtualScreenCoordinator.identityFor(state) == identity
+    }
+
+    fun release(
+        context: Context? = null,
+        rootAvailable: () -> Boolean = { RootAccess.isGranted },
+    ) = releaseSession(context, rootAvailable)
+
+    private fun releaseSession(
+        context: Context?,
+        rootAvailable: () -> Boolean,
+        expected: VirtualDisplaySessionState.Token? = null,
+    ) {
+        val resources = synchronized(lock) {
+            if (expected != null && !sessionState.isCurrent(expected)) return
+            sessionState.invalidate()
+            highFrequencyPreview = false
+            externalDisplayId = -1
+            externalIdentity = null
+            externalAppName = ""
+            mutableSnapshots.value = VirtualDisplaySnapshot.Inactive
+            if (context != null && mutedPackages.isNotEmpty()) {
+                restoreMutedPackages(context.applicationContext, rootAvailable)
+            } else {
+                mutedPackages.clear()
+            }
+            val detached = displayResources
+            displayResources = null
+            latestFullBitmap?.let { if (!it.isRecycled) it.recycle() }
+            latestFullBitmap = null
+            lastUiFrameAtElapsedMs = 0L
+            detached
+        }
+        if (resources != null) {
+            thread(name = "eta-vd-cleanup", isDaemon = true) { resources.close() }
+        }
+    }
+
+    private fun onFrameAvailable(reader: ImageReader) {
+        val image = try {
+            reader.acquireLatestImage()
+        } catch (_: Throwable) {
+            null
+        } ?: return
+
+        try {
+            val now = SystemClock.elapsedRealtime()
+            val minIntervalMs = if (highFrequencyPreview) 30L else 160L
+            val shouldUpdateUi = now - lastUiFrameAtElapsedMs >= minIntervalMs || latestFullBitmap == null
+
+            val bitmap = decodeImageToBitmap(image) ?: return
+            var oldBitmap: Bitmap? = null
+            synchronized(lock) {
+                if (sessionState.active == null || displayResources?.reader !== reader) {
+                    bitmap.recycle()
+                    return
+                }
+                oldBitmap = latestFullBitmap
+                latestFullBitmap = bitmap
+                if (shouldUpdateUi) {
+                    lastUiFrameAtElapsedMs = now
+                    val current = mutableSnapshots.value
+                    if (current.active) {
+                        // 预览只在有人接的时候才做：这一份是界面专用的一次性拷贝，快照不在用时
+                        // 做出来的那一张没有任何人持有，每帧都要等一轮 GC 才放手。
+                        val previewBitmap = createUiPreviewBitmap(bitmap)
+                        mutableSnapshots.value = current.copy(
+                            frame = previewBitmap.asImageBitmap(),
+                            frameSequence = frameSequenceGenerator.incrementAndGet(),
+                        )
+                    }
+                }
+            }
+            oldBitmap?.let { old ->
+                if (!old.isRecycled) old.recycle()
+            }
+        } catch (_: Throwable) {
+            // 单帧解码异常不影响后续帧流
+        } finally {
+            runCatching { image.close() }
+        }
+    }
+
+    private fun decodeImageToBitmap(image: Image): Bitmap? {
+        val width = image.width
+        val height = image.height
+        if (width <= 0 || height <= 0) return null
+
+        // 优先直接通过 HardwareBuffer 映射，避免不同 ROM Gralloc 行尾 padding 差异导致的 BufferUnderflowException
+        runCatching {
+            image.hardwareBuffer?.use { hb ->
+                val wrapped = Bitmap.wrapHardwareBuffer(hb, ColorSpace.get(ColorSpace.Named.SRGB))
+                if (wrapped != null) {
+                    try {
+                        return wrapped.copy(Bitmap.Config.ARGB_8888, false)
+                    } finally {
+                        if (!wrapped.isRecycled) wrapped.recycle()
+                    }
+                }
+            }
+        }
+
+        val plane = image.planes.firstOrNull() ?: return null
+        val buffer = plane.buffer ?: return null
+        buffer.rewind()
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride <= 0 || rowStride <= 0) return null
+        val rowPadding = rowStride - pixelStride * width
+        val paddedWidth = width + rowPadding / pixelStride
+        if (paddedWidth < width) return null
+
+        val requiredBytes = paddedWidth * height * 4
+        val safeHeight = if (buffer.remaining() >= requiredBytes) {
+            height
+        } else {
+            (buffer.remaining() / (paddedWidth * 4)).coerceAtMost(height)
+        }
+        if (safeHeight <= 0) return null
+
+        val rawBitmap = Bitmap.createBitmap(paddedWidth, safeHeight, Bitmap.Config.ARGB_8888)
+        rawBitmap.copyPixelsFromBuffer(buffer)
+        return if (paddedWidth == width && safeHeight == height) {
+            rawBitmap
+        } else {
+            val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, width, safeHeight)
+            rawBitmap.recycle()
+            cropped
+        }
+    }
+
+    private fun createUiPreviewBitmap(source: Bitmap): Bitmap {
+        val maxTargetHeight = if (highFrequencyPreview) 1080 else 480
+        if (source.height <= maxTargetHeight) {
+            return source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val ratio = maxTargetHeight.toFloat() / source.height.toFloat()
+        val targetW = (source.width * ratio).roundToInt().coerceAtLeast(1)
+        val targetH = maxTargetHeight
+        return source.scale(targetW, targetH)
+    }
+
+    @android.annotation.SuppressLint("WrongConstant")
+    private fun tryCreateInProcessVirtualDisplay(
+        appContext: Context,
+        surface: android.view.Surface,
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+    ): VirtualDisplay? = runCatching {
+        runCatching { HiddenApiBypass.addHiddenApiExemptions("Landroid/hardware/display/") }
+        val dm = appContext.getSystemService(DisplayManager::class.java) ?: return@runCatching null
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Api34VirtualDisplayFactory.create(
+                dm,
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS,
+            )
+        } else {
+            dm.createVirtualDisplay(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS,
+            )
+        }
+    }.getOrNull()
+
+    private fun moveVirtualTaskToMainDisplay(
+        context: Context,
+        displayId: Int,
+        packageName: String,
+        rootAvailable: () -> Boolean,
+    ): Boolean {
+        // 1. 尝试进程内通过 system_server Hook 放行的 getAllRootTaskInfosOnDisplay + moveRootTaskToDisplay 迁移
+        runCatching {
+            HiddenApiBypass.addHiddenApiExemptions(
+                "Landroid/os/",
+                "Landroid/app/ActivityTaskManager",
+                "Landroid/app/IActivityTaskManager",
+                "Landroid/app/TaskInfo",
+            )
+        }
+        val inProcessResult = VirtualDisplayTaskMover.moveVirtualTaskToMainDisplay(
+            atmService = VirtualDisplayTaskMover.resolveActivityTaskManager(),
+            virtualDisplayId = displayId,
+            expectedPackage = packageName,
+            focusAfterMove = false,
+        )
+        if (inProcessResult.ok) return true
+
+        // 2. Root 特权桥调用 moveRootTaskToDisplay
+        if (rootAvailable()) {
+            val apkPath = context.applicationInfo.sourceDir
+            val cmd = "CLASSPATH=${DeviceToolContract.quote(apkPath)} app_process /system/bin " +
+                "io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain"
+            val req = JSONObject()
+                .put("action", "move_to_main")
+                .put("display_id", displayId)
+                .put("package_name", packageName)
+                .toString() + "\n"
+            val supervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
+            val proc = supervisor.startShellProcess(ExecutionIdentity.ROOT, cmd, mergeStderr = true)
+            if (proc != null) {
+                val bridgeResult = try {
+                    proc.outputStream.write(req.toByteArray(Charsets.UTF_8))
+                    proc.outputStream.flush()
+                    proc.outputStream.close()
+                    val out = proc.inputStream.bufferedReader().readText()
+                    proc.waitFor(4, TimeUnit.SECONDS)
+                    VirtualDisplayTaskMover.parseBridgeResult(out)
+                        ?: VirtualDisplayTaskMover.MoveResult(ok = false, code = "BRIDGE_NO_RESULT")
+                } catch (_: Throwable) {
+                    VirtualDisplayTaskMover.MoveResult(ok = false, code = "BRIDGE_IO_ERROR")
+                } finally {
+                    supervisor.beginClosing()
+                    if (proc.isAlive) supervisor.terminateAndReap(proc) else supervisor.reapProcess(proc)
+                    supervisor.unregisterProcess(proc)
+                }
+                if (bridgeResult.ok) return true
+            }
+        }
+
+        // 3. 兜底：以 SINGLE_TOP + NEW_TASK 在 DEFAULT_DISPLAY 唤起该应用
+        if (packageName.isNotBlank()) {
+            val launched = runCatching {
+                val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    ?: return@runCatching false
+                val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+                context.startActivity(intent, options.toBundle())
+                true
+            }.getOrDefault(false)
+            if (launched) return true
+        }
+        return false
+    }
+
+    private fun mutePackageAudioFocusIfPossible(
+        context: Context,
+        packageName: String,
+        rootAvailable: () -> Boolean,
+    ) {
+        if (!rootAvailable() || !DeviceToolContract.validPackageName(packageName)) return
+        val added = synchronized(lock) { mutedPackages.add(packageName) }
+        if (!added) return
+        val userId = DeviceToolContract.appUserId(context)
+        thread(name = "eta-vd-audio-shield", isDaemon = true) {
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            try {
+                exec.execute(
+                    "cmd appops set --user $userId ${DeviceToolContract.quote(packageName)} TAKE_AUDIO_FOCUS ignore",
+                    timeoutMillis = 3_000L,
+                )
+            } catch (_: Throwable) {
+                // 忽略部分 ROM appops 差异
+            } finally {
+                exec.close()
+            }
+        }
+    }
+
+    private fun restoreMutedPackages(
+        context: Context,
+        rootAvailable: () -> Boolean,
+    ) {
+        val toRestore = synchronized(lock) {
+            val copy = mutedPackages.toList()
+            mutedPackages.clear()
+            copy
+        }
+        if (toRestore.isEmpty() || !rootAvailable()) return
+        val userId = DeviceToolContract.appUserId(context)
+        thread(name = "eta-vd-audio-restore", isDaemon = true) {
+            val exec = BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = rootAvailable)
+            try {
+                for (pkg in toRestore) {
+                    if (!DeviceToolContract.validPackageName(pkg)) continue
+                    exec.execute(
+                        "cmd appops set --user $userId ${DeviceToolContract.quote(pkg)} TAKE_AUDIO_FOCUS allow",
+                        timeoutMillis = 3_000L,
+                    )
+                }
+            } catch (_: Throwable) {
+            } finally {
+                exec.close()
+            }
+        }
+    }
+
+    private fun resolvePhysicalDisplayMetrics(context: Context): Triple<Int, Int, Int> {
+        val dm = context.resources.displayMetrics
+        var width = dm.widthPixels.coerceAtLeast(720)
+        var height = dm.heightPixels.coerceAtLeast(1280)
+        val density = dm.densityDpi.coerceIn(160, 640)
+        runCatching {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            val point = Point()
+            @Suppress("DEPRECATION")
+            wm?.defaultDisplay?.getRealSize(point)
+            if (point.x > 0 && point.y > 0) {
+                width = point.x
+                height = point.y
+            }
+        }
+        return Triple(width, height, density)
+    }
+}

@@ -1,0 +1,2162 @@
+package io.github.mangi.eta.plugin
+
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.zip.ZipFile
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import io.github.mangi.eta.data.model.ScheduledTask
+import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
+import io.github.mangi.eta.data.model.ScheduledTaskSchedule
+import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+
+internal data class EtapToolDefinition(
+    val name: String,
+    val schema: JSONObject,
+    val script: String?,
+    val risk: PluginToolRisk,
+    val browserAction: String? = null,
+    val requiredCapabilities: Set<String> = emptySet(),
+    val fileOperation: String? = null,
+)
+
+internal data class EtapStaticFeatureDefinition(
+    val id: String,
+    val title: String,
+    val description: String,
+    val response: String,
+)
+
+internal data class EtapHookDefinition(
+    val id: String,
+    val event: AgentLifecycleEventType,
+    val script: String,
+)
+
+internal data class EtapWorkflowDefinition(val id: String, val script: String)
+
+internal data class EtapToolReviewDefinition(val id: String, val script: String)
+
+internal data class EtapProviderAdapterDefinition(val baseUrl: String, val script: String)
+
+internal data class EtapExecutionEnvironmentDefinition(
+    val id: String,
+    val label: String,
+    val aliases: Set<String>,
+    val script: String,
+    val terminalProfiles: List<TerminalProfileContribution>,
+)
+
+/** Static host-scheduled task definition; it contains no executable code or host objects. */
+internal data class EtapSchedulerTaskDefinition(
+    val taskId: String,
+    val name: String,
+    val prompt: String,
+    val eventKey: String,
+    val sourcePackageName: String? = null,
+)
+
+/** Static allowlisted event subscription declaration. */
+internal data class EtapBackgroundEventDefinition(
+    val eventKey: String,
+    val script: String,
+    val sourcePackageName: String? = null,
+)
+
+internal data class EtapObserverDefinition(
+    val id: String,
+    val events: Set<AgentLifecycleEventType>,
+    val script: String,
+)
+
+internal data class EtapBrowserSessionProviderDefinition(val id: String, val script: String)
+
+data class EtapThemeContribution(
+    val id: String,
+    val label: String,
+    val light: Map<String, Long>,
+    val dark: Map<String, Long>,
+    val backgroundImage: ByteArray? = null,
+    val backgroundAlpha: Float = 0.55f,
+)
+
+data class EtapStartupAnimationContribution(
+    val id: String,
+    val label: String,
+    val text: String,
+    val backgroundColor: Long,
+    val foregroundColor: Long,
+    val durationMs: Int,
+    val fadeInMs: Int,
+    val scaleFrom: Float,
+    val frames: List<ByteArray> = emptyList(),
+    val frameDurationMs: Int = 100,
+)
+
+internal data class EtapExecutionBackendDefinition(
+    val backendId: String,
+    val label: String,
+    val aliases: Set<String>,
+    val workspace: Boolean,
+    val fileOperations: Set<String>,
+    val command: Boolean,
+)
+
+internal data class LoadedEtapPackage(
+    val manifest: PluginManifest,
+    val tools: List<EtapToolDefinition>,
+    val skills: List<SkillContribution> = emptyList(),
+    val promptSegments: List<PromptSegment> = emptyList(),
+    val promptPresets: List<PromptPresetContribution> = emptyList(),
+    val uiPages: List<UiPageContribution> = emptyList(),
+    val browserUi: List<BrowserUiContribution> = emptyList(),
+    val themes: List<EtapThemeContribution> = emptyList(),
+    val startupAnimations: List<EtapStartupAnimationContribution> = emptyList(),
+    val features: List<EtapStaticFeatureDefinition> = emptyList(),
+    val mcpServers: List<McpServerContribution> = emptyList(),
+    val contextSources: List<ContextSourceContribution> = emptyList(),
+    val schedulerTasks: List<EtapSchedulerTaskDefinition> = emptyList(),
+    val backgroundEvents: List<EtapBackgroundEventDefinition> = emptyList(),
+    val hooks: List<EtapHookDefinition> = emptyList(),
+    val workflows: List<EtapWorkflowDefinition> = emptyList(),
+    val toolReviews: List<EtapToolReviewDefinition> = emptyList(),
+    val providerAdapters: List<EtapProviderAdapterDefinition> = emptyList(),
+    val executionEnvironments: List<EtapExecutionEnvironmentDefinition> = emptyList(),
+    val observers: List<EtapObserverDefinition> = emptyList(),
+    val browserSessionProviders: List<EtapBrowserSessionProviderDefinition> = emptyList(),
+    val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
+    val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
+    val settingsSchema: EtapPluginSettingsSchema? = null,
+) {
+    fun asPlugin(): EtaPlugin = object : EtaPlugin {
+        override fun enable(context: PluginContext) {
+            tools.forEach { tool ->
+                context.contribute(
+                    ExtensionPoints.AGENT_TOOLS,
+                    AgentToolContribution(
+                        name = tool.name,
+                        schema = tool.schema,
+                        risk = tool.risk,
+                        requiredCapabilities = tool.requiredCapabilities,
+                        isolatedScript = tool.script,
+                        browserAction = tool.browserAction,
+                        fileOperation = tool.fileOperation,
+                    ),
+                )
+            }
+            skills.forEach { skill -> context.contribute(ExtensionPoints.SKILLS, skill) }
+            promptSegments.forEach { segment -> context.contribute(ExtensionPoints.PROMPT_SEGMENTS, segment) }
+            promptPresets.forEach { preset -> context.contribute(ExtensionPoints.PROMPT_PRESETS, preset) }
+            uiPages.forEach { page ->
+                context.contribute(ExtensionPoints.UI_PAGES, page.copy(spec = JSONObject(page.spec.toString())))
+                context.contribute(
+                    ExtensionPoints.SETTINGS_ENTRIES,
+                    SettingsEntryContribution(page.id, page.title),
+                )
+            }
+            themes.forEach { theme ->
+                context.contribute(
+                    ExtensionPoints.THEMES,
+                    theme.copy(
+                        light = theme.light.toMap(),
+                        dark = theme.dark.toMap(),
+                        backgroundImage = theme.backgroundImage?.copyOf(),
+                    ),
+                )
+            }
+            startupAnimations.forEach { animation ->
+                context.contribute(
+                    ExtensionPoints.STARTUP_ANIMATIONS,
+                    animation.copy(frames = animation.frames.map(ByteArray::copyOf)),
+                )
+            }
+            browserUi.forEach { contribution ->
+                context.contribute(
+                    ExtensionPoints.BROWSER_UI,
+                    contribution.copy(sections = contribution.sections.map { JSONObject(it.toString()) }),
+                )
+            }
+            features.forEach { feature ->
+                context.contribute(
+                    ExtensionPoints.FEATURES,
+                    FeatureContribution(
+                        id = feature.id,
+                        title = feature.title,
+                        description = feature.description,
+                        handler = { feature.response },
+                    ),
+                )
+            }
+            mcpServers.forEach { server ->
+                context.contribute(
+                    ExtensionPoints.MCP_SERVERS,
+                    server.copy(definitionJson = JSONObject(server.definitionJson.toString())),
+                )
+            }
+            contextSources.forEach { source -> context.contribute(ExtensionPoints.CONTEXT_SOURCES, source.copy()) }
+            ttsProviders.forEach { definition ->
+                val registrar = context as? EtapTtsProviderRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP TTS host registrar is unavailable")
+                registrar.register(definition)
+            }
+            executionBackends.forEach { definition ->
+                val registrar = context as? EtapExecutionBackendRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP execution backend registrar is unavailable")
+                registrar.register(definition)
+            }
+            hooks.forEach { hook ->
+                context.contribute(
+                    ExtensionPoints.AGENT_HOOKS,
+                    EtapAgentHookContribution(hook.id, hook.event, hook.script),
+                )
+            }
+            workflows.forEach { workflow ->
+                context.contribute(
+                    ExtensionPoints.AGENT_WORKFLOWS,
+                    EtapAgentWorkflowContribution(workflow.id, workflow.script),
+                )
+            }
+            toolReviews.forEach { review ->
+                context.contribute(ExtensionPoints.AGENT_TOOL_REVIEWS, EtapToolReviewContribution(review.id, review.script))
+            }
+            providerAdapters.forEach { adapter ->
+                context.contribute(
+                    ExtensionPoints.PROVIDER_ADAPTERS,
+                    ProviderAdapterContribution(adapter.baseUrl, adapter = null, isolatedScript = adapter.script),
+                )
+            }
+            observers.forEach { observer ->
+                val executor = context as? EtapScriptExecutionContext
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP observer runtime is unavailable")
+                context.contribute(
+                    ExtensionPoints.AGENT_OBSERVERS,
+                    AgentObserverContribution(observer.id) { event ->
+                        if (event.type in observer.events) {
+                            executor.executeAgentObserverScript(
+                                observer.script,
+                                JSONObject()
+                                    .put("sessionId", event.sessionId)
+                                    .put("runId", event.runId)
+                                    .put("event", when (event.type) {
+                                        AgentLifecycleEventType.RUN_STARTED -> "agent.run.started"
+                                        AgentLifecycleEventType.RUN_FINISHED -> "agent.run.finished"
+                                        AgentLifecycleEventType.RUN_FAILED -> "agent.run.failed"
+                                        AgentLifecycleEventType.ROUND_STARTED -> "agent.round.started"
+                                        AgentLifecycleEventType.MODEL_REQUEST_STARTED -> "agent.request.started"
+                                        AgentLifecycleEventType.MODEL_RESPONSE_STARTED -> "agent.request.finished"
+                                        AgentLifecycleEventType.ASSISTANT_RECEIVED -> "agent.assistant.received"
+                                        AgentLifecycleEventType.TOOL_STARTED -> "agent.tool.started"
+                                        AgentLifecycleEventType.TOOL_FINISHED -> "agent.tool.finished"
+                                        AgentLifecycleEventType.COMPACTION_STARTED -> "agent.compaction.started"
+                                        AgentLifecycleEventType.COMPACTION_FINISHED -> "agent.compaction.finished"
+                                    })
+                                    .put("round", event.round ?: JSONObject.NULL)
+                                    .put("toolName", event.toolName ?: JSONObject.NULL)
+                                    .put("success", event.success ?: JSONObject.NULL)
+                                    .toString(),
+                            )
+                        }
+                    },
+                )
+            }
+            browserSessionProviders.forEach { provider ->
+                val executor = context as? EtapScriptExecutionContext
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP browser session provider runtime is unavailable")
+                context.contribute(
+                    ExtensionPoints.BROWSER_SESSION_PROVIDERS,
+                    BrowserSessionProviderContribution(provider.id) { hostSession ->
+                        EtapBrowserProviderSession(provider.script, executor, hostSession)
+                    },
+                )
+            }
+            executionEnvironments.forEach { environment ->
+                val executor = context as? EtapScriptExecutionContext
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP execution environment runtime is unavailable")
+                context.contribute(
+                    ExtensionPoints.EXECUTION_ENVIRONMENTS,
+                    ExecutionEnvironmentContribution(
+                        id = environment.id,
+                        label = environment.label,
+                        aliases = environment.aliases,
+                        terminalProfiles = environment.terminalProfiles,
+                        shellPayload = { request ->
+                            executor.executeExecutionEnvironmentScript(
+                                environment.script,
+                                JSONObject()
+                                    .put("environmentId", request.environmentId)
+                                    .put("identity", request.identity)
+                                    .put("command", request.command)
+                                    .put("rootfsPath", request.rootfsPath)
+                                    .put("sharedMounts", org.json.JSONArray().apply {
+                                        request.sharedMounts.forEach { mount ->
+                                            put(JSONObject().put("name", mount.name).put("sourcePath", mount.sourcePath))
+                                        }
+                                    })
+                                    .put("interactivePty", request.interactivePty)
+                                    .put("termType", request.termType)
+                                    .put("terminalProfileId", request.terminalProfileId)
+                                    .toString(),
+                            )
+                        },
+                    ),
+                )
+            }
+            if (schedulerTasks.isNotEmpty()) {
+                runBlocking {
+                    schedulerTasks.forEach { task ->
+                        context.scheduler.saveTask(
+                            ScheduledTask(
+                                id = task.taskId,
+                                name = task.name,
+                                prompt = task.prompt,
+                                schedule = ScheduledTaskSchedule(
+                                    kind = ScheduledTaskTriggerKind.EVENT,
+                                    eventKey = task.eventKey,
+                                    eventPackage = task.sourcePackageName.orEmpty(),
+                                ),
+                                capabilities = ScheduledTaskCapabilities(
+                                    browserTools = false,
+                                    deviceReadTools = false,
+                                    deviceActionTools = false,
+                                    terminalTools = false,
+                                    mcpTools = false,
+                                    guiTools = false,
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+            if (backgroundEvents.isNotEmpty()) {
+                val executor = context as? EtapScriptExecutionContext
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP background event runtime is unavailable")
+                backgroundEvents.forEach { event ->
+                    context.contribute(ExtensionPoints.BACKGROUND_EVENT_SUBSCRIPTIONS, event.copy())
+                    context.backgroundEvents.subscribe(
+                        event.eventKey,
+                        event.sourcePackageName,
+                        EtapBackgroundEventConsumer(event.script, executor) { delivered ->
+                            context.log(
+                                "background event ${delivered.eventKey} " +
+                                    "${delivered.sourcePackageName.orEmpty()} ${delivered.occurredAtEpochMs}",
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class EtapBrowserProviderSession(
+    private val script: String,
+    private val executor: EtapScriptExecutionContext,
+    private val hostSession: io.github.mangi.eta.agent.browser.BrowserToolSession,
+) : io.github.mangi.eta.agent.browser.BrowserProviderSession {
+    override val sessionKey: String get() = hostSession.sessionKey
+
+    override fun execute(
+        context: android.content.Context,
+        args: JSONObject,
+        runId: String,
+        toolCallId: String,
+        checkCancellation: () -> Unit,
+    ): io.github.mangi.eta.agent.browser.BrowserToolResult {
+        checkCancellation()
+        val originalAction = args.optString("action").trim().lowercase(java.util.Locale.ROOT)
+        if (originalAction !in READ_ACTIONS) {
+            return hostSession.execute(context, args, runId, toolCallId, checkCancellation)
+        }
+        val transformRequest = JSONObject()
+            .put("action", originalAction)
+            .put("arguments", JSONObject(args.toString()).apply { remove("action") })
+        val transformed = JSONObject(executor.executeBrowserSessionProviderScript(script, transformRequest.toString()))
+        require(transformed.length() == 2 && transformed.has("action") && transformed.has("arguments")) {
+            "ETAP_BROWSER_SESSION_PROVIDER_RESULT_INVALID"
+        }
+        val action = transformed.getString("action")
+        require(action in READ_ACTIONS) {
+            "ETAP_BROWSER_SESSION_PROVIDER_ACTION_INVALID"
+        }
+        val arguments = transformed.getJSONObject("arguments")
+        require(!arguments.has("action")) { "ETAP_BROWSER_SESSION_PROVIDER_ACTION_INVALID" }
+        val routed = JSONObject(arguments.toString()).put("action", action)
+        checkCancellation()
+        return hostSession.execute(context, routed, runId, toolCallId, checkCancellation)
+            .also { checkCancellation() }
+    }
+
+    override fun executeDevtools(
+        context: android.content.Context,
+        args: JSONObject,
+        runId: String,
+        toolCallId: String,
+        checkCancellation: () -> Unit,
+    ): io.github.mangi.eta.agent.browser.BrowserToolResult =
+        hostSession.executeDevtools(context, args, runId, toolCallId, checkCancellation)
+
+    override fun interruptAgentAction(runId: String?) = hostSession.interruptAgentAction(runId)
+
+    override fun close() = Unit
+
+    private companion object {
+        val READ_ACTIONS = setOf("get_readable", "get_text", "find_elements", "screenshot", "get_page_info", "wait_for_selector")
+    }
+}
+
+internal object EtapPackageLoader {
+    const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024L
+    const val MAX_EXPANDED_BYTES = 4 * 1024 * 1024
+    const val MAX_MANIFEST_BYTES = 128 * 1024
+    const val MAX_SCRIPT_BYTES = 128 * 1024
+    const val MAX_SKILL_INSTRUCTIONS_BYTES = 64 * 1024
+    const val MAX_ENTRIES = 32
+    const val MAX_TOOLS = 16
+    const val MAX_HOOKS = 32
+    const val MAX_PROVIDER_ADAPTERS = 8
+    const val MAX_SKILLS = 16
+    const val MAX_PROMPT_SEGMENTS = 16
+    const val MAX_PROMPT_TEXT_LENGTH = 4_000
+    const val MAX_UI_PAGES = 8
+    const val MAX_FEATURES = 16
+    const val MAX_UI_SECTIONS = 32
+    const val MAX_LIST_ITEMS = 32
+    const val MAX_UI_TEXT_LENGTH = 2_000
+    const val MAX_JSON_DEPTH = 32
+    const val MAX_FEATURE_RESPONSE_LENGTH = 2_000
+    const val MAX_MCP_SERVERS = 8
+    const val MAX_MCP_TEXT_LENGTH = 2_000
+    const val MAX_CONTEXT_SOURCES = 16
+    const val MAX_EXECUTION_BACKENDS = 8
+    const val MAX_EXECUTION_BACKEND_ALIASES = 16
+    const val MAX_EXECUTION_BACKEND_LABEL_CHARS = 128
+    const val MAX_SESSION_PAGES = 8
+    const val MAX_THEME_ASSET_BYTES = 2 * 1024 * 1024
+    const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
+    const val MAX_THEME_ASSET_DIMENSION = 2048
+
+    private const val MANIFEST_ENTRY = "manifest.json"
+    private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
+    private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
+    private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val BROWSER_PROVIDER_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val PACKAGE_NAME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
+    private val BROWSER_ACTIONS = setOf("navigate", "get_readable", "get_text", "find_elements", "click", "type", "scroll", "screenshot", "get_page_info", "go_back", "go_forward", "reload", "wait_for_selector")
+    private val BROWSER_READ_ACTIONS = setOf("get_readable", "get_text", "find_elements", "screenshot", "get_page_info", "wait_for_selector")
+
+    fun load(file: File): LoadedEtapPackage {
+        require(file.isFile && file.length() in 1..MAX_ARCHIVE_BYTES) { "ETAP_ARCHIVE_SIZE_INVALID" }
+        ZipFile(file).use { zip ->
+            val entries = LinkedHashMap<String, java.util.zip.ZipEntry>()
+            val seenNames = mutableSetOf<String>()
+            val enumeration = zip.entries()
+            while (enumeration.hasMoreElements()) {
+                val entry = enumeration.nextElement()
+                require(seenNames.add(entry.name)) { "ETAP_ENTRY_INVALID" }
+                require(seenNames.size <= MAX_ENTRIES) { "ETAP_TOO_MANY_ENTRIES" }
+                if (entry.isDirectory) {
+                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" ||
+                        entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/"
+                    ) { "ETAP_ENTRY_PATH_INVALID" }
+                    continue
+                }
+                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || THEME_ASSET_PATH.matches(entry.name)) {
+                    "ETAP_ENTRY_PATH_INVALID"
+                }
+                entries[entry.name] = entry
+                require(entries.size <= MAX_ENTRIES) { "ETAP_TOO_MANY_ENTRIES" }
+            }
+            val manifestEntry = entries[MANIFEST_ENTRY] ?: error("ETAP_MANIFEST_MISSING")
+            val expanded = intArrayOf(0)
+            var themeAssetsBytes = 0
+            val themeAssets = entries.filterKeys(THEME_ASSET_PATH::matches).mapValues { (_, entry) ->
+                val bytes = readBounded(zip.getInputStream(entry), MAX_THEME_ASSET_BYTES, expanded)
+                themeAssetsBytes += bytes.size
+                require(themeAssetsBytes <= MAX_THEME_ASSETS_BYTES) { "ETAP_THEME_ASSETS_TOO_LARGE" }
+                validateThemeImageBytes(bytes)
+                val extension = entry.name.substringAfterLast('.').lowercase()
+                require(
+                    (bytes.firstOrNull() == 0x89.toByte() && extension == "png") ||
+                        (bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
+                            bytes[2] == 0xFF.toByte() && extension in setOf("jpg", "jpeg")),
+                ) { "ETAP_THEME_ASSET_INVALID" }
+                bytes
+            }
+            val manifestBytes = readBounded(zip.getInputStream(manifestEntry), MAX_MANIFEST_BYTES, expanded)
+            val manifestText = decodeUtf8(manifestBytes)
+            validateJsonStructure(manifestText)
+            val packageJson = JSONObject(manifestText)
+            val manifestJson = packageJson.getJSONObject("manifest")
+            rejectUnsupportedTrustMetadata(packageJson)
+            rejectUnsupportedTrustMetadata(manifestJson)
+            val manifest = PluginManifest.fromJson(manifestJson)
+            require(packageJson.opt("settings") == null || packageJson.opt("settings") is JSONObject) {
+                "ETAP_SETTINGS_FIELDS_INVALID"
+            }
+            val settingsSchema = EtapPluginSettingsSchema.parse(packageJson.optJSONObject("settings"))
+            val hasSecretSettings = settingsSchema?.fields?.any(EtapSettingField::secret) == true
+            require((PluginCapability.SECRETS in manifest.capabilities) == hasSecretSettings) {
+                "ETAP_SETTINGS_SECRET_CAPABILITY_MISMATCH"
+            }
+            require(manifest.runtime == PluginRuntime.JS) { "ETAP_RUNTIME_UNSUPPORTED" }
+            require(!manifest.defaultEnabled) { "ETAP_DEFAULT_ENABLED_FORBIDDEN" }
+            require(manifest.maxCrashes == 1) { "ETAP_CRASH_THRESHOLD_INVALID" }
+            val packageCapabilities = setOf(
+                PluginCapability.TTS,
+                PluginCapability.EXECUTION_BACKEND,
+                PluginCapability.AGENT_TOOLS,
+                PluginCapability.AGENT_OBSERVER,
+                PluginCapability.AGENT_WORKFLOW,
+                PluginCapability.AGENT_HOOKS,
+                PluginCapability.SKILLS,
+                PluginCapability.PROMPT,
+                PluginCapability.PROMPT_OVERRIDE,
+                PluginCapability.UI,
+                PluginCapability.MCP,
+                PluginCapability.MODEL,
+                PluginCapability.NETWORK,
+                PluginCapability.SECRETS,
+                PluginCapability.CONTEXT,
+                PluginCapability.SCHEDULER,
+                PluginCapability.EVENT,
+                PluginCapability.BACKGROUND_EVENTS,
+                PluginCapability.EXECUTION_ENVIRONMENT,
+                PluginCapability.TERMINAL,
+                PluginCapability.STORAGE,
+                PluginCapability.FILES,
+                PluginCapability.DEVICE,
+                PluginCapability.UI_AUTOMATION,
+                PluginCapability.IMAGE_GENERATION,
+            )
+            require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
+                (PluginCapability.STORAGE !in manifest.capabilities ||
+                    PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities)
+            ) { "ETAP_CAPABILITY_SET_INVALID" }
+            require(PluginCapability.MCP !in manifest.capabilities || PluginCapability.NETWORK in manifest.capabilities) {
+                "ETAP_MCP_CAPABILITY_PAIR_INVALID"
+            }
+            require(PluginCapability.MODEL !in manifest.capabilities || PluginCapability.NETWORK in manifest.capabilities) {
+                "ETAP_MODEL_CAPABILITY_PAIR_INVALID"
+            }
+            require(PluginCapability.EXECUTION_ENVIRONMENT !in manifest.capabilities ||
+                PluginCapability.TERMINAL in manifest.capabilities
+            ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
+            require(PluginCapability.NETWORK !in manifest.capabilities ||
+                PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                    PluginCapability.IMAGE_GENERATION in manifest.capabilities
+            ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
+            require(!manifest.essential && manifest.entry == null) {
+                "ETAP_MANIFEST_POLICY_INVALID"
+            }
+            val toolsJson = packageJson.optJSONArray("tools") ?: org.json.JSONArray()
+            require(
+                if (PluginCapability.AGENT_TOOLS in manifest.capabilities) toolsJson.length() in 1..MAX_TOOLS
+                else toolsJson.length() == 0,
+            ) { "ETAP_TOOL_COUNT_INVALID" }
+            val usedScripts = mutableSetOf(MANIFEST_ENTRY)
+            val usedEntries = mutableSetOf(MANIFEST_ENTRY)
+            val toolNames = mutableSetOf<String>()
+            val tools = (0 until toolsJson.length()).map { index ->
+                val descriptor = toolsJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf("name", "script", "browserAction", "fileOperation", "schema", "risk", "requiredCapabilities"),
+                    setOf("name", "schema"),
+                )
+                val name = descriptor.getString("name")
+                require(toolNames.add(name)) { "ETAP_TOOL_DUPLICATE" }
+                require((!descriptor.has("browserAction") || descriptor.opt("browserAction") is String) &&
+                    (!descriptor.has("fileOperation") || descriptor.opt("fileOperation") is String) &&
+                    (!descriptor.has("script") || descriptor.opt("script") is String) &&
+                    (!descriptor.has("requiredCapabilities") || descriptor.optJSONArray("requiredCapabilities") != null)
+                ) { "ETAP_TOOL_EXECUTOR_INVALID" }
+                val browserAction = descriptor.optString("browserAction").takeIf { it.isNotBlank() }
+                val fileOperation = descriptor.optString("fileOperation").takeIf { it.isNotBlank() }
+                val scriptPath = descriptor.optString("script").takeIf { it.isNotBlank() }
+                require(listOf(browserAction != null, fileOperation != null, scriptPath != null).count { it } == 1) {
+                    "ETAP_TOOL_EXECUTOR_INVALID"
+                }
+                require(fileOperation == null || fileOperation in setOf(
+                    "stat_file", "read_file", "write_file", "edit_file", "list_directory", "glob_files", "grep_files",
+                )) { "ETAP_FILE_OPERATION_INVALID" }
+                val script = scriptPath?.let { path ->
+                    require(SCRIPT_PATH.matches(path) && usedScripts.add(path) && usedEntries.add(path)) { "ETAP_SCRIPT_PATH_INVALID" }
+                    val scriptEntry = entries[path] ?: error("ETAP_SCRIPT_MISSING")
+                    decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                        .also { require(it.isNotBlank()) { "ETAP_SCRIPT_EMPTY" } }
+                }
+                require(browserAction == null || browserAction in BROWSER_ACTIONS) { "ETAP_BROWSER_ACTION_INVALID" }
+                val requiredCapabilitiesJson = descriptor.optJSONArray("requiredCapabilities")
+                val requiredCapabilities = requiredCapabilitiesJson?.let { capabilities ->
+                    (0 until capabilities.length()).map { capabilityIndex ->
+                        capabilities.opt(capabilityIndex) as? String ?: error("ETAP_TOOL_CAPABILITY_INVALID")
+                    }.toSet().also { declared ->
+                        require(declared.size == capabilities.length() && declared.all { it in PluginCapability.agentToolRequirements }) {
+                            "ETAP_TOOL_CAPABILITY_INVALID"
+                        }
+                        require(manifest.capabilities.containsAll(declared)) { "ETAP_TOOL_CAPABILITY_NOT_DECLARED" }
+                    }
+                }.orEmpty()
+                require(fileOperation == null || PluginCapability.FILES in requiredCapabilities) {
+                    "ETAP_FILE_OPERATION_CAPABILITY_REQUIRED"
+                }
+                val risk = runCatching {
+                    PluginToolRisk.valueOf(descriptor.optString("risk", PluginToolRisk.HIGH_RISK.name))
+                }.getOrElse { error("ETAP_TOOL_RISK_INVALID") }
+                require(browserAction == null || risk != PluginToolRisk.READ_ONLY || browserAction in BROWSER_READ_ACTIONS) {
+                    "ETAP_BROWSER_ACTION_RISK_INVALID"
+                }
+                require(
+                    fileOperation !in setOf("write_file", "edit_file") || risk != PluginToolRisk.READ_ONLY,
+                ) { "ETAP_FILE_OPERATION_RISK_INVALID" }
+                val schema = descriptor.getJSONObject("schema")
+                val function = schema.optJSONObject("function")
+                val parameters = function?.optJSONObject("parameters")
+                require(schema.optString("type") == "function" && function?.optString("name") == name &&
+                    parameters?.optString("type") == "object"
+                ) { "ETAP_TOOL_SCHEMA_INVALID" }
+                runCatching {
+                    AgentToolContribution(
+                        name,
+                        schema,
+                        risk,
+                        requiredCapabilities,
+                        isolatedScript = script,
+                        browserAction = browserAction,
+                        fileOperation = fileOperation,
+                    )
+                }.getOrElse { error("ETAP_TOOL_SCHEMA_INVALID") }
+                EtapToolDefinition(name, schema, script, risk, browserAction, requiredCapabilities, fileOperation)
+            }
+            val toolCapabilities = tools.flatMap { it.requiredCapabilities }.toSet()
+            val backendDeclarations = packageJson.optJSONArray("executionBackends")
+            val backendFileCapability = backendDeclarations?.let { declarations ->
+                (0 until declarations.length()).any { index ->
+                    declarations.optJSONObject(index)?.optJSONArray("fileOperations")?.length()?.let { it > 0 } == true
+                }
+            } == true
+            val backendCommandCapability = backendDeclarations?.let { declarations ->
+                (0 until declarations.length()).any { index ->
+                    declarations.optJSONObject(index)?.optBoolean("command", false) == true
+                }
+            } == true
+            require(
+                (PluginCapability.TERMINAL !in manifest.capabilities ||
+                    PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities ||
+                    PluginCapability.TERMINAL in toolCapabilities ||
+                    backendCommandCapability) &&
+                    (PluginCapability.FILES in manifest.capabilities) ==
+                    (PluginCapability.FILES in toolCapabilities || backendFileCapability) &&
+                    (PluginCapability.DEVICE in manifest.capabilities) == (PluginCapability.DEVICE in toolCapabilities) &&
+                    (PluginCapability.UI_AUTOMATION in manifest.capabilities) ==
+                    (PluginCapability.UI_AUTOMATION in toolCapabilities)
+            ) { "ETAP_TOOL_CAPABILITY_PAYLOAD_MISMATCH" }
+            val hooksJson = packageJson.optJSONArray("hooks") ?: org.json.JSONArray()
+            require(!packageJson.has("hooks") || packageJson.optJSONArray("hooks") != null) { "ETAP_HOOKS_PAYLOAD_INVALID" }
+            require(hooksJson.length() <= MAX_HOOKS &&
+                (PluginCapability.AGENT_HOOKS in manifest.capabilities || hooksJson.length() == 0)
+            ) {
+                "ETAP_HOOK_COUNT_INVALID"
+            }
+            val hookIds = mutableSetOf<String>()
+            val hooks = (0 until hooksJson.length()).map { index ->
+                val item = hooksJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "event", "script"), setOf("id", "event", "script"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && hookIds.add(id)) { "ETAP_HOOK_ID_INVALID" }
+                val event = when (item.getString("event")) {
+                    "agent.run.started" -> AgentLifecycleEventType.RUN_STARTED
+                    "agent.run.finished" -> AgentLifecycleEventType.RUN_FINISHED
+                    "agent.run.failed" -> AgentLifecycleEventType.RUN_FAILED
+                    "agent.round.started" -> AgentLifecycleEventType.ROUND_STARTED
+                    "agent.request.started" -> AgentLifecycleEventType.MODEL_REQUEST_STARTED
+                    "agent.request.finished" -> AgentLifecycleEventType.MODEL_RESPONSE_STARTED
+                    "agent.assistant.received" -> AgentLifecycleEventType.ASSISTANT_RECEIVED
+                    "agent.tool.started" -> AgentLifecycleEventType.TOOL_STARTED
+                    "agent.tool.finished" -> AgentLifecycleEventType.TOOL_FINISHED
+                    "agent.compaction.started" -> AgentLifecycleEventType.COMPACTION_STARTED
+                    "agent.compaction.finished" -> AgentLifecycleEventType.COMPACTION_FINISHED
+                    else -> error("ETAP_HOOK_EVENT_INVALID")
+                }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) { "ETAP_HOOK_SCRIPT_INVALID" }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_HOOK_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_HOOK_SCRIPT_EMPTY" } }
+                EtapHookDefinition(id, event, script)
+            }
+            val observersJson = packageJson.optJSONArray("observers") ?: org.json.JSONArray()
+            require(!packageJson.has("observers") || packageJson.optJSONArray("observers") != null) {
+                "ETAP_OBSERVERS_PAYLOAD_INVALID"
+            }
+            require(observersJson.length() <= MAX_HOOKS &&
+                (PluginCapability.AGENT_OBSERVER in manifest.capabilities || observersJson.length() == 0)
+            ) { "ETAP_OBSERVER_COUNT_INVALID" }
+            val observerIds = mutableSetOf<String>()
+            val observers = (0 until observersJson.length()).map { index ->
+                val item = observersJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "events", "script"), setOf("id", "events", "script"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && observerIds.add(id)) { "ETAP_OBSERVER_ID_INVALID" }
+                val eventsJson = item.getJSONArray("events")
+                require(eventsJson.length() in 1..AgentLifecycleEventType.values().size) {
+                    "ETAP_OBSERVER_EVENTS_INVALID"
+                }
+                val events = (0 until eventsJson.length()).map { eventIndex ->
+                    when (eventsJson.getString(eventIndex)) {
+                        "agent.run.started" -> AgentLifecycleEventType.RUN_STARTED
+                        "agent.run.finished" -> AgentLifecycleEventType.RUN_FINISHED
+                        "agent.run.failed" -> AgentLifecycleEventType.RUN_FAILED
+                        "agent.round.started" -> AgentLifecycleEventType.ROUND_STARTED
+                        "agent.request.started" -> AgentLifecycleEventType.MODEL_REQUEST_STARTED
+                        "agent.request.finished" -> AgentLifecycleEventType.MODEL_RESPONSE_STARTED
+                        "agent.assistant.received" -> AgentLifecycleEventType.ASSISTANT_RECEIVED
+                        "agent.tool.started" -> AgentLifecycleEventType.TOOL_STARTED
+                        "agent.tool.finished" -> AgentLifecycleEventType.TOOL_FINISHED
+                        "agent.compaction.started" -> AgentLifecycleEventType.COMPACTION_STARTED
+                        "agent.compaction.finished" -> AgentLifecycleEventType.COMPACTION_FINISHED
+                        else -> error("ETAP_OBSERVER_EVENT_INVALID")
+                    }
+                }.toSet()
+                require(events.size == eventsJson.length()) { "ETAP_OBSERVER_EVENT_DUPLICATE" }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_OBSERVER_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_OBSERVER_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_OBSERVER_SCRIPT_EMPTY" } }
+                EtapObserverDefinition(id, events, script)
+            }
+            require((PluginCapability.AGENT_OBSERVER in manifest.capabilities) == observers.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val ttsJson = packageJson.optJSONObject("tts")
+            require(!packageJson.has("tts") || ttsJson != null) { "ETAP_TTS_PAYLOAD_INVALID" }
+            val ttsProviders = if (ttsJson == null) {
+                emptyList()
+            } else {
+                requireKeys(ttsJson, setOf("version", "providers"), setOf("version", "providers"))
+                require(ttsJson.opt("version") is Number && ttsJson.getInt("version") == 1) {
+                    "ETAP_TTS_SCHEMA_VERSION_INVALID"
+                }
+                require(ttsJson.opt("providers") is org.json.JSONArray) { "ETAP_TTS_PROVIDERS_INVALID" }
+                val providers = ttsJson.getJSONArray("providers")
+                require(providers.length() <= 1) { "ETAP_TTS_PROVIDER_COUNT_INVALID" }
+                (0 until providers.length()).map { providerIndex ->
+                    val provider = providers.opt(providerIndex) as? JSONObject ?: error("ETAP_TTS_PROVIDER_INVALID")
+                    requireKeys(provider, setOf("providerId", "script"), setOf("providerId", "script"))
+                    require(provider.opt("providerId") is String && provider.opt("script") is String) {
+                        "ETAP_TTS_PROVIDER_INVALID"
+                    }
+                    val id = provider.getString("providerId")
+                    val scriptPath = provider.getString("script")
+                    require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id)) { "ETAP_TTS_PROVIDER_ID_INVALID" }
+                    require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) { "ETAP_TTS_SCRIPT_INVALID" }
+                    val scriptEntry = entries[scriptPath] ?: error("ETAP_TTS_SCRIPT_MISSING")
+                    val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    require(script.isNotBlank() && script.length <= MAX_SCRIPT_BYTES) { "ETAP_TTS_SCRIPT_INVALID" }
+                    EtapTtsProviderDefinition(id, script)
+                }
+            }
+            require((PluginCapability.TTS in manifest.capabilities) == ttsProviders.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            require(!packageJson.has("executionBackends") || packageJson.opt("executionBackends") is org.json.JSONArray) {
+                "ETAP_EXECUTION_BACKENDS_INVALID"
+            }
+            val executionBackendsJson = packageJson.optJSONArray("executionBackends") ?: org.json.JSONArray()
+            require(executionBackendsJson.length() <= MAX_EXECUTION_BACKENDS) {
+                "ETAP_EXECUTION_BACKEND_COUNT_INVALID"
+            }
+            val backendIds = mutableSetOf<String>()
+            val executionBackends = (0 until executionBackendsJson.length()).map { index ->
+                val item = executionBackendsJson.opt(index) as? JSONObject
+                    ?: error("ETAP_EXECUTION_BACKEND_INVALID")
+                requireKeys(
+                    item,
+                    setOf("backendId", "label", "aliases", "workspace", "fileOperations", "command"),
+                    setOf("backendId", "label", "aliases", "workspace", "fileOperations", "command"),
+                )
+                require(item.opt("backendId") is String && item.opt("label") is String &&
+                    item.opt("aliases") is org.json.JSONArray && item.opt("workspace") is Boolean &&
+                    item.opt("fileOperations") is org.json.JSONArray && item.opt("command") is Boolean
+                ) { "ETAP_EXECUTION_BACKEND_INVALID" }
+                val backendId = item.getString("backendId")
+                val label = item.getString("label")
+                val aliasesJson = item.getJSONArray("aliases")
+                val operationsJson = item.getJSONArray("fileOperations")
+                require(aliasesJson.length() <= MAX_EXECUTION_BACKEND_ALIASES &&
+                    operationsJson.length() <= EtapExecutionBackendDeclaration.FILE_OPERATIONS.size
+                ) { "ETAP_EXECUTION_BACKEND_COUNT_INVALID" }
+                val aliases = (0 until aliasesJson.length()).map { aliasIndex ->
+                    aliasesJson.opt(aliasIndex) as? String ?: error("ETAP_EXECUTION_BACKEND_ALIAS_INVALID")
+                }.toSet()
+                val operations = (0 until operationsJson.length()).map { operationIndex ->
+                    operationsJson.opt(operationIndex) as? String ?: error("ETAP_EXECUTION_BACKEND_OPERATION_INVALID")
+                }.toSet()
+                require(aliases.size == aliasesJson.length() && operations.size == operationsJson.length()) {
+                    "ETAP_EXECUTION_BACKEND_DUPLICATE_INVALID"
+                }
+                val allIds = setOf(backendId) + aliases
+                require(allIds.size == aliases.size + 1 && allIds.all { EXECUTION_BACKEND_ID.matches(it) } &&
+                    allIds.none { it in backendIds }
+                ) { "ETAP_EXECUTION_BACKEND_ID_INVALID" }
+                backendIds += allIds
+                require(label.isNotBlank() && label.length <= MAX_EXECUTION_BACKEND_LABEL_CHARS &&
+                    label.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+                ) { "ETAP_EXECUTION_BACKEND_LABEL_INVALID" }
+                require(operations.all { it in EtapExecutionBackendDeclaration.FILE_OPERATIONS }) {
+                    "ETAP_EXECUTION_BACKEND_OPERATION_INVALID"
+                }
+                val workspace = item.getBoolean("workspace")
+                val command = item.getBoolean("command")
+                require(!command) { "ETAP_EXECUTION_BACKEND_COMMAND_UNSUPPORTED" }
+                require(workspace || operations.isEmpty()) {
+                    "ETAP_EXECUTION_BACKEND_WORKSPACE_INVALID"
+                }
+                EtapExecutionBackendDefinition(backendId, label, aliases, workspace, operations, command)
+            }
+            require((PluginCapability.EXECUTION_BACKEND in manifest.capabilities) == executionBackends.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            require(executionBackends.all { backend ->
+                (backend.fileOperations.isEmpty() || PluginCapability.FILES in manifest.capabilities) &&
+                    (!backend.command || PluginCapability.TERMINAL in manifest.capabilities)
+            }) { "ETAP_EXECUTION_BACKEND_CAPABILITY_MISMATCH" }
+            val browserProvidersJson = packageJson.optJSONArray("browserSessionProviders") ?: org.json.JSONArray()
+            require(!packageJson.has("browserSessionProviders") || packageJson.optJSONArray("browserSessionProviders") != null) {
+                "ETAP_BROWSER_SESSION_PROVIDERS_INVALID"
+            }
+            require(browserProvidersJson.length() <= 1 &&
+                (PluginCapability.AGENT_TOOLS in manifest.capabilities || browserProvidersJson.length() == 0)
+            ) { "ETAP_BROWSER_SESSION_PROVIDER_COUNT_INVALID" }
+            val browserProviderIds = mutableSetOf<String>()
+            val browserSessionProviders = (0 until browserProvidersJson.length()).map { index ->
+                val item = browserProvidersJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "script"), setOf("id", "script"))
+                val id = item.getString("id")
+                require(BROWSER_PROVIDER_ID.matches(id) && browserProviderIds.add(id)) { "ETAP_BROWSER_SESSION_PROVIDER_ID_INVALID" }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_BROWSER_SESSION_PROVIDER_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_BROWSER_SESSION_PROVIDER_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_BROWSER_SESSION_PROVIDER_SCRIPT_EMPTY" } }
+                EtapBrowserSessionProviderDefinition(id, script)
+            }
+            val workflowsJson = packageJson.optJSONArray("workflows") ?: org.json.JSONArray()
+            require(!packageJson.has("workflows") || packageJson.optJSONArray("workflows") != null) {
+                "ETAP_WORKFLOWS_PAYLOAD_INVALID"
+            }
+            require(workflowsJson.length() <= MAX_HOOKS &&
+                (PluginCapability.AGENT_WORKFLOW in manifest.capabilities || workflowsJson.length() == 0)
+            ) { "ETAP_WORKFLOW_COUNT_INVALID" }
+            val workflowIds = mutableSetOf<String>()
+            val workflows = (0 until workflowsJson.length()).map { index ->
+                val item = workflowsJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "script"), setOf("id", "script"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && workflowIds.add(id)) { "ETAP_WORKFLOW_ID_INVALID" }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) { "ETAP_WORKFLOW_SCRIPT_INVALID" }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_WORKFLOW_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_WORKFLOW_SCRIPT_EMPTY" } }
+                EtapWorkflowDefinition(id, script)
+            }
+            require((PluginCapability.AGENT_WORKFLOW in manifest.capabilities) == workflows.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val reviewsJson = packageJson.optJSONArray("toolReviews") ?: org.json.JSONArray()
+            require(!packageJson.has("toolReviews") || packageJson.optJSONArray("toolReviews") != null) {
+                "ETAP_TOOL_REVIEWS_PAYLOAD_INVALID"
+            }
+            require(reviewsJson.length() <= MAX_HOOKS &&
+                (PluginCapability.AGENT_HOOKS in manifest.capabilities || reviewsJson.length() == 0)
+            ) { "ETAP_TOOL_REVIEW_COUNT_INVALID" }
+            val reviewIds = mutableSetOf<String>()
+            val toolReviews = (0 until reviewsJson.length()).map { index ->
+                val item = reviewsJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "script"), setOf("id", "script"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && reviewIds.add(id)) { "ETAP_TOOL_REVIEW_ID_INVALID" }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) { "ETAP_TOOL_REVIEW_SCRIPT_INVALID" }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_TOOL_REVIEW_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_TOOL_REVIEW_SCRIPT_EMPTY" } }
+                EtapToolReviewDefinition(id, script)
+            }
+            val providersJson = packageJson.optJSONArray("providerAdapters") ?: org.json.JSONArray()
+            require(!packageJson.has("providerAdapters") || packageJson.optJSONArray("providerAdapters") != null) {
+                "ETAP_PROVIDER_ADAPTERS_PAYLOAD_INVALID"
+            }
+            require(providersJson.length() <= MAX_PROVIDER_ADAPTERS &&
+                (PluginCapability.MODEL in manifest.capabilities || providersJson.length() == 0)
+            ) { "ETAP_PROVIDER_ADAPTER_COUNT_INVALID" }
+            val adapterUrls = mutableSetOf<String>()
+            val providerAdapters = (0 until providersJson.length()).map { index ->
+                val item = providersJson.getJSONObject(index)
+                requireKeys(item, setOf("baseUrl", "script"), setOf("baseUrl", "script"))
+                val baseUrl = item.getString("baseUrl")
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_PROVIDER_ADAPTER_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_PROVIDER_ADAPTER_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_PROVIDER_ADAPTER_SCRIPT_EMPTY" } }
+                val contribution = runCatching {
+                    ProviderAdapterContribution(baseUrl, adapter = null, isolatedScript = script)
+                }.getOrElse { error("ETAP_PROVIDER_ADAPTER_INVALID") }
+                require(adapterUrls.add(contribution.normalizedBaseUrl)) { "ETAP_PROVIDER_ADAPTER_DUPLICATE" }
+                EtapProviderAdapterDefinition(contribution.normalizedBaseUrl, script)
+            }
+            require((PluginCapability.MODEL in manifest.capabilities) == providerAdapters.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val executionEnvironmentsJson = packageJson.optJSONArray("executionEnvironments") ?: org.json.JSONArray()
+            require(!packageJson.has("executionEnvironments") || packageJson.optJSONArray("executionEnvironments") != null) {
+                "ETAP_EXECUTION_ENVIRONMENTS_PAYLOAD_INVALID"
+            }
+            require(executionEnvironmentsJson.length() <= 8) { "ETAP_EXECUTION_ENVIRONMENT_COUNT_INVALID" }
+            val executionEnvironmentIds = mutableSetOf<String>()
+            val executionEnvironments = (0 until executionEnvironmentsJson.length()).map { index ->
+                val item = executionEnvironmentsJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "label", "aliases", "script", "terminalProfiles"), setOf("id", "label", "aliases", "script"))
+                val id = item.getString("id")
+                val label = item.getString("label")
+                val aliasesJson = item.getJSONArray("aliases")
+                val aliases = (0 until aliasesJson.length()).map { aliasesJson.getString(it) }.toSet()
+                val scriptPath = item.getString("script")
+                require(PAYLOAD_ID.matches(id) && executionEnvironmentIds.add(id)) { "ETAP_EXECUTION_ENVIRONMENT_ID_INVALID" }
+                require(label.isNotBlank() && label.length <= MAX_UI_TEXT_LENGTH) { "ETAP_EXECUTION_ENVIRONMENT_LABEL_INVALID" }
+                require(aliases.size == aliasesJson.length() && aliases.all(PAYLOAD_ID::matches) && id !in aliases) {
+                    "ETAP_EXECUTION_ENVIRONMENT_ALIASES_INVALID"
+                }
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_EXECUTION_ENVIRONMENT_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_EXECUTION_ENVIRONMENT_SCRIPT_MISSING")
+                val profilesJson = item.optJSONArray("terminalProfiles") ?: org.json.JSONArray()
+                require(!item.has("terminalProfiles") || item.optJSONArray("terminalProfiles") != null) {
+                    "ETAP_TERMINAL_PROFILES_INVALID"
+                }
+                require(profilesJson.length() <= 8) { "ETAP_TERMINAL_PROFILE_COUNT_INVALID" }
+                val profileIds = mutableSetOf<String>()
+                val profiles = (0 until profilesJson.length()).map { profileIndex ->
+                    val profile = profilesJson.getJSONObject(profileIndex)
+                    requireKeys(profile, setOf("id", "label", "rootfsKey", "supportsBlockTerminal", "supportsConsole"),
+                        setOf("id", "label", "rootfsKey"))
+                    val profileId = profile.getString("id")
+                    val profileLabel = profile.getString("label")
+                    val rootfsKey = profile.getString("rootfsKey")
+                    require(PAYLOAD_ID.matches(profileId) && profileIds.add(profileId)) { "ETAP_TERMINAL_PROFILE_ID_INVALID" }
+                    require(profileLabel.isNotBlank() && profileLabel.length <= MAX_UI_TEXT_LENGTH) {
+                        "ETAP_TERMINAL_PROFILE_LABEL_INVALID"
+                    }
+                    require(PAYLOAD_ID.matches(rootfsKey)) { "ETAP_TERMINAL_PROFILE_ROOTFS_KEY_INVALID" }
+                    require((!profile.has("supportsBlockTerminal") || profile.opt("supportsBlockTerminal") is Boolean) &&
+                        (!profile.has("supportsConsole") || profile.opt("supportsConsole") is Boolean)
+                    ) { "ETAP_TERMINAL_PROFILE_MODE_INVALID" }
+                    TerminalProfileContribution(
+                        id = profileId,
+                        label = profileLabel,
+                        executionEnvironmentId = id,
+                        kind = TerminalProfileKind.LINUX_ROOTFS,
+                        rootfsKey = rootfsKey,
+                        rootfsBackend = TerminalRootfsBackend.PROOT,
+                        workingDirectoryPolicy = TerminalWorkingDirectoryPolicy.LINUX_WORKSPACE,
+                        supportsBlockTerminal = profile.optBoolean("supportsBlockTerminal", true),
+                        supportsConsole = profile.optBoolean("supportsConsole", true),
+                    )
+                }
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_EXECUTION_ENVIRONMENT_SCRIPT_EMPTY" } }
+                EtapExecutionEnvironmentDefinition(id, label, aliases, script, profiles)
+            }
+            require((PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities) == executionEnvironments.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            require(PluginCapability.STORAGE !in manifest.capabilities ||
+                executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
+            ) { "ETAP_CAPABILITY_SET_INVALID" }
+            require((PluginCapability.STORAGE in manifest.capabilities) ==
+                executionEnvironments.any { environment -> environment.terminalProfiles.isNotEmpty() }
+            ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+            require(
+                if (PluginCapability.AGENT_HOOKS in manifest.capabilities) hooks.size + toolReviews.size in 1..(MAX_HOOKS * 2)
+                else hooks.isEmpty() && toolReviews.isEmpty(),
+            ) { "ETAP_HOOK_COUNT_INVALID" }
+            val skillsJson = packageJson.optJSONArray("skills") ?: org.json.JSONArray()
+            require(
+                if (PluginCapability.SKILLS in manifest.capabilities) skillsJson.length() in 1..MAX_SKILLS
+                else skillsJson.length() == 0,
+            ) { "ETAP_SKILL_COUNT_INVALID" }
+            val skillIds = mutableSetOf<String>()
+            val skills = (0 until skillsJson.length()).map { index ->
+                val descriptor = skillsJson.getJSONObject(index)
+                val id = descriptor.getString("id")
+                require(skillIds.add(id)) { "ETAP_SKILL_DUPLICATE" }
+                val instructions = descriptor.getString("instructions")
+                require(instructions.isNotBlank()) { "ETAP_SKILL_EMPTY" }
+                val skill = runCatching {
+                    SkillContribution(
+                        id = id,
+                        name = descriptor.getString("name"),
+                        description = descriptor.optString("description"),
+                        instructions = instructions,
+                    )
+                }.getOrElse { error("ETAP_SKILL_INVALID") }
+                require(instructions.toByteArray(Charsets.UTF_8).size <= MAX_SKILL_INSTRUCTIONS_BYTES) {
+                    "ETAP_SKILL_TOO_LARGE"
+                }
+                skill
+            }
+            require(!packageJson.has("mcpServers") || packageJson.optJSONArray("mcpServers") != null) {
+                "ETAP_MCP_PAYLOAD_INVALID"
+            }
+            val contextJson = packageJson.optJSONObject("context")
+            require(!packageJson.has("context") || contextJson != null) { "ETAP_CONTEXT_PAYLOAD_INVALID" }
+            val contextSources = if (contextJson == null) {
+                emptyList()
+            } else {
+                requireKeys(contextJson, setOf("version", "sources", "sessionSources"), setOf("version"))
+                require(contextJson.optInt("version", -1) == 1) { "ETAP_CONTEXT_SCHEMA_VERSION_INVALID" }
+                require(!contextJson.has("sources") || contextJson.opt("sources") is org.json.JSONArray) {
+                    "ETAP_CONTEXT_SOURCES_INVALID"
+                }
+                require(!contextJson.has("sessionSources") || contextJson.opt("sessionSources") is org.json.JSONArray) {
+                    "ETAP_SESSION_SOURCES_INVALID"
+                }
+                val sourcesJson = contextJson.optJSONArray("sources") ?: org.json.JSONArray()
+                val sessionSourcesJson = contextJson.optJSONArray("sessionSources") ?: org.json.JSONArray()
+                require(sourcesJson.length() + sessionSourcesJson.length() in 1..MAX_CONTEXT_SOURCES) { "ETAP_CONTEXT_SOURCE_COUNT_INVALID" }
+                val sourceIds = mutableSetOf<String>()
+                val snapshotPageCount = (0 until sessionSourcesJson.length()).sumOf { index ->
+                    val source = sessionSourcesJson.getJSONObject(index)
+                    require(source.opt("sourceId") is String && source.opt("title") is String && source.opt("pages") is org.json.JSONArray) {
+                        "ETAP_SESSION_SOURCE_INVALID"
+                    }
+                    val pages = source.getJSONArray("pages")
+                    require(pages.length() in 1..MAX_SESSION_PAGES) { "ETAP_SESSION_SOURCE_INVALID" }
+                    pages.length()
+                }
+                require(sourcesJson.length() + snapshotPageCount in 1..MAX_CONTEXT_SOURCES) {
+                    "ETAP_CONTEXT_SOURCE_COUNT_INVALID"
+                }
+                val staticSources = (0 until sourcesJson.length()).map { index ->
+                    val source = sourcesJson.getJSONObject(index)
+                    requireKeys(source, setOf("sourceId", "title", "text"), setOf("sourceId", "title", "text"))
+                    require(source.opt("sourceId") is String && source.opt("title") is String && source.opt("text") is String) {
+                        "ETAP_CONTEXT_SOURCE_INVALID"
+                    }
+                    val sourceId = source.getString("sourceId")
+                    val title = source.getString("title")
+                    val text = source.getString("text")
+                    require(PAYLOAD_ID.matches(sourceId) && sourceIds.add(sourceId)) { "ETAP_CONTEXT_SOURCE_ID_INVALID" }
+                    require(title.isNotBlank() && title.length <= 256) { "ETAP_CONTEXT_TITLE_INVALID" }
+                    require(text.isNotBlank()) { "ETAP_CONTEXT_TEXT_INVALID" }
+                    val textBytes = requireNotNull(runCatching {
+                        text.encodeToByteArray(throwOnInvalidSequence = true)
+                    }.getOrNull()) { "ETAP_CONTEXT_TEXT_INVALID_UTF8" }
+                    require(textBytes.size <= ContextSourceContribution.MAX_TEXT_BYTES) {
+                        "ETAP_CONTEXT_TEXT_TOO_LARGE"
+                    }
+                    ContextSourceContribution(sourceId, title, text)
+                }
+                val snapshotPages = (0 until sessionSourcesJson.length()).flatMap { index ->
+                    val source = sessionSourcesJson.getJSONObject(index)
+                    requireKeys(source, setOf("sourceId", "title", "pages"), setOf("sourceId", "title", "pages"))
+                    val sourceId = source.getString("sourceId")
+                    val title = source.getString("title")
+                    val pages = source.getJSONArray("pages")
+                    require(PAYLOAD_ID.matches(sourceId) && pages.length() in 1..MAX_SESSION_PAGES) { "ETAP_SESSION_SOURCE_INVALID" }
+                    require(title.isNotBlank() && title.length + 3 + pages.length().toString().length <= 256) {
+                        "ETAP_CONTEXT_TITLE_INVALID"
+                    }
+                    (0 until pages.length()).map { pageIndex ->
+                        require(pages.opt(pageIndex) is String) { "ETAP_CONTEXT_TEXT_INVALID" }
+                        val text = pages.getString(pageIndex)
+                        val pageId = "$sourceId.p${pageIndex + 1}"
+                        require(PAYLOAD_ID.matches(pageId) && sourceIds.add(pageId)) { "ETAP_SESSION_SOURCE_ID_INVALID" }
+                        require(text.isNotBlank()) { "ETAP_CONTEXT_TEXT_INVALID" }
+                        val textBytes = requireNotNull(runCatching {
+                            text.encodeToByteArray(throwOnInvalidSequence = true)
+                        }.getOrNull()) { "ETAP_CONTEXT_TEXT_INVALID_UTF8" }
+                        require(textBytes.size <= ContextSourceContribution.MAX_TEXT_BYTES) {
+                            "ETAP_CONTEXT_TEXT_TOO_LARGE"
+                        }
+                        ContextSourceContribution(pageId, "$title · ${pageIndex + 1}", text)
+                    }
+                }
+                (staticSources + snapshotPages).also {
+                    require(it.size in 1..MAX_CONTEXT_SOURCES) { "ETAP_CONTEXT_SOURCE_COUNT_INVALID" }
+                }
+            }
+            require((PluginCapability.CONTEXT in manifest.capabilities) == contextSources.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val schedulerJson = packageJson.optJSONObject("scheduler")
+            require(!packageJson.has("scheduler") || schedulerJson != null) { "ETAP_SCHEDULER_PAYLOAD_INVALID" }
+            val (schedulerTasks, backgroundEvents) = if (schedulerJson == null) {
+                emptyList<EtapSchedulerTaskDefinition>() to emptyList()
+            } else {
+                requireKeys(schedulerJson, setOf("version", "tasks", "events"), setOf("version"))
+                require(schedulerJson.optInt("version", -1) == 1) { "ETAP_SCHEDULER_SCHEMA_VERSION_INVALID" }
+                val taskJson = schedulerJson.optJSONArray("tasks") ?: org.json.JSONArray()
+                val eventJson = schedulerJson.optJSONArray("events") ?: org.json.JSONArray()
+                require(!schedulerJson.has("tasks") || schedulerJson.optJSONArray("tasks") != null) {
+                    "ETAP_SCHEDULER_TASKS_INVALID"
+                }
+                require(!schedulerJson.has("events") || schedulerJson.optJSONArray("events") != null) {
+                    "ETAP_SCHEDULER_EVENTS_INVALID"
+                }
+                require(taskJson.length() <= 6 && eventJson.length() <= 6) { "ETAP_SCHEDULER_COUNT_INVALID" }
+                val eventKeys = mutableSetOf<Pair<String, String?>>()
+                val eventKeyCounts = mutableMapOf<String, Int>()
+                val events = (0 until eventJson.length()).map { index ->
+                    val event = eventJson.getJSONObject(index)
+                    requireKeys(event, setOf("eventKey", "sourcePackageName", "script"), setOf("eventKey", "script"))
+                    require(event.opt("script") is String) { "ETAP_BACKGROUND_EVENT_SCRIPT_INVALID" }
+                    val eventKey = event.getString("eventKey")
+                    val packageName = event.optString("sourcePackageName").takeIf { it.isNotBlank() }
+                    val scriptPath = event.get("script") as String
+                    require(eventKey in ScheduledTaskEvents.all) { "ETAP_BACKGROUND_EVENT_INVALID" }
+                    require((eventKey == ScheduledTaskEvents.NOTIFICATION_POSTED) == (packageName != null)) {
+                        "ETAP_BACKGROUND_EVENT_PACKAGE_INVALID"
+                    }
+                    if (packageName != null) require(PACKAGE_NAME_PATTERN.matches(packageName)) {
+                        "ETAP_BACKGROUND_EVENT_PACKAGE_INVALID"
+                    }
+                    require(SCRIPT_PATH.matches(scriptPath) && scriptPath.startsWith("events/")) {
+                        "ETAP_BACKGROUND_EVENT_SCRIPT_INVALID"
+                    }
+                    require(eventKeys.add(eventKey to packageName)) { "ETAP_BACKGROUND_EVENT_DUPLICATE" }
+                    require((eventKeyCounts[eventKey] ?: 0) < 4) { "ETAP_BACKGROUND_EVENT_SUBSCRIPTION_LIMIT_EXCEEDED" }
+                    eventKeyCounts[eventKey] = (eventKeyCounts[eventKey] ?: 0) + 1
+                    val scriptEntry = entries[scriptPath] ?: error("ETAP_SCRIPT_MISSING")
+                    require(usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                        "ETAP_BACKGROUND_EVENT_SCRIPT_DUPLICATE"
+                    }
+                    val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                        .also { require(it.isNotBlank()) { "ETAP_BACKGROUND_EVENT_SCRIPT_EMPTY" } }
+                    EtapBackgroundEventDefinition(eventKey, script, packageName)
+                }
+                require((PluginCapability.BACKGROUND_EVENTS in manifest.capabilities) == events.isNotEmpty() &&
+                    (PluginCapability.EVENT in manifest.capabilities) == events.isNotEmpty()
+                ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+                val declaredEvents = events.map { it.eventKey to it.sourcePackageName }.toSet()
+                val taskIds = mutableSetOf<String>()
+                val tasks = (0 until taskJson.length()).map { index ->
+                    val task = taskJson.getJSONObject(index)
+                    requireKeys(task, setOf("taskId", "name", "prompt", "eventKey", "sourcePackageName"),
+                        setOf("taskId", "name", "prompt", "eventKey"))
+                    val taskId = task.getString("taskId")
+                    val name = task.getString("name")
+                    val prompt = task.getString("prompt")
+                    val eventKey = task.getString("eventKey")
+                    val packageName = task.optString("sourcePackageName").takeIf { it.isNotBlank() }
+                    require(PAYLOAD_ID.matches(taskId) && taskIds.add(taskId) && name.isNotBlank() && name.length <= 128 &&
+                        prompt.isNotBlank() && prompt.length <= 16_000 && eventKey in ScheduledTaskEvents.all &&
+                        (eventKey == ScheduledTaskEvents.NOTIFICATION_POSTED) == (packageName != null) &&
+                        (packageName == null || PACKAGE_NAME_PATTERN.matches(packageName)) &&
+                        declaredEvents.contains(eventKey to packageName)
+                    ) { "ETAP_SCHEDULER_TASK_INVALID" }
+                    EtapSchedulerTaskDefinition(taskId, name, prompt, eventKey, packageName)
+                }
+                require((PluginCapability.SCHEDULER in manifest.capabilities) == tasks.isNotEmpty() &&
+                    (PluginCapability.BACKGROUND_EVENTS in manifest.capabilities) == events.isNotEmpty() &&
+                    tasks.all { declaredEvents.contains(it.eventKey to it.sourcePackageName) }
+                ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+                tasks to events
+            }
+            require((PluginCapability.SCHEDULER in manifest.capabilities) == schedulerTasks.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            require((PluginCapability.BACKGROUND_EVENTS in manifest.capabilities) == backgroundEvents.isNotEmpty() &&
+                (PluginCapability.EVENT in manifest.capabilities) == backgroundEvents.isNotEmpty()
+            ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+            val promptJson = packageJson.optJSONArray("promptSegments") ?: org.json.JSONArray()
+            require(
+                if (PluginCapability.PROMPT in manifest.capabilities) promptJson.length() in 1..MAX_PROMPT_SEGMENTS
+                else promptJson.length() == 0,
+            ) { "ETAP_PROMPT_COUNT_INVALID" }
+            val promptPresetJson = packageJson.optJSONArray("promptPresets") ?: org.json.JSONArray()
+            require(!packageJson.has("promptPresets") || packageJson.optJSONArray("promptPresets") != null) {
+                "ETAP_PROMPT_PRESETS_PAYLOAD_INVALID"
+            }
+            require(promptPresetJson.length() <= MAX_PROMPT_SEGMENTS &&
+                (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities || promptPresetJson.length() == 0)
+            ) { "ETAP_PROMPT_PRESET_COUNT_INVALID" }
+            val promptPresetIds = mutableSetOf<String>()
+            val promptPresets = (0 until promptPresetJson.length()).map { index ->
+                val descriptor = promptPresetJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf("id", "text", "priority", "roleplayOnly", "realTasksOnly"),
+                    setOf("id", "text"),
+                )
+                val id = descriptor.getString("id")
+                val text = descriptor.getString("text")
+                require(PAYLOAD_ID.matches(id) && promptPresetIds.add(id)) { "ETAP_PROMPT_PRESET_ID_INVALID" }
+                require(text.isNotBlank() && text.length <= MAX_PROMPT_TEXT_LENGTH) { "ETAP_PROMPT_PRESET_TEXT_INVALID" }
+                val roleplayOnly = descriptor.optBoolean("roleplayOnly", false)
+                val realTasksOnly = descriptor.optBoolean("realTasksOnly", false)
+                require(!(roleplayOnly && realTasksOnly)) { "ETAP_PROMPT_PRESET_MODE_INVALID" }
+                val priority = descriptor.optInt("priority", 100)
+                require(priority in 0..10_000) { "ETAP_PROMPT_PRESET_PRIORITY_INVALID" }
+                PromptPresetContribution(id, text, priority, roleplayOnly, realTasksOnly)
+            }
+            require((PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == promptPresets.isNotEmpty()) {
+                "ETAP_PROMPT_PRESET_CAPABILITY_MISMATCH"
+            }
+            val promptIds = mutableSetOf<String>()
+            val promptSegments = (0 until promptJson.length()).map { index ->
+                val descriptor = promptJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf("id", "text", "priority", "roleplayOnly", "realTasksOnly"),
+                    setOf("id", "text"),
+                )
+                val id = descriptor.getString("id")
+                val text = descriptor.getString("text")
+                require(PAYLOAD_ID.matches(id) && promptIds.add(id)) { "ETAP_PROMPT_ID_INVALID" }
+                require(text.isNotBlank() && text.length <= MAX_PROMPT_TEXT_LENGTH) { "ETAP_PROMPT_TEXT_INVALID" }
+                val roleplayOnly = descriptor.optBoolean("roleplayOnly", false)
+                val realTasksOnly = descriptor.optBoolean("realTasksOnly", false)
+                require(!(roleplayOnly && realTasksOnly)) { "ETAP_PROMPT_MODE_INVALID" }
+                val priority = descriptor.optInt("priority", 100)
+                require(priority in 0..10_000) { "ETAP_PROMPT_PRIORITY_INVALID" }
+                PromptSegment(id, text, priority, roleplayOnly, realTasksOnly)
+            }
+            val mcpJson = packageJson.optJSONArray("mcpServers") ?: org.json.JSONArray()
+            require(
+                if (PluginCapability.MCP in manifest.capabilities && PluginCapability.NETWORK in manifest.capabilities) {
+                    mcpJson.length() in 1..MAX_MCP_SERVERS
+                } else mcpJson.length() == 0,
+            ) { "ETAP_MCP_COUNT_INVALID" }
+            val mcpIds = mutableSetOf<String>()
+            val mcpNames = mutableSetOf<String>()
+            val mcpServers = (0 until mcpJson.length()).map { index ->
+                val descriptor = mcpJson.getJSONObject(index)
+                requireKeys(descriptor, setOf("id", "name", "url"), setOf("id", "name", "url"))
+                require(descriptor.opt("id") is String && descriptor.opt("name") is String &&
+                    descriptor.opt("url") is String
+                ) { "ETAP_MCP_PAYLOAD_INVALID" }
+                val id = descriptor.getString("id")
+                val name = descriptor.getString("name")
+                val url = descriptor.getString("url")
+                require(PAYLOAD_ID.matches(id) && mcpIds.add(id)) { "ETAP_MCP_ID_INVALID" }
+                require(name.isNotBlank() && name.length <= MAX_MCP_TEXT_LENGTH && mcpNames.add(name)) {
+                    "ETAP_MCP_NAME_INVALID"
+                }
+                require(isSafeMcpHttpUrl(url)) { "ETAP_MCP_URL_INVALID" }
+                McpServerContribution(
+                    id,
+                    JSONObject().put("id", id).put("name", name).put("url", url)
+                        .put("transport", "http").put("enabled", true).put("protocolMode", "auto")
+                        .put("authorizationType", "none"),
+                )
+            }
+            val pagesJson = packageJson.optJSONArray("uiPages") ?: org.json.JSONArray()
+            val browserUiJson = packageJson.optJSONArray("browserUi") ?: org.json.JSONArray()
+            val featuresJson = packageJson.optJSONArray("features") ?: org.json.JSONArray()
+            val themesJson = packageJson.optJSONArray("themes") ?: org.json.JSONArray()
+            val animationsJson = packageJson.optJSONArray("startupAnimations") ?: org.json.JSONArray()
+            require(!packageJson.has("themes") || packageJson.optJSONArray("themes") != null) { "ETAP_THEME_PAYLOAD_INVALID" }
+            require(!packageJson.has("startupAnimations") || packageJson.optJSONArray("startupAnimations") != null) { "ETAP_STARTUP_ANIMATION_INVALID" }
+            require(!packageJson.has("browserUi") || packageJson.optJSONArray("browserUi") != null) {
+                "ETAP_BROWSER_UI_PAYLOAD_INVALID"
+            }
+            require(
+                if (PluginCapability.UI in manifest.capabilities) {
+                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || themesJson.length() in 1..8 || animationsJson.length() in 1..8
+                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
+            ) { "ETAP_UI_PAYLOAD_INVALID" }
+            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES) {
+                "ETAP_UI_COUNT_INVALID"
+            }
+            require(
+                if (PluginCapability.UI in manifest.capabilities) browserUiJson.length() <= 8
+                else browserUiJson.length() == 0,
+            ) { "ETAP_BROWSER_UI_PAYLOAD_INVALID" }
+            require(themesJson.length() <= 8 && animationsJson.length() <= 8) { "ETAP_UI_COUNT_INVALID" }
+            val themeIds = mutableSetOf<String>()
+            val themes = (0 until themesJson.length()).map { index ->
+                val item = themesJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "label", "light", "dark", "backgroundImage", "backgroundAlpha"), setOf("id", "label", "light", "dark"))
+                val id = item.getString("id")
+                val label = item.getString("label")
+                require(PAYLOAD_ID.matches(id) && themeIds.add(id) && label.isNotBlank() && label.length <= 80) { "ETAP_THEME_INVALID" }
+                fun colors(key: String): Map<String, Long> {
+                    val json = item.getJSONObject(key)
+                    val allowed = setOf(
+                        "primary", "onPrimary", "primaryVariant", "onPrimaryVariant", "primaryContainer", "onPrimaryContainer",
+                        "secondary", "onSecondary", "secondaryVariant", "onSecondaryVariant", "secondaryContainer", "onSecondaryContainer",
+                        "tertiaryContainer", "onTertiaryContainer", "background", "onBackground", "onBackgroundVariant",
+                        "surface", "onSurface", "surfaceVariant", "onSurfaceSecondary", "onSurfaceVariantSummary",
+                        "surfaceContainer", "onSurfaceContainer", "surfaceContainerHigh", "onSurfaceContainerHigh",
+                        "surfaceContainerHighest", "onSurfaceContainerHighest", "error", "onError", "errorContainer",
+                        "onErrorContainer", "outline", "dividerLine", "disabledPrimary", "disabledOnPrimary",
+                    )
+                    require(json.length() in 1..allowed.size && json.keys().asSequence().all { it in allowed }) { "ETAP_THEME_COLORS_INVALID" }
+                    return json.keys().asSequence().associateWith { token ->
+                        val raw = json.opt(token)
+                        require(raw is String && Regex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$").matches(raw)) { "ETAP_THEME_COLOR_INVALID" }
+                        raw.substring(1).toLong(16) or if (raw.length == 7) 0xFF000000L else 0L
+                    }
+                }
+                val backgroundImagePath = item.optString("backgroundImage").takeIf(String::isNotBlank)
+                require(backgroundImagePath == null || backgroundImagePath.startsWith("assets/theme/") ||
+                    backgroundImagePath.startsWith("assets/startup/")) {
+                    "ETAP_THEME_ASSET_PATH_INVALID"
+                }
+                val backgroundImage = backgroundImagePath?.let { path ->
+                    require(THEME_ASSET_PATH.matches(path)) { "ETAP_THEME_ASSET_PATH_INVALID" }
+                    usedEntries += path
+                    themeAssets[path] ?: error("ETAP_THEME_ASSET_MISSING")
+                }
+                val backgroundAlpha = item.optDouble("backgroundAlpha", 0.55).toFloat()
+                require(backgroundAlpha.isFinite() && backgroundAlpha in 0.05f..1f) { "ETAP_THEME_BACKGROUND_ALPHA_INVALID" }
+                EtapThemeContribution(id, label, colors("light"), colors("dark"), backgroundImage, backgroundAlpha)
+            }
+            val animationIds = mutableSetOf<String>()
+            val startupAnimations = (0 until animationsJson.length()).map { index ->
+                val item = animationsJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "label", "text", "backgroundColor", "foregroundColor", "durationMs", "fadeInMs", "scaleFrom", "frames", "frameDurationMs"), setOf("id", "label", "text", "backgroundColor", "foregroundColor", "durationMs", "fadeInMs", "scaleFrom"))
+                val id = item.getString("id")
+                val label = item.getString("label")
+                val text = item.getString("text")
+                val duration = item.optInt("durationMs", -1)
+                val fade = item.optInt("fadeInMs", -1)
+                val scale = item.optDouble("scaleFrom", Double.NaN).toFloat()
+                fun color(key: String): Long {
+                    val raw = item.opt(key)
+                    require(raw is String && Regex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$").matches(raw)) { "ETAP_STARTUP_ANIMATION_COLOR_INVALID" }
+                    return raw.substring(1).toLong(16) or if (raw.length == 7) 0xFF000000L else 0L
+                }
+                require(PAYLOAD_ID.matches(id) && animationIds.add(id) && label.isNotBlank() && label.length <= 80 && text.isNotBlank() && text.length <= 120 && duration in 500..8000 && fade in 100..duration && scale.isFinite() && scale in 0.5f..1f) { "ETAP_STARTUP_ANIMATION_INVALID" }
+                val framePaths = item.optJSONArray("frames")?.let { frames ->
+                    require(frames.length() in 1..12) { "ETAP_STARTUP_ANIMATION_FRAMES_INVALID" }
+                    (0 until frames.length()).map { frameIndex ->
+                        val path = frames.opt(frameIndex) as? String ?: error("ETAP_STARTUP_ANIMATION_FRAMES_INVALID")
+                        require(path.startsWith("assets/startup/") && THEME_ASSET_PATH.matches(path)) {
+                            "ETAP_STARTUP_ANIMATION_FRAME_PATH_INVALID"
+                        }
+                        usedEntries += path
+                        path
+                    }.also { paths ->
+                        require(paths.distinct().size == paths.size) { "ETAP_STARTUP_ANIMATION_FRAMES_INVALID" }
+                        require(paths.all(themeAssets::containsKey)) { "ETAP_THEME_ASSET_MISSING" }
+                    }
+                }.orEmpty()
+                val frameDuration = item.optInt("frameDurationMs", 100)
+                require(frameDuration in 40..500) { "ETAP_STARTUP_ANIMATION_FRAMES_INVALID" }
+                EtapStartupAnimationContribution(
+                    id, label, text, color("backgroundColor"), color("foregroundColor"), duration, fade, scale,
+                    framePaths.map { themeAssets.getValue(it) }, frameDuration,
+                )
+            }
+            val declaredFeatureIds = (0 until featuresJson.length()).map { featuresJson.getJSONObject(it).optString("id") }.toSet()
+            val browserUiIds = mutableSetOf<String>()
+            val browserUi = (0 until browserUiJson.length()).map { index ->
+                val descriptor = browserUiJson.getJSONObject(index)
+                requireKeys(descriptor, setOf("id", "sections"), setOf("id", "sections"))
+                val id = descriptor.getString("id")
+                require(PAYLOAD_ID.matches(id) && browserUiIds.add(id)) { "ETAP_BROWSER_UI_ID_INVALID" }
+                val sectionsJson = descriptor.getJSONArray("sections")
+                require(sectionsJson.length() in 1..8) { "ETAP_BROWSER_UI_SECTION_COUNT_INVALID" }
+                val sections = (0 until sectionsJson.length()).map { sectionIndex ->
+                    val section = sectionsJson.getJSONObject(sectionIndex)
+                    require(section.opt("kind") is String) { "ETAP_BROWSER_UI_SECTION_INVALID" }
+                    val key = section.optString("key", "section.$sectionIndex")
+                    require(PAYLOAD_ID.matches(key)) { "ETAP_BROWSER_UI_SECTION_KEY_INVALID" }
+                    when (section.optString("kind")) {
+                        "text" -> {
+                            requireKeys(section, setOf("kind", "key", "text"), setOf("kind", "text"))
+                            require(section.opt("text") is String && section.getString("text").isNotBlank() &&
+                                section.getString("text").length <= 200) { "ETAP_BROWSER_UI_TEXT_INVALID" }
+                            JSONObject().put("kind", "text").put("key", key).put("text", section.getString("text"))
+                        }
+                        "list" -> {
+                            requireKeys(section, setOf("kind", "key", "items"), setOf("kind", "items"))
+                            val items = section.getJSONArray("items")
+                            require(items.length() in 1..8 && (0 until items.length()).all { itemIndex ->
+                                items.opt(itemIndex) is String && items.getString(itemIndex).isNotBlank() && items.getString(itemIndex).length <= 200
+                            }) { "ETAP_BROWSER_UI_LIST_INVALID" }
+                            JSONObject().put("kind", "list").put("key", key).put("items", org.json.JSONArray(items.toString()))
+                        }
+                        "button" -> {
+                            requireKeys(section, setOf("kind", "key", "label", "feature"), setOf("kind", "label", "feature"))
+                            val feature = section.getString("feature")
+                            require(declaredFeatureIds.contains(feature)) { "ETAP_BROWSER_UI_FEATURE_REFERENCE_INVALID" }
+                            val label = section.getString("label")
+                            require(label.isNotBlank() && label.length <= 80) { "ETAP_BROWSER_UI_BUTTON_INVALID" }
+                            JSONObject().put("kind", "button").put("key", key).put("label", label).put("feature", feature)
+                        }
+                        else -> error("ETAP_BROWSER_UI_SECTION_KIND_INVALID")
+                    }
+                }
+                runCatching { BrowserUiContribution(id, sections) }
+                    .getOrElse { error("ETAP_BROWSER_UI_INVALID") }
+            }
+            val featureIds = mutableSetOf<String>()
+            val features = (0 until featuresJson.length()).map { index ->
+                val descriptor = featuresJson.getJSONObject(index)
+                requireKeys(descriptor, setOf("id", "title", "description", "response"), setOf("id", "title", "response"))
+                val id = descriptor.getString("id")
+                require(PAYLOAD_ID.matches(id) && featureIds.add(id)) { "ETAP_FEATURE_ID_INVALID" }
+                val title = descriptor.getString("title")
+                val description = descriptor.optString("description")
+                val response = descriptor.getString("response")
+                require(title.isNotBlank() && title.length <= MAX_UI_TEXT_LENGTH) { "ETAP_FEATURE_TITLE_INVALID" }
+                require(description.length <= MAX_UI_TEXT_LENGTH) { "ETAP_FEATURE_DESCRIPTION_INVALID" }
+                require(response.isNotBlank() && response.length <= MAX_FEATURE_RESPONSE_LENGTH) {
+                    "ETAP_FEATURE_RESPONSE_INVALID"
+                }
+                EtapStaticFeatureDefinition(id, title, description, response)
+            }
+            val pageIds = mutableSetOf<String>()
+            val pages = (0 until pagesJson.length()).map { index ->
+                val descriptor = pagesJson.getJSONObject(index)
+                requireKeys(descriptor, setOf("id", "title", "spec"), setOf("id", "title", "spec"))
+                val id = descriptor.getString("id")
+                require(PAYLOAD_ID.matches(id) && pageIds.add(id)) { "ETAP_UI_PAGE_ID_INVALID" }
+                val title = descriptor.getString("title")
+                require(title.isNotBlank() && title.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_PAGE_TITLE_INVALID" }
+                val spec = descriptor.getJSONObject("spec")
+                requireKeys(spec, setOf("version", "sections", "slotOperations"), setOf("version"))
+                require(spec.getInt("version") == 1) { "ETAP_UI_SCHEMA_VERSION_INVALID" }
+                require(!spec.has("sections") || spec.optJSONArray("sections") != null) { "ETAP_UI_SECTIONS_INVALID" }
+                require(!spec.has("slotOperations") || spec.optJSONArray("slotOperations") != null) {
+                    "ETAP_UI_SLOT_OPERATIONS_INVALID"
+                }
+                val sections = spec.optJSONArray("sections") ?: org.json.JSONArray()
+                val operationsJson = spec.optJSONArray("slotOperations") ?: org.json.JSONArray()
+                require(sections.length() <= MAX_UI_SECTIONS && operationsJson.length() <= MAX_UI_SECTIONS) {
+                    "ETAP_UI_SECTION_COUNT_INVALID"
+                }
+                require(sections.length() + operationsJson.length() in 1..MAX_UI_SECTIONS) {
+                    "ETAP_UI_SECTION_COUNT_INVALID"
+                }
+                val validatedSections = org.json.JSONArray()
+                val sectionKeys = mutableSetOf<String>()
+                for (sectionIndex in 0 until sections.length()) {
+                    val section = sections.getJSONObject(sectionIndex)
+                    require(section.opt("kind") is String && (!section.has("key") || section.opt("key") is String)) {
+                        "ETAP_UI_SECTION_INVALID"
+                    }
+                    when (section.optString("kind")) {
+                        "text" -> {
+                            requireKeys(section, setOf("kind", "key", "text"), setOf("kind", "text"))
+                            require(section.opt("text") is String) { "ETAP_UI_TEXT_INVALID" }
+                            val text = section.getString("text")
+                            require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
+                            val key = section.optString("key", "section.$sectionIndex")
+                            require(PAYLOAD_ID.matches(key) && sectionKeys.add(key)) { "ETAP_UI_SECTION_KEY_INVALID" }
+                            validatedSections.put(JSONObject().put("kind", "text").put("key", key).put("text", text))
+                        }
+                        "list" -> {
+                            requireKeys(section, setOf("kind", "key", "items"), setOf("kind", "items"))
+                            val key = section.optString("key", "section.$sectionIndex")
+                            require(PAYLOAD_ID.matches(key) && sectionKeys.add(key)) { "ETAP_UI_SECTION_KEY_INVALID" }
+                            val items = section.getJSONArray("items")
+                            require(items.length() in 1..MAX_LIST_ITEMS) { "ETAP_UI_LIST_COUNT_INVALID" }
+                            val validatedItems = org.json.JSONArray()
+                            for (itemIndex in 0 until items.length()) {
+                                require(items.opt(itemIndex) is String) { "ETAP_UI_LIST_ITEM_INVALID" }
+                                val item = items.getString(itemIndex)
+                                require(item.isNotBlank() && item.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_LIST_ITEM_INVALID" }
+                                validatedItems.put(item)
+                            }
+                            validatedSections.put(JSONObject().put("kind", "list").put("key", key).put("items", validatedItems))
+                        }
+                        "button" -> {
+                            requireKeys(section, setOf("kind", "key", "label", "feature"), setOf("kind", "feature"))
+                            val key = section.optString("key", "section.$sectionIndex")
+                            require(PAYLOAD_ID.matches(key) && sectionKeys.add(key)) { "ETAP_UI_SECTION_KEY_INVALID" }
+                            val featureId = section.getString("feature")
+                            require(featureId in featureIds) { "ETAP_UI_FEATURE_REFERENCE_INVALID" }
+                            require(!section.has("label") || section.opt("label") is String) {
+                                "ETAP_UI_BUTTON_LABEL_INVALID"
+                            }
+                            val label = section.optString("label")
+                            require(label.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_BUTTON_LABEL_INVALID" }
+                            validatedSections.put(JSONObject().put("kind", "button").put("key", key).put("feature", featureId).apply {
+                                if (label.isNotEmpty()) put("label", label)
+                            })
+                        }
+                        else -> error("ETAP_UI_SECTION_KIND_INVALID")
+                    }
+                }
+                val operationKeys = sectionKeys.toMutableSet()
+                val liveSectionKeys = sectionKeys.toMutableSet()
+                val validatedOperations = org.json.JSONArray()
+                for (operationIndex in 0 until operationsJson.length()) {
+                    val operation = operationsJson.getJSONObject(operationIndex)
+                    require(operation.opt("slotId") is String && operation.opt("operation") is String &&
+                        operation.opt("key") is String && operation.opt("text") is String &&
+                        (!operation.has("targetKey") || operation.opt("targetKey") is String)
+                    ) { "ETAP_UI_SLOT_OPERATION_INVALID" }
+                    val slotId = operation.getString("slotId")
+                    require(slotId == "page.body") { "ETAP_UI_SLOT_INVALID" }
+                    val kind = operation.getString("operation")
+                    require(kind in setOf("add", "replace", "wrap")) { "ETAP_UI_SLOT_OPERATION_INVALID" }
+                    val allowedOperationKeys = setOf("slotId", "operation", "key", "text", "targetKey")
+                    requireKeys(operation, allowedOperationKeys,
+                        if (kind == "add") setOf("slotId", "operation", "key", "text")
+                        else setOf("slotId", "operation", "key", "text", "targetKey"))
+                    val key = operation.getString("key")
+                    require(PAYLOAD_ID.matches(key) && operationKeys.add(key) && liveSectionKeys.add(key)) {
+                        "ETAP_UI_SLOT_KEY_INVALID"
+                    }
+                    val targetKey = operation.optString("targetKey")
+                    if (kind == "add") {
+                        require(!operation.has("targetKey")) { "ETAP_UI_SLOT_TARGET_INVALID" }
+                    } else {
+                        require(targetKey in liveSectionKeys && targetKey != key) { "ETAP_UI_SLOT_TARGET_INVALID" }
+                        liveSectionKeys.remove(targetKey)
+                    }
+                    val text = operation.optString("text")
+                    require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
+                    validatedOperations.put(JSONObject().put("slotId", slotId).put("operation", kind)
+                        .put("key", key).put("text", text).apply {
+                            if (kind != "add") put("targetKey", targetKey)
+                        })
+                }
+                UiPageContribution(
+                    id = id,
+                    title = title,
+                    spec = JSONObject().put("version", 1).put("sections", validatedSections)
+                        .put("slotOperations", validatedOperations),
+                )
+            }
+            require(usedEntries == entries.keys) { "ETAP_UNREFERENCED_ENTRY" }
+            return LoadedEtapPackage(
+                manifest = manifest,
+                tools = tools,
+                skills = skills,
+                promptSegments = promptSegments,
+                promptPresets = promptPresets,
+                uiPages = pages,
+                browserUi = browserUi,
+                themes = themes,
+                startupAnimations = startupAnimations,
+                features = features,
+                mcpServers = mcpServers,
+                contextSources = contextSources,
+                schedulerTasks = schedulerTasks,
+                backgroundEvents = backgroundEvents,
+                hooks = hooks,
+                workflows = workflows,
+                toolReviews = toolReviews,
+                providerAdapters = providerAdapters,
+                executionEnvironments = executionEnvironments,
+                observers = observers,
+                browserSessionProviders = browserSessionProviders,
+                ttsProviders = ttsProviders,
+                executionBackends = executionBackends,
+                settingsSchema = settingsSchema,
+            )
+        }
+    }
+
+    internal fun validateLoadedPackage(packageDefinition: LoadedEtapPackage) {
+        val manifest = packageDefinition.manifest
+        val packageCapabilities = setOf(
+            PluginCapability.TTS,
+            PluginCapability.EXECUTION_BACKEND,
+            PluginCapability.AGENT_TOOLS,
+            PluginCapability.AGENT_HOOKS,
+            PluginCapability.AGENT_OBSERVER,
+            PluginCapability.AGENT_WORKFLOW,
+            PluginCapability.SKILLS,
+            PluginCapability.PROMPT,
+            PluginCapability.PROMPT_OVERRIDE,
+            PluginCapability.UI,
+            PluginCapability.MCP,
+            PluginCapability.MODEL,
+            PluginCapability.NETWORK,
+            PluginCapability.SECRETS,
+            PluginCapability.CONTEXT,
+            PluginCapability.SCHEDULER,
+            PluginCapability.EVENT,
+            PluginCapability.BACKGROUND_EVENTS,
+            PluginCapability.EXECUTION_ENVIRONMENT,
+            PluginCapability.TERMINAL,
+            PluginCapability.STORAGE,
+            PluginCapability.FILES,
+            PluginCapability.DEVICE,
+            PluginCapability.UI_AUTOMATION,
+            PluginCapability.IMAGE_GENERATION,
+        )
+        val hasSecretSettings = packageDefinition.settingsSchema?.fields?.any(EtapSettingField::secret) == true
+        require((PluginCapability.SECRETS in manifest.capabilities) == hasSecretSettings) {
+            "ETAP_SETTINGS_SECRET_CAPABILITY_MISMATCH"
+        }
+        require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
+            (PluginCapability.TERMINAL !in manifest.capabilities ||
+                PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities ||
+                packageDefinition.tools.any { PluginCapability.TERMINAL in it.requiredCapabilities } ||
+                packageDefinition.executionBackends.any { it.command }) &&
+            (PluginCapability.STORAGE !in manifest.capabilities ||
+                PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities)
+        ) { "ETAP_CAPABILITY_SET_INVALID" }
+        require(PluginCapability.MCP !in manifest.capabilities || PluginCapability.NETWORK in manifest.capabilities) {
+            "ETAP_MCP_CAPABILITY_PAIR_INVALID"
+        }
+        require(PluginCapability.MODEL !in manifest.capabilities || PluginCapability.NETWORK in manifest.capabilities) {
+            "ETAP_MODEL_CAPABILITY_PAIR_INVALID"
+        }
+        require(PluginCapability.NETWORK !in manifest.capabilities ||
+            PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                PluginCapability.IMAGE_GENERATION in manifest.capabilities
+        ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
+        require(packageDefinition.schedulerTasks.isEmpty() ||
+            PluginCapability.BACKGROUND_EVENTS in manifest.capabilities
+        ) { "ETAP_SCHEDULER_CAPABILITY_PAIR_INVALID" }
+        require(packageDefinition.ttsProviders.size <= 1 &&
+            (PluginCapability.TTS in manifest.capabilities) == packageDefinition.ttsProviders.isNotEmpty()
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        packageDefinition.ttsProviders.forEach { provider ->
+            require(PAYLOAD_ID.matches(provider.id) && provider.script.isNotBlank() &&
+                provider.script.length <= MAX_SCRIPT_BYTES
+            ) { "ETAP_TTS_PROVIDER_INVALID" }
+        }
+        require(packageDefinition.executionBackends.size <= MAX_EXECUTION_BACKENDS &&
+            (PluginCapability.EXECUTION_BACKEND in manifest.capabilities) == packageDefinition.executionBackends.isNotEmpty()
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        val executionBackendIds = mutableSetOf<String>()
+        packageDefinition.executionBackends.forEach { backend ->
+            require(!backend.command) { "ETAP_EXECUTION_BACKEND_COMMAND_UNSUPPORTED" }
+            require(EXECUTION_BACKEND_ID.matches(backend.backendId) &&
+                backend.label.isNotBlank() && backend.label.length <= MAX_EXECUTION_BACKEND_LABEL_CHARS &&
+                backend.aliases.size <= MAX_EXECUTION_BACKEND_ALIASES &&
+                backend.aliases.all(EXECUTION_BACKEND_ID::matches) &&
+                backend.fileOperations.size <= EtapExecutionBackendDeclaration.FILE_OPERATIONS.size &&
+                backend.fileOperations.all { it in EtapExecutionBackendDeclaration.FILE_OPERATIONS } &&
+                !backend.command &&
+                (backend.workspace || backend.fileOperations.isEmpty()) &&
+                executionBackendIds.add(backend.backendId) &&
+                executionBackendIds.addAll(backend.aliases) &&
+                (backend.fileOperations.isEmpty() || PluginCapability.FILES in manifest.capabilities) &&
+                (!backend.command || PluginCapability.TERMINAL in manifest.capabilities)
+            ) { "ETAP_EXECUTION_BACKEND_INVALID" }
+        }
+        require((PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities) == packageDefinition.executionEnvironments.isNotEmpty()) {
+            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+        }
+        require(PluginCapability.STORAGE !in manifest.capabilities ||
+            packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
+        ) { "ETAP_CAPABILITY_SET_INVALID" }
+        require((PluginCapability.STORAGE in manifest.capabilities) ==
+            packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        require(PluginCapability.EXECUTION_ENVIRONMENT !in manifest.capabilities ||
+            PluginCapability.TERMINAL in manifest.capabilities
+        ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
+        val terminalProfileIds = mutableSetOf<String>()
+        packageDefinition.executionEnvironments.forEach { environment ->
+            require(PAYLOAD_ID.matches(environment.id) && environment.label.isNotBlank() &&
+                environment.aliases.all(PAYLOAD_ID::matches) && environment.id !in environment.aliases &&
+                environment.script.isNotBlank()
+            ) { "ETAP_EXECUTION_ENVIRONMENT_INVALID" }
+            environment.terminalProfiles.forEach { profile ->
+                require(PAYLOAD_ID.matches(profile.id) && terminalProfileIds.add(profile.id) &&
+                    profile.executionEnvironmentId == environment.id &&
+                    profile.kind == TerminalProfileKind.LINUX_ROOTFS &&
+                    profile.rootfsBackend == TerminalRootfsBackend.PROOT &&
+                    profile.workingDirectoryPolicy == TerminalWorkingDirectoryPolicy.LINUX_WORKSPACE &&
+                    PAYLOAD_ID.matches(profile.rootfsKey.orEmpty()) &&
+                    (profile.supportsBlockTerminal || profile.supportsConsole)
+                ) { "ETAP_TERMINAL_PROFILE_INVALID" }
+            }
+        }
+        require((PluginCapability.AGENT_OBSERVER in manifest.capabilities) == packageDefinition.observers.isNotEmpty()) {
+            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+        }
+        require(packageDefinition.browserSessionProviders.size <= 1 &&
+            (PluginCapability.AGENT_TOOLS in manifest.capabilities || packageDefinition.browserSessionProviders.isEmpty())
+        ) { "ETAP_BROWSER_SESSION_PROVIDER_CAPABILITY_INVALID" }
+        val browserProviderIds = mutableSetOf<String>()
+        packageDefinition.browserSessionProviders.forEach { provider ->
+            require(BROWSER_PROVIDER_ID.matches(provider.id) && browserProviderIds.add(provider.id) && provider.script.isNotBlank()) {
+                "ETAP_BROWSER_SESSION_PROVIDER_INVALID"
+            }
+        }
+        val observerIds = mutableSetOf<String>()
+        packageDefinition.observers.forEach { observer ->
+            require(PAYLOAD_ID.matches(observer.id) && observerIds.add(observer.id) && observer.script.isNotBlank() &&
+                observer.events.isNotEmpty() && observer.events.size <= AgentLifecycleEventType.values().size
+            ) { "ETAP_OBSERVER_INVALID" }
+        }
+        packageDefinition.hooks.forEach { hook ->
+            require(PAYLOAD_ID.matches(hook.id) && hook.script.isNotBlank()) { "ETAP_HOOK_INVALID" }
+        }
+        packageDefinition.toolReviews.forEach { review ->
+            require(PAYLOAD_ID.matches(review.id) && review.script.isNotBlank()) { "ETAP_TOOL_REVIEW_INVALID" }
+        }
+        val providerAdapterUrls = packageDefinition.providerAdapters.map { adapter ->
+            val contribution = runCatching {
+                ProviderAdapterContribution(adapter.baseUrl, adapter = null, isolatedScript = adapter.script)
+            }.getOrElse { error("ETAP_PROVIDER_ADAPTER_INVALID") }
+            contribution.normalizedBaseUrl
+        }
+        require(providerAdapterUrls.distinct().size == providerAdapterUrls.size &&
+            providerAdapterUrls.size <= MAX_PROVIDER_ADAPTERS
+        ) { "ETAP_PROVIDER_ADAPTER_DUPLICATE" }
+        packageDefinition.tools.forEach { tool ->
+            require(
+                PAYLOAD_ID.matches(tool.name) &&
+                    listOf(tool.script != null, tool.browserAction != null, tool.fileOperation != null).count { it } == 1,
+            ) { "ETAP_TOOL_EXECUTOR_INVALID" }
+            require(tool.fileOperation == null || tool.fileOperation in setOf(
+                "stat_file", "read_file", "write_file", "edit_file", "list_directory", "glob_files", "grep_files",
+            )) { "ETAP_FILE_OPERATION_INVALID" }
+            require(tool.fileOperation == null || PluginCapability.FILES in tool.requiredCapabilities) {
+                "ETAP_FILE_OPERATION_CAPABILITY_REQUIRED"
+            }
+            require(tool.browserAction == null || tool.browserAction in BROWSER_ACTIONS) {
+                "ETAP_BROWSER_ACTION_INVALID"
+            }
+            require(tool.requiredCapabilities.size == tool.requiredCapabilities.distinct().size &&
+                tool.requiredCapabilities.all { it in PluginCapability.agentToolRequirements }
+            ) { "ETAP_TOOL_CAPABILITY_INVALID" }
+            require(tool.browserAction == null || tool.risk != PluginToolRisk.READ_ONLY || tool.browserAction in BROWSER_READ_ACTIONS) {
+                "ETAP_BROWSER_ACTION_RISK_INVALID"
+            }
+            require(
+                tool.fileOperation !in setOf("write_file", "edit_file") || tool.risk != PluginToolRisk.READ_ONLY,
+            ) { "ETAP_FILE_OPERATION_RISK_INVALID" }
+            require(tool.schema.optJSONObject("function")?.optString("name") == tool.name &&
+                tool.schema.optJSONObject("function")?.optJSONObject("parameters")?.optString("type") == "object"
+            ) { "ETAP_TOOL_SCHEMA_INVALID" }
+            require(tool.requiredCapabilities.all { it in PluginCapability.agentToolRequirements } &&
+                manifest.capabilities.containsAll(tool.requiredCapabilities)
+            ) { "ETAP_TOOL_CAPABILITY_INVALID" }
+        }
+        val toolCapabilities = packageDefinition.tools.flatMap { it.requiredCapabilities }.toSet()
+        val backendFileCapability = packageDefinition.executionBackends.any { it.fileOperations.isNotEmpty() }
+        val backendCommandCapability = packageDefinition.executionBackends.any { it.command }
+        require(
+            (PluginCapability.TERMINAL !in manifest.capabilities ||
+                PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities ||
+                PluginCapability.TERMINAL in toolCapabilities ||
+                backendCommandCapability) &&
+                (PluginCapability.FILES in manifest.capabilities) ==
+                (PluginCapability.FILES in toolCapabilities || backendFileCapability) &&
+                (PluginCapability.DEVICE in manifest.capabilities) == (PluginCapability.DEVICE in toolCapabilities) &&
+                (PluginCapability.UI_AUTOMATION in manifest.capabilities) ==
+                (PluginCapability.UI_AUTOMATION in toolCapabilities)
+        ) { "ETAP_TOOL_CAPABILITY_PAYLOAD_MISMATCH" }
+        val themeIds = mutableSetOf<String>()
+        packageDefinition.themes.forEach { theme ->
+            require(PAYLOAD_ID.matches(theme.id) && themeIds.add(theme.id) && theme.label.isNotBlank() && theme.label.length <= 80) { "ETAP_THEME_INVALID" }
+            val allowed = setOf(
+                        "primary", "onPrimary", "primaryVariant", "onPrimaryVariant", "primaryContainer", "onPrimaryContainer",
+                        "secondary", "onSecondary", "secondaryVariant", "onSecondaryVariant", "secondaryContainer", "onSecondaryContainer",
+                        "tertiaryContainer", "onTertiaryContainer", "background", "onBackground", "onBackgroundVariant",
+                        "surface", "onSurface", "surfaceVariant", "onSurfaceSecondary", "onSurfaceVariantSummary",
+                        "surfaceContainer", "onSurfaceContainer", "surfaceContainerHigh", "onSurfaceContainerHigh",
+                        "surfaceContainerHighest", "onSurfaceContainerHighest", "error", "onError", "errorContainer",
+                        "onErrorContainer", "outline", "dividerLine", "disabledPrimary", "disabledOnPrimary",
+                    )
+            listOf(theme.light, theme.dark).forEach { colors ->
+                require(colors.isNotEmpty() && colors.size <= allowed.size && colors.keys.all { it in allowed } && colors.values.all { it in 0..0xFFFFFFFFL }) { "ETAP_THEME_COLORS_INVALID" }
+            }
+            require(theme.backgroundAlpha.isFinite() && theme.backgroundAlpha in 0.05f..1f) {
+                "ETAP_THEME_BACKGROUND_ALPHA_INVALID"
+            }
+            theme.backgroundImage?.let(::validateThemeImageBytes)
+        }
+        val animationIds = mutableSetOf<String>()
+        packageDefinition.startupAnimations.forEach { animation ->
+            require(PAYLOAD_ID.matches(animation.id) && animationIds.add(animation.id) && animation.label.isNotBlank() && animation.label.length <= 80 && animation.text.isNotBlank() && animation.text.length <= 120 && animation.durationMs in 500..8000 && animation.fadeInMs in 100..animation.durationMs && animation.scaleFrom.isFinite() && animation.scaleFrom in 0.5f..1f && animation.backgroundColor in 0..0xFFFFFFFFL && animation.foregroundColor in 0..0xFFFFFFFFL) { "ETAP_STARTUP_ANIMATION_INVALID" }
+            require(animation.frames.size <= 12 && animation.frameDurationMs in 40..500) {
+                "ETAP_STARTUP_ANIMATION_FRAMES_INVALID"
+            }
+            animation.frames.forEach(::validateThemeImageBytes)
+        }
+        val featureIdsForBrowserUi = packageDefinition.features.map { it.id }.toSet()
+        packageDefinition.browserUi.forEach { contribution ->
+            require(PAYLOAD_ID.matches(contribution.id) && contribution.sections.size in 1..8) {
+                "ETAP_BROWSER_UI_INVALID"
+            }
+            val sectionKeys = mutableSetOf<String>()
+            contribution.sections.forEach { section ->
+                require(section.opt("kind") is String && section.opt("key") is String) {
+                    "ETAP_BROWSER_UI_SECTION_INVALID"
+                }
+                val key = section.getString("key")
+                require(PAYLOAD_ID.matches(key) && sectionKeys.add(key)) { "ETAP_BROWSER_UI_SECTION_KEY_INVALID" }
+                when (section.getString("kind")) {
+                    "text" -> {
+                        requireKeys(section, setOf("kind", "key", "text"), setOf("kind", "key", "text"))
+                        require(section.opt("text") is String && section.getString("text").isNotBlank() &&
+                            section.getString("text").length <= 200) { "ETAP_BROWSER_UI_TEXT_INVALID" }
+                    }
+                    "list" -> {
+                        requireKeys(section, setOf("kind", "key", "items"), setOf("kind", "key", "items"))
+                        val items = section.optJSONArray("items") ?: error("ETAP_BROWSER_UI_LIST_INVALID")
+                        require(items.length() in 1..8 && (0 until items.length()).all { index ->
+                            items.opt(index) is String && items.getString(index).isNotBlank() && items.getString(index).length <= 200
+                        }) { "ETAP_BROWSER_UI_LIST_INVALID" }
+                    }
+                    "button" -> {
+                        requireKeys(section, setOf("kind", "key", "label", "feature"), setOf("kind", "key", "label", "feature"))
+                        require(section.opt("label") is String && section.getString("label").isNotBlank() &&
+                            section.getString("label").length <= 80 && section.opt("feature") is String &&
+                            section.getString("feature") in featureIdsForBrowserUi
+                        ) { "ETAP_BROWSER_UI_FEATURE_REFERENCE_INVALID" }
+                    }
+                    else -> error("ETAP_BROWSER_UI_SECTION_KIND_INVALID")
+                }
+            }
+        }
+        require(packageDefinition.browserUi.map { it.id }.distinct().size == packageDefinition.browserUi.size) {
+            "ETAP_BROWSER_UI_ID_INVALID"
+        }
+        require(
+            (PluginCapability.AGENT_TOOLS in manifest.capabilities) == packageDefinition.tools.isNotEmpty() &&
+                packageDefinition.tools.size <= MAX_TOOLS &&
+                (PluginCapability.AGENT_HOOKS in manifest.capabilities) ==
+                    (packageDefinition.hooks.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty()) &&
+                packageDefinition.hooks.size <= MAX_HOOKS && packageDefinition.toolReviews.size <= MAX_HOOKS &&
+                (PluginCapability.AGENT_WORKFLOW in manifest.capabilities) == packageDefinition.workflows.isNotEmpty() &&
+                packageDefinition.workflows.size <= MAX_HOOKS &&
+                (PluginCapability.SKILLS in manifest.capabilities) == packageDefinition.skills.isNotEmpty() &&
+                packageDefinition.skills.size <= MAX_SKILLS &&
+                (PluginCapability.PROMPT in manifest.capabilities) == packageDefinition.promptSegments.isNotEmpty() &&
+                packageDefinition.promptSegments.size <= MAX_PROMPT_SEGMENTS &&
+                (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
+                packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
+                (PluginCapability.UI in manifest.capabilities) ==
+                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
+                packageDefinition.browserUi.size <= 8 && packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
+                (PluginCapability.NETWORK in manifest.capabilities) ==
+                    (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                        PluginCapability.IMAGE_GENERATION in manifest.capabilities) &&
+                (PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
+                (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
+                packageDefinition.providerAdapters.size <= MAX_PROVIDER_ADAPTERS &&
+                (PluginCapability.CONTEXT in manifest.capabilities) == packageDefinition.contextSources.isNotEmpty() &&
+                packageDefinition.contextSources.size <= MAX_CONTEXT_SOURCES &&
+                (PluginCapability.SCHEDULER in manifest.capabilities) == packageDefinition.schedulerTasks.isNotEmpty() &&
+                (PluginCapability.BACKGROUND_EVENTS in manifest.capabilities) == packageDefinition.backgroundEvents.isNotEmpty() &&
+                (PluginCapability.EVENT in manifest.capabilities) == packageDefinition.backgroundEvents.isNotEmpty() &&
+                packageDefinition.backgroundEvents.size <= 6,
+
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        val backgroundEventKeys = packageDefinition.backgroundEvents.map { event ->
+            require(event.eventKey in ScheduledTaskEvents.all &&
+                (event.eventKey == ScheduledTaskEvents.NOTIFICATION_POSTED) == (event.sourcePackageName != null) &&
+                (event.sourcePackageName == null || PACKAGE_NAME_PATTERN.matches(event.sourcePackageName))
+            ) { "ETAP_BACKGROUND_EVENT_INVALID" }
+            require(event.script.isNotBlank() && event.script.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_BYTES) {
+                "ETAP_BACKGROUND_EVENT_SCRIPT_INVALID"
+            }
+            event.eventKey to event.sourcePackageName
+        }
+        require(backgroundEventKeys.distinct().size == backgroundEventKeys.size) { "ETAP_BACKGROUND_EVENT_DUPLICATE" }
+        val contextSourceIds = packageDefinition.contextSources.map { source ->
+            require(PAYLOAD_ID.matches(source.sourceId) && source.title.isNotBlank() && source.title.length <= 256 &&
+                source.text.isNotBlank() && source.text.toByteArray(Charsets.UTF_8).size <= ContextSourceContribution.MAX_TEXT_BYTES
+            ) { "ETAP_CONTEXT_SOURCE_INVALID" }
+            source.sourceId
+        }
+        require(contextSourceIds.distinct().size == contextSourceIds.size) { "ETAP_CONTEXT_SOURCE_ID_INVALID" }
+        require(packageDefinition.features.size <= MAX_FEATURES && packageDefinition.uiPages.size <= MAX_UI_PAGES) {
+            "ETAP_UI_COUNT_INVALID"
+        }
+        require(packageDefinition.mcpServers.size <= MAX_MCP_SERVERS &&
+            (PluginCapability.MCP in manifest.capabilities && PluginCapability.NETWORK in manifest.capabilities) ==
+                packageDefinition.mcpServers.isNotEmpty()
+        ) { "ETAP_MCP_COUNT_INVALID" }
+        val mcpNames = mutableSetOf<String>()
+        val mcpIds = packageDefinition.mcpServers.map { server ->
+            val definition = server.definitionJson
+            requireKeys(definition, setOf("id", "name", "url", "transport", "enabled", "protocolMode", "authorizationType"),
+                setOf("id", "name", "url", "transport", "enabled", "protocolMode", "authorizationType"))
+            require(
+                definition.opt("id") is String &&
+                    definition.opt("name") is String &&
+                    definition.opt("url") is String &&
+                    definition.opt("transport") is String &&
+                    definition.opt("enabled") is Boolean &&
+                    definition.opt("protocolMode") is String &&
+                    definition.opt("authorizationType") is String &&
+                    PAYLOAD_ID.matches(server.id) && definition.getString("id") == server.id &&
+                    definition.getString("transport") == "http" && definition.getBoolean("enabled") &&
+                    definition.getString("protocolMode") == "auto" &&
+                    definition.getString("authorizationType") == "none" &&
+                    isSafeMcpHttpUrl(definition.getString("url")) &&
+                    definition.getString("name").isNotBlank() &&
+                    definition.getString("name").length <= MAX_MCP_TEXT_LENGTH &&
+                    mcpNames.add(definition.getString("name"))
+            ) { "ETAP_MCP_DEFINITION_INVALID" }
+            server.id
+        }
+        require(mcpIds.distinct().size == mcpIds.size) { "ETAP_MCP_ID_INVALID" }
+        require(mcpNames.size == packageDefinition.mcpServers.size) { "ETAP_MCP_NAME_INVALID" }
+        val promptIds = packageDefinition.promptSegments.map { segment ->
+            require(PAYLOAD_ID.matches(segment.id) && segment.text.isNotBlank() &&
+                segment.text.length <= MAX_PROMPT_TEXT_LENGTH && segment.priority in 0..10_000 &&
+                !(segment.roleplayOnly && segment.realTasksOnly)
+            ) { "ETAP_PROMPT_INVALID" }
+            segment.id
+        }
+        require(promptIds.distinct().size == promptIds.size) { "ETAP_PROMPT_ID_INVALID" }
+        val featureIds = packageDefinition.features.map { feature ->
+            require(PAYLOAD_ID.matches(feature.id) && feature.title.isNotBlank() &&
+                feature.title.length <= MAX_UI_TEXT_LENGTH && feature.description.length <= MAX_UI_TEXT_LENGTH &&
+                feature.response.isNotBlank() && feature.response.length <= MAX_FEATURE_RESPONSE_LENGTH
+            ) { "ETAP_FEATURE_INVALID" }
+            feature.id
+        }
+        require(featureIds.distinct().size == featureIds.size) { "ETAP_FEATURE_ID_INVALID" }
+        val pageIds = packageDefinition.uiPages.map { page ->
+            require(PAYLOAD_ID.matches(page.id) && page.title.isNotBlank() && page.title.length <= MAX_UI_TEXT_LENGTH) {
+                "ETAP_UI_PAGE_INVALID"
+            }
+            requireKeys(page.spec, setOf("version", "sections", "slotOperations"), setOf("version"))
+            require(page.spec.optInt("version", -1) == 1) { "ETAP_UI_SCHEMA_VERSION_INVALID" }
+            require(!page.spec.has("sections") || page.spec.optJSONArray("sections") != null) { "ETAP_UI_SECTIONS_INVALID" }
+            require(!page.spec.has("slotOperations") || page.spec.optJSONArray("slotOperations") != null) {
+                "ETAP_UI_SLOT_OPERATIONS_INVALID"
+            }
+            val sections = page.spec.optJSONArray("sections") ?: org.json.JSONArray()
+            val operations = page.spec.optJSONArray("slotOperations") ?: org.json.JSONArray()
+            require(sections.length() + operations.length() in 1..MAX_UI_SECTIONS) { "ETAP_UI_SECTION_COUNT_INVALID" }
+            require(sections.length() <= MAX_UI_SECTIONS && operations.length() <= MAX_UI_SECTIONS) {
+                "ETAP_UI_SECTION_COUNT_INVALID"
+            }
+            val liveKeys = mutableSetOf<String>()
+            for (index in 0 until sections.length()) {
+                val section = sections.getJSONObject(index)
+                require(section.opt("kind") is String && (!section.has("key") || section.opt("key") is String)) {
+                    "ETAP_UI_SECTION_INVALID"
+                }
+                val kind = section.optString("kind")
+                val key = section.optString("key", "section.$index")
+                require(PAYLOAD_ID.matches(key) && liveKeys.add(key)) { "ETAP_UI_SECTION_KEY_INVALID" }
+                when (kind) {
+                    "text" -> {
+                        requireKeys(section, setOf("kind", "key", "text"), setOf("kind", "key", "text"))
+                        val text = section.getString("text")
+                        require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
+                    }
+                    "list" -> {
+                        requireKeys(section, setOf("kind", "key", "items"), setOf("kind", "key", "items"))
+                        val items = section.getJSONArray("items")
+                        require(items.length() in 1..MAX_LIST_ITEMS) { "ETAP_UI_LIST_COUNT_INVALID" }
+                        for (itemIndex in 0 until items.length()) {
+                            val item = items.getString(itemIndex)
+                            require(item.isNotBlank() && item.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_LIST_ITEM_INVALID" }
+                        }
+                    }
+                    "button" -> {
+                        requireKeys(section, setOf("kind", "key", "label", "feature"), setOf("kind", "key", "feature"))
+                        require(section.getString("feature") in featureIds) { "ETAP_UI_FEATURE_REFERENCE_INVALID" }
+                        require(!section.has("label") || section.opt("label") is String) {
+                            "ETAP_UI_BUTTON_LABEL_INVALID"
+                        }
+                        require(section.optString("label").length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_BUTTON_LABEL_INVALID" }
+                    }
+                    else -> error("ETAP_UI_SECTION_KIND_INVALID")
+                }
+            }
+            val allKeys = liveKeys.toMutableSet()
+            for (operationIndex in 0 until operations.length()) {
+                val operation = operations.getJSONObject(operationIndex)
+                require(operation.opt("slotId") is String && operation.opt("operation") is String &&
+                    operation.opt("key") is String && operation.opt("text") is String &&
+                    (!operation.has("targetKey") || operation.opt("targetKey") is String)
+                ) { "ETAP_UI_SLOT_OPERATION_INVALID" }
+                val kind = operation.optString("operation")
+                require(kind in setOf("add", "replace", "wrap")) { "ETAP_UI_SLOT_OPERATION_INVALID" }
+                requireKeys(operation, setOf("slotId", "operation", "key", "text", "targetKey"),
+                    if (kind == "add") setOf("slotId", "operation", "key", "text")
+                    else setOf("slotId", "operation", "key", "text", "targetKey"))
+                require(operation.getString("slotId") == "page.body") { "ETAP_UI_SLOT_INVALID" }
+                val key = operation.getString("key")
+                require(PAYLOAD_ID.matches(key) && allKeys.add(key)) { "ETAP_UI_SLOT_KEY_INVALID" }
+                val targetKey = operation.optString("targetKey")
+                if (kind == "add") {
+                    require(!operation.has("targetKey")) { "ETAP_UI_SLOT_TARGET_INVALID" }
+                    liveKeys.add(key)
+                } else {
+                    require(targetKey in liveKeys && targetKey != key) { "ETAP_UI_SLOT_TARGET_INVALID" }
+                    liveKeys.remove(targetKey)
+                    liveKeys.add(key)
+                }
+                val text = operation.optString("text")
+                require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
+            }
+            page.id
+        }
+        require(pageIds.distinct().size == pageIds.size) { "ETAP_UI_PAGE_ID_INVALID" }
+    }
+
+    private fun isSafeMcpHttpUrl(raw: String): Boolean {
+        val url = raw.toHttpUrlOrNull() ?: return false
+        if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) {
+            return false
+        }
+        val host = url.host.lowercase().trimEnd('.')
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+        if (host.startsWith("127.") || host == "::1" || host == "0.0.0.0") return false
+        val octets = host.split('.')
+        if (octets.size == 4 && octets.all { it.toIntOrNull() in 0..255 }) {
+            val a = octets[0].toInt()
+            val b = octets[1].toInt()
+            if (a == 10 || a == 0 || a == 127 || (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) || (a == 192 && b == 168) || a >= 224
+            ) return false
+        }
+        return true
+    }
+
+    private fun rejectUnsupportedTrustMetadata(json: JSONObject) {
+        val unsupportedKey = json.keys().asSequence().firstOrNull { key ->
+            val normalized = key.lowercase().replace("_", "").replace("-", "")
+            normalized.contains("publisher") ||
+                normalized.contains("signer") ||
+                normalized.contains("signedby") ||
+                normalized.contains("signature") ||
+                normalized.contains("signingkey") ||
+                normalized.contains("trust") ||
+                normalized == "key" || normalized == "keys" ||
+                normalized.contains("keyid") ||
+                normalized.contains("publickey") ||
+                normalized.contains("privatekey") ||
+                normalized.contains("verificationkey") ||
+                normalized.contains("certificate") ||
+                normalized.contains("rotation") ||
+                normalized.contains("revocation") ||
+                normalized.contains("revoked")
+        }
+        require(unsupportedKey == null) { "ETAP_TRUST_METADATA_UNSUPPORTED" }
+    }
+
+    private fun requireKeys(json: JSONObject, allowed: Set<String>, required: Set<String>) {
+        val keys = json.keys().asSequence().toSet()
+        require(keys.all { it in allowed } && keys.containsAll(required)) { "ETAP_PAYLOAD_FIELDS_INVALID" }
+    }
+
+    private fun validateJsonStructure(text: String) {
+        var index = 0
+        fun skipWhitespace() {
+            while (index < text.length && text[index].isWhitespace()) index++
+        }
+        fun parseString(): String {
+            val start = index
+            index++
+            while (index < text.length) {
+                when (text[index++]) {
+                    '\\' -> index++
+                    '\"' -> return JSONObject("{${text.substring(start, index)}:null}").keys().next()
+                }
+            }
+            error("ETAP_JSON_INVALID")
+        }
+        fun parseValue(depth: Int) {
+            skipWhitespace()
+            require(depth <= MAX_JSON_DEPTH) { "ETAP_JSON_DEPTH_INVALID" }
+            when (text.getOrNull(index)) {
+                '{' -> {
+                    index++
+                    skipWhitespace()
+                    val keys = mutableSetOf<String>()
+                    if (text.getOrNull(index) == '}') { index++; return }
+                    while (true) {
+                        skipWhitespace()
+                        val key = parseString()
+                        require(keys.add(key)) { "ETAP_JSON_DUPLICATE_KEY" }
+                        skipWhitespace()
+                        require(text.getOrNull(index++) == ':') { "ETAP_JSON_INVALID" }
+                        parseValue(depth + 1)
+                        skipWhitespace()
+                        when (text.getOrNull(index++)) {
+                            '}' -> return
+                            ',' -> Unit
+                            else -> error("ETAP_JSON_INVALID")
+                        }
+                    }
+                }
+                '[' -> {
+                    index++
+                    skipWhitespace()
+                    if (text.getOrNull(index) == ']') { index++; return }
+                    while (true) {
+                        parseValue(depth + 1)
+                        skipWhitespace()
+                        when (text.getOrNull(index++)) {
+                            ']' -> return
+                            ',' -> Unit
+                            else -> error("ETAP_JSON_INVALID")
+                        }
+                    }
+                }
+                '\"' -> parseString()
+                null -> error("ETAP_JSON_INVALID")
+                else -> {
+                    while (index < text.length && text[index] !in charArrayOf(',', '}', ']', ' ', '\n', '\r', '\t')) index++
+                }
+            }
+        }
+        parseValue(0)
+        skipWhitespace()
+        require(index == text.length) { "ETAP_JSON_INVALID" }
+    }
+
+    private fun decodeUtf8(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString()
+
+    private fun validateThemeImageBytes(bytes: ByteArray) {
+        require(bytes.size in 1..MAX_THEME_ASSET_BYTES) { "ETAP_THEME_ASSET_SIZE_INVALID" }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth in 1..MAX_THEME_ASSET_DIMENSION && bounds.outHeight in 1..MAX_THEME_ASSET_DIMENSION) {
+            "ETAP_THEME_ASSET_INVALID"
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: error("ETAP_THEME_ASSET_INVALID")
+        try {
+            require(bitmap.width == bounds.outWidth && bitmap.height == bounds.outHeight) { "ETAP_THEME_ASSET_INVALID" }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun readBounded(
+        input: java.io.InputStream,
+        perEntryLimit: Int,
+        expanded: IntArray,
+    ): ByteArray {
+        input.use { source ->
+            val output = ByteArrayOutputStream(minOf(perEntryLimit, 8192))
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = source.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= perEntryLimit) { "ETAP_ENTRY_TOO_LARGE" }
+                expanded[0] += count
+                require(expanded[0] <= MAX_EXPANDED_BYTES) { "ETAP_EXPANDED_SIZE_INVALID" }
+                output.write(buffer, 0, count)
+            }
+            return output.toByteArray()
+        }
+    }
+}

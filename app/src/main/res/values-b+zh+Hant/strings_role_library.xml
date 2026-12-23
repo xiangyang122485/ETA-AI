@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+  <string name="role_library_title">角色廣場</string>
+  <string name="role_library_search">搜尋智能體或部門</string>
+  <string name="role_library_entry_title">角色廣場</string>
+  <string name="role_library_entry_summary">328 個專家角色，依部門分組</string>
+  <string name="role_library_empty">沒有符合的智能體</string>
+  <string name="role_library_bind">用作會話角色</string>
+  <string name="role_library_section_title">角色</string>
+  <string name="role_library_start_chat">開始新對話</string>
+  <string name="role_library_bind_current">綁定到目前會話</string>
+  <string name="role_editor_title">編輯設定</string>
+  <string name="role_editor_field_denied">禁用工具</string>
+  <string name="role_add_menu_title">新增角色</string>
+  <string name="role_add_menu_invite">邀請角色</string>
+  <string name="role_add_menu_invite_summary">從角色廣場挑一個專家，綁定到目前對話</string>
+  <string name="character_add_create_summary">建立或匯入一張人物卡，用於角色扮演</string>
+  <string name="role_invite_picker_title">邀請角色</string>
+  <string name="role_picker_title">會話角色</string>
+  <string name="role_picker_none">不綁定角色（預設助手）</string>
+  <string name="scheduled_task_role_follow_none">不綁定角色</string>
+  <string name="role_picker_roleplay_unavailable">角色扮演會話由人物卡決定身份，不能再綁定角色</string>
+  <string name="role_editor_model_title">模型</string>
+  <string name="role_editor_model_follow">跟隨對話模型</string>
+  <string name="role_editor_skills_title">Skills</string>
+  <string name="role_editor_mcp_title">MCP 伺服器</string>
+  <string name="role_editor_all">全部（不限制）</string>
+  <string name="role_editor_selected_count">已選 %1$d 項</string>
+  <string name="role_editor_capability_section">角色可用的能力檔</string>
+  <string name="role_editor_cap_terminal">終端機</string>
+  <string name="role_editor_cap_browser">瀏覽器</string>
+  <string name="role_editor_cap_device">裝置直連</string>
+  <string name="role_editor_cap_sensitive_read">敏感讀取</string>
+  <string name="role_editor_cap_sensitive_action">敏感操作</string>
+  <string name="role_editor_cap_subagent">子智慧體</string>
+</resources>

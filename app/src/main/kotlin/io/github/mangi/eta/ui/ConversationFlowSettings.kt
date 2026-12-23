@@ -1,0 +1,141 @@
+package io.github.mangi.eta.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.ImportContacts
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.SportsBar
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.SwipeUp
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import io.github.mangi.eta.R
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.ui.navigation.AppRoute
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import io.github.mangi.eta.ui.components.SettingsGroupCard
+import io.github.mangi.eta.ui.components.SettingsIcon
+import io.github.mangi.eta.ui.components.SettingsIconColors
+import io.github.mangi.eta.ui.components.SwitchPref
+import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.AgentTextPref
+import io.github.mangi.eta.ui.components.AgentSendModePref
+import io.github.mangi.eta.ui.components.AgentPromptPresetPref
+import io.github.mangi.eta.ui.components.AgentApprovalPref
+
+
+
+/**
+ * 对话流：一次回答怎么想、上下文怎么续、用谁的口吻回答。
+ *
+ * 全部键都只由 App 自己消费（本地配置），不经过 Hook，所以这里不依赖 LSPosed 是否连接。
+ */
+@Composable
+internal fun ConversationFlowSettingsScreen(
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val agentPrefs = remember { Prefs.localAgentPreferences() }
+
+    ScaffoldPage(
+        title = stringResource(R.string.conversation_flow_title),
+        onBack = onBack,
+    ) {
+        item(key = "conversation_flow_reply") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_reply))
+            SettingsGroupCard {
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.ui_deep_thinking_enabled_by_default_c032d6),
+                    key = Prefs.Keys.AGENT_THINKING_ENABLED,
+                    icon = Icons.Rounded.Psychology,
+                    iconTint = SettingsIconColors.Blue,
+                )
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.settings_auto_compaction),
+                    key = Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
+                    icon = Icons.Rounded.Layers,
+                    iconTint = SettingsIconColors.Blue,
+                )
+                AgentPromptPresetPref(prefs = agentPrefs)
+                AgentApprovalPref(prefs = agentPrefs)
+            }
+        }
+        item(key = "conversation_flow_identity") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_identity))
+            SettingsGroupCard {
+                AgentTextPref(
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.conversation_flow_assistant_name),
+                    summary = stringResource(R.string.conversation_flow_assistant_name_summary),
+                    key = Prefs.Keys.AGENT_ASSISTANT_NAME,
+                    icon = Icons.Rounded.SupportAgent,
+                    iconTint = SettingsIconColors.Blue,
+                    maxLength = 40,
+                    singleLine = true,
+                )
+                AgentTextPref(
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.conversation_flow_user_appellation),
+                    summary = stringResource(R.string.conversation_flow_user_appellation_summary),
+                    key = Prefs.Keys.AGENT_USER_APPELLATION,
+                    icon = Icons.Rounded.SupportAgent,
+                    iconTint = SettingsIconColors.Blue,
+                    maxLength = 40,
+                    singleLine = true,
+                )
+                AgentTextPref(
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.conversation_flow_welcome_message),
+                    summary = stringResource(R.string.conversation_flow_welcome_message_summary),
+                    key = Prefs.Keys.AGENT_WELCOME_MESSAGE,
+                    icon = Icons.Rounded.Description,
+                    iconTint = SettingsIconColors.Orange,
+                    maxLength = 200,
+                    singleLine = false,
+                )
+            }
+        }
+        item(key = "conversation_flow_instructions") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_instructions))
+            SettingsGroupCard {
+                AgentTextPref(
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.conversation_flow_user_instructions),
+                    summary = stringResource(R.string.conversation_flow_user_instructions_summary),
+                    key = Prefs.Keys.AGENT_USER_INSTRUCTIONS,
+                    icon = Icons.Rounded.ImportContacts,
+                    iconTint = SettingsIconColors.Orange,
+                    maxLength = 4000,
+                    singleLine = false,
+                )
+            }
+        }
+        item(key = "conversation_flow_composer") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_composer))
+            SettingsGroupCard {
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.conversation_flow_show_file_changes),
+                    summary = stringResource(R.string.conversation_flow_show_file_changes_summary),
+                    key = Prefs.Keys.AGENT_SHOW_FILE_CHANGES,
+                    icon = Icons.Rounded.Visibility,
+                    iconTint = SettingsIconColors.Blue,
+                )
+                AgentSendModePref(prefs = agentPrefs)
+            }
+        }
+    }
+}
+

@@ -1,0 +1,84 @@
+{
+  "skills": [
+    {
+      "id": "self-improving-agent",
+      "name": "self-improving-agent",
+      "description": "Built-in self-improvement loop. Use to record non-trivial failures, user corrections, and reusable best practices into structured learnings.",
+      "assetPath": "builtin_skills/self-improving-agent",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "skill-creator",
+      "name": "skill-creator",
+      "description": "Guide for creating and updating effective skills. Use when the user wants to add a new skill or improve an existing skill.",
+      "assetPath": "builtin_skills/skill-creator",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "skill-installer",
+      "name": "skill-installer",
+      "description": "从 curated 目录或公共 GitHub 仓库发现并安装 Skills。仅在用户明确请求列出可安装项、安装、更新，或调用 $skill-installer 时使用。",
+      "assetPath": "builtin_skills/skill-installer",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "reverse-engineer-anything",
+      "name": "reverse-engineer-anything",
+      "description": "Android APK 与原生工件的静态逆向分析。用户要求理解某个 APK 的功能、反编译 Java 代码、查看清单与组件、定位登录/签名/加密逻辑、比对版本或导出 smali 时使用。依赖本机 Linux 环境已装的 jadx、apktool、aapt2、smali。仅覆盖 Android 静态分析；桌面反汇编器（Ghidra/IDA）、JavaScript/Electron 反混淆、固件提取、PE/.NET 与浏览器运行时不在本环境，遇到时说明缺口。",
+      "assetPath": "builtin_skills/reverse-engineer-anything",
+      "hasScripts": false,
+      "hasReferences": true,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "env-audit",
+      "name": "env-audit",
+      "description": "本机 Linux 工具环境的查缺与链路体检。用户要求环境查缺、查漏补缺、环境体检、环境自检、链路检查，或反馈某个工具/技能不可用、命令找不到、反编译或编译失败时使用。逐项核对就绪标记、命令存在性与实际执行结果，区分未安装、链路断开与假就绪三类问题，并给出修复顺序。仅审计本环境已部署的工具档，不引入外部引擎。",
+      "assetPath": "builtin_skills/env-audit",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "device-privilege-playbook",
+      "name": "device-privilege-playbook",
+      "description": "设备特权与执行身份的决策手册。用户要求执行系统级命令、修改系统设置、读取日志或系统记录、访问 /data/local/tmp、安装或启动应用，或某个工具返回权限、身份相关错误码时使用。说明 root、adb、user 三种身份的适用边界、一次性命令与持久会话的区别，以及各类失败码对应的下一步动作。",
+      "assetPath": "builtin_skills/device-privilege-playbook",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "virtual-display-playbook",
+      "name": "virtual-display-playbook",
+      "description": "虚拟屏与映射屏的操作手册。用户要求在后台运行应用、不打扰主屏地操作应用、打开虚拟屏观看页或映射屏，或工具结果出现 display_id、DISPLAY_MOVED、STALE_WINDOW、DISPLAY_OFF、display_note、user_touch 时使用。说明显示生命周期、观察与动作顺序、跨屏搬运后的坐标失效、用户介入的处理方式。",
+      "assetPath": "builtin_skills/virtual-display-playbook",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "frida-dynamic-analysis",
+      "name": "frida-dynamic-analysis",
+      "description": "Frida 动态插桩的作业手册。用户要求动态观察应用运行时行为、读取或修改静态字段、调用方法、统计方法调用次数、执行 JavaScript 脚本，或需要验证静态分析的结论时使用。说明 prepare、start、call、stop 的完整流程、只读工具与可变更工具的分工、克隆包机制、环境前提与常见错误码。静态分析另用 reverse-engineer-anything。",
+      "assetPath": "builtin_skills/frida-dynamic-analysis",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    }
+  ]
+}
