@@ -71,6 +71,8 @@ Agent 主循环 / 中间件
 - 节点限制：最大深度 8、最多 64 个节点、单容器 12 个子节点、文本 500 字上限。
 - 图片与 WebView 岛只接受 https 公网地址，拒绝 localhost、`.local` 与私有网段；WebView 岛由宿主固定关闭文件访问与 JS 桥。
 - 插件只能提交声明式节点，不能注入 Compose 树、View 或脚本；按钮只返回 `actionId` 给宿主处理。
+- ETAP 外部包可在 `package.json` 声明 `chatSlots`（最多 8 个），格式为 `{id, slot, priority?, exclusive?, nodes}`；节点类型为 `row/column/text/badge/button/icon/spacer/image/webview`，按钮的 `feature` 必须引用已声明 feature。
+- 聊天页已在 `chat.top` 与 `chat.composer.above` 接入 Compose 渲染；插件贡献随宿主 `surfaceRevision` 刷新。
 
 ## 扩展面规划
 
@@ -83,7 +85,7 @@ Agent 主循环 / 中间件
 | ETAP v2 宿主服务 RPC（hostCall/能力校验/配额） | 已落地 |
 | 运行时类型、更多能力配额与配额管理界面 | 规划中 |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
-| 聊天 UI Slots 的 Compose 渲染与动作回传 | 规划中 |
+| 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（chat.top / chat.composer.above） |
 | Agent 中间件：before/after model/tool、重试与降级 | 规划中 |
 | 动态 Skill Provider、Web 路由、插件设置 schema、Locale | 规划中 |
 | Cordis/Node 可选辅内核 | PoC 阶段规划 |
