@@ -41,6 +41,7 @@ class EtapPackageLoaderTest {
         script: String = "JSON.stringify(args)",
         schemaName: String = "echo",
         skills: List<JSONObject> = emptyList(),
+        skillProviders: List<JSONObject> = emptyList(),
         promptSegments: List<JSONObject> = emptyList(),
         promptPresets: List<JSONObject> = emptyList(),
         uiPages: List<JSONObject> = emptyList(),
@@ -96,6 +97,7 @@ class EtapPackageLoaderTest {
             )
         }
         if (skills.isNotEmpty()) packageJson.put("skills", org.json.JSONArray(skills))
+        if (skillProviders.isNotEmpty()) packageJson.put("skillProviders", org.json.JSONArray(skillProviders))
         if (promptSegments.isNotEmpty()) packageJson.put("promptSegments", org.json.JSONArray(promptSegments))
         if (promptPresets.isNotEmpty()) packageJson.put("promptPresets", org.json.JSONArray(promptPresets))
         if (uiPages.isNotEmpty()) packageJson.put("uiPages", org.json.JSONArray(uiPages))
@@ -720,6 +722,86 @@ class EtapPackageLoaderTest {
         assertEquals(listOf("demo.guide"), host.extensions(ExtensionPoints.SKILLS).map { it.id })
         host.disable("test.plugin")
         assertTrue("disabling the owner must remove its skill contribution", host.extensions(ExtensionPoints.SKILLS).isEmpty())
+    }
+
+    @Test
+    fun `dynamic skill provider lists and reads skills only while authorized and active`() {
+        val provider = JSONObject()
+            .put("id", "repo")
+            .put("listScript", "hooks/list.js")
+            .put("readScript", "hooks/read.js")
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = listOf(PluginCapability.SKILLS),
+                skillProviders = listOf(provider),
+                extraEntries = mapOf(
+                    "hooks/list.js" to "LIST",
+                    "hooks/read.js" to "READ",
+                ),
+            ),
+        )
+        assertEquals(1, loaded.skillProviders.size)
+        assertEquals("repo", loaded.skillProviders.single().id)
+
+        var listed = false
+        var readId = ""
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = setOf(PluginCapability.SKILLS),
+            requireExplicitCapabilityGrants = true,
+            isolatedScriptExecutor = { _, _, script, argumentsJson, _ ->
+                when (script) {
+                    "LIST" -> {
+                        listed = true
+                        assertEquals("list", JSONObject(argumentsJson).getString("action"))
+                        JSONObject().put(
+                            "skills",
+                            org.json.JSONArray().put(
+                                JSONObject()
+                                    .put("id", "release")
+                                    .put("name", "Release Notes")
+                                    .put("description", "Team release checklist")
+                                    .put("hasReferences", true),
+                            ),
+                        ).toString()
+                    }
+                    "READ" -> {
+                        val args = JSONObject(argumentsJson)
+                        assertEquals("read", args.getString("action"))
+                        readId = args.getString("id")
+                        JSONObject()
+                            .put("body", "# Release\nFollow the checklist.")
+                            .put("references", org.json.JSONArray().put("refs/checklist.md"))
+                            .toString()
+                    }
+                    else -> "{}"
+                }
+            },
+        )
+        host.registerInstalledPackage(loaded, imported = true)
+        host.startAll()
+        val denied = runCatching { host.enable("test.plugin", manual = true) }.exceptionOrNull()
+        assertEquals("CAPABILITY_DENIED", (denied as? PluginException)?.code)
+        assertFalse(listed)
+
+        host.grantCapabilities("test.plugin", setOf(PluginCapability.SKILLS))
+        host.enable("test.plugin", manual = true)
+        val entries = EtaKernel.skillEntries(host)
+        assertEquals(1, entries.size)
+        val entry = entries.single()
+        assertEquals("repo.release", entry.id)
+        assertEquals("repo", entry.pluginProviderId)
+        assertEquals("Release Notes", entry.name)
+        assertTrue(entry.hasReferences)
+        val resolved = EtaKernel.pluginSkill(entry, "dynamic provider test", source = host)
+        assertEquals("# Release\nFollow the checklist.", resolved?.bodyMarkdown)
+        assertEquals(listOf("refs/checklist.md"), resolved?.loadedReferences)
+        assertEquals("Release Notes", resolved?.frontmatter?.get("name"))
+        assertEquals("repo.release", readId)
+
+        host.disable("test.plugin")
+        assertTrue(EtaKernel.skillEntries(host).isEmpty())
+        assertNull(EtaKernel.pluginSkill(entry, "after disable", source = host))
     }
 
     @Test

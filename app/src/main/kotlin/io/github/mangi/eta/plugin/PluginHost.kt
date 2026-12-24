@@ -425,7 +425,9 @@ class PluginHost(
         require(!manifest.essential && manifest.entry == null) {
             "ETAP_MANIFEST_POLICY_INVALID"
         }
-        require((PluginCapability.SKILLS in manifest.capabilities) == packageDefinition.skills.isNotEmpty()) {
+        require((PluginCapability.SKILLS in manifest.capabilities) ==
+            (packageDefinition.skills.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty())
+        ) {
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
         require((PluginCapability.PROMPT in manifest.capabilities) == packageDefinition.promptSegments.isNotEmpty() &&
@@ -457,7 +459,7 @@ class PluginHost(
             }.orEmpty(),
             runtimeRequired = packageDefinition.tools.any { it.script != null } || packageDefinition.hooks.isNotEmpty() ||
                 packageDefinition.workflows.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() ||
-                packageDefinition.middleware.isNotEmpty() ||
+                packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
                 packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
@@ -1207,6 +1209,33 @@ class PluginHost(
         }
         return executor(ownerId, generation, script, enrichedArguments, isCancelled)
     }
+
+    internal fun executeSkillProviderList(
+        ownerId: String,
+        generation: Long,
+        provider: SkillProviderContribution,
+        isCancelled: () -> Boolean,
+    ): String = executePluginScript(
+        ownerId = ownerId,
+        generation = generation,
+        script = provider.listScript,
+        argumentsJson = JSONObject().put("action", "list").toString(),
+        isCancelled = isCancelled,
+    )
+
+    internal fun executeSkillProviderRead(
+        ownerId: String,
+        generation: Long,
+        provider: SkillProviderContribution,
+        skillId: String,
+        isCancelled: () -> Boolean,
+    ): String = executePluginScript(
+        ownerId = ownerId,
+        generation = generation,
+        script = provider.readScript,
+        argumentsJson = JSONObject().put("action", "read").put("id", skillId).toString(),
+        isCancelled = isCancelled,
+    )
 
     internal fun executeEtapProviderAdapter(
         id: String,
@@ -2530,6 +2559,12 @@ class PluginHost(
                     val skill = value as SkillContribution
                     if (existing.any { (it as SkillContribution).id == skill.id }) {
                         throw PluginException("SKILL_DUPLICATE", "skill ${skill.id} is already contributed")
+                    }
+                }
+                ExtensionPoints.SKILL_PROVIDERS.id -> {
+                    val provider = value as SkillProviderContribution
+                    if (existing.any { (it as SkillProviderContribution).id == provider.id }) {
+                        throw PluginException("SKILL_PROVIDER_DUPLICATE", "skill provider ${provider.id} is already contributed")
                     }
                 }
                 ExtensionPoints.MCP_SERVERS.id -> {

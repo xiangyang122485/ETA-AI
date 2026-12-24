@@ -776,10 +776,10 @@ internal object EtaKernel {
             .filter { if (roleplay) !it.realTasksOnly else !it.roleplayOnly }
             .sortedBy { it.priority }
 
-    /** 插件技能以索引条目形式并入技能列表；正文不落盘。 */
+    /** 插件技能以索引条目形式并入技能列表；正文不落盘，动态提供者按需执行脚本。 */
     fun skillEntries(source: PluginHost? = host): List<SkillIndexEntry> {
         val activeHost = source ?: return emptyList()
-        return activeHost.activeExtensionsWithOwner(ExtensionPoints.SKILLS).mapNotNull { (ownerId, skill) ->
+        val staticEntries = activeHost.activeExtensionsWithOwner(ExtensionPoints.SKILLS).mapNotNull { (ownerId, skill) ->
             val generation = activeHost.activationGeneration(ownerId) ?: return@mapNotNull null
             if (PluginCapability.SKILLS !in activeHost.grantedCapabilities(ownerId) ||
                 !activeHost.isActiveContribution(ownerId, generation, ExtensionPoints.SKILLS, skill)
@@ -801,6 +801,41 @@ internal object EtaKernel {
                 pluginGeneration = generation,
             )
         }
+        val dynamicEntries = activeHost.activeExtensionsWithOwner(ExtensionPoints.SKILL_PROVIDERS)
+            .flatMap { (ownerId, provider) ->
+                val generation = activeHost.activationGeneration(ownerId) ?: return@flatMap emptyList()
+                if (PluginCapability.SKILLS !in activeHost.grantedCapabilities(ownerId) ||
+                    !activeHost.isActiveContribution(ownerId, generation, ExtensionPoints.SKILL_PROVIDERS, provider)
+                ) return@flatMap emptyList()
+                val isCancelled = {
+                    !activeHost.isActiveContribution(ownerId, generation, ExtensionPoints.SKILL_PROVIDERS, provider)
+                }
+                val output = runCatching {
+                    activeHost.executeSkillProviderList(ownerId, generation, provider, isCancelled)
+                }.onFailure { activeHost.recordCrash(ownerId, generation, it) }.getOrNull() ?: return@flatMap emptyList()
+                val items = runCatching { EtaDynamicSkillProtocol.parseList(provider.id, output) }
+                    .getOrElse { return@flatMap emptyList() }
+                items.map { item ->
+                    SkillIndexEntry(
+                        id = item.id,
+                        name = item.name,
+                        description = item.description,
+                        rootPath = "",
+                        skillFilePath = "",
+                        hasScripts = item.hasScripts,
+                        hasReferences = item.hasReferences,
+                        hasAssets = item.hasAssets,
+                        hasEvals = item.hasEvals,
+                        enabled = true,
+                        source = "plugin:$ownerId",
+                        installed = true,
+                        pluginOwnerId = ownerId,
+                        pluginGeneration = generation,
+                        pluginProviderId = provider.id,
+                    )
+                }
+            }
+        return staticEntries + dynamicEntries
     }
 
     fun pluginSkill(
@@ -815,6 +850,31 @@ internal object EtaKernel {
         if (PluginCapability.SKILLS !in activeHost.grantedCapabilities(ownerId) ||
             activeHost.activationGeneration(ownerId) != generation
         ) return null
+        val providerId = entry.pluginProviderId
+        if (providerId != null) {
+            val provider = activeHost.activeExtensionsWithOwner(ExtensionPoints.SKILL_PROVIDERS)
+                .firstOrNull { (candidateOwner, contribution) ->
+                    candidateOwner == ownerId && contribution.id == providerId &&
+                        activeHost.isActiveContribution(ownerId, generation, ExtensionPoints.SKILL_PROVIDERS, contribution)
+                }?.second ?: return null
+            val isCancelled = {
+                !activeHost.isActiveContribution(ownerId, generation, ExtensionPoints.SKILL_PROVIDERS, provider)
+            }
+            val output = runCatching {
+                activeHost.executeSkillProviderRead(ownerId, generation, provider, entry.id, isCancelled)
+            }.onFailure { activeHost.recordCrash(ownerId, generation, it) }.getOrNull() ?: return null
+            val detail = EtaDynamicSkillProtocol.parseRead(output) ?: return null
+            return ResolvedSkillContext(
+                skillId = entry.id,
+                frontmatter = mapOf(
+                    "name" to (detail.name ?: entry.name),
+                    "description" to (detail.description ?: entry.description),
+                ),
+                bodyMarkdown = detail.body,
+                loadedReferences = detail.references,
+                triggerReason = triggerReason,
+            )
+        }
         val skill = activeHost.activeExtensionsWithOwner(ExtensionPoints.SKILLS).firstOrNull { (candidateOwner, contribution) ->
             candidateOwner == ownerId && contribution.id == entry.id &&
                 activeHost.isActiveContribution(ownerId, generation, ExtensionPoints.SKILLS, contribution)
