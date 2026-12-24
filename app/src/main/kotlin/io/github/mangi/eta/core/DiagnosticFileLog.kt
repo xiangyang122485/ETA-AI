@@ -59,6 +59,20 @@ internal object DiagnosticFileLog {
         }.getOrNull()
     }
 
+    /** 清空诊断日志文件，供 Doctor 页的“清空诊断”使用。 */
+    fun clear() {
+        synchronized(lock) {
+            runCatching { file?.writeText("") }
+        }
+    }
+
+    /** 读取最近一段诊断日志，避免把整个文件塞进页面。 */
+    fun tail(maxChars: Int = 6000): String = synchronized(lock) {
+        runCatching {
+            file?.takeIf(File::isFile)?.readText()?.takeLast(maxChars).orEmpty()
+        }.getOrDefault("")
+    }
+
     fun append(message: String, throwable: Throwable? = null, level: String = "I") {
         val target = file ?: return
         synchronized(lock) {

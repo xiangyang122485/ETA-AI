@@ -31,8 +31,9 @@ import org.json.JSONObject
         ConversationPlanEntity::class,
         ProjectEntity::class,
         SubagentSessionEntity::class,
+        TokenUsageEntity::class,
     ],
-    version = 43,
+    version = 44,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -46,6 +47,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun conversationPlanDao(): ConversationPlanDao
     abstract fun projectDao(): ProjectDao
     abstract fun subagentSessionDao(): SubagentSessionDao
+    abstract fun tokenUsageDao(): TokenUsageDao
 
     companion object {
         @Volatile
@@ -96,6 +98,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_40_41,
                         MIGRATION_41_42,
                         MIGRATION_42_43,
+                        MIGRATION_43_44,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -491,6 +494,50 @@ internal abstract class EtaDatabase : RoomDatabase() {
             addColumn("reasoning_field", "TEXT")
             addColumn("api_protocol_override", "TEXT")
             addColumn("base_url_override", "TEXT")
+        }
+
+        /** Token 用量账本：给全局用量看板提供按日、按模型聚合的持久化数据。 */
+        internal val MIGRATION_43_44 = Migration(43, 44) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS `token_usage_ledger` (" +
+                    "`entry_key` TEXT NOT NULL, " +
+                    "`conversation_id` TEXT NOT NULL, " +
+                    "`conversation_title` TEXT NOT NULL, " +
+                    "`message_id` TEXT NOT NULL, " +
+                    "`provider_id` TEXT NOT NULL, " +
+                    "`provider_name` TEXT NOT NULL, " +
+                    "`model_id` TEXT NOT NULL, " +
+                    "`model_name` TEXT NOT NULL, " +
+                    "`request_kind` TEXT NOT NULL, " +
+                    "`input_tokens` INTEGER NOT NULL, " +
+                    "`output_tokens` INTEGER NOT NULL, " +
+                    "`reasoning_tokens` INTEGER NOT NULL, " +
+                    "`cached_tokens` INTEGER NOT NULL, " +
+                    "`cache_write_tokens` INTEGER NOT NULL, " +
+                    "`context_tokens` INTEGER NOT NULL, " +
+                    "`step_count` INTEGER NOT NULL, " +
+                    "`llm_ms` INTEGER NOT NULL, " +
+                    "`tool_ms` INTEGER NOT NULL, " +
+                    "`ttft_ms` INTEGER NOT NULL, " +
+                    "`ttft_steps` INTEGER NOT NULL, " +
+                    "`decode_ms` INTEGER NOT NULL, " +
+                    "`decode_tokens` INTEGER NOT NULL, " +
+                    "`timestamp_ms` INTEGER NOT NULL, " +
+                    "`day_key` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`entry_key`))"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_token_usage_ledger_day_key` " +
+                    "ON `token_usage_ledger` (`day_key`)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_token_usage_ledger_conversation_id` " +
+                    "ON `token_usage_ledger` (`conversation_id`)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_token_usage_ledger_timestamp_ms` " +
+                    "ON `token_usage_ledger` (`timestamp_ms`)"
+            )
         }
 
         private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {

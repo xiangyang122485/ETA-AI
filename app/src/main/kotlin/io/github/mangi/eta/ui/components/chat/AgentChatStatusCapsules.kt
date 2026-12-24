@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,12 +109,11 @@ internal fun AgentChatStatusCapsules(
     backdrop: Backdrop?,
     modifier: Modifier = Modifier,
     statusHidden: Boolean = false,
+    isRunning: Boolean = false,
 ) {
-    // 全部完成的计划不再占用悬浮位；只有存在未完成项时才显示。
-    val activePlan = plan?.takeIf { snapshot ->
-        snapshot.items.isNotEmpty() && snapshot.items.any { it.status != PlanStatus.DONE }
-    }
-    val showPlan = !statusHidden && activePlan != null
+    // 已完成的计划保留为归档摘要（显示「全部完成」），不再一完成就消失。
+    val visiblePlan = plan?.takeIf { snapshot -> snapshot.items.isNotEmpty() }
+    val showPlan = !statusHidden && visiblePlan != null
     val showSubagents = !statusHidden && subagents.isNotEmpty()
     val anyVisible = showPlan || showSubagents || showBackToBottom
     val bottomGap by animateDpAsState(
@@ -154,7 +154,7 @@ internal fun AgentChatStatusCapsules(
             exit = capsuleExit(),
         ) {
             Box(modifier = Modifier.padding(horizontal = 4.dp)) {
-                activePlan?.let { PlanCapsule(plan = it, backdrop = backdrop) }
+                visiblePlan?.let { PlanCapsule(plan = it, backdrop = backdrop, isRunning = isRunning) }
             }
         }
         AnimatedVisibility(
@@ -195,15 +195,42 @@ private fun capsuleExit(): ExitTransition =
             transformOrigin = TransformOrigin(0.5f, 1f),
         )
 
+private enum class PlanCapsuleState {
+    IDLE,
+    RUNNING,
+    COMPLETED,
+    PAUSED,
+}
+
 @Composable
 private fun PlanCapsule(
     plan: PlanSnapshot,
     backdrop: Backdrop?,
+    isRunning: Boolean,
 ) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val anchor = rememberGlassPopupAnchor()
+    val total = plan.items.size
     val done = plan.items.count { it.status == PlanStatus.DONE }
-    val label = stringResource(R.string.agent_status_plan_capsule, done, plan.items.size)
+    val currentTitle = plan.items.firstOrNull { it.status == PlanStatus.DOING }?.title?.trim().orEmpty()
+    val state = when {
+        total > 0 && done == total -> PlanCapsuleState.COMPLETED
+        isRunning && currentTitle.isNotEmpty() -> PlanCapsuleState.RUNNING
+        isRunning -> PlanCapsuleState.IDLE
+        else -> PlanCapsuleState.PAUSED
+    }
+    val label = when (state) {
+        PlanCapsuleState.COMPLETED -> stringResource(R.string.agent_status_plan_capsule_completed, done, total)
+        PlanCapsuleState.RUNNING -> stringResource(R.string.agent_status_plan_capsule_running, done, total, currentTitle)
+        PlanCapsuleState.PAUSED -> stringResource(R.string.agent_status_plan_capsule_paused, done, total)
+        PlanCapsuleState.IDLE -> stringResource(R.string.agent_status_plan_capsule, done, total)
+    }
+    val detail = when (state) {
+        PlanCapsuleState.COMPLETED -> stringResource(R.string.agent_status_plan_detail_completed, done, total)
+        PlanCapsuleState.RUNNING -> stringResource(R.string.agent_status_plan_detail_running, done, total, currentTitle)
+        PlanCapsuleState.PAUSED -> stringResource(R.string.agent_status_plan_detail_paused, done, total)
+        PlanCapsuleState.IDLE -> stringResource(R.string.agent_status_plan_detail, done, total)
+    }
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
@@ -220,9 +247,11 @@ private fun PlanCapsule(
             )
             Text(
                 text = label,
+                modifier = Modifier.widthIn(max = 250.dp),
                 style = capsuleTextStyle(),
                 color = pillTint(open),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -247,12 +276,21 @@ private fun PlanCapsule(
             anchorContent = content,
             backdrop = backdrop,
             content = {
-                Text(
-                    text = stringResource(R.string.agent_status_plan_title),
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurface,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = stringResource(R.string.agent_status_plan_title),
+                        style = MiuixTheme.textStyles.title3,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = detail,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .heightIn(max = 360.dp)

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.JoinLeft
 import androidx.compose.material.icons.rounded.Language
@@ -529,6 +530,12 @@ private fun SettingsPageContent(
                     startAction = { SettingsIcon(Icons.Rounded.Cloud) },
                     onClick = { onNavigate(AppRoute.ModelProviders) },
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.route_token_usage),
+                    summary = stringResource(R.string.route_token_usage_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Insights) },
+                    onClick = { onNavigate(AppRoute.TokenUsage) },
+                )
                 SwitchPref(
                     context = context,
                     prefs = agentPrefs,
@@ -886,6 +893,12 @@ private fun SettingsPageContent(
         }
         item(key = "section_developer") {
             SettingsGroupCard {
+                ArrowPreference(
+                    title = stringResource(R.string.doctor_title),
+                    summary = stringResource(R.string.doctor_entry_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Insights) },
+                    onClick = { onNavigate(AppRoute.Doctor) },
+                )
                 ArrowPreference(
                     title = stringResource(R.string.settings_developer_options),
                     summary = stringResource(R.string.settings_developer_options_summary),

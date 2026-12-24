@@ -100,6 +100,9 @@ sealed interface AppRoute : NavKey {
 
     /** 开发者选项：调试项一级菜单。 */
     @Serializable
+    data object Doctor : AppRoute
+
+    @Serializable
     data object DeveloperOptions : AppRoute
 
     /** 开发者选项 → 编辑提示词：编辑、导入、导出与重置身份/规则段。 */
@@ -179,6 +182,9 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object ModelProviders : AppRoute
+
+    @Serializable
+    data object TokenUsage : AppRoute
 
     @Serializable
     data object CommunityCatalog : AppRoute

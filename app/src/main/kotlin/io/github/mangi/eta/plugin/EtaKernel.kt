@@ -1202,6 +1202,10 @@ internal object EtaKernel {
     private fun installCrashHandler(pluginHost: PluginHost) {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { io.github.mangi.eta.core.CrashJournal.recordFatal(thread, error) }
+            runCatching {
+                io.github.mangi.eta.core.DiagnosticFileLog.append("FATAL uncaught on ${thread.name}", error, "E")
+            }
             // 插件在自己创建的线程里崩溃时，回调的 catch 拦不住；只看线程归属就能把责任落回插件。
             PluginCrashGuard.current()?.let { pluginId ->
                 runCatching { pluginHost.recordCrash(pluginId, error) }

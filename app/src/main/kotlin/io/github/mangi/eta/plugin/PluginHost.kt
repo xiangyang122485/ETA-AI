@@ -1968,6 +1968,8 @@ class PluginHost(
 
     fun lastCrash(): String? = store.lastCrash()
 
+    fun safeMode(): Boolean = store.safeMode()
+
     private fun tearDown(
         entry: Entry,
         revokeActivation: Boolean,

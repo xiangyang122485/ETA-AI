@@ -127,6 +127,7 @@ import io.github.mangi.eta.ui.screens.device.DeviceRemoteScreen
 import io.github.mangi.eta.ui.screens.device.DeviceSpaceScreen
 import io.github.mangi.eta.ui.screens.device.LanDiscoveryScreen
 import io.github.mangi.eta.ui.screens.device.PrintServiceScreen
+import io.github.mangi.eta.ui.screens.doctor.DoctorScreen
 import io.github.mangi.eta.ui.screens.device.HomeDeviceScreen
 import io.github.mangi.eta.ui.screens.device.HomePlatformAuthScreen
 import io.github.mangi.eta.ui.screens.device.HomePlatformMarketScreen
@@ -153,6 +154,7 @@ import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxFilesScreen
 import io.github.mangi.eta.ui.screens.terminal.RuntimeDetailScreen
 import io.github.mangi.eta.ui.screens.terminal.RuntimeMarketScreen
+import io.github.mangi.eta.ui.screens.usage.TokenUsageScreen
 import io.github.mangi.eta.ui.screens.terminal.SharedFoldersScreen
 import io.github.mangi.eta.ui.screens.terminal.TerminalEntryScreen
 import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
@@ -1116,6 +1118,12 @@ fun AgentAppRoot(
                     }
                     entry<AppRoute.Workspace>(swipeDismiss = activeSwipeDismiss) {
                         WorkspaceScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.Doctor>(swipeDismiss = activeSwipeDismiss) {
+                        DoctorScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.TokenUsage>(swipeDismiss = activeSwipeDismiss) {
+                        TokenUsageScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.Settings>(swipeDismiss = activeSwipeDismiss) {
                         SettingsScreen(

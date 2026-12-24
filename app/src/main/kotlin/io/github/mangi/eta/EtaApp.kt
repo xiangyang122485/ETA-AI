@@ -21,6 +21,7 @@ import io.github.mangi.eta.agent.qq.QqBotGateway
 import io.github.mangi.eta.agent.runtime.AgentTaskCompletionNotification
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.DiagnosticFileLog
+import io.github.mangi.eta.core.CrashJournal
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.DeviceSpaceRepository
 import io.github.mangi.eta.data.repository.HomeDeviceRepository
@@ -59,6 +60,8 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
             return
         }
         DiagnosticFileLog.initialize(this)
+
+        CrashJournal.initialize(this)
         AppStrings.init(this)
         Prefs.initLocal(this)
         McpServerHostSettingsRepository.init(this)

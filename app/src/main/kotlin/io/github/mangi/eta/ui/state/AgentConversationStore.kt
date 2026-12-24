@@ -5,6 +5,7 @@ import android.util.JsonReader
 import android.util.JsonToken
 import androidx.room.withTransaction
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
@@ -15,6 +16,8 @@ import io.github.mangi.eta.data.db.ConversationDao
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.TokenUsageEntity
+import io.github.mangi.eta.data.db.tokenUsageDayKey
 import io.github.mangi.eta.data.db.openTextStream
 import io.github.mangi.eta.data.model.Project
 import io.github.mangi.eta.data.model.toDomain
@@ -177,6 +180,7 @@ internal object AgentConversationStore {
                                     val row = state.messages[index].toEntityOrNull(id, state.messageStartIndex + index) ?: continue
                                     phase = "write_message"
                                     dao.insertMessages(listOf(row))
+                                    recordTokenUsage(database, row, id, state.title, state.modelId)
                                 }
                             }
                             if (state.roleplay != null && state.roleplayMessages.revisions != old?.roleplayMessages?.revisions) {
@@ -549,6 +553,65 @@ internal object AgentConversationStore {
 
     private val ConversationMetadata.reasoningEffortValue: ReasoningEffort
         get() = ReasoningEffort.fromWireValue(reasoningEffort) ?: ReasoningEffort.DEFAULT
+
+    /** 将带用量的助手回复或上下文压缩折入全局账本；同一消息重复保存是更新用量，留下最早时间。 */
+    private suspend fun recordTokenUsage(
+        database: EtaDatabase,
+        row: ConversationMessageEntity,
+        conversationId: String,
+        conversationTitle: String,
+        modelId: String?,
+    ) {
+        val requestKind = when {
+            row.type == TYPE_ASSISTANT -> AgentTokenUsage.REQUEST_KIND_CHAT
+            row.type == TYPE_SYSTEM_NOTICE &&
+                row.content == SystemNoticeCode.ContextCompaction.wireValue -> AgentTokenUsage.REQUEST_KIND_COMPACTION
+            else -> return
+        }
+        val recordedTokens = listOf(
+            row.inputTokens,
+            row.outputTokens,
+            row.reasoningTokens,
+            row.cachedTokens,
+            row.cacheWriteTokens,
+        ).sumOf { (it ?: 0).coerceAtLeast(0) }
+        if (recordedTokens <= 0) return
+        val entryKey = "${row.id}:$requestKind"
+        val usageDao = database.tokenUsageDao()
+        val existing = usageDao.byKey(entryKey)
+        val timestampMs = existing?.timestampMs ?: System.currentTimeMillis()
+        val modelInfo = modelId?.takeIf { it.isNotBlank() }?.let { database.providerDao().providerByModelId(it) }
+        val provider = modelInfo?.provider
+        val model = modelInfo?.models?.firstOrNull { it.id == modelId }
+        usageDao.upsert(
+            TokenUsageEntity(
+                entryKey = entryKey,
+                conversationId = conversationId,
+                conversationTitle = conversationTitle,
+                messageId = row.id,
+                providerId = provider?.id.orEmpty(),
+                providerName = provider?.name.orEmpty(),
+                modelId = model?.modelId ?: modelId.orEmpty(),
+                modelName = model?.displayName?.takeIf { it.isNotBlank() } ?: model?.modelId ?: modelId.orEmpty(),
+                requestKind = requestKind,
+                inputTokens = row.inputTokens?.coerceAtLeast(0) ?: 0,
+                outputTokens = row.outputTokens?.coerceAtLeast(0) ?: 0,
+                reasoningTokens = row.reasoningTokens?.coerceAtLeast(0) ?: 0,
+                cachedTokens = row.cachedTokens?.coerceAtLeast(0) ?: 0,
+                cacheWriteTokens = row.cacheWriteTokens?.coerceAtLeast(0) ?: 0,
+                contextTokens = row.contextTokens?.coerceAtLeast(0) ?: 0,
+                stepCount = row.stepCount?.coerceAtLeast(0) ?: 0,
+                llmMs = row.llmMs?.coerceAtLeast(0) ?: 0,
+                toolMs = row.toolMs?.coerceAtLeast(0) ?: 0,
+                ttftMs = row.ttftMs?.coerceAtLeast(0) ?: 0,
+                ttftSteps = row.ttftSteps?.coerceAtLeast(0) ?: 0,
+                decodeMs = row.decodeMs?.coerceAtLeast(0) ?: 0,
+                decodeTokens = row.decodeTokens?.coerceAtLeast(0) ?: 0,
+                timestampMs = timestampMs,
+                dayKey = tokenUsageDayKey(timestampMs),
+            )
+        )
+    }
 
     private fun AgentChatMessageUi.toEntityOrNull(
         conversationId: String,
