@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipFile
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
+import io.github.mangi.eta.kernel.EtaMiddlewareStage
 import io.github.mangi.eta.kernel.EtaUiNode
 import io.github.mangi.eta.kernel.EtaUiSlotContribution
 import io.github.mangi.eta.kernel.EtaUiSlotValidationException
@@ -48,6 +49,13 @@ internal data class EtapHookDefinition(
 internal data class EtapWorkflowDefinition(val id: String, val script: String)
 
 internal data class EtapToolReviewDefinition(val id: String, val script: String)
+
+internal data class EtapMiddlewareDefinition(
+    val id: String,
+    val stage: EtaMiddlewareStage,
+    val priority: Int,
+    val script: String,
+)
 
 internal data class EtapProviderAdapterDefinition(val baseUrl: String, val script: String)
 
@@ -126,6 +134,7 @@ internal data class LoadedEtapPackage(
     val startupAnimations: List<EtapStartupAnimationContribution> = emptyList(),
     val features: List<EtapStaticFeatureDefinition> = emptyList(),
     val chatSlots: List<ChatSlotContribution> = emptyList(),
+    val middleware: List<EtapMiddlewareDefinition> = emptyList(),
     val mcpServers: List<McpServerContribution> = emptyList(),
     val contextSources: List<ContextSourceContribution> = emptyList(),
     val schedulerTasks: List<EtapSchedulerTaskDefinition> = emptyList(),
@@ -191,6 +200,12 @@ internal data class LoadedEtapPackage(
             }
             chatSlots.forEach { contribution ->
                 context.contribute(ExtensionPoints.CHAT_SLOTS, contribution)
+            }
+            middleware.forEach { definition ->
+                context.contribute(
+                    ExtensionPoints.AGENT_MIDDLEWARES,
+                    EtapMiddlewareContribution(definition.id, definition.stage, definition.priority, definition.script),
+                )
             }
             features.forEach { feature ->
                 context.contribute(
@@ -703,6 +718,42 @@ internal object EtapPackageLoader {
                     .also { require(it.isNotBlank()) { "ETAP_HOOK_SCRIPT_EMPTY" } }
                 EtapHookDefinition(id, event, script)
             }
+            val middlewareJson = packageJson.optJSONArray("middleware") ?: org.json.JSONArray()
+            require(!packageJson.has("middleware") || packageJson.optJSONArray("middleware") != null) {
+                "ETAP_MIDDLEWARE_PAYLOAD_INVALID"
+            }
+            require(middlewareJson.length() <= MAX_HOOKS &&
+                (PluginCapability.AGENT_HOOKS in manifest.capabilities || middlewareJson.length() == 0)
+            ) { "ETAP_MIDDLEWARE_COUNT_INVALID" }
+            val middlewareIds = mutableSetOf<String>()
+            val middleware = (0 until middlewareJson.length()).map { index ->
+                val item = middlewareJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "stage", "priority", "script"), setOf("id", "stage", "script"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && middlewareIds.add(id)) { "ETAP_MIDDLEWARE_ID_INVALID" }
+                val stage = when (item.getString("stage").trim().lowercase().replace('-', '_')) {
+                    "before_run" -> EtaMiddlewareStage.BEFORE_RUN
+                    "before_model" -> EtaMiddlewareStage.BEFORE_MODEL
+                    "after_model" -> EtaMiddlewareStage.AFTER_MODEL
+                    "before_tool" -> EtaMiddlewareStage.BEFORE_TOOL
+                    "after_tool" -> EtaMiddlewareStage.AFTER_TOOL
+                    "after_run" -> EtaMiddlewareStage.AFTER_RUN
+                    else -> error("ETAP_MIDDLEWARE_STAGE_INVALID")
+                }
+                val priority = if (item.has("priority")) {
+                    require(item.opt("priority") is Number) { "ETAP_MIDDLEWARE_PRIORITY_INVALID" }
+                    item.getInt("priority")
+                } else 0
+                require(priority in -1000..1000) { "ETAP_MIDDLEWARE_PRIORITY_INVALID" }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_MIDDLEWARE_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_MIDDLEWARE_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_MIDDLEWARE_SCRIPT_EMPTY" } }
+                EtapMiddlewareDefinition(id, stage, priority, script)
+            }
             val observersJson = packageJson.optJSONArray("observers") ?: org.json.JSONArray()
             require(!packageJson.has("observers") || packageJson.optJSONArray("observers") != null) {
                 "ETAP_OBSERVERS_PAYLOAD_INVALID"
@@ -1005,8 +1056,9 @@ internal object EtapPackageLoader {
                 executionEnvironments.any { environment -> environment.terminalProfiles.isNotEmpty() }
             ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
             require(
-                if (PluginCapability.AGENT_HOOKS in manifest.capabilities) hooks.size + toolReviews.size in 1..(MAX_HOOKS * 2)
-                else hooks.isEmpty() && toolReviews.isEmpty(),
+                if (PluginCapability.AGENT_HOOKS in manifest.capabilities) {
+                    hooks.size + toolReviews.size + middleware.size in 1..(MAX_HOOKS * 3)
+                } else hooks.isEmpty() && toolReviews.isEmpty() && middleware.isEmpty(),
             ) { "ETAP_HOOK_COUNT_INVALID" }
             val skillsJson = packageJson.optJSONArray("skills") ?: org.json.JSONArray()
             require(
@@ -1446,7 +1498,7 @@ internal object EtapPackageLoader {
                 val item = chatSlotsJson.getJSONObject(index)
                 requireKeys(
                     item,
-                    setOf("id", "slot", "priority", "exclusive", "nodes"),
+                    setOf("id", "slot", "priority", "exclusive", "nodes", "messageRole", "messageId"),
                     setOf("id", "slot", "nodes"),
                 )
                 val id = item.getString("id")
@@ -1464,10 +1516,24 @@ internal object EtapPackageLoader {
                 val nodesJson = item.optJSONArray("nodes")
                     ?: error("ETAP_CHAT_SLOT_NODES_INVALID")
                 val nodes = parseChatSlotNodes(nodesJson, featureIds, depth = 1, counter = intArrayOf(0))
+                val messageRole = if (item.has("messageRole")) {
+                    require(item.opt("messageRole") is String) { "ETAP_CHAT_SLOT_MESSAGE_ROLE_INVALID" }
+                    item.getString("messageRole")
+                } else null
+                val messageId = if (item.has("messageId")) {
+                    require(item.opt("messageId") is String) { "ETAP_CHAT_SLOT_MESSAGE_ID_INVALID" }
+                    item.getString("messageId")
+                } else null
+                require(messageRole == null || messageRole in setOf("any", "user", "assistant", "system")) {
+                    "ETAP_CHAT_SLOT_MESSAGE_ROLE_INVALID"
+                }
+                require(messageId == null || (messageId.length in 1..200 && messageId.none { it.code < 0x20 })) {
+                    "ETAP_CHAT_SLOT_MESSAGE_ID_INVALID"
+                }
                 try {
                     val kernelContribution = EtaUiSlotContribution(id, slotId, priority, exclusive, nodes)
                     EtaUiSlotValidator.validate(kernelContribution)
-                    ChatSlotContribution(id, slotId, priority, exclusive, nodes)
+                    ChatSlotContribution(id, slotId, priority, exclusive, nodes, messageRole, messageId)
                 } catch (failure: EtaUiSlotValidationException) {
                     throw IllegalArgumentException(failure.code, failure)
                 }
@@ -1597,6 +1663,7 @@ internal object EtapPackageLoader {
                 uiPages = pages,
                 browserUi = browserUi,
                 chatSlots = chatSlots,
+                middleware = middleware,
                 themes = themes,
                 startupAnimations = startupAnimations,
                 features = features,
@@ -2030,8 +2097,8 @@ internal object EtapPackageLoader {
             (PluginCapability.AGENT_TOOLS in manifest.capabilities) == packageDefinition.tools.isNotEmpty() &&
                 packageDefinition.tools.size <= MAX_TOOLS &&
                 (PluginCapability.AGENT_HOOKS in manifest.capabilities) ==
-                    (packageDefinition.hooks.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty()) &&
-                packageDefinition.hooks.size <= MAX_HOOKS && packageDefinition.toolReviews.size <= MAX_HOOKS &&
+                    (packageDefinition.hooks.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() || packageDefinition.middleware.isNotEmpty()) &&
+                packageDefinition.hooks.size <= MAX_HOOKS && packageDefinition.toolReviews.size <= MAX_HOOKS && packageDefinition.middleware.size <= MAX_HOOKS &&
                 (PluginCapability.AGENT_WORKFLOW in manifest.capabilities) == packageDefinition.workflows.isNotEmpty() &&
                 packageDefinition.workflows.size <= MAX_HOOKS &&
                 (PluginCapability.SKILLS in manifest.capabilities) == packageDefinition.skills.isNotEmpty() &&

@@ -79,7 +79,10 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.provider.BuiltinProviders
+import io.github.mangi.eta.kernel.EtaUiSlots
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
+import io.github.mangi.eta.ui.components.chat.AgentChatSlotHost
 import io.github.mangi.eta.plugin.SettingsEntryContribution
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
@@ -178,6 +181,27 @@ private fun SettingsPageContent(
         .collectAsStateWithLifecycle(initialValue = 0L)
     val pluginSettingsEntries = remember(pluginHost, pluginSurfaceRevision) {
         EtaKernel.settingsEntries(pluginHost)
+    }
+    val settingsSlotEntries = remember(pluginHost, pluginSurfaceRevision) {
+        pluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
+            .filter { it.second.slotId == EtaUiSlots.SETTINGS_SECTION.id }
+    }
+    val settingsSlotAction: (String) -> Unit = remember(pluginHost, context) {
+        { actionId ->
+            if (pluginHost != null) {
+                coroutineScope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching { EtaKernel.runFeature(actionId, pluginHost) }.getOrNull()
+                    }
+                    val message = when {
+                        outcome == null -> "插件功能不存在或已停用"
+                        outcome.success -> outcome.message.ifBlank { "已完成" }
+                        else -> outcome.message
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
     val enhancementHistory = remember(context.applicationContext) { EnhancementSettingsHistory(context) }
     var hasConnectedFramework by remember { mutableStateOf(enhancementHistory.hasConnected) }
@@ -520,6 +544,16 @@ private fun SettingsPageContent(
             }
         },
     ) {
+        if (settingsSlotEntries.isNotEmpty()) {
+            item(key = "section_plugin_slots") {
+                AgentChatSlotHost(
+                    slotId = EtaUiSlots.SETTINGS_SECTION.id,
+                    entries = settingsSlotEntries,
+                    onAction = settingsSlotAction,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        }
         item(key = "section_agent_title") {
             SmallTitle(stringResource(R.string.settings_llm_providers))
         }

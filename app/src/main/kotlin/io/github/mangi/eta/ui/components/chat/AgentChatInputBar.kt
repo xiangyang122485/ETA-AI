@@ -271,6 +271,7 @@ internal fun AgentChatInputBar(
     onAttachFolder: (String) -> Unit,
     onAttachFilePath: (String) -> Unit,
     onInviteRole: (() -> Unit)? = null,
+    leadingSlot: (@Composable () -> Unit)? = null,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
     onDictationActiveChange: (Boolean) -> Unit = {},
@@ -751,6 +752,10 @@ internal fun AgentChatInputBar(
                                 glassBackdrop = glassBackdrop,
                                 inputContainerTopPx = inputContainerTopPx,
                             )
+                        }
+
+                        if (leadingSlot != null) {
+                            leadingSlot()
                         }
 
                         Spacer(modifier = Modifier.weight(1f))

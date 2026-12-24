@@ -3,6 +3,9 @@ package io.github.mangi.eta.plugin
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostRpc
 import io.github.mangi.eta.kernel.EtaHostServices
+import io.github.mangi.eta.kernel.EtaMiddlewareOutcome
+import io.github.mangi.eta.kernel.EtaMiddlewareRequest
+import io.github.mangi.eta.kernel.EtaMiddlewareValidationException
 import io.github.mangi.eta.kernel.EtaPluginAssemblyValidator
 import io.github.mangi.eta.kernel.EtaServiceConflictException
 import io.github.mangi.eta.kernel.EtaServiceRegistry
@@ -431,7 +434,7 @@ class PluginHost(
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
         require((PluginCapability.AGENT_HOOKS in manifest.capabilities) ==
-            (packageDefinition.hooks.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty()) &&
+            (packageDefinition.hooks.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() || packageDefinition.middleware.isNotEmpty()) &&
             (PluginCapability.CONTEXT in manifest.capabilities) == packageDefinition.contextSources.isNotEmpty() &&
             (PluginCapability.SCHEDULER in manifest.capabilities) == packageDefinition.schedulerTasks.isNotEmpty() &&
             (PluginCapability.BACKGROUND_EVENTS in manifest.capabilities) == packageDefinition.backgroundEvents.isNotEmpty() &&
@@ -454,6 +457,7 @@ class PluginHost(
             }.orEmpty(),
             runtimeRequired = packageDefinition.tools.any { it.script != null } || packageDefinition.hooks.isNotEmpty() ||
                 packageDefinition.workflows.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() ||
+                packageDefinition.middleware.isNotEmpty() ||
                 packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
@@ -2103,6 +2107,65 @@ class PluginHost(
         resources.forEach { resource -> runCatching { resource.close() } }
     }
 
+    private fun executeExternalMiddleware(
+        ownerId: String,
+        generation: Long,
+        contribution: EtapMiddlewareContribution,
+        request: EtaMiddlewareRequest,
+        payloadJson: String,
+    ): EtaMiddlewareOutcome {
+        if (!isActive(ownerId, generation)) {
+            return EtaMiddlewareOutcome.Deny("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
+        }
+        val envelope = runCatching { JSONObject(payloadJson) }.getOrElse { JSONObject() }
+        envelope.put(
+            "_etaMiddleware",
+            JSONObject()
+                .put("id", contribution.id)
+                .put("stage", request.stage.name.lowercase())
+                .put("executionId", request.executionId)
+                .put("round", request.round ?: JSONObject.NULL)
+                .put("toolName", request.toolName ?: JSONObject.NULL)
+                .put("attempt", request.attempt),
+        )
+        val response = try {
+            executePluginScript(
+                ownerId = ownerId,
+                generation = generation,
+                script = contribution.script,
+                argumentsJson = envelope.toString(),
+                isCancelled = {
+                    !isActiveContribution(ownerId, generation, ExtensionPoints.AGENT_MIDDLEWARES, contribution)
+                },
+            )
+        } catch (failure: Throwable) {
+            if (isActive(ownerId, generation)) recordCrash(ownerId, generation, failure)
+            return EtaMiddlewareOutcome.Continue
+        }
+        val decision = runCatching { JSONObject(response) }.getOrNull() ?: return EtaMiddlewareOutcome.Continue
+        return when (decision.optString("decision").trim().lowercase()) {
+            "continue", "" -> EtaMiddlewareOutcome.Continue
+            "deny" -> EtaMiddlewareOutcome.Deny(
+                code = decision.optString("code").trim().takeIf { it.isNotEmpty() }?.take(64)
+                    ?: "PLUGIN_MIDDLEWARE_DENIED",
+                message = decision.optString("message").trim().take(500).ifBlank { "plugin ${contribution.id} denied" },
+            )
+            "retry" -> EtaMiddlewareOutcome.Retry(
+                reason = decision.optString("reason").trim().take(200).ifBlank { "plugin requested retry" },
+                delayMs = decision.optInt("delayMs", 0).coerceIn(0, 1_000),
+            )
+            "replace" -> {
+                val replacement = decision.optJSONObject("payload")?.toString()
+                    ?: decision.optString("payloadJson").takeIf { it.isNotBlank() }
+                if (replacement == null) EtaMiddlewareOutcome.Continue
+                else runCatching { JSONObject(replacement) }.getOrNull()
+                    ?.let { EtaMiddlewareOutcome.Replace(it.toString(), decision.optString("reason").take(200)) }
+                    ?: EtaMiddlewareOutcome.Continue
+            }
+            else -> EtaMiddlewareOutcome.Continue
+        }
+    }
+
     private fun clearOwnedResources(id: String, preservePersistentLeases: Boolean = false) {
         executionBackendBroker.revokeOwner(id)
         entries[id]?.activation?.generation?.let { generation ->
@@ -2115,6 +2178,7 @@ class PluginHost(
                 backgroundEventLeases.remove(id)
             }
             services.removeOwner(id)
+            EtaCoreKernel.middleware.removeOwner(id)
             contributions.values.forEach { list -> list.removeAll { it.first == id } }
             mutableSurfaceRevision.value += 1L
         }
@@ -2401,6 +2465,22 @@ class PluginHost(
                 requireCurrentContext()
                 validateContribution(point, value)
                 contributions.getOrPut(point) { mutableListOf() }.add(ownerId to value)
+                if (point == ExtensionPoints.AGENT_MIDDLEWARES) {
+                    val middleware = value as EtapMiddlewareContribution
+                    val generation = activationGeneration
+                    try {
+                        EtaCoreKernel.middleware.register(
+                            ownerId = ownerId,
+                            id = middleware.id,
+                            stage = middleware.stage,
+                            priority = middleware.priority,
+                        ) { request, payloadJson ->
+                            executeExternalMiddleware(ownerId, generation, middleware, request, payloadJson)
+                        }
+                    } catch (failure: EtaMiddlewareValidationException) {
+                        throw PluginException(failure.code, failure.message ?: failure.code, failure)
+                    }
+                }
             }
         }
 
@@ -2504,6 +2584,13 @@ class PluginHost(
                     val observer = value as AgentObserverContribution
                     if (existing.any { (it as AgentObserverContribution).id == observer.id }) {
                         throw PluginException("AGENT_OBSERVER_DUPLICATE", "agent observer ${observer.id} is already contributed")
+                    }
+                }
+                ExtensionPoints.AGENT_MIDDLEWARES.id -> {
+                    val middleware = value as EtapMiddlewareContribution
+                    val ownerMiddlewares = contributions[point]?.filter { it.first == ownerId }.orEmpty()
+                    if (ownerMiddlewares.any { (it.second as EtapMiddlewareContribution).id == middleware.id }) {
+                        throw PluginException("AGENT_MIDDLEWARE_DUPLICATE", "agent middleware ${middleware.id} is already contributed by $ownerId")
                     }
                 }
                 ExtensionPoints.AGENT_WORKFLOWS.id -> {

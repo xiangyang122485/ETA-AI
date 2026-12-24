@@ -71,8 +71,9 @@ Agent 主循环 / 中间件
 - 节点限制：最大深度 8、最多 64 个节点、单容器 12 个子节点、文本 500 字上限。
 - 图片与 WebView 岛只接受 https 公网地址，拒绝 localhost、`.local` 与私有网段；WebView 岛由宿主固定关闭文件访问与 JS 桥。
 - 插件只能提交声明式节点，不能注入 Compose 树、View 或脚本；按钮只返回 `actionId` 给宿主处理。
-- ETAP 外部包可在 `package.json` 声明 `chatSlots`（最多 8 个），格式为 `{id, slot, priority?, exclusive?, nodes}`；节点类型为 `row/column/text/badge/button/icon/spacer/image/webview`，按钮的 `feature` 必须引用已声明 feature。
-- 聊天页已在 `chat.top` 与 `chat.composer.above` 接入 Compose 渲染；插件贡献随宿主 `surfaceRevision` 刷新。
+- ETAP 外部包可在 `package.json` 声明 `chatSlots`（最多 8 个），格式为 `{id, slot, priority?, exclusive?, messageRole?, messageId?, nodes}`；节点类型为 `row/column/text/badge/button/icon/spacer/image/webview`，按钮的 `feature` 必须引用已声明 feature。
+- 消息级槽位支持按 `messageRole`（`any/user/assistant/system`，缺省按 `assistant`）与可选 `messageId` 精确匹配，用于在指定消息底部或右上角挂载声明式内容。
+- 聊天页已接入全部六个槽位的 Compose 渲染：`chat.top`、`chat.composer.above`、`chat.composer.leading`（紧凑内联）、`chat.message.footer`、`chat.message.overlay`，以及设置页顶部的 `settings.section`；插件贡献随宿主 `surfaceRevision` 刷新。
 
 ### Agent 中间件链
 
@@ -94,6 +95,12 @@ Agent 主循环 / 中间件
 - `BEFORE_RUN` / `AFTER_RUN` 的 Replace 目前仅观测不改写。
 - 中间件本身异常被隔离并记日志，不会穿透主链路；空链零注册时只有一次空快照检查。
 
+外部包声明：
+
+- ETAP 包在 `package.json` 中用 `middleware: [{id, stage, priority?, script}]` 声明中间件，需要 `AGENT_HOOKS` 能力；`stage` 支持六个阶段名（忽略大小写，连字符与下划线等价），`priority` 范围 `-1000..1000`，数量上限与 hook 上限一致。
+- 启用后自动注册进内核中间件链，禁用、崩溃、撤销能力或安全模式时按 owner 精确撤销。
+- 脚本收到的 payload 附带 `_etaMiddleware`（`id/stage/executionId/round/toolName/attempt`）元数据；脚本返回 `{decision:"continue"|"replace"|"deny"|"retry", payload?, payloadJson?, code?, message?, reason?, delayMs?}`，宿主负责校验、限时与错误隔离。
+
 ## 扩展面规划
 
 | 扩展面 | 状态 |
@@ -105,9 +112,10 @@ Agent 主循环 / 中间件
 | ETAP v2 宿主服务 RPC（hostCall/能力校验/配额） | 已落地 |
 | 运行时类型、更多能力配额与配额管理界面 | 规划中 |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
-| 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（chat.top / chat.composer.above） |
+| 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（全部 6 个槽位） |
 | Agent 中间件链原语（6 阶段 / Replace / Deny / Retry） | 已落地 |
 | Agent 中间件接入运行时模型/工具边界 | 已落地 |
+| 外部 ETAP 包声明并注册 Agent 中间件 | 已落地 |
 | 动态 Skill Provider、Web 路由、插件设置 schema、Locale | 规划中 |
 | Cordis/Node 可选辅内核 | PoC 阶段规划 |
 

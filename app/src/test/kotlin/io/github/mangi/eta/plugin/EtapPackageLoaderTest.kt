@@ -7,6 +7,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.util.UUID
 import io.github.mangi.eta.data.model.McpTransportKind
+import io.github.mangi.eta.kernel.EtaCoreKernel
+import io.github.mangi.eta.kernel.EtaMiddlewareOutcome
+import io.github.mangi.eta.kernel.EtaMiddlewareStage
 import io.github.mangi.eta.agent.scheduler.PluginBackgroundEventBus
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
 import java.util.concurrent.CountDownLatch
@@ -1055,6 +1058,85 @@ class EtapPackageLoaderTest {
 
         host.revokeCapabilities("test.plugin", setOf(PluginCapability.UI))
         assertTrue(host.extensions(ExtensionPoints.CHAT_SLOTS).isEmpty())
+    }
+
+    @Test
+    fun `middleware package registers handler and revokes on disable`() {
+        val middleware = JSONObject()
+            .put("id", "tool.guard")
+            .put("stage", "before_tool")
+            .put("priority", 20)
+            .put("script", "hooks/guard.js")
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = listOf(PluginCapability.AGENT_HOOKS),
+                extraPackageFields = mapOf("middleware" to org.json.JSONArray().put(middleware)),
+                extraEntries = mapOf("hooks/guard.js" to "script"),
+            ),
+        )
+        assertEquals(1, loaded.middleware.size)
+        assertEquals(EtaMiddlewareStage.BEFORE_TOOL, loaded.middleware.single().stage)
+        assertEquals(20, loaded.middleware.single().priority)
+
+        var captured = ""
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = setOf(PluginCapability.AGENT_HOOKS),
+            requireExplicitCapabilityGrants = true,
+            isolatedScriptExecutor = { _, _, _, argumentsJson, _ ->
+                captured = argumentsJson
+                JSONObject().put("decision", "deny").put("code", "BLOCKED").put("message", "blocked by plugin").toString()
+            },
+        )
+        host.registerInstalledPackage(loaded, imported = true)
+        host.grantCapabilities("test.plugin", setOf(PluginCapability.AGENT_HOOKS))
+        try {
+            host.enable("test.plugin", manual = true)
+            val denied = EtaCoreKernel.middleware.run(
+                stage = EtaMiddlewareStage.BEFORE_TOOL,
+                executionId = "run-1",
+                payloadJson = """{"tool":"echo","arguments":{}}""",
+            )
+            assertTrue(denied.outcome is EtaMiddlewareOutcome.Deny)
+            assertEquals("BLOCKED", (denied.outcome as EtaMiddlewareOutcome.Deny).code)
+            assertEquals("before_tool", JSONObject(captured).getJSONObject("_etaMiddleware").getString("stage"))
+            assertEquals("test.plugin", EtaCoreKernel.middleware.snapshot(EtaMiddlewareStage.BEFORE_TOOL).single().ownerId)
+        } finally {
+            host.disable("test.plugin")
+        }
+        val afterDisable = EtaCoreKernel.middleware.run(
+            stage = EtaMiddlewareStage.BEFORE_TOOL,
+            executionId = "run-2",
+            payloadJson = """{"tool":"echo","arguments":{}}""",
+        )
+        assertTrue(afterDisable.outcome is EtaMiddlewareOutcome.Continue)
+        assertEquals(0, afterDisable.handlersRun)
+    }
+
+    @Test
+    fun `message slots accept role and id targeting and reject invalid role`() {
+        val slot = JSONObject()
+            .put("id", "demo.footer")
+            .put("slot", "chat.message.footer")
+            .put("messageRole", "assistant")
+            .put("messageId", "msg-42")
+            .put(
+                "nodes",
+                org.json.JSONArray().put(JSONObject().put("type", "text").put("text", "trace")),
+            )
+        val loaded = EtapPackageLoader.load(
+            archive(manifestCapabilities = listOf(PluginCapability.UI), chatSlots = listOf(slot)),
+        )
+        assertEquals("assistant", loaded.chatSlots.single().messageRole)
+        assertEquals("msg-42", loaded.chatSlots.single().messageId)
+
+        val bad = JSONObject(slot.toString()).put("messageRole", "admin")
+        val error = runCatching {
+            EtapPackageLoader.load(
+                archive(manifestCapabilities = listOf(PluginCapability.UI), chatSlots = listOf(bad)),
+            )
+        }.exceptionOrNull()
+        assertEquals("ETAP_CHAT_SLOT_MESSAGE_ROLE_INVALID", error?.message)
     }
 
     @Test
