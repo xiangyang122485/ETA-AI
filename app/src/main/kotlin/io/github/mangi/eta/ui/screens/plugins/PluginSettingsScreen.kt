@@ -897,6 +897,7 @@ internal fun PluginSettingsScreen(
             val settingsSchema = settingsOwner?.let(snapshot.settingsSchemas::get)
             val draft = settingsDraft
             if (settingsOwner != null && settingsSchema != null && draft != null) {
+                val settingsLocaleTag = java.util.Locale.getDefault().toLanguageTag()
                 EtaWindowDialog(
                     show = true,
                     title = stringResource(R.string.plugins_settings_title, settingsOwner),
@@ -912,10 +913,12 @@ internal fun PluginSettingsScreen(
                     ) {
                         settingsSchema.fields.forEach { field ->
                             val value = draft.optString(field.key, field.defaultValue)
+                            val fieldLabel = field.localizedLabel(settingsLocaleTag)
+                            val fieldSummary = field.localizedDescription(settingsLocaleTag)
                             when (field.type) {
                                 io.github.mangi.eta.plugin.EtapSettingField.TOGGLE -> EtaSwitchPreference(
-                                    title = field.label,
-                                    summary = field.description.takeIf(String::isNotBlank),
+                                    title = fieldLabel,
+                                    summary = fieldSummary.takeIf(String::isNotBlank),
                                     checked = value == "true",
                                     enabled = !settingsSaving,
                                     onCheckedChange = { checked ->
@@ -923,24 +926,24 @@ internal fun PluginSettingsScreen(
                                     },
                                 )
                                 io.github.mangi.eta.plugin.EtapSettingField.SELECT -> EtaOverlayDropdownPreference(
-                                    title = field.label,
+                                    title = fieldLabel,
                                     items = field.options,
                                     selectedIndex = field.options.indexOf(value).coerceAtLeast(0),
-                                    summary = field.description.takeIf(String::isNotBlank),
+                                    summary = fieldSummary.takeIf(String::isNotBlank),
                                     enabled = !settingsSaving,
                                     onSelectedIndexChange = { index ->
                                         settingsDraft = JSONObject(draft.toString()).put(field.key, field.options[index])
                                     },
                                 )
                                 else -> {
-                                    if (field.description.isNotBlank()) {
+                                    if (fieldSummary.isNotBlank()) {
                                         Text(
-                                            text = field.description,
+                                            text = fieldSummary,
                                             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                                         )
                                     }
                                     SettingsTextField(
-                                        label = field.label + if (field.required) " *" else "",
+                                        label = fieldLabel + if (field.required) " *" else "",
                                         value = value,
                                         secret = field.secret,
                                         singleLine = !field.multiline,

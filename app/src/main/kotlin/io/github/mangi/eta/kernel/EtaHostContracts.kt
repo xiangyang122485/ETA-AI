@@ -127,10 +127,17 @@ class EtaScopedStorageService(
     }
 }
 
+/** 插件自身非敏感设置的只读目录；密钥字段永远不通过这个服务暴露。 */
+interface EtaPluginSettingsCatalog {
+    fun read(ownerId: String): Map<String, String>?
+}
+
 /** 主内核服务键；与 [EtaHostServices] 的字符串词汇表一一对应。 */
 object EtaHostServiceKeys {
     val HOST_INFO: EtaServiceKey<EtaHostInfoService> = etaServiceKey(EtaHostServices.HOST_INFO)
     val SKILLS: EtaServiceKey<EtaSkillCatalog> = etaServiceKey(EtaHostServices.SKILLS)
     val STORAGE: EtaServiceKey<EtaStorageService> = etaServiceKey(EtaHostServices.STORAGE)
     val EVENTS: EtaServiceKey<EtaEventBus> = etaServiceKey(EtaHostServices.EVENTS)
+    val SETTINGS: EtaServiceKey<EtaPluginSettingsCatalog> = etaServiceKey(EtaHostServices.SETTINGS)
+    val SIDECARS: EtaServiceKey<EtaSidecarCatalog> = etaServiceKey(EtaHostServices.SIDECAR)
 }

@@ -128,11 +128,19 @@ internal data class EtapSkillProviderDefinition(
     val readScript: String,
 )
 
+internal data class EtapWebRouteDefinition(
+    val id: String,
+    val method: String,
+    val path: String,
+    val script: String,
+)
+
 internal data class LoadedEtapPackage(
     val manifest: PluginManifest,
     val tools: List<EtapToolDefinition>,
     val skills: List<SkillContribution> = emptyList(),
     val skillProviders: List<EtapSkillProviderDefinition> = emptyList(),
+    val webRoutes: List<EtapWebRouteDefinition> = emptyList(),
     val promptSegments: List<PromptSegment> = emptyList(),
     val promptPresets: List<PromptPresetContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
@@ -178,6 +186,12 @@ internal data class LoadedEtapPackage(
                 context.contribute(
                     ExtensionPoints.SKILL_PROVIDERS,
                     SkillProviderContribution(provider.id, provider.listScript, provider.readScript),
+                )
+            }
+            webRoutes.forEach { route ->
+                context.contribute(
+                    ExtensionPoints.WEB_ROUTES,
+                    WebRouteContribution(route.id, route.method, route.path, route.script),
                 )
             }
             promptSegments.forEach { segment -> context.contribute(ExtensionPoints.PROMPT_SEGMENTS, segment) }
@@ -460,6 +474,7 @@ internal object EtapPackageLoader {
     const val MAX_PROVIDER_ADAPTERS = 8
     const val MAX_SKILLS = 16
     const val MAX_SKILL_PROVIDERS = 4
+    const val MAX_WEB_ROUTES = 16
     const val MAX_PROMPT_SEGMENTS = 16
     const val MAX_PROMPT_TEXT_LENGTH = 4_000
     const val MAX_UI_PAGES = 8
@@ -1384,6 +1399,10 @@ internal object EtapPackageLoader {
             val browserUiJson = packageJson.optJSONArray("browserUi") ?: org.json.JSONArray()
             val featuresJson = packageJson.optJSONArray("features") ?: org.json.JSONArray()
             val chatSlotsJson = packageJson.optJSONArray("chatSlots") ?: org.json.JSONArray()
+            val webRoutesJson = packageJson.optJSONArray("webRoutes") ?: org.json.JSONArray()
+            require(!packageJson.has("webRoutes") || packageJson.optJSONArray("webRoutes") != null) {
+                "ETAP_WEB_ROUTES_PAYLOAD_INVALID"
+            }
             val themesJson = packageJson.optJSONArray("themes") ?: org.json.JSONArray()
             val animationsJson = packageJson.optJSONArray("startupAnimations") ?: org.json.JSONArray()
             require(!packageJson.has("themes") || packageJson.optJSONArray("themes") != null) { "ETAP_THEME_PAYLOAD_INVALID" }
@@ -1396,17 +1415,46 @@ internal object EtapPackageLoader {
             }
             require(
                 if (PluginCapability.UI in manifest.capabilities) {
-                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || themesJson.length() in 1..8 || animationsJson.length() in 1..8
-                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
+                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8
+                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
             ) { "ETAP_UI_PAYLOAD_INVALID" }
             require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && chatSlotsJson.length() <= MAX_CHAT_SLOTS) {
                 "ETAP_UI_COUNT_INVALID"
             }
+            require(webRoutesJson.length() <= MAX_WEB_ROUTES &&
+                (PluginCapability.UI in manifest.capabilities || webRoutesJson.length() == 0)
+            ) { "ETAP_WEB_ROUTES_COUNT_INVALID" }
             require(
                 if (PluginCapability.UI in manifest.capabilities) browserUiJson.length() <= 8
                 else browserUiJson.length() == 0,
             ) { "ETAP_BROWSER_UI_PAYLOAD_INVALID" }
             require(themesJson.length() <= 8 && animationsJson.length() <= 8) { "ETAP_UI_COUNT_INVALID" }
+            val webRouteIds = mutableSetOf<String>()
+            val webRouteKeys = mutableSetOf<String>()
+            val webRoutes = (0 until webRoutesJson.length()).map { index ->
+                val item = webRoutesJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "method", "path", "script"), setOf("id", "method", "path", "script"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && webRouteIds.add(id)) { "ETAP_WEB_ROUTE_ID_INVALID" }
+                val method = item.getString("method").trim().uppercase()
+                require(method in WebRouteContribution.METHODS) { "ETAP_WEB_ROUTE_METHOD_INVALID" }
+                val path = item.getString("path").trim().trim('/').also { normalized ->
+                    require(
+                        normalized.isNotEmpty() &&
+                            WebRouteContribution.PATH_PATTERN.matches(normalized) &&
+                            !normalized.contains("..") && !normalized.contains("//"),
+                    ) { "ETAP_WEB_ROUTE_PATH_INVALID" }
+                }
+                require(webRouteKeys.add("$method/$path")) { "ETAP_WEB_ROUTE_DUPLICATE" }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_WEB_ROUTE_SCRIPT_INVALID"
+                }
+                val scriptEntry = requireNotNull(entries[scriptPath]) { "ETAP_WEB_ROUTE_SCRIPT_INVALID" }
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_WEB_ROUTE_SCRIPT_INVALID" } }
+                EtapWebRouteDefinition(id = id, method = method, path = path, script = script)
+            }
             val themeIds = mutableSetOf<String>()
             val themes = (0 until themesJson.length()).map { index ->
                 val item = themesJson.getJSONObject(index)
@@ -1708,6 +1756,7 @@ internal object EtapPackageLoader {
                 tools = tools,
                 skills = skills,
                 skillProviders = skillProviders,
+                webRoutes = webRoutes,
                 promptSegments = promptSegments,
                 promptPresets = promptPresets,
                 uiPages = pages,
@@ -2160,8 +2209,9 @@ internal object EtapPackageLoader {
                 (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
                 packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.UI in manifest.capabilities) ==
-                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
+                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
                 packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS &&
+                packageDefinition.webRoutes.size <= MAX_WEB_ROUTES &&
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
                 (PluginCapability.NETWORK in manifest.capabilities) ==
                     (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||

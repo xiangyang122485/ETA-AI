@@ -13,6 +13,8 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.EtaPluginWebGateway
 import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -23,6 +25,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 /**
  * Eta MCP 服务的进程内宿主：按配置启停 HTTP 监听，持有前台执行租约，
@@ -87,6 +90,35 @@ internal object EtaMcpServerHost {
         applySettings(context)
     }
 
+    /** `/plugins/` 下的插件路由与 MCP 端点共用访问控制，但不需要 JSON-RPC 会话。 */
+    private fun handleHttpRequest(
+        request: McpHttpRequest,
+        access: McpServerAccess,
+        dispatcher: McpServerDispatcher,
+    ): McpHttpResponse {
+        if (!request.path.startsWith(EtaPluginWebGateway.PREFIX)) return dispatcher.handle(request)
+        return when (val decision = access.check(request)) {
+            is McpServerAccess.Decision.Denied -> McpHttpResponse(
+                status = decision.status,
+                body = JSONObject().put("ok", false).put("error", decision.message).toString(),
+                contentType = "application/json; charset=utf-8",
+                headers = decision.headers,
+            )
+            McpServerAccess.Decision.Allowed -> {
+                val response = EtaPluginWebGateway.handle(
+                    EtaKernel.pluginHost(),
+                    EtaPluginWebGateway.Request(request.method, request.target, request.headers, request.body),
+                ) ?: return McpHttpResponse(
+                    status = 404,
+                    body = JSONObject().put("ok", false).put("error", "WEB_ROUTE_NOT_FOUND").toString(),
+                    contentType = "application/json; charset=utf-8",
+                    headers = mapOf("x-content-type-options" to "nosniff"),
+                )
+                McpHttpResponse(response.status, response.body, response.contentType, response.headers)
+            }
+        }
+    }
+
     @Synchronized
     fun regenerateToken(context: Context): String {
         McpServerConfirmation.reset()
@@ -107,20 +139,24 @@ internal object EtaMcpServerHost {
             confirm = { client, tool, tier -> McpServerConfirmation.request(context, client, tool, tier) },
             onCall = ::record,
         )
+        val access = McpServerAccess(
+            token = McpServerHostSettingsRepository::cachedToken,
+            lanEnabled = { settings.lanEnabled },
+        )
         val dispatcher = McpServerDispatcher(
             backend = bridge,
-            access = McpServerAccess(
-                token = McpServerHostSettingsRepository::cachedToken,
-                lanEnabled = { settings.lanEnabled },
-            ),
+            access = access,
             serverVersion = BuildConfig.VERSION_NAME,
         )
+        val handler: (McpHttpRequest) -> McpHttpResponse = { request ->
+            handleHttpRequest(request, access, dispatcher)
+        }
         val bindAddress = InetAddress.getByName(if (settings.lanEnabled) "0.0.0.0" else "127.0.0.1")
         val server = try {
-            McpHttpServer(bindAddress, settings.port, dispatcher::handle)
+            McpHttpServer(bindAddress, settings.port, handler)
         } catch (_: BindException) {
             // 首选端口被占用：交给系统分配空闲端口并保存，之后优先沿用新端口
-            runCatching { McpHttpServer(bindAddress, 0, dispatcher::handle) }.getOrNull()
+            runCatching { McpHttpServer(bindAddress, 0, handler) }.getOrNull()
         } catch (failure: java.io.IOException) {
             AndroidAgentLogger.warn("MCP server bind failed: type=${failure.safeLogType()}")
             null

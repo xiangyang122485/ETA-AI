@@ -6,10 +6,13 @@ import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostInfo
 import io.github.mangi.eta.kernel.EtaHostInfoService
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
+import io.github.mangi.eta.kernel.EtaPluginSettingsCatalog
 import io.github.mangi.eta.kernel.EtaScopedStorageService
 import io.github.mangi.eta.kernel.EtaSkillCatalog
 import io.github.mangi.eta.kernel.EtaSkillContent
 import io.github.mangi.eta.kernel.EtaSkillSummary
+import io.github.mangi.eta.kernel.EtaSidecarCatalog
+import io.github.mangi.eta.kernel.EtaSidecarDescriptor
 import java.io.File
 
 internal class AndroidHostInfoService(context: Context) : EtaHostInfoService {
@@ -51,6 +54,22 @@ internal class AndroidSkillCatalog(context: Context) : EtaSkillCatalog {
     }.getOrNull()
 }
 
+/** 把插件自身非敏感设置暴露给宿主 RPC；设置仍由 PluginHost 统一校验和保存。 */
+internal class AndroidPluginSettingsCatalog : EtaPluginSettingsCatalog {
+    override fun read(ownerId: String): Map<String, String>? {
+        val host = EtaKernel.pluginHost() ?: return null
+        val settings = runCatching { host.etapSettings(ownerId) }.getOrNull() ?: return null
+        return settings.keys().asSequence().associateWith { key -> settings.optString(key) }
+    }
+}
+
+/** 暴露已装配的辅内核摘要，不泄露 endpoint 与 token。 */
+internal class AndroidSidecarCatalog : EtaSidecarCatalog {
+    override fun list(): List<EtaSidecarDescriptor> = EtaCoreKernel.sidecars.list().map { kernel ->
+        EtaSidecarDescriptor(kernel.id, kernel.displayName, kernel.kind)
+    }
+}
+
 /** 主内核宿主服务的首次装配；每个进程只注册一次。 */
 internal object EtaHostServiceInstaller {
     fun install(context: Context) {
@@ -69,6 +88,12 @@ internal object EtaHostServiceInstaller {
         }
         if (!services.isRegistered(EtaHostServiceKeys.EVENTS)) {
             services.provide(EtaHostServiceKeys.EVENTS, EtaCoreKernel.events)
+        }
+        if (!services.isRegistered(EtaHostServiceKeys.SETTINGS)) {
+            services.provide(EtaHostServiceKeys.SETTINGS, AndroidPluginSettingsCatalog())
+        }
+        if (!services.isRegistered(EtaHostServiceKeys.SIDECARS)) {
+            services.provide(EtaHostServiceKeys.SIDECARS, AndroidSidecarCatalog())
         }
     }
 }
