@@ -10,7 +10,7 @@ internal class AgentModelRetry(
         controller.awaitRetryDelay(delay)
     },
 ) {
-    data class Result(val round: Int, val response: ProviderResponse)
+    data class Result(val round: Int, val response: ProviderResponse, val request: ProviderRequest)
 
     fun complete(
         initialRound: Int,
@@ -21,17 +21,19 @@ internal class AgentModelRetry(
         onProviderEvent: (Int, ProviderEvent) -> Unit,
         discardAttemptReasoning: () -> Unit,
         beforeAttempt: () -> Unit = {},
+        transformRequest: (ProviderRequest, Int, Int) -> ProviderRequest = { request, _, _ -> request },
     ): Result {
         var round = initialRound
         var retries = 0
         while (true) {
             controller.throwIfCancelled()
             beforeAttempt()
-            onEvent(AgentEvent.RoundStarted(round, request.messages.length()))
             var hostedToolStarted = false
             var callbackFailed = false
             try {
-                val response = provider.complete(request, controller) { event ->
+                val activeRequest = transformRequest(request, round, retries + 1)
+                onEvent(AgentEvent.RoundStarted(round, activeRequest.messages.length()))
+                val response = provider.complete(activeRequest, controller) { event ->
                     if (event is ProviderEvent.HostedToolStarted) hostedToolStarted = true
                     try {
                         onProviderEvent(round, event)
@@ -40,7 +42,7 @@ internal class AgentModelRetry(
                         throw failure
                     }
                 }
-                return Result(round, response)
+                return Result(round, response, activeRequest)
             } catch (failure: Exception) {
                 controller.throwIfCancelled()
                 if (callbackFailed || Thread.currentThread().isInterrupted) throw failure
