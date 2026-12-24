@@ -74,6 +74,18 @@ Agent 主循环 / 中间件
 - ETAP 外部包可在 `package.json` 声明 `chatSlots`（最多 8 个），格式为 `{id, slot, priority?, exclusive?, nodes}`；节点类型为 `row/column/text/badge/button/icon/spacer/image/webview`，按钮的 `feature` 必须引用已声明 feature。
 - 聊天页已在 `chat.top` 与 `chat.composer.above` 接入 Compose 渲染；插件贡献随宿主 `surfaceRevision` 刷新。
 
+### Agent 中间件链
+
+`EtaMiddlewareChain` 提供 6 个阶段的受控执行链：`BEFORE_RUN / BEFORE_MODEL / AFTER_MODEL / BEFORE_TOOL / AFTER_TOOL / AFTER_RUN`。
+
+- 处理器按优先级从高到低执行，同优先级按注册顺序；
+- 四种决策：Continue、Replace（改写 JSON payload）、Deny（拒绝并返回错误码）、Retry（请求重试与延迟）；
+- Replace 必须提供合法且未超限的 JSON，否则只记错误并保持原 payload；
+- 单个处理器异常不会中断主链路，错误集中在结果的 `errors` 字段；
+- 默认最多 16 个处理器，payload 上限 512 KB；支持按句柄或 owner 精确撤销。
+
+`EtaMiddlewareChain` 目前是内核层原语与测试覆盖，后续再接入 AgentRuntimeRunExecutor 的模型调用与工具调用边界。
+
 ## 扩展面规划
 
 | 扩展面 | 状态 |
@@ -86,7 +98,8 @@ Agent 主循环 / 中间件
 | 运行时类型、更多能力配额与配额管理界面 | 规划中 |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
 | 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（chat.top / chat.composer.above） |
-| Agent 中间件：before/after model/tool、重试与降级 | 规划中 |
+| Agent 中间件链原语（6 阶段 / Replace / Deny / Retry） | 已落地 |
+| Agent 中间件接入运行时模型/工具边界 | 规划中 |
 | 动态 Skill Provider、Web 路由、插件设置 schema、Locale | 规划中 |
 | Cordis/Node 可选辅内核 | PoC 阶段规划 |
 
