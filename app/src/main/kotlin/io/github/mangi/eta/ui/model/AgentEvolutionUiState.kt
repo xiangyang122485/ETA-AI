@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
+import io.github.mangi.eta.agent.evolution.EvolutionLesson
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.agent.evolution.EvolutionSuggestionStatus
 
@@ -10,6 +11,7 @@ internal data class AgentEvolutionUiState(
     val suggestionEnabled: Boolean = true,
     val isLoading: Boolean = true,
     val suggestions: List<EvolutionSkillSuggestion> = emptyList(),
+    val failureLessons: List<EvolutionLesson> = emptyList(),
     val notice: String? = null,
 ) {
     val pending: List<EvolutionSkillSuggestion>

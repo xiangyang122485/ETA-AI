@@ -66,4 +66,6 @@
     <string name="mcp_host_action_stop">停止服務</string>
     <string name="mcp_host_port_changed_title">本機 MCP 服務連接埠已變更</string>
     <string name="mcp_host_port_changed_text">連接埠 %1$d 被佔用，已改用 %2$d，請更新用戶端設定</string>
+    <string name="mcp_tier_media">多模態生成</string>
+    <string name="mcp_tier_media_summary">透過已設定的服務生成圖片、影片與音訊</string>
 </resources>

@@ -2,6 +2,7 @@ package io.github.mangi.eta.plugin
 
 import android.app.Service
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
+import io.github.mangi.eta.kernel.EtaHostRpc
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -22,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
@@ -37,6 +39,8 @@ internal object IsolatedQuickJsProtocol {
     const val TTS_COMPLETE = 8
     const val TTS_ERROR = 9
     const val TTS_CANCEL = 10
+    const val HOST_CALL = 11
+    const val HOST_CALL_RESULT = 12
     const val STREAM_TOKEN = "stream_token"
     const val STREAM_OWNER = "stream_owner"
     const val STREAM_GENERATION = "stream_generation"
@@ -46,6 +50,11 @@ internal object IsolatedQuickJsProtocol {
     const val ARGUMENTS = "arguments"
     const val RESULT_JSON = "result_json"
     const val ERROR = "error"
+    const val HOST_RPC_ENABLED = "host_rpc_enabled"
+    const val HOST_CALL_ID = "host_call_id"
+    const val HOST_CALL_METHOD = "host_call_method"
+    const val HOST_CALL_PAYLOAD = "host_call_payload"
+    const val HOST_CALL_RESULT_JSON = "host_call_result_json"
     const val MAX_SCRIPT_BYTES = 512 * 1024
     const val MAX_ARGUMENT_BYTES = 512 * 1024
     const val MAX_RESULT_BYTES = 512 * 1024
@@ -55,6 +64,10 @@ internal object IsolatedQuickJsProtocol {
     const val EXECUTION_LIMIT_MS = 15_000L
     const val PROCESS_RETIRE_MS = 1_000L
     const val TTS_ACK_TIMEOUT_MS = 15_000L
+    const val HOST_CALL_TIMEOUT_MS = 15_000L
+    const val MAX_HOST_CALLS_PER_EXECUTION = 32
+    const val MAX_HOST_CALL_PAYLOAD_BYTES = 256 * 1024
+    const val MAX_HOST_CALL_RESULT_BYTES = 512 * 1024
 
     fun validateRequest(script: String, arguments: String): String? = when {
         script.toByteArray(Charsets.UTF_8).size > MAX_SCRIPT_BYTES -> "SCRIPT_TOO_LARGE"
@@ -72,7 +85,66 @@ internal class IsolatedQuickJsService : Service() {
     private val requestAccepted = AtomicBoolean(false)
     private val responseSent = AtomicBoolean(false)
     private val activeTts = AtomicReference<TtsServiceStream?>()
+    private val activeHostBridge = AtomicReference<HostCallBridge?>()
     private val endpoint by lazy { Messenger(IncomingHandler()) }
+
+    private class HostCallBridge(private val replyTo: Messenger) {
+        private val pending = ConcurrentHashMap<String, CountDownLatch>()
+        private val responses = ConcurrentHashMap<String, Pair<String?, String?>>()
+        private val callCount = AtomicInteger(0)
+
+        fun call(method: String, payload: String): String {
+            if (!METHOD_PATTERN.matches(method) || method.length > 64) {
+                throw IllegalArgumentException("HOST_METHOD_INVALID")
+            }
+            if (payload.toByteArray(Charsets.UTF_8).size > IsolatedQuickJsProtocol.MAX_HOST_CALL_PAYLOAD_BYTES) {
+                throw IllegalArgumentException("HOST_CALL_PAYLOAD_TOO_LARGE")
+            }
+            if (callCount.incrementAndGet() > IsolatedQuickJsProtocol.MAX_HOST_CALLS_PER_EXECUTION) {
+                throw IllegalStateException("HOST_CALL_LIMIT")
+            }
+            val callId = UUID.randomUUID().toString()
+            val latch = CountDownLatch(1)
+            pending[callId] = latch
+            try {
+                val request = Message.obtain(null, IsolatedQuickJsProtocol.HOST_CALL)
+                request.data = Bundle().apply {
+                    putString(IsolatedQuickJsProtocol.HOST_CALL_ID, callId)
+                    putString(IsolatedQuickJsProtocol.HOST_CALL_METHOD, method)
+                    putString(IsolatedQuickJsProtocol.HOST_CALL_PAYLOAD, payload)
+                }
+                try {
+                    replyTo.send(request)
+                } catch (error: RemoteException) {
+                    throw IllegalStateException("HOST_CALL_UNAVAILABLE")
+                }
+                if (!latch.await(IsolatedQuickJsProtocol.HOST_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                    throw IllegalStateException("HOST_CALL_TIMEOUT")
+                }
+                val response = responses.remove(callId) ?: throw IllegalStateException("HOST_CALL_NO_RESPONSE")
+                response.second?.let { throw IllegalStateException(it) }
+                val resultJson = response.first ?: "null"
+                if (resultJson.toByteArray(Charsets.UTF_8).size > IsolatedQuickJsProtocol.MAX_HOST_CALL_RESULT_BYTES) {
+                    throw IllegalStateException("HOST_CALL_RESULT_TOO_LARGE")
+                }
+                return resultJson
+            } finally {
+                pending.remove(callId)
+            }
+        }
+
+        fun acknowledge(message: Message) {
+            val data = message.data
+            val callId = data.getString(IsolatedQuickJsProtocol.HOST_CALL_ID) ?: return
+            val latch = pending[callId] ?: return
+            responses[callId] = data.getString(IsolatedQuickJsProtocol.HOST_CALL_RESULT_JSON) to data.getString(IsolatedQuickJsProtocol.ERROR)
+            latch.countDown()
+        }
+
+        companion object {
+            private val METHOD_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
+        }
+    }
 
     private class TtsServiceStream(
         val token: String,
@@ -102,6 +174,7 @@ internal class IsolatedQuickJsService : Service() {
                 IsolatedQuickJsProtocol.TTS_OPEN -> executeTts(message)
                 IsolatedQuickJsProtocol.TTS_ACK -> acknowledgeTts(message)
                 IsolatedQuickJsProtocol.TTS_CANCEL -> cancelTts(message)
+                IsolatedQuickJsProtocol.HOST_CALL_RESULT -> activeHostBridge.get()?.acknowledge(message)
                 IsolatedQuickJsProtocol.CANCEL, IsolatedQuickJsProtocol.ACK -> retireNow()
                 else -> super.handleMessage(message)
             }
@@ -122,14 +195,18 @@ internal class IsolatedQuickJsService : Service() {
                 sendResult(replyTo, null, "PLUGIN_EXECUTION_TIMEOUT")
             }
             mainHandler.postDelayed(executionWatchdog, IsolatedQuickJsProtocol.EXECUTION_LIMIT_MS)
+            val hostBridge = if (data.getBoolean(IsolatedQuickJsProtocol.HOST_RPC_ENABLED, false)) {
+                HostCallBridge(replyTo).also { activeHostBridge.set(it) }
+            } else null
             worker.execute {
-                val response = runCatching { evaluate(script, arguments) }
+                val response = runCatching { evaluate(script, arguments, hostBridge) }
                 val value = response.getOrNull()
                 val error = response.exceptionOrNull()?.javaClass?.simpleName ?:
                     if (value == null) "EMPTY_RESULT" else null
                 val encoded = value?.takeIf { it.toByteArray(Charsets.UTF_8).size <= IsolatedQuickJsProtocol.MAX_RESULT_BYTES }
                 mainHandler.post {
                     mainHandler.removeCallbacks(executionWatchdog)
+                    if (hostBridge != null) activeHostBridge.compareAndSet(hostBridge, null)
                     sendResult(replyTo, encoded, if (value != null && encoded == null) "RESULT_TOO_LARGE" else error)
                 }
             }
@@ -214,7 +291,7 @@ internal class IsolatedQuickJsService : Service() {
         }
     }
 
-    private fun evaluate(script: String, arguments: String): String {
+    private fun evaluate(script: String, arguments: String, hostBridge: HostCallBridge? = null): String {
         QuickJSLoader.init()
         val runtime = QuickJSContext.create()
         try {
@@ -225,6 +302,20 @@ internal class IsolatedQuickJsService : Service() {
             val global = runtime.globalObject
             global.setProperty("args", args)
             args.release()
+            if (hostBridge != null) {
+                global.setProperty("hostCall", JSCallFunction { values ->
+                    val method = values.getOrNull(0) as? String
+                        ?: throw IllegalArgumentException("HOST_CALL_METHOD_MUST_BE_STRING")
+                    val payloadValue = values.getOrNull(1)
+                    val payload = when (payloadValue) {
+                        null -> "{}"
+                        is String -> payloadValue
+                        is JSObject -> runtime.stringify(payloadValue) ?: "{}"
+                        else -> payloadValue.toString()
+                    }
+                    hostBridge.call(method, payload)
+                })
+            }
             val result = runtime.evaluate(script)
             return when (result) {
                 is JSObject -> runtime.stringify(result).also { result.release() } ?: "null"
@@ -337,6 +428,7 @@ internal object IsolatedQuickJsRunner {
         script: String,
         argumentsJson: String,
         isCancelled: () -> Boolean = { false },
+        hostCallHandler: ((String, String) -> String)? = null,
     ): String {
         check(Looper.myLooper() != Looper.getMainLooper()) { "QuickJS execution must not block the main thread" }
         require(Regex("^[a-z0-9][a-z0-9._-]{1,63}$").matches(pluginId))
@@ -350,6 +442,70 @@ internal object IsolatedQuickJsRunner {
         val cancelled = AtomicBoolean(false)
         val responseSettled = AtomicBoolean(false)
         val callId = UUID.randomUUID().toString()
+        val hostExecutor: java.util.concurrent.ExecutorService? =
+            hostCallHandler?.let {
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "eta-plugin-host-rpc").apply { isDaemon = true }
+                }
+            }
+        val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
+            private fun sendHostResponse(callId: String, resultJson: String?, error: String?) {
+                val target = messengerRef.get() ?: return
+                val response = Message.obtain(null, IsolatedQuickJsProtocol.HOST_CALL_RESULT)
+                response.data = Bundle().apply {
+                    putString(IsolatedQuickJsProtocol.HOST_CALL_ID, callId)
+                    putString(IsolatedQuickJsProtocol.HOST_CALL_RESULT_JSON, resultJson)
+                    putString(IsolatedQuickJsProtocol.ERROR, error)
+                }
+                runCatching { target.send(response) }
+            }
+
+            override fun handleMessage(message: Message) {
+                when (message.what) {
+                    IsolatedQuickJsProtocol.RESULT -> {
+                        if (responseSettled.compareAndSet(false, true)) {
+                            result.set(message.data.getString(IsolatedQuickJsProtocol.RESULT_JSON))
+                            failure.set(message.data.getString(IsolatedQuickJsProtocol.ERROR))
+                            runCatching { messengerRef.get()?.send(Message.obtain(null, IsolatedQuickJsProtocol.ACK)) }
+                            completed.countDown()
+                        }
+                    }
+
+                    IsolatedQuickJsProtocol.HOST_CALL -> {
+                        val callId = message.data.getString(IsolatedQuickJsProtocol.HOST_CALL_ID) ?: return
+                        val method = message.data.getString(IsolatedQuickJsProtocol.HOST_CALL_METHOD).orEmpty()
+                        val payload = message.data.getString(IsolatedQuickJsProtocol.HOST_CALL_PAYLOAD).orEmpty()
+                        val executor = hostExecutor
+                        val callback = hostCallHandler
+                        if (callback == null || executor == null || responseSettled.get()) {
+                            sendHostResponse(callId, null, "HOST_CALL_UNAVAILABLE")
+                            return
+                        }
+                        if (method.length > 64 ||
+                            payload.toByteArray(Charsets.UTF_8).size > IsolatedQuickJsProtocol.MAX_HOST_CALL_PAYLOAD_BYTES
+                        ) {
+                            sendHostResponse(callId, null, "HOST_CALL_PAYLOAD_INVALID")
+                            return
+                        }
+                        executor.execute {
+                            val response = runCatching { callback(method, payload) }.getOrElse { error ->
+                                EtaHostRpc.failure(
+                                    "HOST_SERVICE_FAILED",
+                                    error.message?.take(240) ?: "host call failed",
+                                )
+                            }
+                            if (response.toByteArray(Charsets.UTF_8).size > IsolatedQuickJsProtocol.MAX_HOST_CALL_RESULT_BYTES) {
+                                sendHostResponse(callId, null, "HOST_CALL_RESULT_TOO_LARGE")
+                            } else {
+                                sendHostResponse(callId, response, null)
+                            }
+                        }
+                    }
+
+                    else -> super.handleMessage(message)
+                }
+            }
+        })
         val cancelCall: () -> Unit = {
             cancelled.set(true)
             if (responseSettled.compareAndSet(false, true)) {
@@ -364,16 +520,6 @@ internal object IsolatedQuickJsRunner {
         if (!IsolatedQuickJsCalls.register(pluginId, generation, callId, cancelCall)) {
             throw PluginException("PLUGIN_DISABLED", "plugin $pluginId is no longer active")
         }
-        val replyMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
-            override fun handleMessage(message: Message) {
-                if (message.what == IsolatedQuickJsProtocol.RESULT && responseSettled.compareAndSet(false, true)) {
-                    result.set(message.data.getString(IsolatedQuickJsProtocol.RESULT_JSON))
-                    failure.set(message.data.getString(IsolatedQuickJsProtocol.ERROR))
-                    runCatching { messengerRef.get()?.send(Message.obtain(null, IsolatedQuickJsProtocol.ACK)) }
-                    completed.countDown()
-                }
-            }
-        })
         val connection = object : android.content.ServiceConnection {
             override fun onServiceConnected(name: android.content.ComponentName, service: IBinder) {
                 val messenger = Messenger(service)
@@ -388,6 +534,7 @@ internal object IsolatedQuickJsRunner {
                 request.data = Bundle().apply {
                     putString(IsolatedQuickJsProtocol.SCRIPT, script)
                     putString(IsolatedQuickJsProtocol.ARGUMENTS, argumentsJson)
+                    putBoolean(IsolatedQuickJsProtocol.HOST_RPC_ENABLED, hostCallHandler != null)
                 }
                 try {
                     messenger.send(request)
@@ -460,6 +607,7 @@ internal object IsolatedQuickJsRunner {
         } finally {
             IsolatedQuickJsCalls.remove(pluginId, callId)
             runCatching { context.unbindService(connection) }
+            hostExecutor?.shutdownNow()
         }
     }
 

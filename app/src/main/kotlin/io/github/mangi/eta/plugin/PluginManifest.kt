@@ -1,5 +1,7 @@
 package io.github.mangi.eta.plugin
 
+import io.github.mangi.eta.kernel.EtaActivationPolicy
+import io.github.mangi.eta.kernel.EtaPluginDescriptor
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -121,6 +123,8 @@ data class PluginManifest(
     val runtimeRequirements: List<PluginRuntimeRequirement> = emptyList(),
     /** 同一插件累计崩溃达到该次数就自动停用；1 表示一次崩溃即停用。 */
     val maxCrashes: Int = 1,
+    /** ETAP v2 声明面；未声明的旧插件保持 null，不参与静态描述符装配校验。 */
+    val descriptor: EtaPluginDescriptor? = null,
 ) {
     init {
         require(ID_PATTERN.matches(id)) { "invalid plugin id: $id" }
@@ -154,6 +158,9 @@ data class PluginManifest(
                 .put("sha256", requirement.sha256)
         }))
         .put("maxCrashes", maxCrashes)
+        .also { json ->
+            descriptor?.let { json.put("descriptor", it.toJsonObject()) }
+        }
 
     companion object {
         private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -197,7 +204,44 @@ data class PluginManifest(
                 requires = stringSet("requires"),
                 runtimeRequirements = runtimeRequirements,
                 maxCrashes = json.optInt("maxCrashes", 1),
+                descriptor = json.optJSONObject("descriptor")?.let(::descriptorFromJson),
             )
         }
     }
+}
+
+private fun EtaPluginDescriptor.toJsonObject(): JSONObject = JSONObject()
+    .put("requiredServices", JSONArray(requiredServices.sorted()))
+    .put("optionalServices", JSONArray(optionalServices.sorted()))
+    .put("providedServices", JSONArray(providedServices.sorted()))
+    .put("ownedHooks", JSONArray(ownedHooks.sorted()))
+    .put("observedHooks", JSONArray(observedHooks.sorted()))
+    .put("wrappedHooks", JSONArray(wrappedHooks.sorted()))
+    .put("emittedEvents", JSONArray(emittedEvents.sorted()))
+    .put("configType", configType)
+    .put("activation", activation.name)
+    .put("activationEventPrefixes", JSONArray(activationEventPrefixes.sorted()))
+
+private fun descriptorFromJson(json: JSONObject): EtaPluginDescriptor {
+    fun stringSet(key: String): Set<String> {
+        val array = json.optJSONArray(key) ?: return emptySet()
+        return (0 until array.length()).mapNotNull { index ->
+            array.optString(index).takeIf { it.isNotBlank() }
+        }.toSet()
+    }
+    val activationName = json.optString("activation", "LAZY").uppercase()
+    val activation = EtaActivationPolicy.entries.firstOrNull { it.name == activationName }
+        ?: throw IllegalArgumentException("unknown plugin activation policy: $activationName")
+    return EtaPluginDescriptor(
+        requiredServices = stringSet("requiredServices"),
+        optionalServices = stringSet("optionalServices"),
+        providedServices = stringSet("providedServices"),
+        ownedHooks = stringSet("ownedHooks"),
+        observedHooks = stringSet("observedHooks"),
+        wrappedHooks = stringSet("wrappedHooks"),
+        emittedEvents = stringSet("emittedEvents"),
+        configType = json.optString("configType").takeIf { it.isNotBlank() },
+        activation = activation,
+        activationEventPrefixes = stringSet("activationEventPrefixes"),
+    )
 }

@@ -66,4 +66,6 @@
     <string name="mcp_host_action_stop">停止服务</string>
     <string name="mcp_host_port_changed_title">本地 MCP 服务端口已变更</string>
     <string name="mcp_host_port_changed_text">端口 %1$d 被占用，已改用 %2$d，请更新客户端配置</string>
+    <string name="mcp_tier_media">多模态生成</string>
+    <string name="mcp_tier_media_summary">通过已配置的服务生成图片、视频与音频</string>
 </resources>

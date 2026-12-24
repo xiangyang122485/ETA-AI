@@ -13,6 +13,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.agent.media.RemoteMediaCache
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -275,7 +276,7 @@ internal object GeneratedImageStore {
     }
 
     fun saveToSystemGallery(context: Context, source: String): Result<Uri> = runCatching {
-        val (bytes, mimeType) = decodeSourceBytes(source)
+        val (bytes, mimeType) = decodeSourceBytes(source, context)
             ?: error(AppStrings.get(R.string.imagegen_store_error_read_image_failed, "无法读取图片数据"))
         val ext = extensionForMime(mimeType)
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -335,7 +336,7 @@ internal object GeneratedImageStore {
                 return file.canonicalFile to mimeForExtension(file.extension)
             }
         }
-        val (bytes, mimeType) = decodeSourceBytes(source) ?: return null
+        val (bytes, mimeType) = decodeSourceBytes(source, context) ?: return null
         val cacheDir = File(context.cacheDir, SHARED_CACHE_DIR).apply { mkdirs() }
         cacheDir.listFiles()
             ?.sortedByDescending { it.lastModified() }
@@ -347,9 +348,13 @@ internal object GeneratedImageStore {
         return tempFile to mimeType
     }
 
-    internal fun decodeSourceBytes(source: String): Pair<ByteArray, String>? {
+    internal fun decodeSourceBytes(source: String, context: Context? = null): Pair<ByteArray, String>? {
         val trimmed = source.trim()
         if (trimmed.isEmpty()) return null
+        if (RemoteMediaCache.isRemote(trimmed)) {
+            val bytes = context?.let { RemoteMediaCache.fetchImageBytes(it, trimmed) } ?: return null
+            return bytes to normalizeMimeType("image/jpeg", bytes)
+        }
         if (trimmed.startsWith("data:", ignoreCase = true)) {
             val mime = trimmed.substringAfter("data:").substringBefore(';').trim()
                 .takeIf { it.startsWith("image/") } ?: "image/png"

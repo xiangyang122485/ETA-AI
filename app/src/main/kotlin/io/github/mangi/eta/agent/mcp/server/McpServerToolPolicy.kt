@@ -16,7 +16,8 @@ internal enum class McpExposureTier(val wireValue: String, val defaultEnabled: B
     CREDENTIALS("credentials", defaultEnabled = false, requiresConfirmation = true),
     SYSTEM_MODIFY("system_modify", defaultEnabled = false, requiresConfirmation = true),
     TERMINAL("terminal", defaultEnabled = false, requiresConfirmation = false),
-    WEB("web", defaultEnabled = false, requiresConfirmation = false);
+    WEB("web", defaultEnabled = false, requiresConfirmation = false),
+    MEDIA("media", defaultEnabled = false, requiresConfirmation = false);
 
     companion object {
         val defaults: Set<McpExposureTier> = entries.filterTo(linkedSetOf()) { it.defaultEnabled }
@@ -69,6 +70,7 @@ internal object McpServerToolPolicy {
         )
         assign(McpExposureTier.TERMINAL, AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image")
         assign(McpExposureTier.WEB, listOf("web_search", "fetch_url", "browser_use"))
+        assign(McpExposureTier.MEDIA, listOf("generate_image", "generate_video", "generate_audio"))
         assign(
             McpExposureTier.PERSONAL,
             (

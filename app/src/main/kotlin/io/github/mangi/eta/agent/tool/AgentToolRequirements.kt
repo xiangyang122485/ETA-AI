@@ -64,7 +64,7 @@ internal object AgentToolRequirements {
             "evolution_status", "evolution_delete",
             // 计划账同样只读写 Eta 自己的 Room 库或本次运行的内存。
             "task_plan",
-            "generate_image",
+            "generate_image", "generate_video", "generate_audio",
             // 设备空间：涂鸦云 / Home Assistant / SSH 都走应用自己的网络与 Keystore，不需要系统特权。
             "home_list_devices", "home_get_state", "home_control",
             "device_search_integrations", "device_describe_integration",

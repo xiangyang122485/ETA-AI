@@ -1,0 +1,3 @@
+- insert:
+    - id: eta-bridge
+      name: 'dsh-eta-bridge'

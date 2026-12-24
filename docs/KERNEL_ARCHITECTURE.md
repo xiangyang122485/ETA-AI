@@ -1,0 +1,103 @@
+# Eta 内核与插件架构
+
+## 目标
+
+Eta 采用「一个可信主内核 + 多个可插拔辅内核/运行时」的结构：
+
+- 主内核负责状态所有权、权限、调度、持久化、UI 骨架和最终提交；
+- 辅内核只通过受控能力协议工作，崩溃、超时或资源超限只影响自身；
+- 官方功能与第三方插件使用同一套服务与扩展契约，避免“内置走直连、插件走另一套”。
+
+字面意义上的“万物皆可插件”不把 Android 系统入口、安全边界和状态提交交给插件；目标是除最小可信内核外，所有功能扩展面均可通过插件接入、替换和组合。
+
+## 分层
+
+```text
+Compose UI / Slots
+        │
+Agent 主循环 / 中间件
+        │
+主内核：服务容器 + 事件/瀑布 + 能力代理 + 进程监督 + 状态存储
+        │
+插件运行时适配层（PluginRuntime）
+  ├─ QuickJS 运行时（默认，强隔离）
+  ├─ Cordis/Node 运行时（可选，按需启动）
+  └─ 其他运行时（后续扩展）
+```
+
+## 主内核原语
+
+### 服务容器
+
+`io.github.mangi.eta.kernel.EtaServiceContainer` 提供类型化服务键、依赖声明、懒加载、作用域、启动检查和逆序释放。所有跨模块依赖都应通过服务键解析，不再新增全局 `object` 或静态工厂入口。
+
+### 所有者隔离的服务表
+
+`EtaServiceRegistry` 是插件宿主使用的运行时服务表：同一个 owner 可以更新自己的服务，不同 owner 不能抢占同一类型，停用插件时按 owner 整体撤销。插件宿主不再直接维护 `HashMap<Class<*>, ...>`。
+
+### 事件总线
+
+`EtaEventBus` 支持按优先级同步派发、owner 批量撤销和监听器失败隔离。后续 Agent 中间件会在事件总线之上增加可修改请求/结果的 waterfall 链。
+
+### 根作用域
+
+`EtaCoreKernel` 持有根服务容器和根事件总线，供主内核服务注册与诊断使用。
+
+### ETAP v2 描述符
+
+`EtaPluginDescriptor` 对应移动端 harness 的 9 元组声明面：必需服务、可选服务、提供服务、拥有/观察/包裹的 Hook、可发射事件前缀、配置类型和激活策略（eager/lazy/event）。`EtaPluginAssemblyValidator` 在插件装配前静态检查服务提供者唯一、必需服务齐全、Hook 所有者唯一、事件触发前缀有声明来源；旧插件未声明 descriptor 时保持兼容。
+
+### L1 独占资源仲裁
+
+`EtaResourceArbiter` 为摄像头、麦克风、音频焦点、聊天展示位等稀缺资源提供租约：单资源单持有者、多资源申请原子生效、高优先级可原子抢占并使旧租约失效、支持 defer/discard 策略和按插件整体撤销。
+
+### ETAP v2 宿主服务 RPC
+
+隔离 QuickJS 进程通过 `hostCall(method, payload)` 调用宿主服务，返回 JSON 信封字符串（`ok/result` 或 `ok/error`）。宿主侧在独立 RPC 线程执行，不阻塞主线程或脚本进程主循环。
+
+- 传输：`EXECUTE` 请求携带 `host_rpc_enabled`；脚本进程回发 `HOST_CALL`，宿主处理后以 `HOST_CALL_RESULT` 回传，按调用 id 匹配。
+- 身份：owner 与 activation generation 由宿主绑定，脚本不能伪造命名空间；每次调用都重新校验插件激活状态。
+- 权限：脚本必须声明并获授 `SERVICES` 能力，否则返回 `CAPABILITY_DENIED`。
+- 配额：单次执行最多 32 次宿主调用；单次 payload 上限 256 KB，响应上限 512 KB，单次调用超时 15 秒。
+- 当前方法：`host.info`、`skills.list`、`skills.read`、`storage.read/write/list/delete`。
+- 错误隔离：宿主服务异常被转换为结构化错误信封，不会穿透到主内核。
+
+### 聊天 UI Slots
+
+`EtaUiSlotRegistry` 提供展示位租约表，`EtaUiSlotContribution` 用声明式节点描述内容，宿主负责映射为原生 Miuix 组件：
+
+- 槽位：`chat.top`、`chat.composer.above`、`chat.composer.leading`、`chat.message.footer`、`chat.message.overlay`、`settings.section`。
+- 共享槽位按优先级排序并有数量上限；独占槽位通过 `EtaResourceArbiter` 取得租约，同一时间只有一个持有者。
+- 节点限制：最大深度 8、最多 64 个节点、单容器 12 个子节点、文本 500 字上限。
+- 图片与 WebView 岛只接受 https 公网地址，拒绝 localhost、`.local` 与私有网段；WebView 岛由宿主固定关闭文件访问与 JS 桥。
+- 插件只能提交声明式节点，不能注入 Compose 树、View 或脚本；按钮只返回 `actionId` 给宿主处理。
+
+## 扩展面规划
+
+| 扩展面 | 状态 |
+|---|---|
+| 工具、Skills、Prompt、MCP、主题、UI 页面、Provider、TTS、执行环境 | 已有 ETAP 扩展点 |
+| 类型化服务容器、所有者隔离服务表、事件总线 | 已落地 |
+| ETAP v2 描述符与静态装配校验、L1 独占资源仲裁器 | 已落地 |
+| 宿主服务契约与默认实现（主机信息、只读 Skills、作用域存储、事件总线） | 已落地 |
+| ETAP v2 宿主服务 RPC（hostCall/能力校验/配额） | 已落地 |
+| 运行时类型、更多能力配额与配额管理界面 | 规划中 |
+| 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
+| 聊天 UI Slots 的 Compose 渲染与动作回传 | 规划中 |
+| Agent 中间件：before/after model/tool、重试与降级 | 规划中 |
+| 动态 Skill Provider、Web 路由、插件设置 schema、Locale | 规划中 |
+| Cordis/Node 可选辅内核 | PoC 阶段规划 |
+
+## 性能原则
+
+- 主内核热路径在进程内直接调用；只有不可信脚本和重任务跨进程。
+- 流式输出合帧刷新，大文件走内容 URI/文件描述符，不塞进 JSON。
+- 插件运行时按需激活并复用 worker；空闲回收，资源配额由主内核监督。
+- 辅内核默认关闭时不占常驻内存；启用后不得阻塞聊天主链路。
+
+## 安全原则
+
+- 能力默认不授予，按清单和用户确认发放。
+- 辅内核不能直接访问 Android API、数据库或 UI 树，只能调用受控能力。
+- 插件 UI 由宿主渲染或运行在受控 WebView 岛内，不加载任意 Compose 代码。
+- 插件异常只归因到插件自身，达到阈值自动停用并保留回滚历史。

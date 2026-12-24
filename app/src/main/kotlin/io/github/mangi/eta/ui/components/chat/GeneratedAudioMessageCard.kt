@@ -1,0 +1,358 @@
+package io.github.mangi.eta.ui.components.chat
+
+import android.media.MediaPlayer
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.audiogen.GeneratedAudioActivityPayload
+import io.github.mangi.eta.agent.audiogen.GeneratedAudioStore
+import io.github.mangi.eta.ui.components.StatusError
+import io.github.mangi.eta.ui.model.ToolActivityMessageUi
+import io.github.mangi.eta.ui.model.ToolActivityStatusUi
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/** 聊天流中的原生音频卡片：生成中占位、播放控制、保存与分享。 */
+@Composable
+internal fun GeneratedAudioMessageCard(
+    message: ToolActivityMessageUi,
+    assistantOverlay: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val payload = remember(message.command) { GeneratedAudioActivityPayload.decode(message.command) }
+    val horizontalPad = if (assistantOverlay) 14.dp else 20.dp
+    Box(modifier = modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 6.dp)) {
+        when (message.status) {
+            ToolActivityStatusUi.Running -> AudioNoticeCard(
+                isError = false,
+                title = stringResource(R.string.audiogen_card_generating),
+                detail = payload?.prompt,
+                showProgress = true,
+            )
+            ToolActivityStatusUi.Success -> {
+                if (payload != null && payload.filePath.isNotBlank() && File(payload.filePath).isFile) {
+                    GeneratedAudioResultCard(payload)
+                } else {
+                    AudioNoticeCard(
+                        isError = false,
+                        title = message.resultSummary ?: stringResource(R.string.audiogen_card_completed),
+                        detail = payload?.prompt,
+                    )
+                }
+            }
+            ToolActivityStatusUi.Failed, ToolActivityStatusUi.Unknown -> AudioNoticeCard(
+                isError = true,
+                title = stringResource(R.string.audiogen_card_failed),
+                detail = payload?.errorMessage ?: message.outcomeLine() ?: message.resultSummary
+                    ?: stringResource(R.string.audiogen_card_failed),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var player by remember(payload.filePath) { mutableStateOf<MediaPlayer?>(null) }
+    var ready by remember(payload.filePath) { mutableStateOf(false) }
+    var playing by remember(payload.filePath) { mutableStateOf(false) }
+    var progress by remember(payload.filePath) { mutableFloatStateOf(0f) }
+    var failed by remember(payload.filePath) { mutableStateOf(false) }
+
+    DisposableEffect(payload.filePath) {
+        onDispose {
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+        }
+    }
+    LaunchedEffect(playing, ready) {
+        if (playing && ready) {
+            while (true) {
+                delay(300L)
+                val current = player
+                if (current == null || !playing) break
+                val duration = current.duration.coerceAtLeast(1)
+                progress = (current.currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                if (!current.isPlaying && progress >= 0.999f) {
+                    playing = false
+                    progress = 0f
+                    runCatching { current.seekTo(0) }
+                    break
+                }
+            }
+        }
+    }
+
+    val subtitle = listOfNotNull(
+        payload.model.takeIf { it.isNotBlank() },
+        payload.voice.takeIf { it.isNotBlank() },
+        payload.durationSeconds.takeIf { it > 0 }?.let { "${it}s" },
+    ).joinToString(" · ")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .squircleSurface(color = MiuixTheme.colorScheme.surfaceContainerHigh, cornerRadius = 18.dp)
+                .squircleBorder(0.8.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.22f), 18.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f))
+                        .clickable {
+                            if (failed) return@clickable
+                            val current = player
+                            if (current == null) {
+                                val created = MediaPlayer()
+                                try {
+                                    created.setDataSource(payload.filePath)
+                                    created.setOnPreparedListener { mp ->
+                                        player = mp
+                                        ready = true
+                                        mp.start()
+                                        playing = true
+                                    }
+                                    created.setOnCompletionListener {
+                                        playing = false
+                                        progress = 0f
+                                        runCatching { it.seekTo(0) }
+                                    }
+                                    created.setOnErrorListener { _, _, _ ->
+                                        failed = true
+                                        playing = false
+                                        true
+                                    }
+                                    created.prepareAsync()
+                                    player = created
+                                } catch (_: Exception) {
+                                    failed = true
+                                    runCatching { created.release() }
+                                }
+                            } else if (ready) {
+                                if (current.isPlaying) {
+                                    current.pause()
+                                    playing = false
+                                } else {
+                                    current.start()
+                                    playing = true
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(
+                            if (playing) R.string.audiogen_card_pause else R.string.audiogen_card_play,
+                        ),
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.audiogen_card_result_title),
+                        style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.SemiBold),
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (failed) stringResource(R.string.audiogen_card_play_failed)
+                        else subtitle.ifBlank { stringResource(R.string.audiogen_card_result_title) },
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (failed) StatusError else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MiuixTheme.colorScheme.primary),
+                )
+            }
+            if (payload.prompt.isNotBlank()) {
+                Text(
+                    text = payload.prompt,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AudioCardAction(
+                icon = Icons.Rounded.Download,
+                label = stringResource(R.string.audiogen_card_save),
+                onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            GeneratedAudioStore.saveToSystemAudio(context, payload.filePath)
+                        }
+                        Toast.makeText(
+                            context,
+                            if (result.isSuccess) context.getString(R.string.audiogen_card_saved)
+                            else context.getString(R.string.audiogen_card_save_failed),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+            AudioCardAction(
+                icon = Icons.Rounded.Share,
+                label = stringResource(R.string.audiogen_card_share),
+                onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            GeneratedAudioStore.shareAudio(context, payload.filePath)
+                        }
+                        if (result.isFailure) {
+                            Toast.makeText(context, context.getString(R.string.audiogen_card_share_failed), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioCardAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun AudioNoticeCard(
+    isError: Boolean,
+    title: String,
+    detail: String?,
+    showProgress: Boolean = false,
+) {
+    val tint = if (isError) StatusError else MiuixTheme.colorScheme.primary
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .squircleSurface(color = MiuixTheme.colorScheme.surfaceContainer, cornerRadius = 16.dp)
+            .squircleBorder(0.6.dp, tint.copy(alpha = 0.24f), 16.dp)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium),
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+        }
+        if (!detail.isNullOrBlank()) {
+            Text(
+                text = detail,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (showProgress) {
+            Text(
+                text = stringResource(R.string.audiogen_card_generating_hint),
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}

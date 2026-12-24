@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
@@ -689,9 +690,10 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.DeviceSpace) },
                 )
                 ArrowPreference(
-                    title = stringResource(R.string.image_gen_settings_title),
-                    startAction = { SettingsIcon(Icons.Rounded.Image) },
-                    onClick = { onNavigate(AppRoute.ImageGenSettings) },
+                    title = stringResource(R.string.multimodal_settings_title),
+                    summary = stringResource(R.string.multimodal_settings_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.AutoAwesome) },
+                    onClick = { onNavigate(AppRoute.MultimodalSettings) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.virtual_screen_settings_title),

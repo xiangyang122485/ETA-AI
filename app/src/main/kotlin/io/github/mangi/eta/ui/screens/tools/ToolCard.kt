@@ -66,6 +66,8 @@ internal fun ToolSwitchRow(
     val actionLabel = when (action) {
         AgentToolsAction.OpenWebToolsSettings -> stringResource(R.string.web_tools_configure_action)
         AgentToolsAction.OpenImageGenSettings -> stringResource(R.string.image_gen_configure_action)
+        AgentToolsAction.OpenVideoGenSettings -> stringResource(R.string.video_gen_configure_action)
+        AgentToolsAction.OpenAudioGenSettings -> stringResource(R.string.audiogen_settings_title)
         AgentToolsAction.OpenBrowser -> stringResource(R.string.action_open_browser)
         AgentToolsAction.OpenPermissions -> stringResource(R.string.tools_manage_permissions)
         AgentToolsAction.OpenEnhancements -> null

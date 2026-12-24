@@ -160,6 +160,8 @@ import io.github.mangi.eta.ui.screens.terminal.TerminalEntryScreen
 import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenGalleryScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenSettingsScreen
+import io.github.mangi.eta.ui.screens.videogen.VideoGenSettingsScreen
+import io.github.mangi.eta.ui.screens.multimodal.MultimodalSettingsScreen
 import io.github.mangi.eta.ui.screens.tools.AgentToolsScreen
 import io.github.mangi.eta.ui.screens.tools.VirtualScreenSettingsScreen
 import io.github.mangi.eta.ui.screens.tools.VirtualScreenViewerScreen
@@ -873,20 +875,44 @@ fun AgentAppRoot(
                                     AgentToolsAction.OpenBrowser -> openConversationBrowser()
                                     AgentToolsAction.OpenWebToolsSettings -> pushRoute(AppRoute.WebSearchSettings)
                                     AgentToolsAction.OpenImageGenSettings -> pushRoute(AppRoute.ImageGenSettings)
+                                    AgentToolsAction.OpenVideoGenSettings -> pushRoute(AppRoute.VideoGenSettings)
+                                    AgentToolsAction.OpenAudioGenSettings -> pushRoute(AppRoute.AudioGenSettings)
                                     AgentToolsAction.OpenEnhancements -> pushRoute(AppRoute.SystemEnhance)
                                     AgentToolsAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
                                 }
                             },
                         )
                     }
-                    entry<AppRoute.ImageGenSettings>(swipeDismiss = activeSwipeDismiss) {
-                        ImageGenSettingsScreen(
+                    entry<AppRoute.AudioGenSettings>(swipeDismiss = activeSwipeDismiss) {
+                        MultimodalSettingsScreen(
+                            onBack = { popRoute() },
+                            onOpenGallery = { pushRoute(AppRoute.ImageGenGallery) },
+                            initialTab = 2,
+                        )
+                    }
+                    entry<AppRoute.MultimodalSettings>(swipeDismiss = activeSwipeDismiss) {
+                        MultimodalSettingsScreen(
                             onBack = ::popRoute,
                             onOpenGallery = { pushRoute(AppRoute.ImageGenGallery) },
+                            initialTab = 0,
+                        )
+                    }
+                    entry<AppRoute.ImageGenSettings>(swipeDismiss = activeSwipeDismiss) {
+                        MultimodalSettingsScreen(
+                            onBack = ::popRoute,
+                            onOpenGallery = { pushRoute(AppRoute.ImageGenGallery) },
+                            initialTab = 0,
                         )
                     }
                     entry<AppRoute.ImageGenGallery>(swipeDismiss = activeSwipeDismiss) {
                         ImageGenGalleryScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.VideoGenSettings>(swipeDismiss = activeSwipeDismiss) {
+                        MultimodalSettingsScreen(
+                            onBack = ::popRoute,
+                            onOpenGallery = { pushRoute(AppRoute.ImageGenGallery) },
+                            initialTab = 1,
+                        )
                     }
                     entry<AppRoute.Subagents>(swipeDismiss = activeSwipeDismiss) {
                         SubagentSettingsScreen(

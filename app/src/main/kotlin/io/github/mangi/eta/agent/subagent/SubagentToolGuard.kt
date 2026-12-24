@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -50,6 +52,8 @@ internal object SubagentToolGuard {
         addAll(ScheduledTaskToolCatalog.manageNames)
         addAll(ScheduledTaskToolCatalog.selfRunNames)
         addAll(ImageGenToolCatalog.names)
+        addAll(VideoGenToolCatalog.names)
+        addAll(AudioGenToolCatalog.names)
     }
 
     fun evaluate(

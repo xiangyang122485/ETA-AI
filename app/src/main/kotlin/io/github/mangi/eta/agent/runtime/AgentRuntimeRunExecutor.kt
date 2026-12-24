@@ -15,6 +15,7 @@ import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.evolution.EvolutionEvidenceCollector
 import io.github.mangi.eta.agent.evolution.EvolutionRunEvidence
+import io.github.mangi.eta.agent.evolution.EvolutionLessonKind
 import io.github.mangi.eta.agent.evolution.EvolutionRuntime
 import io.github.mangi.eta.config.AgentApprovalMode
 import io.github.mangi.eta.agent.model.AgentConversationCodec
@@ -30,6 +31,12 @@ import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.plan.TaskPlanStore
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
+import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
+import io.github.mangi.eta.agent.audiogen.AudioGenToolExecutor
+import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
+import io.github.mangi.eta.agent.videogen.VideoGenToolExecutor
+import io.github.mangi.eta.data.repository.AudioGenSettingsRepository
+import io.github.mangi.eta.data.repository.VideoGenSettingsRepository
 import io.github.mangi.eta.agent.imagegen.PluginImageToolBridge
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
@@ -186,6 +193,13 @@ internal class AgentRuntimeRunExecutor(
         var checkpointRecorder: AgentRunCheckpointRecorder? = null
         val timing = AgentRunTiming(AndroidAgentLogger)
         val evolutionEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_EVOLUTION_ENABLED)
+        val evolutionFailureLessons = if (!evolutionEnabled) emptyList() else runCatching {
+            EvolutionRuntime.createLessonStore(appContext).active()
+                .filter { it.kind == EvolutionLessonKind.Failure }
+                .sortedWith(compareByDescending<io.github.mangi.eta.agent.evolution.EvolutionLesson> { it.hits }
+                    .thenByDescending { it.lastSeenMillis })
+                .take(12)
+        }.getOrDefault(emptyList())
         val evidenceCollector = EvolutionEvidenceCollector(request.runId, System.currentTimeMillis())
             .also { it.firstUserMessage(request.prompt) }
         // 补充指令只走控制器入队，不经过模型事件的 complete 回调；直接从接收点接进证据账，
@@ -649,6 +663,14 @@ internal class AgentRuntimeRunExecutor(
                 runCatching { ImageGenSettingsRepository.settings().enabled }.getOrDefault(false)
             } && Prefs.isToolEnabled(ImageGenToolCatalog.TOOL_NAME) &&
                 request.operation == AgentRuntimeWire.OP_CHAT
+            val videoGenEnabled = runBlocking {
+                runCatching { VideoGenSettingsRepository.settings().enabled }.getOrDefault(false)
+            } && Prefs.isToolEnabled(VideoGenToolCatalog.TOOL_NAME) &&
+                request.operation == AgentRuntimeWire.OP_CHAT
+            val audioGenEnabled = runBlocking {
+                runCatching { AudioGenSettingsRepository.settings().enabled }.getOrDefault(false)
+            } && Prefs.isToolEnabled(AudioGenToolCatalog.TOOL_NAME) &&
+                request.operation == AgentRuntimeWire.OP_CHAT
             val isVoiceOverlay = request.handoff?.source == AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE
             val imageGenToolExecutor = ImageGenToolExecutor(
                 context = appContext,
@@ -661,6 +683,14 @@ internal class AgentRuntimeRunExecutor(
                 },
                 runController = runController,
             )
+            val videoGenToolExecutor = VideoGenToolExecutor(
+                context = appContext,
+                runController = runController,
+            )
+            val audioGenToolExecutor = AudioGenToolExecutor(
+                context = appContext,
+                runController = runController,
+            )
             val runTools = buildRunTools(
                 mcpTools = mcpTools,
                 subagentAllowed = subagentAllowed(),
@@ -670,6 +700,8 @@ internal class AgentRuntimeRunExecutor(
                     supportsHistoryTool(request.operation),
                 includeScheduledSelfRunTools = scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
+                includeVideoGenTool = videoGenEnabled,
+                includeAudioGenTool = audioGenEnabled,
             )
             if (scheduledRunContext == null) runTools.put(AgentExtensionToolCatalog.schema())
             val toolNames = mutableSetOf<String>().apply {
@@ -780,6 +812,30 @@ internal class AgentRuntimeRunExecutor(
                         )
                     } else {
                         imageGenToolExecutor.execute(call)
+                    }
+                } else if (call.name in VideoGenToolCatalog.names) {
+                    if (!Prefs.isToolEnabled(call.name)) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("code", "TOOL_DISABLED")
+                                .put("message", "工具 ${call.name} 已在工具列表中关闭，本次未执行")
+                                .toString(),
+                        )
+                    } else {
+                        videoGenToolExecutor.execute(call)
+                    }
+                } else if (call.name in AudioGenToolCatalog.names) {
+                    if (!Prefs.isToolEnabled(call.name)) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("code", "TOOL_DISABLED")
+                                .put("message", "工具 ${call.name} 已在工具列表中关闭，本次未执行")
+                                .toString(),
+                        )
+                    } else {
+                        audioGenToolExecutor.execute(call)
                     }
                 } else if (call.name in ScheduledTaskToolCatalog.manageNames) {
                     scheduledToolExecutor.executeManage(call)
@@ -976,6 +1032,7 @@ internal class AgentRuntimeRunExecutor(
                     forkHistoryProviderRef.set(provider)
                 },
                 evolutionEnabled = evolutionEnabled,
+                evolutionLessons = evolutionFailureLessons,
                 promptPreset = Prefs.agentPromptPreset(),
                 mcpInstructions = effectiveMcpSnapshot.usageNotes,
                 onToolCatalog = { runToolCatalog.set(it) },
@@ -1578,12 +1635,16 @@ internal class AgentRuntimeRunExecutor(
             includeScheduledManageTool: Boolean = false,
             includeScheduledSelfRunTools: Boolean = false,
             includeImageGenTool: Boolean = false,
+            includeVideoGenTool: Boolean = false,
+            includeAudioGenTool: Boolean = false,
         ): JSONArray = JSONArray(mcpTools.toString()).also { tools ->
             if (subagentAllowed) AgentSubagentToolCatalog.appendSchemas(tools)
             if (includeHistoryTool) tools.put(AgentConversationToolCatalog.schema())
             if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools)
             if (includeScheduledSelfRunTools) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
             if (includeImageGenTool) ImageGenToolCatalog.appendTo(tools)
+            if (includeVideoGenTool) VideoGenToolCatalog.appendTo(tools)
+            if (includeAudioGenTool) AudioGenToolCatalog.appendTo(tools)
             if (includeCharacterMemoryTools) {
                 val temp = JSONArray().also(CharacterMemoryTools::appendSchemas)
                 for (index in 0 until temp.length()) {

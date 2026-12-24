@@ -80,11 +80,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
+import io.github.mangi.eta.kernel.EtaUiSlots
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastCoerceIn
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
+import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.plan.PlanSnapshot
@@ -1187,7 +1195,10 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi && toolName != ImageGenToolCatalog.TOOL_NAME)
+        (this is ToolActivityMessageUi &&
+            toolName != ImageGenToolCatalog.TOOL_NAME &&
+            toolName != VideoGenToolCatalog.TOOL_NAME &&
+            toolName != AudioGenToolCatalog.TOOL_NAME)
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。
@@ -1297,6 +1308,36 @@ private fun AgentChatBottomBar(
                 .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
         ) {
             var dictationActive by remember { mutableStateOf(false) }
+            val pluginHost = EtaKernel.pluginHost()
+            val surfaceRevision = pluginHost?.surfaceRevision?.collectAsStateWithLifecycle()?.value ?: 0L
+            val chatSlotEntries = remember(pluginHost, surfaceRevision) {
+                pluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
+            }
+            val slotContext = LocalContext.current
+            val slotScope = rememberCoroutineScope()
+            val onChatSlotAction: (String) -> Unit = remember(pluginHost, slotContext) {
+                { actionId ->
+                    if (pluginHost != null) {
+                        slotScope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                runCatching { EtaKernel.runFeature(actionId, pluginHost) }.getOrNull()
+                            }
+                            val message = when {
+                                outcome == null -> "插件功能不存在或已停用"
+                                outcome.success -> outcome.message.ifBlank { "已完成" }
+                                else -> outcome.message
+                            }
+                            Toast.makeText(slotContext, message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            AgentChatSlotHost(
+                slotId = EtaUiSlots.CHAT_TOP.id,
+                entries = chatSlotEntries,
+                onAction = onChatSlotAction,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
             AgentChatStatusCapsules(
                 plan = plan,
                 subagents = subagents,
@@ -1307,6 +1348,12 @@ private fun AgentChatBottomBar(
                 statusHidden = dictationActive || queuedMessages.isNotEmpty(),
                 isRunning = isStreaming,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            AgentChatSlotHost(
+                slotId = EtaUiSlots.CHAT_COMPOSER_ABOVE.id,
+                entries = chatSlotEntries,
+                onAction = onChatSlotAction,
+                modifier = Modifier.padding(bottom = 6.dp),
             )
             AgentChatInputBar(
                 input = input,

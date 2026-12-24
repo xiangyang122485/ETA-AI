@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.evolution.EvolutionLesson
+import io.github.mangi.eta.agent.evolution.EvolutionLessonKind
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.agent.evolution.EvolutionSuggestionStatus
 import io.github.mangi.eta.ui.components.EtaPreference
@@ -41,6 +44,26 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val CardHorizontalPadding = 16.dp
+
+@Composable
+private fun FailureLessonsGroup(lessons: List<EvolutionLesson>) {
+    EtaPreferenceGroup(
+        modifier = Modifier
+            .padding(horizontal = CardHorizontalPadding)
+            .padding(bottom = EtaPreferenceDefaults.GroupSpacing),
+    ) {
+        lessons.forEachIndexed { index, lesson ->
+            if (index > 0) EtaPreferenceDivider()
+            EtaPreference(
+                title = lesson.trigger,
+                summary = "${lesson.mistake}\n改进：${lesson.correction}",
+                startAction = {
+                    EtaPreferenceIcon(Icons.Rounded.ErrorOutline, tint = EtaPreferenceColors.Orange)
+                },
+            )
+        }
+    }
+}
 
 @Composable
 internal fun AgentEvolutionScreen(
@@ -80,6 +103,22 @@ internal fun AgentEvolutionScreen(
                 )
             }
         }
+
+            item(key = "failure-title") {
+                EtaPreferenceGroupTitle(stringResource(R.string.evolution_failure_title))
+            }
+            if (state.failureLessons.isEmpty()) {
+                item(key = "failure-empty") {
+                    ListEmptyState(
+                        title = stringResource(R.string.evolution_failure_empty_title),
+                        summary = stringResource(R.string.evolution_failure_empty_summary),
+                    )
+                }
+            } else {
+                item(key = "failure-list") {
+                    FailureLessonsGroup(state.failureLessons)
+                }
+            }
 
         if (state.isLoading && state.suggestions.isEmpty()) {
             item(key = "loading") {

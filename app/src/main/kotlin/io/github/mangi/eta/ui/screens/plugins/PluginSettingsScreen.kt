@@ -1676,7 +1676,7 @@ internal fun PluginSettingsScreen(
                         registryRequestSequence++
                         registryPickerRequest = null
                         registryImportRequest = null
-                        packagePicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                        packagePicker.launch(arrayOf("application/zip", "application/gzip", "application/x-gzip", "application/octet-stream"))
                     },
                 )
             }

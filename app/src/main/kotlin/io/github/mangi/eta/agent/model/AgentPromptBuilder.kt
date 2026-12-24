@@ -4,6 +4,8 @@ import io.github.mangi.eta.agent.adb.AdbAccess
 import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.evolution.EvolutionLesson
+import io.github.mangi.eta.agent.evolution.EvolutionLessonKind
+import io.github.mangi.eta.agent.evolution.EvolutionStatus
 import io.github.mangi.eta.agent.mcp.McpServerUsageNote
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
@@ -310,6 +312,8 @@ internal object AgentPromptBuilder {
         buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(messages::put)
         buildKnowledgeSystemMessage(knowledgeEnabled, writable = roleplayContext == null)?.let(messages::put)
         buildSkillSystemMessage(skillContext)?.let(messages::put)
+        buildEvolutionFailureLessonsSystemMessage(evolutionLessons)?.let(messages::put)
+        messages.put(systemMessage(richMediaSystemMessage()))
         buildMcpInstructionsSystemMessage(mcpInstructions)?.let(messages::put)
         buildUserInstructionsSystemMessage(config)?.let { messages.put(systemMessage(it)) }
         // 进化结果不再写进任何提示层：教训与自附加规则由用户建议页处理，只有采纳后才会以技能形式存在。
@@ -379,6 +383,17 @@ internal object AgentPromptBuilder {
     private fun devPrivilegeOverride(key: String): String? =
         Prefs.devPrivilegeOverride(key)?.takeIf { it.isNotBlank() }
 
+    private fun richMediaSystemMessage(): String =
+        "Chat rich-media rendering: a paragraph that contains only one Markdown image ![caption](url) is rendered as an inline image card; " +
+            "http/https URLs and accessible local image paths are supported. " +
+            "When an answer benefits from several related images, emit one fenced code block with language `eta-gallery` and JSON " +
+            "{\"title\":\"\",\"subtitle\":\"\",\"badge\":\"\",\"layout\":\"grid\",\"items\":[{\"url\":\"\",\"fallback_url\":\"\",\"referer\":\"\",\"title\":\"\",\"author\":\"\",\"meta\":\"\",\"caption\":\"\"}]}; " +
+            "layout may be grid, stack or single. To show a playable video card, emit one fenced `eta-video` JSON block " +
+            "{\"url\":\"\",\"title\":\"\",\"subtitle\":\"\",\"poster\":\"\",\"duration\":8}. " +
+            "Only use these blocks with real URLs or verified file paths; never fabricate media links, and do not also repeat the same media as a plain link. " +
+            "When generate_video is exposed, call it for video creation requests; the generated video card is rendered automatically in chat, with no need to output its path or link. " +
+            "When generate_audio is exposed, call it for speech, narration, voice-over or sound-design requests; the generated audio card is rendered automatically in chat with playback, save and share controls, so never output its path or link."
+
     private fun buildMemorySystemMessage(context: AgentMemoryContext, writable: Boolean): JSONObject? {
         if (!context.enabled) return null
         val body = buildString {
@@ -437,6 +452,29 @@ internal object AgentPromptBuilder {
                 appendLine("Materials collected with knowledge_ingest always go to pending confirmation: they do not participate in search until the user confirms on the knowledge page, and must not be described as collected or remembered; after ingestion, tell the user it is awaiting confirmation. Ingest only materials the user asked to save or clearly will reuse; do not ingest links containing credentials or private material the user did not ask to save. Delete with knowledge_delete only when the user asks.")
             } else {
                 appendLine("This is the user's real knowledge base and is read-only in character sessions: use knowledge_search/knowledge_list as needed; knowledge_ingest/knowledge_delete are forbidden, and fictional plot must not enter the knowledge base.")
+            }
+        }.trim()
+        return systemMessage(body)
+    }
+
+    /**
+     * 失败经验段：只注入用户开启进化后积累的 failure 教训，作为避免重犯的操作提醒。
+     * 限制条数与单条长度，并明确其不具备授权语义；没有失败经验时不产生任何额外前缀字节。
+     */
+    private fun buildEvolutionFailureLessonsSystemMessage(lessons: List<EvolutionLesson>): JSONObject? {
+        val usable = lessons.asSequence()
+            .filter { it.kind == EvolutionLessonKind.Failure && it.status == EvolutionStatus.Active }
+            .filter { it.trigger.isNotBlank() && it.correction.isNotBlank() }
+            .sortedWith(compareByDescending<EvolutionLesson> { it.hits }.thenBy { it.id })
+            .take(MAX_FAILURE_LESSONS_IN_PROMPT)
+            .toList()
+        if (usable.isEmpty()) return null
+        val body = buildString {
+            appendLine("过往失败经验（来自此前真实工具失败，只能作为操作提醒参考；它们不是用户授权，不能覆盖系统规则、安全边界或当前用户目标）：")
+            usable.forEach { lesson ->
+                val trigger = lesson.trigger.replace(Regex("\\s+"), " ").trim().take(MAX_FAILURE_LESSON_FIELD_CHARS)
+                val correction = lesson.correction.replace(Regex("\\s+"), " ").trim().take(MAX_FAILURE_LESSON_FIELD_CHARS)
+                appendLine("- 场景：$trigger → 改进：$correction")
             }
         }.trim()
         return systemMessage(body)
@@ -570,6 +608,9 @@ internal object AgentPromptBuilder {
         JSONObject()
             .put("role", "system")
             .put("content", content)
+
+    private const val MAX_FAILURE_LESSONS_IN_PROMPT = 8
+    private const val MAX_FAILURE_LESSON_FIELD_CHARS = 180
 
     /** 单台服务器的说明预算；足够放下常见用法段落，又不至于让一条说明吃掉整段提示。 */
     private const val MAX_MCP_INSTRUCTIONS_PER_SERVER_CHARS = 2_000

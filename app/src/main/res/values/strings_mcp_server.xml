@@ -66,4 +66,6 @@
     <string name="mcp_host_action_stop">Stop server</string>
     <string name="mcp_host_port_changed_title">Local MCP server port changed</string>
     <string name="mcp_host_port_changed_text">Port %1$d was in use; switched to %2$d. Update your client configs.</string>
+    <string name="mcp_tier_media">Multimodal generation</string>
+    <string name="mcp_tier_media_summary">Image, video and audio generation through configured providers</string>
 </resources>

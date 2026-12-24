@@ -1,5 +1,11 @@
 package io.github.mangi.eta.plugin
 
+import io.github.mangi.eta.kernel.EtaCoreKernel
+import io.github.mangi.eta.kernel.EtaHostRpc
+import io.github.mangi.eta.kernel.EtaHostServices
+import io.github.mangi.eta.kernel.EtaPluginAssemblyValidator
+import io.github.mangi.eta.kernel.EtaServiceConflictException
+import io.github.mangi.eta.kernel.EtaServiceRegistry
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,14 +114,12 @@ class PluginHost(
 
     private class OwnedResource(val value: AutoCloseable)
 
-    private class ServiceHolder(val ownerId: String, val instance: Any)
-
     private val entries = LinkedHashMap<String, Entry>()
     private val blockedExternalReplacements = HashSet<String>()
     private val externalReplacementSecrets = HashMap<String, Map<String, String>>()
     private val externalReplacementSecretKeys = HashMap<String, Set<String>>()
     private val restoredExternalReplacements = HashSet<String>()
-    private val services = HashMap<Class<*>, ServiceHolder>()
+    private val services = EtaServiceRegistry()
     private val schedulerLeases = LinkedHashMap<String, MutableMap<Long, PluginTaskSchedulerLease>>()
     private val backgroundEventLeases = LinkedHashMap<String, MutableMap<Long, PluginBackgroundEventLease>>()
     private val contributions = LinkedHashMap<ExtensionPoint<*>, MutableList<Pair<String, Any>>>()
@@ -324,12 +328,31 @@ class PluginHost(
             }
             plan.copy(dependencyOwners = dependencyOwners)
         }
+        validateDescriptorAssembly(
+            entries.values.map { it.ownerId to it.manifest } +
+                planned.map { it.identity.ownerId to it.manifest },
+        )
         candidates.filter { it.imported }.forEach { candidate ->
             prepareExternalPackageInstall(candidate.identity.ownerId)
         }
         planned.forEach { plan ->
             store.setDependencyOwners(plan.identity.ownerId, plan.dependencyOwners)
             registerPlan(plan)
+        }
+    }
+
+    private fun validateDescriptorAssembly(manifests: List<Pair<String, PluginManifest>>) {
+        val descriptors = manifests.mapNotNull { (ownerId, manifest) ->
+            manifest.descriptor?.let { ownerId to it }
+        }.toMap()
+        if (descriptors.isEmpty()) return
+        try {
+            EtaPluginAssemblyValidator.validate(
+                descriptors = descriptors,
+                hostProvidedServices = EtaHostServices.all,
+            )
+        } catch (failure: io.github.mangi.eta.kernel.EtaDescriptorValidationException) {
+            throw PluginException(failure.code, failure.message ?: failure.code, failure)
         }
     }
 
@@ -867,21 +890,22 @@ class PluginHost(
         }
     }
 
-    fun <T : Any> service(type: Class<T>): T? = services[type]?.instance?.let(type::cast)
+    fun <T : Any> service(type: Class<T>): T? = services.get(type)
 
     @Synchronized
     fun <T : Any> serviceBinding(type: Class<T>, implementationId: String? = null): ServiceBinding<T>? {
-        val holder = services[type] ?: return null
-        val entry = entries[holder.ownerId] ?: return null
+        val holder = services.find(type) ?: return null
+        val ownerId = holder.ownerId ?: return null
+        val entry = entries[ownerId] ?: return null
         if (implementationId != null && entry.implementationId != implementationId) return null
-        if (entry.state != PluginState.ENABLED || !isActive(holder.ownerId, entry.activationGeneration)) return null
-        return ServiceBinding(holder.ownerId, entry.activationGeneration, type.cast(holder.instance), type)
+        if (entry.state != PluginState.ENABLED || !isActive(ownerId, entry.activationGeneration)) return null
+        return ServiceBinding(ownerId, entry.activationGeneration, holder.instance, type)
     }
 
     @Synchronized
     fun <T : Any> isCurrentServiceBinding(binding: ServiceBinding<T>): Boolean {
         val entry = entries[binding.ownerId] ?: return false
-        val holder = services[binding.serviceType] ?: return false
+        val holder = services.find(binding.serviceType) ?: return false
         return entry.state == PluginState.ENABLED &&
             entry.activationGeneration == binding.activationGeneration &&
             isActive(binding.ownerId, binding.activationGeneration) &&
@@ -893,14 +917,15 @@ class PluginHost(
         service(type, requester.id, requester)
 
     private fun <T : Any> service(type: Class<T>, requesterOwnerId: String, requester: PluginManifest): T? {
-        val holder = services[type] ?: return null
-        val provider = entries[holder.ownerId] ?: return null
-        if (holder.ownerId == requesterOwnerId) return type.cast(holder.instance)
+        val holder = services.find(type) ?: return null
+        val providerOwnerId = holder.ownerId ?: return null
+        val provider = entries[providerOwnerId] ?: return null
+        if (providerOwnerId == requesterOwnerId) return holder.instance
         val requesterEntry = entries[requesterOwnerId] ?: return null
         val boundOwner = requesterEntry.dependencyOwners[provider.implementationId]
-        if (boundOwner != null) return holder.ownerId.takeIf { it == boundOwner }?.let(type::cast)
+        if (boundOwner != null) return providerOwnerId.takeIf { it == boundOwner }?.let { holder.instance }
         if (provider.implementationId !in requester.requires) return null
-        return type.cast(holder.instance)
+        return holder.instance
     }
 
     @Synchronized
@@ -1120,6 +1145,36 @@ class PluginHost(
             throw PluginException("RUNTIME_UNAVAILABLE", "isolated JS execution is unavailable")
         }
         return executePluginScript(id, generation, script, argumentsJson, includeSecrets = true, isCancelled = isCancelled)
+    }
+
+    /**
+     * 隔离脚本进程发回的宿主服务调用入口。
+     *
+     * 该方法只做权限与激活状态校验，然后交给 [EtaHostRpc] 调度；
+     * 任何错误都转换成 JSON 错误信封返回，不让脚本侧异常穿透到宿主。
+     */
+    internal fun handleIsolatedHostCall(
+        ownerId: String,
+        generation: Long,
+        method: String,
+        payloadJson: String,
+    ): String {
+        synchronized(this) {
+            val entry = entries[ownerId]
+                ?: return EtaHostRpc.failure("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
+            if (entry.manifest.runtime != PluginRuntime.JS) {
+                return EtaHostRpc.failure("RUNTIME_MISMATCH", "plugin $ownerId is not a JS plugin")
+            }
+            if (PluginCapability.SERVICES !in entry.manifest.capabilities ||
+                PluginCapability.SERVICES !in effectiveGrants(ownerId)
+            ) {
+                return EtaHostRpc.failure("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SERVICES}")
+            }
+            if (!isActive(ownerId, generation)) {
+                return EtaHostRpc.failure("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
+            }
+        }
+        return EtaHostRpc.dispatch(EtaCoreKernel.services, ownerId, method, payloadJson)
     }
 
     private fun executePluginScript(
@@ -2059,7 +2114,7 @@ class PluginHost(
                 schedulerLeases.remove(id)
                 backgroundEventLeases.remove(id)
             }
-            services.entries.removeAll { it.value.ownerId == id }
+            services.removeOwner(id)
             contributions.values.forEach { list -> list.removeAll { it.first == id } }
             mutableSurfaceRevision.value += 1L
         }
@@ -2328,14 +2383,11 @@ class PluginHost(
         override fun <T : Any> provide(type: Class<T>, instance: T) = synchronized(this@PluginHost) {
             requireCurrentContext()
             requireRuntimeCapability(ownerId, PluginCapability.SERVICES)
-            val existing = services[type]
-            if (existing != null && existing.ownerId != ownerId) {
-                throw PluginException(
-                    "SERVICE_CONFLICT",
-                    "service ${type.name} is already provided by ${existing.ownerId}",
-                )
+            try {
+                services.put(type, instance, ownerId)
+            } catch (conflict: EtaServiceConflictException) {
+                throw PluginException("SERVICE_CONFLICT", conflict.message ?: "service conflict", conflict)
             }
-            services[type] = ServiceHolder(ownerId, instance)
         }
 
         override fun <T : Any> service(type: Class<T>): T? {

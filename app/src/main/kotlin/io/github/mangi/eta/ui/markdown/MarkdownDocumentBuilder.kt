@@ -104,6 +104,14 @@ private class BlockConverter(
 
     private fun children(node: ASTNode): List<MarkdownBlock> = node.children.mapNotNull(::convert)
 
+    private fun isChatMediaSource(source: String): Boolean {
+        if (source.isEmpty() || source.length > 4096) return false
+        val lower = source.lowercase()
+        return lower.startsWith("https://") || lower.startsWith("http://") ||
+            lower.startsWith("file://") || lower.startsWith("content://") ||
+            lower.startsWith("data:image/") || source.startsWith("/")
+    }
+
     private fun paragraph(node: ASTNode): MarkdownBlock? {
         val meaningful = node.children.filterNot { it.isWhitespaceLike() }
         val math = meaningful.singleOrNull()?.takeIf {
@@ -111,6 +119,16 @@ private class BlockConverter(
         }
         if (math != null) {
             return blockMath(math, blockOffset = node.startOffset)
+        }
+        val standaloneImage = meaningful.singleOrNull()?.takeIf { it.type == MarkdownElementTypes.IMAGE }
+        if (standaloneImage != null) {
+            val link = standaloneImage.child(MarkdownElementTypes.INLINE_LINK) ?: standaloneImage
+            val alt = link.child(MarkdownElementTypes.LINK_TEXT)?.text()?.removeSurrounding("[", "]").orEmpty()
+            val destination = link.child(MarkdownElementTypes.LINK_DESTINATION)?.text()
+                ?.removeSurrounding("<", ">")?.trim().orEmpty()
+            if (isChatMediaSource(destination)) {
+                return MarkdownRichImage(node.startOffset, alt, destination)
+            }
         }
         val content = inline(node.children)
         return if (content.text.isEmpty()) {
@@ -341,6 +359,7 @@ internal fun List<MarkdownBlock>.revealKeys(): Set<RevealBlockKey> = buildSet {
             is MarkdownList -> block.items.forEach { item -> item.blocks.forEach(::collect) }
             is MarkdownTable -> (block.header + block.rows.flatten()).forEach(::collect)
             is MarkdownRule -> Unit
+            is MarkdownRichImage -> add(RevealBlockKey(block.offset))
         }
     }
     this@revealKeys.forEach(::collect)
@@ -357,6 +376,7 @@ private fun List<MarkdownBlock>.firstRevealKey(): RevealBlockKey? = asSequence()
             is MarkdownList -> block.items.firstOrNull()?.markerRevealKey
             is MarkdownTable -> block.header.firstOrNull { it.text.isNotEmpty() }?.revealKey
             is MarkdownRule -> null
+            is MarkdownRichImage -> RevealBlockKey(block.offset)
         }
     }
     .firstOrNull()

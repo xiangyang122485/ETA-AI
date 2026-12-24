@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.evolution.AgentEvolutionNotification
+import io.github.mangi.eta.agent.evolution.EvolutionLesson
+import io.github.mangi.eta.agent.evolution.EvolutionLessonKind
 import io.github.mangi.eta.agent.evolution.EvolutionRuntime
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.config.Prefs
@@ -34,6 +36,8 @@ internal class AgentEvolutionStore(
             runCatching {
                 Snapshot(
                     suggestions = EvolutionRuntime.createSuggestionStore(appContext).all(),
+                    failureLessons = EvolutionRuntime.createLessonStore(appContext).all()
+                        .filter { it.kind == EvolutionLessonKind.Failure },
                     enabled = Prefs.isEnabled(Prefs.Keys.AGENT_EVOLUTION_ENABLED),
                     suggestionEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_EVOLUTION_SKILL_DRAFT_ENABLED),
                 )
@@ -45,6 +49,7 @@ internal class AgentEvolutionStore(
                             suggestionEnabled = snapshot.suggestionEnabled,
                             isLoading = false,
                             suggestions = snapshot.suggestions,
+                            failureLessons = snapshot.failureLessons,
                         )
                     }
                 },
@@ -151,6 +156,7 @@ internal class AgentEvolutionStore(
 
     private data class Snapshot(
         val suggestions: List<EvolutionSkillSuggestion>,
+        val failureLessons: List<EvolutionLesson>,
         val enabled: Boolean,
         val suggestionEnabled: Boolean,
     )

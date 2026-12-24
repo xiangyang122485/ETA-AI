@@ -57,6 +57,8 @@ sealed interface AgentToolsAction {
     data object OpenBrowser : AgentToolsAction
     data object OpenWebToolsSettings : AgentToolsAction
     data object OpenImageGenSettings : AgentToolsAction
+    data object OpenVideoGenSettings : AgentToolsAction
+    data object OpenAudioGenSettings : AgentToolsAction
 }
 
 sealed interface AgentSkillsAction {

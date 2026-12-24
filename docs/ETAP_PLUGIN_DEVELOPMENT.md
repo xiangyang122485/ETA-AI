@@ -81,3 +81,14 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - **为何 `validate` 通过，Eta 仍拒绝？** 校验工具只覆盖高频合同子集；loader 对 payload schema、字段白名单、ID、URL、容量及能力组合还有更细检查。以 Eta 错误码和 loader 实现为准。
 - **插件导入后为什么没出现工具？** 检查是否已明确授予 `agent_tools`、手动启用插件，并确认脚本/manifest 中名称完全一致。
 - **我想新增 SDK API 或原生界面？** 这是宿主产品能力/架构提案，不是当前 ETAP 插件的可用能力；先确认外部合同与安全边界，再扩展 loader 和宿主运行时。
+
+## 兼容 DSH 风格插件包
+
+Eta 的插件页支持直接选择 `.etap`、`.zip` 或 `.tgz` 包。若压缩包中没有 `manifest.json`，但 `package.json` 带有 `dsh` 字段（或带 `cordis.patch.yml`），安装时会进入 DSH 兼容转换：
+
+- 提取 `skills/*/SKILL.md`，保留 frontmatter 中的名称与简介，写入 ETAP 的 `skills` 载荷。
+- 提取 `prompts/*.md`、`prompt/*.md`、`context/*.md`，写入 `promptSegments`。
+- Node/Cordis 的 `lib/*.js` 不会被执行或复制；工具注册仅作为兼容提示写进说明技能，避免在 QuickJS 沙箱中误以为原工具可用。
+- 转换后的包 id 使用 `dsh.<package-name>` 前缀，默认禁用，安装后仍需在插件页审阅并手动启用。
+
+如果要把 Eta 手机能力反向提供给 DSH 宿主，可使用 `integrations/dsh-eta-bridge/` 生成的 `dsh-eta-bridge-1.0.0.tgz`。它通过 Eta 内置 MCP 服务（设置 → MCP 服务，默认端口 8790，需开启局域网访问与对应工具分级）调用 `eta_mcp_list`、`eta_generate_media` 和 `eta_mcp_call`。多模态生成对应 Eta 的「多模态生成」工具分级；未开启时返回 `TOOL_NOT_AVAILABLE`，不会绕过主机授权。
