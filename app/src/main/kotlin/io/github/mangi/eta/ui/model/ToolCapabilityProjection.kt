@@ -62,6 +62,8 @@ internal fun toolCardAction(id: String, capabilities: AgentToolCapabilities): Ag
         null -> when {
             id == "web_search" || id == "fetch_url" -> AgentToolsAction.OpenWebToolsSettings
             id == "generate_image" -> AgentToolsAction.OpenImageGenSettings
+            id == "generate_video" -> AgentToolsAction.OpenVideoGenSettings
+            id == "generate_audio" -> AgentToolsAction.OpenAudioGenSettings
             id.startsWith("browser_") -> AgentToolsAction.OpenBrowser
             !capabilities.privilegedAvailable && requirement.rootRequirement == RootRequirement.PARTIAL ->
                 AgentToolsAction.OpenEnhancements

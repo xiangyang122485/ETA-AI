@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FindReplace
@@ -105,6 +106,8 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "code_interpreter", "code_interpreter_call", "代码执行", "程式碼執行", "Code execution", "Code interpreter" -> Icons.Rounded.Terminal
     "computer", "computer_call", "计算机操作", "電腦操作", "Computer use" -> Icons.Rounded.Computer
     "image_generation", "image_generation_call", "generate_image", "图像生成", "影像生成", "圖片生成", "Image generation" -> Icons.Rounded.Image
+    "video_generation", "generate_video", "视频生成", "影片生成", "Video generation" -> Icons.Rounded.Movie
+    "audio_generation", "generate_audio", "音频生成", "语音生成", "Audio generation" -> Icons.Rounded.GraphicEq
     "mcp_call", "MCP 工具", "MCP tool" -> Icons.Rounded.Extension
     "memory_get", "memory_write", "memory_recall", "memory_remember", "memory_forget",
     "character_memory_get", "character_memory_write" ->

@@ -72,6 +72,11 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.StatusWarning
+import io.github.mangi.eta.ui.components.chat.EtaGalleryCodeBlock
+import io.github.mangi.eta.ui.components.chat.EtaVideoCodeBlock
+import io.github.mangi.eta.ui.components.chat.RichMarkdownImageCard
+import io.github.mangi.eta.ui.components.chat.parseEtaGallery
+import io.github.mangi.eta.ui.components.chat.parseEtaVideo
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -204,6 +209,11 @@ private fun MarkdownBlockView(block: MarkdownBlock, scope: MarkdownRenderScope) 
             modifier = Modifier.semantics { heading() },
         )
         is MarkdownCode -> MarkdownCodeBlock(block, scope)
+        is MarkdownRichImage -> RichMarkdownImageCard(
+            source = block.url,
+            alt = block.alt,
+            modifier = Modifier.fillMaxWidth(),
+        )
         is MarkdownMath -> MarkdownDisplayMathBlock(
             block = block,
             style = scope.style,
@@ -286,6 +296,21 @@ private fun MarkdownText(
 
 @Composable
 private fun MarkdownCodeBlock(block: MarkdownCode, scope: MarkdownRenderScope) {
+    val richLanguage = block.language?.lowercase()
+    if (richLanguage == "eta-gallery") {
+        val valid = remember(block.text.text) { parseEtaGallery(block.text.text) != null }
+        if (valid) {
+            EtaGalleryCodeBlock(raw = block.text.text)
+            return
+        }
+    }
+    if (richLanguage == "eta-video") {
+        val valid = remember(block.text.text) { parseEtaVideo(block.text.text) != null }
+        if (valid) {
+            EtaVideoCodeBlock(raw = block.text.text)
+            return
+        }
+    }
     val style = scope.style
     Column(
         modifier = Modifier

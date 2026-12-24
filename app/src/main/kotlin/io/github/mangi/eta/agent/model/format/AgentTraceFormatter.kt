@@ -3,6 +3,10 @@ package io.github.mangi.eta.agent.model.format
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
+import io.github.mangi.eta.agent.videogen.GeneratedVideoActivityPayload
+import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
+import io.github.mangi.eta.agent.audiogen.GeneratedAudioActivityPayload
+import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentFridaToolCatalog
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
@@ -127,6 +131,8 @@ internal class AgentTraceFormatter {
             "write_document" -> summarizeDocumentWriteArguments(toolCall.argumentsJson)
             "edit_document" -> summarizeDocumentEditArguments(toolCall.argumentsJson)
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
+            VideoGenToolCatalog.TOOL_NAME -> summarizeVideoGenArguments(toolCall.argumentsJson)
+            AudioGenToolCatalog.TOOL_NAME -> summarizeVideoGenArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
@@ -183,6 +189,10 @@ internal class AgentTraceFormatter {
             SubagentActivitySnapshot.initialFromArguments(toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name == ImageGenToolCatalog.TOOL_NAME) {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name == VideoGenToolCatalog.TOOL_NAME) {
+            GeneratedVideoActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name == AudioGenToolCatalog.TOOL_NAME) {
+            GeneratedAudioActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name in AgentFileToolCatalog.names) {
             FileActivityPayload.initialFromArguments(toolCall.name, toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name in AgentTerminalToolCatalog.names || toolCall.name == "run_command") {
@@ -209,6 +219,13 @@ internal class AgentTraceFormatter {
                 "${match.groupValues[1]}${match.groupValues[2]}$redacted"
             }
     }
+
+    private fun summarizeVideoGenArguments(argumentsJson: String): String =
+        runCatching {
+            val args = JSONObject(argumentsJson)
+            val duration = args.optInt("duration", 0)
+            if (duration > 0) "生成视频 · ${duration}秒" else "生成视频"
+        }.getOrDefault("生成视频")
 
     /** 外部 URI 摘要不记录 path、query、fragment 或用户信息。 */
     private fun summarizeImageGenArguments(argumentsJson: String): String =
@@ -547,6 +564,22 @@ internal class AgentTraceFormatter {
                     )
                 } else {
                     AppStrings.get(R.string.trace_res_image_gen_done, "图片生成完成")
+                }
+            }
+            VideoGenToolCatalog.TOOL_NAME -> {
+                val duration = json?.optInt("duration_seconds", 0) ?: 0
+                if (json?.optBoolean("ok") == true) {
+                    if (duration > 0) "已生成 ${duration} 秒视频" else "视频生成完成"
+                } else {
+                    json?.optString("message")?.takeIf { it.isNotBlank() } ?: "视频生成完成"
+                }
+            }
+            AudioGenToolCatalog.TOOL_NAME -> {
+                if (json?.optBoolean("ok") == true) {
+                    val duration = json.optInt("duration_seconds", 0)
+                    if (duration > 0) "已生成 ${duration} 秒音频" else "音频生成完成"
+                } else {
+                    json?.optString("message")?.takeIf { it.isNotBlank() } ?: "音频生成完成"
                 }
             }
             AgentSubagentToolCatalog.TOOL_NAME -> json?.let(::summarizeSubagentResult) ?: done

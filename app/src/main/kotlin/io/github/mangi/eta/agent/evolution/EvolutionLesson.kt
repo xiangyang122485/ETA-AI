@@ -14,6 +14,17 @@ internal enum class EvolutionScope(val wire: String) {
     }
 }
 
+/** 教训类型：技能类属于旧提示层记录；失败类来自真实工具失败，会持续注入系统提示。 */
+internal enum class EvolutionLessonKind(val wire: String) {
+    Skill("skill"),
+    Failure("failure"),
+    ;
+
+    companion object {
+        fun from(wire: String): EvolutionLessonKind? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
 internal enum class EvolutionStatus(val wire: String) {
     Active("active"),
     Suspended("suspended"),
@@ -38,9 +49,10 @@ internal data class EvolutionLesson(
     val createdAtMillis: Long,
     val lastSeenMillis: Long,
     val status: EvolutionStatus = EvolutionStatus.Active,
+    val kind: EvolutionLessonKind = EvolutionLessonKind.Skill,
 ) {
     fun normalizedKey(): String =
-        "${scope.wire}\u0000${trigger.trim().lowercase()}\u0000${mistake.trim().lowercase()}"
+        "${kind.wire}\u0000${scope.wire}\u0000${trigger.trim().lowercase()}\u0000${mistake.trim().lowercase()}"
 
     fun mergedWith(candidate: EvolutionLesson): EvolutionLesson = copy(
         confidence = maxOf(confidence, candidate.confidence).coerceIn(0.0, 1.0),
@@ -62,6 +74,7 @@ internal data class EvolutionLesson(
         .put("created_at", createdAtMillis)
         .put("last_seen", lastSeenMillis)
         .put("status", status.wire)
+        .put("kind", kind.wire)
 
     companion object {
         const val MAX_EVIDENCE_REFS = 8
@@ -70,6 +83,7 @@ internal data class EvolutionLesson(
             val id = json.optString("id").trim().takeIf { it.isNotEmpty() } ?: return null
             val scope = EvolutionScope.from(json.optString("scope")) ?: return null
             val status = EvolutionStatus.from(json.optString("status")) ?: EvolutionStatus.Active
+            val kind = EvolutionLessonKind.from(json.optString("kind")) ?: EvolutionLessonKind.Skill
             val trigger = json.optString("trigger").trim()
             val mistake = json.optString("mistake").trim()
             val correction = json.optString("correction").trim()
@@ -92,6 +106,7 @@ internal data class EvolutionLesson(
                 createdAtMillis = json.optLong("created_at", 0L),
                 lastSeenMillis = json.optLong("last_seen", 0L),
                 status = status,
+                kind = kind,
             )
         }
     }

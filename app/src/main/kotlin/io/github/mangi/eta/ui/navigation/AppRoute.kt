@@ -32,6 +32,13 @@ sealed interface AppRoute : NavKey {
     data object ImageGenGallery : AppRoute
 
     @Serializable
+    data object VideoGenSettings : AppRoute
+
+    @Serializable
+    data object MultimodalSettings : AppRoute
+    data object AudioGenSettings : AppRoute
+
+    @Serializable
     data object Skills : AppRoute
 
     @Serializable

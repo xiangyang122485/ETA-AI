@@ -24,5 +24,13 @@ internal fun subagentNameLabel(name: String): String = when (name) {
     SubagentProfile.TYPE_CODER -> stringResource(R.string.subagent_name_coder)
     SubagentProfile.TYPE_PLAN -> stringResource(R.string.subagent_name_plan)
     SubagentProfile.TYPE_GUI -> stringResource(R.string.subagent_name_gui)
+    SubagentProfile.TYPE_RESEARCHER -> stringResource(R.string.subagent_name_researcher)
+    SubagentProfile.TYPE_REVIEWER -> stringResource(R.string.subagent_name_reviewer)
+    SubagentProfile.TYPE_TESTER -> stringResource(R.string.subagent_name_tester)
+    SubagentProfile.TYPE_WRITER -> stringResource(R.string.subagent_name_writer)
+    SubagentProfile.TYPE_MEDIA -> stringResource(R.string.subagent_name_media)
+    SubagentProfile.TYPE_ANALYST -> stringResource(R.string.subagent_name_analyst)
+    SubagentProfile.TYPE_DEBUGGER -> stringResource(R.string.subagent_name_debugger)
+    SubagentProfile.TYPE_SECURITY -> stringResource(R.string.subagent_name_security)
     else -> name
 }

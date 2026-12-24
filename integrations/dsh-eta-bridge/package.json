@@ -1,0 +1,25 @@
+{
+  "name": "dsh-eta-bridge",
+  "version": "1.0.0",
+  "description": "Bridge between DeepSeek Harness and Eta on Android: discovers Eta MCP tools and invokes multimodal generation and other exposed phone capabilities over the local network.",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib", "cordis.patch.yml", "README.md", "LICENSE"],
+  "keywords": ["dsh-plugin", "cordis", "eta", "mcp", "multimodal"],
+  "engines": { "node": ">=18.0.0" },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-tools": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

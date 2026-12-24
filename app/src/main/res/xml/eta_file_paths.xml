@@ -6,4 +6,16 @@
     <cache-path
         name="shared_images"
         path="shared_images/" />
+    <files-path
+        name="generated_videos"
+        path="generated_videos/" />
+    <cache-path
+        name="shared_videos"
+        path="shared_videos/" />
+    <files-path
+        name="generated_audio"
+        path="generated_audio/" />
+    <cache-path
+        name="shared_audio"
+        path="shared_audio/" />
 </paths>

@@ -115,6 +115,7 @@ internal object McpServerConfirmation {
         McpExposureTier.SYSTEM_MODIFY -> R.string.mcp_tier_system_modify
         McpExposureTier.TERMINAL -> R.string.mcp_tier_terminal
         McpExposureTier.WEB -> R.string.mcp_tier_web
+        McpExposureTier.MEDIA -> R.string.mcp_tier_media
     }
 }
 

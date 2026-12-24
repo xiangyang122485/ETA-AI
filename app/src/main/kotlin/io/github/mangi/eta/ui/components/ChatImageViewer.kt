@@ -55,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -104,6 +105,8 @@ internal class ChatImagePreviewer {
         groupKey: Any? = null,
         sourceBoundsProvider: ((Int) -> Rect?)? = null,
         sourceCornerRadius: Dp = 16.dp,
+        referers: List<String?>? = null,
+        captions: List<String?>? = null,
         onEditImage: ((String) -> Unit)? = null,
     ) {
         if (images.isEmpty()) return
@@ -117,6 +120,8 @@ internal class ChatImagePreviewer {
             groupKey = groupKey,
             sourceBoundsProvider = sourceBoundsProvider,
             sourceCornerRadius = sourceCornerRadius,
+            referers = referers,
+            captions = captions,
             onEditImage = onEditImage,
         )
         targetOpen = true
@@ -152,6 +157,8 @@ internal class ChatImagePreviewRequest(
     val groupKey: Any?,
     val sourceBoundsProvider: ((Int) -> Rect?)?,
     val sourceCornerRadius: Dp,
+    val referers: List<String?>? = null,
+    val captions: List<String?>? = null,
     val onEditImage: ((String) -> Unit)? = null,
 )
 
@@ -244,7 +251,11 @@ private fun ChatImageViewerOverlay(
             },
     ) {
         if (request.images.size == 1) {
-            val bitmap = rememberChatImageBitmap(request.images[0], maxDimensionPx = 2560)
+            val bitmap = rememberChatImageBitmap(
+                source = request.images[0],
+                maxDimensionPx = 2560,
+                referer = request.referers?.getOrNull(0),
+            )
             val sourceRect = request.sourceBoundsProvider?.invoke(0)?.translate(
                 translateX = -hostWindowOffset.x,
                 translateY = -hostWindowOffset.y,
@@ -277,7 +288,11 @@ private fun ChatImageViewerOverlay(
                 userScrollEnabled = pagerScrollEnabled,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                val bitmap = rememberChatImageBitmap(request.images[page], maxDimensionPx = 2560)
+                val bitmap = rememberChatImageBitmap(
+                    source = request.images[page],
+                    maxDimensionPx = 2560,
+                    referer = request.referers?.getOrNull(page),
+                )
                 val sourceRect = if (pagerState.currentPage == page) {
                     request.sourceBoundsProvider?.invoke(page)?.translate(
                         translateX = -hostWindowOffset.x,
@@ -329,6 +344,23 @@ private fun ChatImageViewerOverlay(
             }
         }
 
+        val currentCaption = request.captions?.getOrNull(previewer.activePage)?.takeIf { it.isNotBlank() }
+        if (currentCaption != null) {
+            Text(
+                text = currentCaption,
+                style = MiuixTheme.textStyles.footnote1,
+                color = Color.White.copy(alpha = 0.9f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        alpha = ((progress.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    }
+                    .navigationBarsPadding()
+                    .padding(bottom = 74.dp, start = 24.dp, end = 24.dp),
+            )
+        }
         val currentSource = request.images.getOrNull(previewer.activePage)
         if (!currentSource.isNullOrBlank()) {
             val viewerContext = LocalContext.current

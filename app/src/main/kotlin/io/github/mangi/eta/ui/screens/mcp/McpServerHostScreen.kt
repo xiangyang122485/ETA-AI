@@ -551,4 +551,5 @@ internal fun tierSummary(tier: McpExposureTier): Int = when (tier) {
     McpExposureTier.SYSTEM_MODIFY -> R.string.mcp_tier_system_modify_summary
     McpExposureTier.TERMINAL -> R.string.mcp_tier_terminal_summary
     McpExposureTier.WEB -> R.string.mcp_tier_web_summary
+    McpExposureTier.MEDIA -> R.string.mcp_tier_media_summary
 }

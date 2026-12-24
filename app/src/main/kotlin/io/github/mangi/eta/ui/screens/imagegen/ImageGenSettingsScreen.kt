@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,6 +73,7 @@ import androidx.compose.runtime.setValue
 @Composable
 internal fun ImageGenSettingsScreen(
     onBack: () -> Unit,
+    embedded: Boolean = false,
     onOpenGallery: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -230,11 +233,7 @@ internal fun ImageGenSettingsScreen(
         stringResource(R.string.imagegen_gallery_summary_empty)
     }
 
-    ScaffoldPage(
-        title = stringResource(R.string.image_gen_settings_title),
-        onBack = onBack,
-        modifier = Modifier.imePadding(),
-    ) {
+    val pageContent: LazyListScope.() -> Unit = content@{
         if (store.loading) {
             item(key = "loading") {
                 Box(
@@ -246,7 +245,7 @@ internal fun ImageGenSettingsScreen(
                     InfiniteProgressIndicator()
                 }
             }
-            return@ScaffoldPage
+            return@content
         }
 
         item(key = "enable_card") {
@@ -597,6 +596,16 @@ internal fun ImageGenSettingsScreen(
                 )
             }
         }
+    }
+    if (embedded) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), content = pageContent)
+    } else {
+        ScaffoldPage(
+            title = stringResource(R.string.image_gen_settings_title),
+            onBack = onBack,
+            modifier = Modifier.imePadding(),
+            content = pageContent,
+        )
     }
 }
 

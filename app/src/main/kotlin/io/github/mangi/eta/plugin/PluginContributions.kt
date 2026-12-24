@@ -1,6 +1,9 @@
 package io.github.mangi.eta.plugin
 
 import io.github.mangi.eta.agent.browser.BrowserSessionProvider
+import io.github.mangi.eta.kernel.EtaUiNode
+import io.github.mangi.eta.kernel.EtaUiSlotContribution
+import io.github.mangi.eta.kernel.EtaUiSlotValidator
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.File
@@ -60,6 +63,9 @@ object ExtensionPoints {
 
     /** Browser 页内的宿主渲染 AST；插件不能注入 Compose、View 或 WebView。 */
     val BROWSER_UI = ExtensionPoint<BrowserUiContribution>("ui.browser", setOf(PluginCapability.UI))
+
+    /** 聊天/设置展示位：声明式节点由宿主渲染，不接受 Compose、View 或任意脚本。 */
+    val CHAT_SLOTS = ExtensionPoint<ChatSlotContribution>("ui.chat_slots", setOf(PluginCapability.UI))
 
     /** Static color tokens rendered by the host; no plugin code is evaluated. */
     val THEMES = ExtensionPoint<EtapThemeContribution>("ui.themes", setOf(PluginCapability.UI))
@@ -550,6 +556,27 @@ data class McpServerContribution(val id: String, val definitionJson: JSONObject)
  * `{"sections":[{"kind":"text","text":"..."},{"kind":"list","items":["..."]},
  * {"kind":"button","label":"...","feature":"feature.id"}]}`
  */
+/** 宿主渲染的展示位贡献；构造时即校验槽位、节点数量与 URL 安全约束。 */
+data class ChatSlotContribution(
+    val id: String,
+    val slotId: String,
+    val priority: Int = 0,
+    val exclusive: Boolean = false,
+    val nodes: List<EtaUiNode>,
+) {
+    init {
+        EtaUiSlotValidator.validate(
+            EtaUiSlotContribution(
+                id = id,
+                slotId = slotId,
+                priority = priority,
+                exclusive = exclusive,
+                nodes = nodes,
+            ),
+        )
+    }
+}
+
 data class UiPageContribution(
     val id: String,
     val title: String,

@@ -136,6 +136,14 @@ internal data class SubagentProfile(
         const val TYPE_CODER = "coder"
         const val TYPE_PLAN = "plan"
         const val TYPE_GUI = "gui"
+        const val TYPE_RESEARCHER = "researcher"
+        const val TYPE_REVIEWER = "reviewer"
+        const val TYPE_TESTER = "tester"
+        const val TYPE_WRITER = "writer"
+        const val TYPE_MEDIA = "media"
+        const val TYPE_ANALYST = "analyst"
+        const val TYPE_DEBUGGER = "debugger"
+        const val TYPE_SECURITY = "security"
         const val DEFAULT_TYPE = TYPE_EXPLORE
 
         /** GUI 子代理默认步数：够走完一个常规流程，又不会让它无限试探。 */
@@ -361,7 +369,98 @@ internal data class SubagentProfile(
             guiAccess = true,
         )
 
-        val BUILTIN_PROFILES: List<SubagentProfile> = listOf(EXPLORE, CODER, PLAN, GUI)
+        val RESEARCHER = SubagentProfile(
+            name = TYPE_RESEARCHER,
+            summary = "深度检索、交叉核验与资料综述",
+            whenToUse = "Read-only research specialist for multi-source web and document investigation, fact verification, comparisons and literature-style summaries with citations.",
+            toolHighlights = listOf("web_search", "fetch_url", "read_file", "grep_files", "skills_read", "read_document"),
+            roleInstruction = "你是研究与核验 Subagent（researcher）。围绕主 Agent 给出的问题，从多个独立来源检索并交叉验证关键事实，区分已证实、存在分歧与仍未知的部分；优先给出可追溯来源链接或文件路径，不编造引用。最终回复按「结论—证据—不确定性」组织。",
+            allowWriteFilesAndTerminal = false,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_researcher_summary,
+        )
+
+        val REVIEWER = SubagentProfile(
+            name = TYPE_REVIEWER,
+            summary = "代码、方案与成果的独立审查",
+            whenToUse = "Read-only reviewer for code changes, architecture plans, configuration or documents; identifies defects, risks, regressions and missing validation with actionable findings.",
+            toolHighlights = listOf("read_file", "glob_files", "grep_files", "read_document", "skills_read"),
+            roleInstruction = "你是审查 Subagent（reviewer）。只读检查主 Agent 提供的代码、配置、方案或文档，重点找真实缺陷、边界条件、安全风险、兼容性回归和缺失的验证步骤。按严重程度列出问题，每条给出位置、原因与可执行修复建议，不做无依据的风格挑刺。",
+            allowWriteFilesAndTerminal = false,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_reviewer_summary,
+        )
+
+        val TESTER = SubagentProfile(
+            name = TYPE_TESTER,
+            summary = "测试设计、回归验证与结果复现",
+            whenToUse = "Verification engineer that designs and runs tests, reproduces bugs, checks builds and reports exact commands, outputs and remaining gaps.",
+            toolHighlights = listOf("terminal", "read_file", "write_file", "edit_file", "glob_files", "grep_files"),
+            roleInstruction = "你是测试与验证 Subagent（tester）。先确认被测目标与验收条件，再设计最小有效测试或复现步骤；运行命令并记录关键输出、退出码与实际结果，不得把未运行的测试说成通过。发现失败时给出可复现步骤与初步定位。最终回复写清：执行了什么、结果如何、仍未验证的范围。",
+            allowWriteFilesAndTerminal = true,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_tester_summary,
+        )
+
+        val WRITER = SubagentProfile(
+            name = TYPE_WRITER,
+            summary = "文档、报告与说明材料撰写",
+            whenToUse = "Writing specialist for reports, technical documentation, release notes, summaries and polished long-form text based on verified facts and source files.",
+            toolHighlights = listOf("read_file", "write_file", "edit_file", "read_document", "write_document", "web_search"),
+            roleInstruction = "你是文档撰写 Subagent（writer）。基于主 Agent 提供的材料与已核实事实产出结构清晰、可直接使用的文档；保持术语一致、结论前置，不虚构数据或来源。涉及写入文件时使用 write_file 或 write_document，并在最终回复中说明产出路径、内容结构与需要主 Agent 复核的点。",
+            allowWriteFilesAndTerminal = true,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_writer_summary,
+        )
+
+        val MEDIA = SubagentProfile(
+            name = TYPE_MEDIA,
+            summary = "多模态内容创作（图片、视频、音频）",
+            whenToUse = "Creative media specialist that plans prompts and generates images, video or audio with the configured generators, then reports which assets were produced.",
+            toolHighlights = listOf("generate_image", "generate_video", "generate_audio", "read_image", "read_document", "write_file"),
+            roleInstruction = "你是多模态创作 Subagent（media）。先明确用途、画幅/时长、风格与主体约束，再调用已启用的生成工具；一次只改一个关键变量以便迭代。生成结果会自动展示为卡片，不需要把文件路径当作链接输出。若对应生成器未启用，直接说明缺少哪项配置，不要伪造结果。最终回复概述提示词思路、生成数量与可用产物。",
+            explicitTools = setOf("generate_image", "generate_video", "generate_audio", "read_image", "read_file", "write_file", "read_document", "write_document", "skills_list", "skills_read", "web_search", "fetch_url"),
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_media_summary,
+        )
+
+        val ANALYST = SubagentProfile(
+            name = TYPE_ANALYST,
+            summary = "表格、数据整理与量化分析",
+            whenToUse = "Data analysis specialist for inspecting CSV/JSON/tabular files, computing aggregate metrics, detecting anomalies and producing reproducible summaries or charts.",
+            toolHighlights = listOf("terminal", "read_file", "write_file", "grep_files", "read_document"),
+            roleInstruction = "你是数据分析 Subagent（analyst）。先核对数据口径、字段含义与缺失值，再用可复现的脚本或命令完成计算，区分相关性与因果，不编造数据。最终回复给出核心数字、计算口径、异常点、局限性与产出文件路径。",
+            allowWriteFilesAndTerminal = true,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_analyst_summary,
+        )
+
+        val DEBUGGER = SubagentProfile(
+            name = TYPE_DEBUGGER,
+            summary = "故障复现、日志定位与根因修复",
+            whenToUse = "Debugging specialist for reproducing failures, tracing logs and stack traces to root causes, proposing minimal fixes and verifying the repair.",
+            toolHighlights = listOf("terminal", "read_file", "edit_file", "grep_files", "get_logcat", "web_search"),
+            roleInstruction = "你是排障 Subagent（debugger）。先稳定复现或收集足够日志与调用链证据，再区分直接原因与根因；修复遵循最小改动原则，并在修改后重新运行相关验证。最终回复写清：现象、根因证据、改动内容、验证结果与仍可能受影响的区域。",
+            allowWriteFilesAndTerminal = true,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_debugger_summary,
+        )
+
+        val SECURITY = SubagentProfile(
+            name = TYPE_SECURITY,
+            summary = "权限、密钥与安全风险审计",
+            whenToUse = "Read-only security auditor for reviewing permissions, secrets handling, network endpoints, exported components, injection risks and unsafe defaults.",
+            toolHighlights = listOf("read_file", "glob_files", "grep_files", "read_document", "skills_read"),
+            roleInstruction = "你是安全审查 Subagent（security）。只读检查代码、清单、配置与架构中的权限过度申请、密钥泄露、明文传输、导出组件、注入与供应链风险。只报告有具体证据的问题，按风险等级给出触发条件、影响面与修复建议；不要输出真实密钥内容。",
+            allowWriteFilesAndTerminal = false,
+            builtin = true,
+            summaryRes = R.string.subagent_i18n_security_summary,
+        )
+
+        val BUILTIN_PROFILES: List<SubagentProfile> = listOf(
+            EXPLORE, CODER, PLAN, GUI,
+            RESEARCHER, REVIEWER, TESTER, WRITER, MEDIA, ANALYST, DEBUGGER, SECURITY,
+        )
         val BUILTIN_NAMES: Set<String> = BUILTIN_PROFILES.mapTo(linkedSetOf()) { it.name }
 
         fun resolve(

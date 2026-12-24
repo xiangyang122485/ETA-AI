@@ -41,6 +41,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.io.File
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -176,8 +177,28 @@ internal object EtaKernel {
             ?: throw PluginException("PLUGIN_KERNEL_UNAVAILABLE", "plugin kernel is unavailable")
         val repository = etapRepository
             ?: throw PluginException("PLUGIN_STORAGE_UNAVAILABLE", "plugin storage is unavailable")
+        val rawBytes = source.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(32 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                require(total <= EtapPackageLoader.MAX_ARCHIVE_BYTES) { "ETAP_ARCHIVE_SIZE_INVALID" }
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        }
+        val conversion = DshPackageCompat.convertIfNeeded(rawBytes)
+        if (conversion.converted) {
+            AndroidAgentLogger.info(
+                "plugin: converted DSH-style package id=${conversion.pluginId} skills=${conversion.skillCount} " +
+                    "prompts=${conversion.promptCount} hints=${conversion.unsupportedToolHints.size}",
+            )
+        }
         val installed = repository.install(
-            source,
+            ByteArrayInputStream(conversion.bytes),
             beforePublish = pluginHost::prepareExternalPackageInstall,
             ownerId = ownerId,
         )
@@ -955,6 +976,7 @@ internal object EtaKernel {
     ): PluginHost.StartupReport? = synchronized(this) {
         if (booted) return null
         val appContext = context.applicationContext
+        EtaHostServiceInstaller.install(appContext)
         val stateStore = SharedPreferencesPluginStateStore(appContext)
         var selectedComposition = builtinComposition ?: runCatching {
             stateStore.builtinCompositionJson()?.let(PluginCompositionCodec::decode)
@@ -968,6 +990,7 @@ internal object EtaKernel {
             AndroidAgentLogger.error("plugin kernel: persisted builtin registration plan rejected; using default composition", failure)
             BuiltinPlugins.defaultComposition.also(PluginCompositionCodec::validate)
         }
+        var pluginHostRef: PluginHost? = null
         val pluginHost = PluginHost(
             store = stateStore,
             grantedCapabilities = setOf(
@@ -1009,6 +1032,10 @@ internal object EtaKernel {
                     script,
                     argumentsJson,
                     isCancelled = isCancelled,
+                    hostCallHandler = { method, payload ->
+                        val host = pluginHostRef ?: throw IllegalStateException("PLUGIN_HOST_UNAVAILABLE")
+                        host.handleIsolatedHostCall(pluginId, generation, method, payload)
+                    },
                 )
             },
             pluginTaskSchedulerFactory = { ownerId, generation, grants, isCurrent ->
@@ -1060,6 +1087,7 @@ internal object EtaKernel {
                 )
             },
         )
+        pluginHostRef = pluginHost
         val repository = EtapPackageRepository(File(appContext.filesDir, "plugins/etap"))
         etapRepository = repository
         try {

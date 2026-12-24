@@ -5,7 +5,11 @@ import android.content.Context
 import io.github.mangi.eta.agent.model.AgentPromptBuilder
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.audiogen.AudioGenToolExecutor
+import io.github.mangi.eta.agent.imagegen.ImageGenToolExecutor
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.videogen.VideoGenToolExecutor
 import io.github.mangi.eta.agent.runtime.AgentRuntimePolicy
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
@@ -107,7 +111,7 @@ internal class McpServerToolBridge(
             }
         }
         val result = try {
-            session().execute(name, arguments)
+            callMediaTool(name, arguments) ?: session().execute(name, arguments)
         } catch (_: AgentRunCancelledException) {
             AgentModelClient.ToolResult(JSONObject().put("ok", false).put("code", "CANCELLED").put("message", "Eta MCP 服务已停止，本次调用被取消").toString())
         }
@@ -126,6 +130,38 @@ internal class McpServerToolBridge(
         return mapped
     }
 
+    private val mediaLock = Any()
+    private val mediaController = AgentRunController()
+    private val imageGenExecutor by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ImageGenToolExecutor(
+            context = context,
+            conversationId = null,
+            sessionKey = "mcp-external",
+            currentTurnUserImages = { emptyList() },
+            runController = mediaController,
+        )
+    }
+    private val videoGenExecutor by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        VideoGenToolExecutor(context = context, runController = mediaController)
+    }
+    private val audioGenExecutor by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AudioGenToolExecutor(context = context, runController = mediaController)
+    }
+
+    /** 多模态生成走独立执行器；其它本地工具仍由 McpExternalSession 串行执行。 */
+    private fun callMediaTool(name: String, arguments: JSONObject): AgentModelClient.ToolResult? {
+        if (name !in MEDIA_TOOL_NAMES) return null
+        return synchronized(mediaLock) {
+            val call = AgentModelClient.ToolCall(id = "mcp-media-${System.nanoTime()}", name = name, argumentsJson = arguments.toString())
+            when (name) {
+                "generate_image" -> imageGenExecutor.execute(call)
+                "generate_video" -> videoGenExecutor.execute(call)
+                "generate_audio" -> audioGenExecutor.execute(call)
+                else -> null
+            }
+        }
+    }
+
     private fun exposedFunctions(): List<JSONObject> {
         val current = settings()
         return availableFunctions(context, current.allowRoot).mapNotNull { function ->
@@ -141,6 +177,7 @@ internal class McpServerToolBridge(
     }
 
     companion object {
+        private val MEDIA_TOOL_NAMES = setOf("generate_image", "generate_video", "generate_audio")
         private const val MAX_CLIENT_NAME_CHARS = 80
         private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
