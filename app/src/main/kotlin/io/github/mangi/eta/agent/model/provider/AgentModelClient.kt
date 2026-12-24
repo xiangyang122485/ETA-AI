@@ -221,6 +221,7 @@ internal object AgentModelClient {
         onWorkflowStateChanged: (String) -> Unit = {},
         subagentsDigestProvider: (() -> String)? = null,
         onForkHistoryProviderReady: ((() -> List<ConversationMessage>) -> Unit)? = null,
+        modelMiddleware: AgentModelMiddleware? = null,
         onEvent: (AgentEvent) -> Unit = {}
     ): ModelResponse.Text {
         config.validate()
@@ -502,6 +503,7 @@ internal object AgentModelClient {
                 }
             },
             runController = runController,
+            modelMiddleware = modelMiddleware,
             traceFormatter = traceFormatter,
             onEvent = onEvent,
             purpose = if (rewriteReply) ProviderRequestPurpose.REPLY_REWRITE else ProviderRequestPurpose.CHAT,

@@ -84,7 +84,15 @@ Agent 主循环 / 中间件
 - 单个处理器异常不会中断主链路，错误集中在结果的 `errors` 字段；
 - 默认最多 16 个处理器，payload 上限 512 KB；支持按句柄或 owner 精确撤销。
 
-`EtaMiddlewareChain` 目前是内核层原语与测试覆盖，后续再接入 AgentRuntimeRunExecutor 的模型调用与工具调用边界。
+运行时接入（`AgentRuntimeRunExecutor`）：
+
+- `BEFORE_RUN` / `AFTER_RUN`：可观测并可 `Deny` 本次 run；`AFTER_RUN` 拒绝会把成功的 run 转为失败结果。
+- `BEFORE_TOOL`：可改写下发参数（`arguments` 对象）或在工具执行前拒绝；支持有限次重试（最多 3 次，单次等待上限 1 秒）。
+- `AFTER_TOOL`：可替换工具结果 `content` 或返回拒绝错误 JSON；重试不会重复执行工具本身，只记录告警。
+- `BEFORE_MODEL`：支持在每次模型尝试前拒绝、请求重试（交给既有模型重试器与退避预算）或改写 `system_prompt_append`（追加系统消息，上限 8000 字）/ `max_output_tokens`。
+- `AFTER_MODEL`：支持拒绝响应或将无工具调用的助手正文替换为 payload 的 `content`；重试告警忽略。
+- `BEFORE_RUN` / `AFTER_RUN` 的 Replace 目前仅观测不改写。
+- 中间件本身异常被隔离并记日志，不会穿透主链路；空链零注册时只有一次空快照检查。
 
 ## 扩展面规划
 
@@ -99,7 +107,7 @@ Agent 主循环 / 中间件
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
 | 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（chat.top / chat.composer.above） |
 | Agent 中间件链原语（6 阶段 / Replace / Deny / Retry） | 已落地 |
-| Agent 中间件接入运行时模型/工具边界 | 规划中 |
+| Agent 中间件接入运行时模型/工具边界 | 已落地 |
 | 动态 Skill Provider、Web 路由、插件设置 schema、Locale | 规划中 |
 | Cordis/Node 可选辅内核 | PoC 阶段规划 |
 

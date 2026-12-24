@@ -26,6 +26,10 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentModelMiddleware
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.plan.TaskPlanStore
@@ -62,6 +66,11 @@ import io.github.mangi.eta.data.model.McpTransportKind
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.agent.mcp.McpToolExecutor
 import io.github.mangi.eta.agent.mcp.RoutingToolExecutor
+import io.github.mangi.eta.kernel.EtaMiddlewareDeniedException
+import io.github.mangi.eta.kernel.EtaMiddlewareOutcome
+import io.github.mangi.eta.kernel.EtaMiddlewarePayloads
+import io.github.mangi.eta.kernel.EtaMiddlewareResult
+import io.github.mangi.eta.kernel.EtaMiddlewareStage
 import io.github.mangi.eta.plugin.AgentLifecycleEvent
 import io.github.mangi.eta.plugin.AgentLifecycleEventType
 import io.github.mangi.eta.plugin.AgentToolContribution
@@ -147,6 +156,87 @@ internal fun AgentEvent.toPluginLifecycleEvent(sessionId: String, runId: String)
     )
 }
 
+private const val MIDDLEWARE_MAX_BEFORE_ATTEMPTS = 3
+private const val MIDDLEWARE_MAX_RETRY_DELAY_MS = 1_000
+
+private fun safeRunMiddleware(
+    executionId: String,
+    stage: EtaMiddlewareStage,
+    payloadJson: String,
+    round: Int? = null,
+    toolName: String? = null,
+    attempt: Int = 1,
+): EtaMiddlewareResult = try {
+    EtaKernel.middleware.run(
+        stage = stage,
+        executionId = executionId,
+        payloadJson = payloadJson,
+        round = round,
+        toolName = toolName,
+        attempt = attempt.coerceIn(1, 8),
+    )
+} catch (failure: Throwable) {
+    AndroidAgentLogger.warn(
+        "Agent middleware failed: stage=${stage.name}, type=${failure.safeLogType()}",
+    )
+    EtaMiddlewareResult(EtaMiddlewareOutcome.Continue, payloadJson, 0, listOf(failure.javaClass.simpleName))
+}
+
+private fun runBeforeMiddlewareWithRetry(
+    executionId: String,
+    stage: EtaMiddlewareStage,
+    payloadJson: String,
+    round: Int? = null,
+    toolName: String? = null,
+): EtaMiddlewareResult {
+    var attempt = 1
+    while (true) {
+        val result = safeRunMiddleware(executionId, stage, payloadJson, round, toolName, attempt)
+        val outcome = result.outcome
+        if (outcome !is EtaMiddlewareOutcome.Retry) return result
+        if (attempt >= MIDDLEWARE_MAX_BEFORE_ATTEMPTS) {
+            AndroidAgentLogger.warn("Agent middleware retry exhausted: stage=${stage.name}, attempt=$attempt")
+            return result
+        }
+        val delay = outcome.delayMs.coerceIn(0, MIDDLEWARE_MAX_RETRY_DELAY_MS)
+        if (delay > 0) runCatching { Thread.sleep(delay.toLong()) }
+        attempt += 1
+    }
+}
+
+private fun middlewareDenyJson(code: String, message: String): String = JSONObject()
+    .put("ok", false)
+    .put("code", code)
+    .put("message", message)
+    .toString()
+
+private fun applyModelRequestOverride(request: ProviderRequest, payloadJson: String): ProviderRequest {
+    val payload = runCatching { JSONObject(payloadJson) }.getOrNull() ?: return request
+    val append = payload.optString("system_prompt_append").takeIf { it.isNotBlank() }
+    val nextOutput = payload.optInt("max_output_tokens", -1).takeIf { it in 1..1_000_000 }
+    if (append == null && nextOutput == null) return request
+    val config = if (nextOutput != null) request.config.copy(maxOutputTokens = nextOutput) else request.config
+    val messages = if (append != null) {
+        val text = append.take(EtaMiddlewarePayloads.MAX_EMBEDDED_TEXT_CHARS)
+        JSONArray().also { array ->
+            array.put(JSONObject().put("role", "system").put("content", text))
+            for (index in 0 until request.messages.length()) array.put(request.messages.opt(index))
+        }
+    } else request.messages
+    return request.copy(config = config, messages = messages)
+}
+
+private fun applyModelResponseOverride(
+    response: ProviderResponse,
+    payloadJson: String,
+): ProviderResponse {
+    val hasToolCalls = response.assistantMessage.optJSONArray("tool_calls")?.length()?.let { it > 0 } == true
+    if (hasToolCalls) return response
+    val next = runCatching { JSONObject(payloadJson) }.getOrNull()?.optString("content") ?: return response
+    if (next == response.assistantMessage.optString("content")) return response
+    return response.copy(assistantMessage = JSONObject(response.assistantMessage.toString()).put("content", next))
+}
+
 /**
  * 单次 Runtime run 的阻塞执行器。
  *
@@ -209,6 +299,23 @@ internal class AgentRuntimeRunExecutor(
         // 失败清理需要在 try 外拿到会话 id。
         var memoryConversationId: String? = null
         val result = try {
+            val beforeRun = runBeforeMiddlewareWithRetry(
+                executionId = request.runId,
+                stage = EtaMiddlewareStage.BEFORE_RUN,
+                payloadJson = EtaMiddlewarePayloads.beforeRun(
+                    runId = request.runId,
+                    sessionId = request.effectiveModelSessionId,
+                    operation = request.operation,
+                    prompt = request.prompt,
+                ),
+            )
+            when (val outcome = beforeRun.outcome) {
+                is EtaMiddlewareOutcome.Deny -> throw EtaMiddlewareDeniedException(outcome.code, outcome.message)
+                is EtaMiddlewareOutcome.Replace -> AndroidAgentLogger.info(
+                    "Agent middleware BEFORE_RUN replace is observation-only: handlers=${beforeRun.handlersRun}",
+                )
+                else -> Unit
+            }
             val contextWindow = request.config.knownContextWindow
             checkpointRecorder = AgentRunCheckpointRecorder.create(appContext, request)
             entrySurfaceGuard = EntrySurfaceGuard.from(
@@ -778,7 +885,7 @@ internal class AgentRuntimeRunExecutor(
             }
             // 本次 run 的冷工具启用集：新 run 重置，保证每个 run 的前缀一致。
             val toolActivation = ToolCatalogSplit.ToolActivation()
-            val runToolExecutor = AgentModelClient.ToolExecutor { originalCall ->
+            val baseToolExecutor = AgentModelClient.ToolExecutor { originalCall ->
                 var call = originalCall
                 evidenceCollector.roundStarted(call.round)
                 // 冷工具启用只改目录，没有外部副作用，不进入审批门。
@@ -968,6 +1075,67 @@ internal class AgentRuntimeRunExecutor(
                 }
                 committedToolResult
             }
+            val runToolExecutor = AgentModelClient.ToolExecutor { originalCall ->
+                var call = originalCall
+                val before = runBeforeMiddlewareWithRetry(
+                    executionId = request.runId,
+                    stage = EtaMiddlewareStage.BEFORE_TOOL,
+                    payloadJson = EtaMiddlewarePayloads.beforeTool(
+                        runId = request.runId,
+                        round = call.round,
+                        toolName = call.name,
+                        argumentsJson = call.argumentsJson,
+                    ),
+                    round = call.round,
+                    toolName = call.name,
+                )
+                val executed = when (val outcome = before.outcome) {
+                    is EtaMiddlewareOutcome.Deny -> AgentModelClient.ToolResult(
+                        middlewareDenyJson(outcome.code, outcome.message),
+                    )
+                    is EtaMiddlewareOutcome.Replace -> {
+                        val rewritten = runCatching {
+                            JSONObject(before.payloadJson).optJSONObject("arguments")
+                        }.getOrNull()
+                        if (rewritten != null) call = call.copy(argumentsJson = rewritten.toString())
+                        baseToolExecutor.execute(call)
+                    }
+                    else -> baseToolExecutor.execute(call)
+                }
+                if (before.outcome is EtaMiddlewareOutcome.Deny) {
+                    executed
+                } else {
+                    val after = safeRunMiddleware(
+                        executionId = request.runId,
+                        stage = EtaMiddlewareStage.AFTER_TOOL,
+                        payloadJson = EtaMiddlewarePayloads.afterTool(
+                            runId = request.runId,
+                            round = call.round,
+                            toolName = call.name,
+                            argumentsJson = call.argumentsJson,
+                            resultContent = executed.content,
+                        ),
+                        round = call.round,
+                        toolName = call.name,
+                    )
+                    when (val outcome = after.outcome) {
+                        is EtaMiddlewareOutcome.Deny -> executed.copy(
+                            content = middlewareDenyJson(outcome.code, outcome.message),
+                        )
+                        is EtaMiddlewareOutcome.Replace -> {
+                            val rewritten = runCatching {
+                                JSONObject(after.payloadJson).optString("content")
+                            }.getOrNull()
+                            if (rewritten != null) executed.copy(content = rewritten) else executed
+                        }
+                        is EtaMiddlewareOutcome.Retry -> {
+                            AndroidAgentLogger.warn("Agent middleware AFTER_TOOL retry is not re-executable; ignored")
+                            executed
+                        }
+                        else -> executed
+                    }
+                }
+            }
             val completedResponse = AgentModelClient.complete(
                 config = request.config,
                 sessionId = request.effectiveModelSessionId,
@@ -1039,6 +1207,69 @@ internal class AgentRuntimeRunExecutor(
                 dynamicTools = { io.github.mangi.eta.agent.model.AgentGuiFunctionToolCatalog.macroTools(guiFunctionStore) },
                 stepBudget = AgentLoop.DEFAULT_STEP_BUDGET,
                 toolResultSpillRoot = File(appContext.cacheDir, "tool-results"),
+                modelMiddleware = AgentModelMiddleware(
+                    beforeRequest = { providerRequest, round, attempt ->
+                        val payload = EtaMiddlewarePayloads.beforeModel(
+                            runId = request.runId,
+                            round = round,
+                            attempt = attempt,
+                            model = providerRequest.config.model,
+                            provider = providerRequest.config.providerName,
+                            purpose = providerRequest.purpose.name,
+                            messageCount = providerRequest.messages.length(),
+                            toolCount = providerRequest.tools.length(),
+                        )
+                        val result = safeRunMiddleware(
+                            executionId = request.runId,
+                            stage = EtaMiddlewareStage.BEFORE_MODEL,
+                            payloadJson = payload,
+                            round = round,
+                            attempt = attempt,
+                        )
+                        when (val outcome = result.outcome) {
+                            is EtaMiddlewareOutcome.Deny -> throw AgentModelFailure(
+                                "MIDDLEWARE_DENIED", false, "${outcome.code}: ${outcome.message}",
+                            )
+                            is EtaMiddlewareOutcome.Retry -> throw AgentModelFailure(
+                                "MIDDLEWARE_RETRY", true, outcome.reason.ifBlank { "middleware requested model retry" },
+                                retryAfterMs = outcome.delayMs.toLong().coerceIn(0, 300_000),
+                            )
+                            is EtaMiddlewareOutcome.Replace -> applyModelRequestOverride(
+                                providerRequest, result.payloadJson,
+                            )
+                            else -> providerRequest
+                        }
+                    },
+                    afterResponse = { providerRequest, response, round ->
+                        val payload = EtaMiddlewarePayloads.afterModel(
+                            runId = request.runId,
+                            round = round,
+                            stopReason = response.stopReason.name,
+                            content = response.assistantMessage.optString("content"),
+                            hasToolCalls = response.assistantMessage.optJSONArray("tool_calls")
+                                ?.length()?.let { it > 0 } == true,
+                        )
+                        val result = safeRunMiddleware(
+                            executionId = request.runId,
+                            stage = EtaMiddlewareStage.AFTER_MODEL,
+                            payloadJson = payload,
+                            round = round,
+                        )
+                        when (val outcome = result.outcome) {
+                            is EtaMiddlewareOutcome.Deny -> throw AgentModelFailure(
+                                "MIDDLEWARE_DENIED", false, "${outcome.code}: ${outcome.message}",
+                            )
+                            is EtaMiddlewareOutcome.Replace -> applyModelResponseOverride(
+                                response, result.payloadJson,
+                            )
+                            is EtaMiddlewareOutcome.Retry -> {
+                                AndroidAgentLogger.warn("Agent middleware AFTER_MODEL retry is ignored")
+                                response
+                            }
+                            else -> response
+                        }
+                    },
+                ),
                 finalCheckNudge = { hadToolFailure ->
                     val plan = planLedger.load()
                     when {
@@ -1073,6 +1304,23 @@ internal class AgentRuntimeRunExecutor(
                 )
             }
             response = completedResponse
+            val afterRun = safeRunMiddleware(
+                executionId = request.runId,
+                stage = EtaMiddlewareStage.AFTER_RUN,
+                payloadJson = EtaMiddlewarePayloads.afterRun(
+                    runId = request.runId,
+                    ok = true,
+                    error = null,
+                    contentChars = completedResponse.content.length,
+                ),
+            )
+            val afterRunOutcome = afterRun.outcome
+            if (afterRunOutcome is EtaMiddlewareOutcome.Deny) {
+                throw EtaMiddlewareDeniedException(afterRunOutcome.code, afterRunOutcome.message)
+            }
+            if (afterRunOutcome is EtaMiddlewareOutcome.Replace) {
+                AndroidAgentLogger.info("Agent middleware AFTER_RUN replace is observation-only")
+            }
             AgentRuntimeWire.RunResult(
                 runId = request.runId,
                 ok = true,

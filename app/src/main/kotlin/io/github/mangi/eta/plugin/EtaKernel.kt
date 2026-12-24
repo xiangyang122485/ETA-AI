@@ -26,6 +26,8 @@ import io.github.mangi.eta.agent.skill.SkillIndexEntry
 import io.github.mangi.eta.agent.model.AgentContextReferenceAccess
 import io.github.mangi.eta.agent.voice.tts.EtapTtsScriptProviderFactory
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.kernel.EtaCoreKernel
+import io.github.mangi.eta.kernel.EtaMiddlewareChain
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.McpServerSetting
@@ -109,6 +111,10 @@ internal object EtaKernel {
             }
         }
     }
+
+    /** Agent 中间件链在所有 run 之间共享，处理器按 owner 精确撤销。 */
+    val middleware: EtaMiddlewareChain
+        get() = EtaCoreKernel.middleware
 
     val reflectionPolicy: ReflectionPolicy
         get() = host?.service(ReflectionPolicy::class.java) ?: DefaultReflectionPolicy

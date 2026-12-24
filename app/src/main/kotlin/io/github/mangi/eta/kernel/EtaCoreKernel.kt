@@ -9,4 +9,7 @@ package io.github.mangi.eta.kernel
 object EtaCoreKernel {
     val services: EtaServiceContainer = EtaServiceContainer("eta-core")
     val events: EtaEventBus = EtaEventBus()
+
+    /** Agent 运行期中间件链；按 owner 注册、撤销，宿主运行时只读调用。 */
+    val middleware: EtaMiddlewareChain = EtaMiddlewareChain()
 }

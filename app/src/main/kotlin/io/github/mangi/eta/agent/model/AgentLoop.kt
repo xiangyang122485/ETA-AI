@@ -24,6 +24,7 @@ import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentModelRetry
+import io.github.mangi.eta.agent.model.provider.AgentModelMiddleware
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
 import io.github.mangi.eta.agent.model.provider.AssistantStopReason
@@ -54,6 +55,7 @@ internal class AgentLoop(
     private val toolsForRound: (() -> JSONArray)? = null,
     private val refreshSystemMessages: () -> Unit = {},
     private val modelRetry: AgentModelRetry = AgentModelRetry(),
+    private val modelMiddleware: AgentModelMiddleware? = null,
     private val sessionId: String = java.util.UUID.randomUUID().toString(),
     private val transcript: JSONArray = JSONArray(),
     private val systemCount: Int = 0,
@@ -448,6 +450,9 @@ internal class AgentLoop(
                         }
                     },
                     discardAttemptReasoning = { accumulatedReasoning.setLength(reasoningLengthBeforeRound) },
+                    transformRequest = { current, attemptRound, attempt ->
+                        modelMiddleware?.beforeRequest?.invoke(current, attemptRound, attempt) ?: current
+                    },
                     beforeAttempt = {
                         sanitizeRevokedPluginSkillResults()
                         val selection = explicitContextReference
@@ -496,7 +501,9 @@ internal class AgentLoop(
             val stepDecodeMs = firstTokenAtMs?.let { (completedAtMs - it).coerceAtLeast(0L) }
             context.observeInputTokens(roundInputTokens)
             round = completedRound.round
-            val providerResponse = completedRound.response
+            val providerResponse = modelMiddleware?.afterResponse?.invoke(
+                completedRound.request, completedRound.response, completedRound.round,
+            ) ?: completedRound.response
             AndroidAgentLogger.info(
                 "Agent round done: round=$round, llm_ms=$stepLlmMs, " +
                     "ttft_ms=${stepTtftMs ?: -1}, decode_ms=${stepDecodeMs ?: -1}, " +

@@ -153,11 +153,35 @@ class AgentModelRetryTest {
         assertNull(AgentModelFailure.parseRetryAfterMs(null))
     }
 
+    @Test
+    fun transformRequestRunsPerAttemptAndCarriesEffectiveRequest() {
+        val attempts = mutableListOf<Int>()
+        val seen = mutableListOf<String>()
+        var calls = 0
+        val retry = AgentModelRetry { _, _ -> }
+        val result = complete(
+            retry,
+            provider { request, _ ->
+                seen += request.config.model
+                if (calls++ == 0) throw IOException("connection reset")
+                response()
+            },
+            transformRequest = { request, _, attempt ->
+                attempts += attempt
+                request.copy(config = request.config.copy(model = "m$attempt"))
+            },
+        )
+        assertEquals(listOf(1, 2), attempts)
+        assertEquals(listOf("m1", "m2"), seen)
+        assertEquals("m2", result.request.config.model)
+    }
+
     private fun complete(
         retry: AgentModelRetry,
         provider: AgentProviderClient,
         controller: AgentRunController = AgentRunController(),
         onProviderEvent: (Int, ProviderEvent) -> Unit = { _, _ -> },
+        transformRequest: (ProviderRequest, Int, Int) -> ProviderRequest = { request, _, _ -> request },
     ) = retry.complete(
         initialRound = 1,
         request = ProviderRequest(
@@ -169,6 +193,7 @@ class AgentModelRetryTest {
         onEvent = {},
         onProviderEvent = onProviderEvent,
         discardAttemptReasoning = {},
+        transformRequest = transformRequest,
     )
 
     private fun response() = ProviderResponse(JSONObject().put("content", "完成").put("finish_reason", "stop"))
