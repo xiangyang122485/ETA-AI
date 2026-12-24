@@ -1305,6 +1305,7 @@ private fun AgentChatBottomBar(
                 onBackToBottom = onBackToBottom,
                 backdrop = glassBackdrop,
                 statusHidden = dictationActive || queuedMessages.isNotEmpty(),
+                isRunning = isStreaming,
                 modifier = Modifier.fillMaxWidth(),
             )
             AgentChatInputBar(
