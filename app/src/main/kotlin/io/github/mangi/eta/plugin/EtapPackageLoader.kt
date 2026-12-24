@@ -7,6 +7,13 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipFile
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
+import io.github.mangi.eta.kernel.EtaUiNode
+import io.github.mangi.eta.kernel.EtaUiSlotContribution
+import io.github.mangi.eta.kernel.EtaUiSlotValidationException
+import io.github.mangi.eta.kernel.EtaUiSlotValidator
+import io.github.mangi.eta.kernel.EtaUiSlots
+import io.github.mangi.eta.kernel.EtaUiTextStyle
+import io.github.mangi.eta.kernel.EtaUiTone
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import io.github.mangi.eta.data.model.ScheduledTask
 import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
@@ -118,6 +125,7 @@ internal data class LoadedEtapPackage(
     val themes: List<EtapThemeContribution> = emptyList(),
     val startupAnimations: List<EtapStartupAnimationContribution> = emptyList(),
     val features: List<EtapStaticFeatureDefinition> = emptyList(),
+    val chatSlots: List<ChatSlotContribution> = emptyList(),
     val mcpServers: List<McpServerContribution> = emptyList(),
     val contextSources: List<ContextSourceContribution> = emptyList(),
     val schedulerTasks: List<EtapSchedulerTaskDefinition> = emptyList(),
@@ -180,6 +188,9 @@ internal data class LoadedEtapPackage(
                     ExtensionPoints.BROWSER_UI,
                     contribution.copy(sections = contribution.sections.map { JSONObject(it.toString()) }),
                 )
+            }
+            chatSlots.forEach { contribution ->
+                context.contribute(ExtensionPoints.CHAT_SLOTS, contribution)
             }
             features.forEach { feature ->
                 context.contribute(
@@ -424,6 +435,7 @@ internal object EtapPackageLoader {
     const val MAX_PROMPT_TEXT_LENGTH = 4_000
     const val MAX_UI_PAGES = 8
     const val MAX_FEATURES = 16
+    const val MAX_CHAT_SLOTS = 8
     const val MAX_UI_SECTIONS = 32
     const val MAX_LIST_ITEMS = 32
     const val MAX_UI_TEXT_LENGTH = 2_000
@@ -1270,6 +1282,7 @@ internal object EtapPackageLoader {
             val pagesJson = packageJson.optJSONArray("uiPages") ?: org.json.JSONArray()
             val browserUiJson = packageJson.optJSONArray("browserUi") ?: org.json.JSONArray()
             val featuresJson = packageJson.optJSONArray("features") ?: org.json.JSONArray()
+            val chatSlotsJson = packageJson.optJSONArray("chatSlots") ?: org.json.JSONArray()
             val themesJson = packageJson.optJSONArray("themes") ?: org.json.JSONArray()
             val animationsJson = packageJson.optJSONArray("startupAnimations") ?: org.json.JSONArray()
             require(!packageJson.has("themes") || packageJson.optJSONArray("themes") != null) { "ETAP_THEME_PAYLOAD_INVALID" }
@@ -1277,12 +1290,15 @@ internal object EtapPackageLoader {
             require(!packageJson.has("browserUi") || packageJson.optJSONArray("browserUi") != null) {
                 "ETAP_BROWSER_UI_PAYLOAD_INVALID"
             }
+            require(!packageJson.has("chatSlots") || packageJson.optJSONArray("chatSlots") != null) {
+                "ETAP_CHAT_SLOTS_PAYLOAD_INVALID"
+            }
             require(
                 if (PluginCapability.UI in manifest.capabilities) {
-                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || themesJson.length() in 1..8 || animationsJson.length() in 1..8
-                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
+                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || themesJson.length() in 1..8 || animationsJson.length() in 1..8
+                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
             ) { "ETAP_UI_PAYLOAD_INVALID" }
-            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES) {
+            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && chatSlotsJson.length() <= MAX_CHAT_SLOTS) {
                 "ETAP_UI_COUNT_INVALID"
             }
             require(
@@ -1425,6 +1441,37 @@ internal object EtapPackageLoader {
                 }
                 EtapStaticFeatureDefinition(id, title, description, response)
             }
+            val chatSlotIds = mutableSetOf<String>()
+            val chatSlots = (0 until chatSlotsJson.length()).map { index ->
+                val item = chatSlotsJson.getJSONObject(index)
+                requireKeys(
+                    item,
+                    setOf("id", "slot", "priority", "exclusive", "nodes"),
+                    setOf("id", "slot", "nodes"),
+                )
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && chatSlotIds.add(id)) { "ETAP_CHAT_SLOT_ID_INVALID" }
+                val slotId = item.getString("slot")
+                require(EtaUiSlots.find(slotId) != null) { "ETAP_CHAT_SLOT_UNKNOWN" }
+                val priority = if (item.has("priority")) {
+                    require(item.opt("priority") is Number) { "ETAP_CHAT_SLOT_PRIORITY_INVALID" }
+                    item.getInt("priority")
+                } else 0
+                val exclusive = if (item.has("exclusive")) {
+                    require(item.opt("exclusive") is Boolean) { "ETAP_CHAT_SLOT_EXCLUSIVE_INVALID" }
+                    item.getBoolean("exclusive")
+                } else false
+                val nodesJson = item.optJSONArray("nodes")
+                    ?: error("ETAP_CHAT_SLOT_NODES_INVALID")
+                val nodes = parseChatSlotNodes(nodesJson, featureIds, depth = 1, counter = intArrayOf(0))
+                try {
+                    val kernelContribution = EtaUiSlotContribution(id, slotId, priority, exclusive, nodes)
+                    EtaUiSlotValidator.validate(kernelContribution)
+                    ChatSlotContribution(id, slotId, priority, exclusive, nodes)
+                } catch (failure: EtaUiSlotValidationException) {
+                    throw IllegalArgumentException(failure.code, failure)
+                }
+            }
             val pageIds = mutableSetOf<String>()
             val pages = (0 until pagesJson.length()).map { index ->
                 val descriptor = pagesJson.getJSONObject(index)
@@ -1549,6 +1596,7 @@ internal object EtapPackageLoader {
                 promptPresets = promptPresets,
                 uiPages = pages,
                 browserUi = browserUi,
+                chatSlots = chatSlots,
                 themes = themes,
                 startupAnimations = startupAnimations,
                 features = features,
@@ -1568,6 +1616,142 @@ internal object EtapPackageLoader {
                 settingsSchema = settingsSchema,
             )
         }
+    }
+
+    private fun parseChatSlotNodes(
+        nodes: org.json.JSONArray,
+        featureIds: Set<String>,
+        depth: Int,
+        counter: IntArray,
+    ): List<EtaUiNode> {
+        require(nodes.length() in 1..EtaUiSlotValidator.MAX_CHILDREN) { "ETAP_CHAT_SLOT_NODES_INVALID" }
+        require(depth <= EtaUiSlotValidator.MAX_DEPTH) { "ETAP_CHAT_SLOT_DEPTH_INVALID" }
+        return (0 until nodes.length()).map { index ->
+            counter[0] += 1
+            require(counter[0] <= EtaUiSlotValidator.MAX_NODES) { "ETAP_CHAT_SLOT_NODE_COUNT_INVALID" }
+            val node = nodes.optJSONObject(index) ?: throw IllegalArgumentException("ETAP_CHAT_SLOT_NODE_INVALID")
+            require(node.opt("type") is String) { "ETAP_CHAT_SLOT_NODE_INVALID" }
+            when (node.getString("type")) {
+                "row" -> {
+                    requireKeys(node, setOf("type", "children", "gapDp"), setOf("type", "children"))
+                    val children = node.optJSONArray("children")
+                        ?: throw IllegalArgumentException("ETAP_CHAT_SLOT_NODES_INVALID")
+                    EtaUiNode.Row(
+                        children = parseChatSlotNodes(children, featureIds, depth + 1, counter),
+                        gapDp = chatSlotInt(node, "gapDp", 8),
+                    )
+                }
+
+                "column" -> {
+                    requireKeys(node, setOf("type", "children", "gapDp"), setOf("type", "children"))
+                    val children = node.optJSONArray("children")
+                        ?: throw IllegalArgumentException("ETAP_CHAT_SLOT_NODES_INVALID")
+                    EtaUiNode.Column(
+                        children = parseChatSlotNodes(children, featureIds, depth + 1, counter),
+                        gapDp = chatSlotInt(node, "gapDp", 8),
+                    )
+                }
+
+                "text" -> {
+                    requireKeys(node, setOf("type", "text", "style", "maxLines"), setOf("type", "text"))
+                    val style = when (chatSlotString(node, "style", "body")) {
+                        "title" -> EtaUiTextStyle.TITLE
+                        "body" -> EtaUiTextStyle.BODY
+                        "caption" -> EtaUiTextStyle.CAPTION
+                        "label" -> EtaUiTextStyle.LABEL
+                        else -> throw IllegalArgumentException("ETAP_CHAT_SLOT_TEXT_STYLE_INVALID")
+                    }
+                    EtaUiNode.Text(
+                        text = chatSlotString(node, "text", ""),
+                        style = style,
+                        maxLines = chatSlotInt(node, "maxLines", 3),
+                    )
+                }
+
+                "badge" -> {
+                    requireKeys(node, setOf("type", "text", "tone"), setOf("type", "text"))
+                    EtaUiNode.Badge(
+                        text = chatSlotString(node, "text", ""),
+                        tone = parseChatSlotTone(chatSlotString(node, "tone", "neutral")),
+                    )
+                }
+
+                "button" -> {
+                    requireKeys(node, setOf("type", "label", "feature", "tone"), setOf("type", "label", "feature"))
+                    val feature = chatSlotString(node, "feature", "")
+                    require(feature in featureIds) { "ETAP_CHAT_SLOT_FEATURE_REFERENCE_INVALID" }
+                    EtaUiNode.Button(
+                        label = chatSlotString(node, "label", ""),
+                        actionId = feature,
+                        tone = parseChatSlotTone(chatSlotString(node, "tone", "accent")),
+                    )
+                }
+
+                "icon" -> {
+                    requireKeys(node, setOf("type", "name", "contentDescription"), setOf("type", "name"))
+                    EtaUiNode.Icon(
+                        name = chatSlotString(node, "name", ""),
+                        contentDescription = chatSlotOptionalString(node, "contentDescription"),
+                    )
+                }
+
+                "spacer" -> {
+                    requireKeys(node, setOf("type", "heightDp"), setOf("type"))
+                    EtaUiNode.Spacer(heightDp = chatSlotInt(node, "heightDp", 8))
+                }
+
+                "image" -> {
+                    requireKeys(
+                        node,
+                        setOf("type", "url", "contentDescription", "heightDp", "cornerRadiusDp"),
+                        setOf("type", "url"),
+                    )
+                    EtaUiNode.Image(
+                        url = chatSlotString(node, "url", ""),
+                        contentDescription = chatSlotOptionalString(node, "contentDescription"),
+                        heightDp = chatSlotInt(node, "heightDp", 120),
+                        cornerRadiusDp = chatSlotInt(node, "cornerRadiusDp", 12),
+                    )
+                }
+
+                "webview" -> {
+                    requireKeys(node, setOf("type", "url", "heightDp"), setOf("type", "url"))
+                    EtaUiNode.WebViewIsland(
+                        url = chatSlotString(node, "url", ""),
+                        heightDp = chatSlotInt(node, "heightDp", 240),
+                    )
+                }
+
+                else -> throw IllegalArgumentException("ETAP_CHAT_SLOT_NODE_TYPE_INVALID")
+            }
+        }
+    }
+
+    private fun parseChatSlotTone(raw: String): EtaUiTone = when (raw) {
+        "neutral" -> EtaUiTone.NEUTRAL
+        "accent" -> EtaUiTone.ACCENT
+        "success" -> EtaUiTone.SUCCESS
+        "warning" -> EtaUiTone.WARNING
+        "danger" -> EtaUiTone.DANGER
+        else -> throw IllegalArgumentException("ETAP_CHAT_SLOT_TONE_INVALID")
+    }
+
+    private fun chatSlotInt(node: JSONObject, key: String, default: Int): Int {
+        if (!node.has(key)) return default
+        require(node.opt(key) is Number) { "ETAP_CHAT_SLOT_NODE_INVALID" }
+        return node.getInt(key)
+    }
+
+    private fun chatSlotString(node: JSONObject, key: String, default: String): String {
+        if (!node.has(key)) return default
+        require(node.opt(key) is String) { "ETAP_CHAT_SLOT_NODE_INVALID" }
+        return node.getString(key)
+    }
+
+    private fun chatSlotOptionalString(node: JSONObject, key: String): String? {
+        if (!node.has(key)) return null
+        require(node.opt(key) is String) { "ETAP_CHAT_SLOT_NODE_INVALID" }
+        return node.getString(key)
     }
 
     internal fun validateLoadedPackage(packageDefinition: LoadedEtapPackage) {
@@ -1825,6 +2009,23 @@ internal object EtapPackageLoader {
         require(packageDefinition.browserUi.map { it.id }.distinct().size == packageDefinition.browserUi.size) {
             "ETAP_BROWSER_UI_ID_INVALID"
         }
+        val chatSlotIdsForValidation = mutableSetOf<String>()
+        packageDefinition.chatSlots.forEach { contribution ->
+            try {
+                EtaUiSlotValidator.validate(
+                    EtaUiSlotContribution(
+                        id = contribution.id,
+                        slotId = contribution.slotId,
+                        priority = contribution.priority,
+                        exclusive = contribution.exclusive,
+                        nodes = contribution.nodes,
+                    ),
+                )
+            } catch (failure: EtaUiSlotValidationException) {
+                throw IllegalArgumentException(failure.code, failure)
+            }
+            require(chatSlotIdsForValidation.add(contribution.id)) { "ETAP_CHAT_SLOT_ID_INVALID" }
+        }
         require(
             (PluginCapability.AGENT_TOOLS in manifest.capabilities) == packageDefinition.tools.isNotEmpty() &&
                 packageDefinition.tools.size <= MAX_TOOLS &&
@@ -1840,8 +2041,9 @@ internal object EtapPackageLoader {
                 (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
                 packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.UI in manifest.capabilities) ==
-                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
-                packageDefinition.browserUi.size <= 8 && packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
+                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
+                packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS &&
+                packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
                 (PluginCapability.NETWORK in manifest.capabilities) ==
                     (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
                         PluginCapability.IMAGE_GENERATION in manifest.capabilities) &&

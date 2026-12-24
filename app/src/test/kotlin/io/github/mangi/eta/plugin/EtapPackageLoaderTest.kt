@@ -42,6 +42,7 @@ class EtapPackageLoaderTest {
         promptPresets: List<JSONObject> = emptyList(),
         uiPages: List<JSONObject> = emptyList(),
         features: List<JSONObject> = emptyList(),
+        chatSlots: List<JSONObject> = emptyList(),
         mcpServers: List<JSONObject> = emptyList(),
         contextSources: List<JSONObject> = emptyList(),
         contextSchemaVersion: Int = 1,
@@ -96,6 +97,7 @@ class EtapPackageLoaderTest {
         if (promptPresets.isNotEmpty()) packageJson.put("promptPresets", org.json.JSONArray(promptPresets))
         if (uiPages.isNotEmpty()) packageJson.put("uiPages", org.json.JSONArray(uiPages))
         if (features.isNotEmpty()) packageJson.put("features", org.json.JSONArray(features))
+        if (chatSlots.isNotEmpty()) packageJson.put("chatSlots", org.json.JSONArray(chatSlots))
         if (themes.isNotEmpty()) packageJson.put("themes", org.json.JSONArray(themes))
         if (startupAnimations.isNotEmpty()) packageJson.put("startupAnimations", org.json.JSONArray(startupAnimations))
         if (mcpServers.isNotEmpty()) packageJson.put("mcpServers", org.json.JSONArray(mcpServers))
@@ -993,6 +995,110 @@ class EtapPackageLoaderTest {
         assertTrue(EtaKernel.uiPages(host).isEmpty())
         assertTrue(EtaKernel.features(host).isEmpty())
         assertNull(EtaKernel.runFeature("demo.show", host))
+    }
+
+    @Test
+    fun `chat slot package loads only after UI grant and exposes declarative nodes`() {
+        val feature = JSONObject()
+            .put("id", "demo.show")
+            .put("title", "Show response")
+            .put("response", "Package response")
+        val slot = JSONObject()
+            .put("id", "plan.capsule")
+            .put("slot", "chat.top")
+            .put("priority", 12)
+            .put(
+                "nodes",
+                org.json.JSONArray().put(
+                    JSONObject()
+                        .put("type", "row")
+                        .put(
+                            "children",
+                            org.json.JSONArray()
+                                .put(JSONObject().put("type", "text").put("text", "计划进行中").put("style", "label"))
+                                .put(
+                                    JSONObject()
+                                        .put("type", "button")
+                                        .put("label", "查看")
+                                        .put("feature", "demo.show"),
+                                ),
+                        ),
+                ),
+            )
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = listOf(PluginCapability.UI),
+                features = listOf(feature),
+                chatSlots = listOf(slot),
+            ),
+        )
+        assertEquals(1, loaded.chatSlots.size)
+        assertEquals("chat.top", loaded.chatSlots.single().slotId)
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = emptySet(),
+            requireExplicitCapabilityGrants = true,
+        )
+        host.registerInstalledPackage(loaded, imported = true)
+        assertTrue(host.extensions(ExtensionPoints.CHAT_SLOTS).isEmpty())
+        val denied = runCatching { host.enable("test.plugin", manual = true) }.exceptionOrNull()
+        assertEquals("CAPABILITY_DENIED", (denied as? PluginException)?.code)
+
+        host.grantCapabilities("test.plugin", setOf(PluginCapability.UI))
+        host.enable("test.plugin", manual = true)
+        val active = host.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS)
+        assertEquals(1, active.size)
+        assertEquals("test.plugin", active.single().first)
+        assertEquals("demo.show", (active.single().second.nodes.single() as io.github.mangi.eta.kernel.EtaUiNode.Row)
+            .children.filterIsInstance<io.github.mangi.eta.kernel.EtaUiNode.Button>()
+            .single().actionId)
+
+        host.revokeCapabilities("test.plugin", setOf(PluginCapability.UI))
+        assertTrue(host.extensions(ExtensionPoints.CHAT_SLOTS).isEmpty())
+    }
+
+    @Test
+    fun `chat slot package rejects unsafe URL and unknown feature references`() {
+        val feature = JSONObject().put("id", "demo.show").put("title", "Show").put("response", "ok")
+        val unsafe = JSONObject()
+            .put("id", "bad.capsule")
+            .put("slot", "chat.top")
+            .put(
+                "nodes",
+                org.json.JSONArray().put(
+                    JSONObject().put("type", "image").put("url", "http://192.168.1.9/a.png"),
+                ),
+            )
+        val unsafeError = runCatching {
+            EtapPackageLoader.load(
+                archive(
+                    manifestCapabilities = listOf(PluginCapability.UI),
+                    features = listOf(feature),
+                    chatSlots = listOf(unsafe),
+                ),
+            )
+        }.exceptionOrNull()
+        assertEquals("UI_URL_SCHEME_INVALID", unsafeError?.message)
+
+        val unknownFeature = JSONObject()
+            .put("id", "bad.button")
+            .put("slot", "chat.top")
+            .put(
+                "nodes",
+                org.json.JSONArray().put(
+                    JSONObject().put("type", "button").put("label", "运行").put("feature", "demo.missing"),
+                ),
+            )
+        val featureError = runCatching {
+            EtapPackageLoader.load(
+                archive(
+                    manifestCapabilities = listOf(PluginCapability.UI),
+                    features = listOf(feature),
+                    chatSlots = listOf(unknownFeature),
+                ),
+            )
+        }.exceptionOrNull()
+        assertEquals("ETAP_CHAT_SLOT_FEATURE_REFERENCE_INVALID", featureError?.message)
     }
 
     @Test
