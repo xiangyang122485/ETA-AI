@@ -12,4 +12,7 @@ object EtaCoreKernel {
 
     /** Agent 运行期中间件链；按 owner 注册、撤销，宿主运行时只读调用。 */
     val middleware: EtaMiddlewareChain = EtaMiddlewareChain()
+
+    /** 可选辅内核注册表；主内核默认不依赖任何辅内核。 */
+    val sidecars: EtaSidecarRegistry = EtaSidecarRegistry()
 }

@@ -445,7 +445,9 @@ class PluginHost(
             packageDefinition.providerAdapters.size <= EtapPackageLoader.MAX_PROVIDER_ADAPTERS
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         require(
-            packageDefinition.uiPages.isEmpty() && packageDefinition.features.isEmpty() && packageDefinition.browserUi.isEmpty() && packageDefinition.themes.isEmpty() && packageDefinition.startupAnimations.isEmpty() ||
+            packageDefinition.uiPages.isEmpty() && packageDefinition.features.isEmpty() && packageDefinition.browserUi.isEmpty() &&
+                packageDefinition.chatSlots.isEmpty() && packageDefinition.webRoutes.isEmpty() &&
+                packageDefinition.themes.isEmpty() && packageDefinition.startupAnimations.isEmpty() ||
                 PluginCapability.UI in manifest.capabilities,
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         return PluginRegistrationPlan(
@@ -460,9 +462,11 @@ class PluginHost(
             runtimeRequired = packageDefinition.tools.any { it.script != null } || packageDefinition.hooks.isNotEmpty() ||
                 packageDefinition.workflows.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() ||
                 packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
+                packageDefinition.webRoutes.isNotEmpty() ||
                 packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
+                packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() ||
                 packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty(),
         )
     }
@@ -1220,6 +1224,20 @@ class PluginHost(
         generation = generation,
         script = provider.listScript,
         argumentsJson = JSONObject().put("action", "list").toString(),
+        isCancelled = isCancelled,
+    )
+
+    internal fun executeWebRoute(
+        ownerId: String,
+        generation: Long,
+        route: WebRouteContribution,
+        requestJson: String,
+        isCancelled: () -> Boolean,
+    ): String = executePluginScript(
+        ownerId = ownerId,
+        generation = generation,
+        script = route.script,
+        argumentsJson = requestJson,
         isCancelled = isCancelled,
     )
 
@@ -2565,6 +2583,13 @@ class PluginHost(
                     val provider = value as SkillProviderContribution
                     if (existing.any { (it as SkillProviderContribution).id == provider.id }) {
                         throw PluginException("SKILL_PROVIDER_DUPLICATE", "skill provider ${provider.id} is already contributed")
+                    }
+                }
+                ExtensionPoints.WEB_ROUTES.id -> {
+                    val route = value as WebRouteContribution
+                    val ownerRoutes = contributions[point]?.filter { it.first == ownerId }.orEmpty()
+                    if (ownerRoutes.any { (it.second as WebRouteContribution).let { current -> current.id == route.id || (current.method == route.method && current.path == route.path) } }) {
+                        throw PluginException("WEB_ROUTE_DUPLICATE", "web route ${route.id} or ${route.method} ${route.path} is already contributed by $ownerId")
                     }
                 }
                 ExtensionPoints.MCP_SERVERS.id -> {

@@ -22,10 +22,33 @@ internal data class EtapSettingField(
     val required: Boolean,
     val maxLength: Int,
     val options: List<String> = emptyList(),
+    val localizedLabels: Map<String, String> = emptyMap(),
+    val localizedDescriptions: Map<String, String> = emptyMap(),
 ) {
     val secret: Boolean get() = type == SECRET
     val multiline: Boolean get() = type == MULTILINE
     val toggle: Boolean get() = type == TOGGLE
+
+    fun localizedLabel(localeTag: String?): String = pickLocalized(localizedLabels, localeTag) ?: label
+
+    fun localizedDescription(localeTag: String?): String =
+        pickLocalized(localizedDescriptions, localeTag) ?: description
+
+    fun isValidValue(value: String): Boolean = when (type) {
+        NUMBER -> if (value.isBlank()) !required else NUMBER_PATTERN.matches(value)
+        URL -> value.isBlank() || isValidHttpUrl(value)
+        TOGGLE -> value == "true" || value == "false"
+        SELECT -> value in options
+        else -> true
+    }
+
+    private fun pickLocalized(values: Map<String, String>, localeTag: String?): String? {
+        if (values.isEmpty() || localeTag.isNullOrBlank()) return null
+        val normalized = localeTag.replace('_', '-').lowercase()
+        values[normalized]?.let { return it }
+        val language = normalized.substringBefore('-')
+        return values[language] ?: values.entries.firstOrNull { it.key.substringBefore('-') == language }?.value
+    }
 
     companion object {
         const val TEXT = "text"
@@ -33,7 +56,39 @@ internal data class EtapSettingField(
         const val SECRET = "secret"
         const val TOGGLE = "toggle"
         const val SELECT = "select"
-        val TYPES = setOf(TEXT, MULTILINE, SECRET, TOGGLE, SELECT)
+        const val NUMBER = "number"
+        const val URL = "url"
+        val TYPES = setOf(TEXT, MULTILINE, SECRET, TOGGLE, SELECT, NUMBER, URL)
+
+        private val NUMBER_PATTERN = Regex("^-?[0-9]{1,15}(\\.[0-9]{1,6})?$")
+        private val LOCALE_TAG_PATTERN = Regex("^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$")
+
+        fun isValidHttpUrl(value: String): Boolean {
+            if (value.length > 2_048) return false
+            val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            return (scheme == "http" || scheme == "https") &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo == null &&
+                !uri.host.contains(' ')
+        }
+
+        fun parseLocaleMap(
+            value: org.json.JSONObject?,
+            maxLength: Int,
+            errorCode: String,
+        ): Map<String, String> {
+            if (value == null) return emptyMap()
+            require(value.length() <= 8) { errorCode }
+            val result = linkedMapOf<String, String>()
+            value.keys().forEach { rawKey ->
+                val key = rawKey.replace('_', '-').lowercase()
+                val text = value.opt(rawKey) as? String ?: throw IllegalArgumentException(errorCode)
+                require(LOCALE_TAG_PATTERN.matches(key) && text.isNotBlank() && text.length <= maxLength) { errorCode }
+                require(result.put(key, text) == null) { errorCode }
+            }
+            return result
+        }
     }
 }
 
@@ -53,8 +108,7 @@ internal data class EtapPluginSettingsSchema(val version: Int, val fields: List<
             val value = if (values.has(field.key)) values.getString(field.key) else field.defaultValue
             if (allowPartialSecrets && value.isBlank() && (field.secret || field.required)) return@forEach
             require(value.length <= field.maxLength) { "ETAP_SETTINGS_VALUE_TOO_LONG" }
-            if (field.toggle) require(value == "true" || value == "false") { "ETAP_SETTINGS_VALUE_INVALID" }
-            if (field.type == EtapSettingField.SELECT) require(value in field.options) { "ETAP_SETTINGS_VALUE_INVALID" }
+            require(field.isValidValue(value)) { "ETAP_SETTINGS_VALUE_INVALID" }
             if (field.required && !allowPartialSecrets) require(value.isNotBlank()) { "ETAP_SETTINGS_REQUIRED" }
             normalized.put(field.key, value)
         }
@@ -80,14 +134,19 @@ internal data class EtapPluginSettingsSchema(val version: Int, val fields: List<
             val fields = (0 until fieldsJson.length()).map { index ->
                 val field = fieldsJson.getJSONObject(index)
                 require(field.keys().asSequence().all {
-                    it in setOf("key", "label", "description", "type", "default", "required", "maxLength", "options")
+                    it in setOf(
+                        "key", "label", "description", "type", "default", "required", "maxLength", "options",
+                        "localizedLabels", "localizedDescriptions",
+                    )
                 }) { "ETAP_SETTINGS_FIELD_INVALID" }
                 require(field.opt("key") is String && field.opt("label") is String &&
                     field.opt("type") is String && field.opt("default") is String &&
                     (!field.has("description") || field.opt("description") is String) &&
                     (!field.has("maxLength") || field.opt("maxLength") is Number) &&
                     (!field.has("required") || field.opt("required") is Boolean) &&
-                    (!field.has("options") || field.opt("options") is JSONArray)
+                    (!field.has("options") || field.opt("options") is JSONArray) &&
+                    (!field.has("localizedLabels") || field.opt("localizedLabels") is JSONObject) &&
+                    (!field.has("localizedDescriptions") || field.opt("localizedDescriptions") is JSONObject)
                 ) { "ETAP_SETTINGS_FIELD_INVALID" }
                 val key = field.getString("key")
                 val label = field.getString("label")
@@ -125,10 +184,17 @@ internal data class EtapPluginSettingsSchema(val version: Int, val fields: List<
                 if (type == EtapSettingField.SECRET) require(defaultValue.isEmpty()) {
                     "ETAP_SETTINGS_SECRET_DEFAULT_INVALID"
                 }
-                if (type == EtapSettingField.TOGGLE) require(defaultValue == "true" || defaultValue == "false") {
-                    "ETAP_SETTINGS_VALUE_INVALID"
-                }
-                EtapSettingField(
+                val localizedLabels = EtapSettingField.parseLocaleMap(
+                    field.optJSONObject("localizedLabels"),
+                    maxLength = 80,
+                    errorCode = "ETAP_SETTINGS_LOCALE_INVALID",
+                )
+                val localizedDescriptions = EtapSettingField.parseLocaleMap(
+                    field.optJSONObject("localizedDescriptions"),
+                    maxLength = 160,
+                    errorCode = "ETAP_SETTINGS_LOCALE_INVALID",
+                )
+                val typedField = EtapSettingField(
                     key = key,
                     label = label,
                     description = description,
@@ -137,7 +203,11 @@ internal data class EtapPluginSettingsSchema(val version: Int, val fields: List<
                     required = required,
                     maxLength = maxLength,
                     options = options,
+                    localizedLabels = localizedLabels,
+                    localizedDescriptions = localizedDescriptions,
                 )
+                require(typedField.isValidValue(defaultValue)) { "ETAP_SETTINGS_VALUE_INVALID" }
+                typedField
             }
             return EtapPluginSettingsSchema(1, fields)
         }

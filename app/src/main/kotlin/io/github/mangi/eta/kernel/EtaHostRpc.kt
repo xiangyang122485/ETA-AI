@@ -87,6 +87,36 @@ object EtaHostRpc {
                 )
             }
 
+            "settings.get" -> {
+                val values = services.get(EtaHostServiceKeys.SETTINGS).read(ownerId)
+                    ?: return failure("SETTINGS_UNAVAILABLE", "plugin $ownerId has no readable settings")
+                val result = JSONObject()
+                values.forEach { (key, value) -> result.put(key, value) }
+                success(result)
+            }
+
+            "sidecar.list" -> {
+                val result = services.get(EtaHostServiceKeys.SIDECARS).list().map { sidecar ->
+                    JSONObject()
+                        .put("id", sidecar.id)
+                        .put("displayName", sidecar.displayName)
+                        .put("kind", sidecar.kind.name)
+                }
+                success(JSONArray(result))
+            }
+
+            "events.recent" -> {
+                val limit = payload.optInt("limit", 16).coerceIn(1, 64)
+                val events = services.get(EtaHostServiceKeys.EVENTS).recent(limit).map { record ->
+                    JSONObject()
+                        .put("sequence", record.sequence)
+                        .put("type", record.event.javaClass.simpleName.ifBlank { record.event.javaClass.name })
+                        .put("delivered", record.delivered)
+                        .put("timestampMillis", record.timestampMillis)
+                }
+                success(JSONArray(events))
+            }
+
             "storage.read" -> {
                 val path = payload.requirePath()
                 val storage = services.get(EtaHostServiceKeys.STORAGE)

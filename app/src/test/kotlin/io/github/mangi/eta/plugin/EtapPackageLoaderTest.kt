@@ -47,6 +47,7 @@ class EtapPackageLoaderTest {
         uiPages: List<JSONObject> = emptyList(),
         features: List<JSONObject> = emptyList(),
         chatSlots: List<JSONObject> = emptyList(),
+        webRoutes: List<JSONObject> = emptyList(),
         mcpServers: List<JSONObject> = emptyList(),
         contextSources: List<JSONObject> = emptyList(),
         contextSchemaVersion: Int = 1,
@@ -103,6 +104,7 @@ class EtapPackageLoaderTest {
         if (uiPages.isNotEmpty()) packageJson.put("uiPages", org.json.JSONArray(uiPages))
         if (features.isNotEmpty()) packageJson.put("features", org.json.JSONArray(features))
         if (chatSlots.isNotEmpty()) packageJson.put("chatSlots", org.json.JSONArray(chatSlots))
+        if (webRoutes.isNotEmpty()) packageJson.put("webRoutes", org.json.JSONArray(webRoutes))
         if (themes.isNotEmpty()) packageJson.put("themes", org.json.JSONArray(themes))
         if (startupAnimations.isNotEmpty()) packageJson.put("startupAnimations", org.json.JSONArray(startupAnimations))
         if (mcpServers.isNotEmpty()) packageJson.put("mcpServers", org.json.JSONArray(mcpServers))
@@ -1454,4 +1456,116 @@ class EtapPackageLoaderTest {
         assertTrue(failure is IllegalArgumentException)
         assertTrue(failure!!.message.orEmpty().contains("ETAP_ENTRY_PATH_INVALID"))
     }
+    @Test
+    fun `web route package serves responses through gateway and revokes on disable`() {
+        val route = JSONObject()
+            .put("id", "api.echo")
+            .put("method", "POST")
+            .put("path", "/api/echo")
+            .put("script", "hooks/route.js")
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = listOf(PluginCapability.UI),
+                webRoutes = listOf(route),
+                extraEntries = mapOf("hooks/route.js" to "script"),
+            ),
+        )
+        assertEquals(1, loaded.webRoutes.size)
+        assertEquals("api/echo", loaded.webRoutes.single().path)
+
+        var captured = ""
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = emptySet(),
+            requireExplicitCapabilityGrants = true,
+            isolatedScriptExecutor = { _, _, _, argumentsJson, _ ->
+                captured = argumentsJson
+                JSONObject()
+                    .put("status", 201)
+                    .put("contentType", "application/json")
+                    .put("headers", JSONObject().put("x-plugin", "ok"))
+                    .put("body", JSONObject().put("pong", true))
+                    .toString()
+            },
+        )
+        host.registerInstalledPackage(loaded, imported = true)
+        host.grantCapabilities("test.plugin", setOf(PluginCapability.UI))
+        host.enable("test.plugin", manual = true)
+        try {
+            val response = EtaPluginWebGateway.handle(
+                host,
+                EtaPluginWebGateway.Request(
+                    method = "POST",
+                    target = "/plugins/test.plugin/api/echo?x=1",
+                    headers = mapOf("Content-Type" to "text/plain", "X-Ignored" to "no"),
+                    body = "hello".toByteArray(),
+                ),
+            )
+            assertNotNull(response)
+            assertEquals(201, response!!.status)
+            assertEquals("application/json", response.contentType)
+            assertEquals("ok", response.headers["x-plugin"])
+            assertEquals("nosniff", response.headers["x-content-type-options"])
+            assertEquals("{\"pong\":true}", response.body)
+
+            val payload = JSONObject(captured)
+            assertEquals("POST", payload.getString("method"))
+            assertEquals("x=1", payload.getString("query"))
+            assertEquals("hello", payload.getString("body"))
+            assertEquals("text/plain", payload.getJSONObject("headers").getString("content-type"))
+            assertFalse(payload.getJSONObject("headers").has("x-ignored"))
+
+            val wrongMethod = EtaPluginWebGateway.handle(
+                host,
+                EtaPluginWebGateway.Request("GET", "/plugins/test.plugin/api/echo", emptyMap(), ByteArray(0)),
+            )
+            assertEquals(405, wrongMethod!!.status)
+            assertEquals("POST", wrongMethod.headers["allow"])
+
+            val missing = EtaPluginWebGateway.handle(
+                host,
+                EtaPluginWebGateway.Request("POST", "/plugins/test.plugin/not-found", emptyMap(), ByteArray(0)),
+            )
+            assertEquals(404, missing!!.status)
+        } finally {
+            host.disable("test.plugin")
+        }
+        val disabled = EtaPluginWebGateway.handle(
+            host,
+            EtaPluginWebGateway.Request("POST", "/plugins/test.plugin/api/echo", emptyMap(), ByteArray(0)),
+        )
+        assertEquals(404, disabled!!.status)
+
+        val withoutUi = runCatching {
+            EtapPackageLoader.load(
+                archive(
+                    manifestCapabilities = listOf(PluginCapability.AGENT_TOOLS),
+                    webRoutes = listOf(route),
+                    extraEntries = mapOf("hooks/route.js" to "script"),
+                ),
+            )
+        }.exceptionOrNull()
+        assertTrue(withoutUi is IllegalArgumentException)
+        assertTrue(withoutUi!!.message.orEmpty().contains("ETAP_UI_PAYLOAD_INVALID"))
+    }
+
+    @Test
+    fun `web route response parser rejects unsafe headers and oversized bodies`() {
+        assertTrue(runCatching {
+            EtaPluginWebGateway.parseResponse("""{"status":200,"headers":{"set-cookie":"a=b"}}""")
+        }.isFailure)
+        assertTrue(runCatching {
+            EtaPluginWebGateway.parseResponse("""{"status":200,"headers":{"x-note":"bad\r\nvalue"}}""")
+        }.isFailure)
+        assertTrue(runCatching {
+            EtaPluginWebGateway.parseResponse("""{"status":200,"body":"${"a".repeat(EtaPluginWebGateway.MAX_RESPONSE_BODY + 1)}"}""")
+        }.isFailure)
+
+        val parsed = EtaPluginWebGateway.parseResponse("""{"status":204,"headers":{"x-trace":"t1"}}""")
+        assertEquals(204, parsed.status)
+        assertEquals("", parsed.body)
+        assertEquals("nosniff", parsed.headers["x-content-type-options"])
+        assertEquals("t1", parsed.headers["x-trace"])
+    }
+
 }

@@ -37,7 +37,7 @@ Agent 主循环 / 中间件
 
 ### 事件总线
 
-`EtaEventBus` 支持按优先级同步派发、owner 批量撤销和监听器失败隔离。后续 Agent 中间件会在事件总线之上增加可修改请求/结果的 waterfall 链。
+`EtaEventBus` 支持按优先级同步派发、owner 批量撤销和监听器失败隔离；并保留有界历史（默认 256 条，可配置），支持按类型查询最近事件与不写历史的重放。插件 RPC `events.recent` 只返回序号、类型、是否送达与时间戳，不暴露事件载荷。Agent 中间件在事件总线之上提供可修改请求/结果的 waterfall 链。
 
 ### 根作用域
 
@@ -59,7 +59,7 @@ Agent 主循环 / 中间件
 - 身份：owner 与 activation generation 由宿主绑定，脚本不能伪造命名空间；每次调用都重新校验插件激活状态。
 - 权限：脚本必须声明并获授 `SERVICES` 能力，否则返回 `CAPABILITY_DENIED`。
 - 配额：单次执行最多 32 次宿主调用；单次 payload 上限 256 KB，响应上限 512 KB，单次调用超时 15 秒。
-- 当前方法：`host.info`、`skills.list`、`skills.read`、`storage.read/write/list/delete`。
+- 当前方法：`host.info`、`skills.list`、`skills.read`、`storage.read/write/list/delete`、`settings.get`（仅插件自身非敏感设置）、`events.recent`（最近事件诊断摘要）、`sidecar.list`（已装配辅内核摘要）。
 - 错误隔离：宿主服务异常被转换为结构化错误信封，不会穿透到主内核。
 
 ### 聊天 UI Slots
@@ -110,6 +110,25 @@ ETAP 外部包可在 `package.json` 中声明 `skillProviders: [{id, listScript,
 - 动态技能与静态插件技能、磁盘技能共用同一技能索引和读取路径；插件禁用、崩溃、撤销能力或代次变化后立即从索引消失。
 - 脚本失败或输出不合法时失败关闭，不影响本轮其他技能。
 
+### 插件 Web 路由
+
+ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, script}]`（需要 `UI` 能力，最多 16 条；脚本必须位于 `tools/`、`hooks/` 或 `events/`）：
+
+- 访问路径：`/plugins/<ownerId>/<path>`，复用 MCP HTTP 服务的访问控制（回环/私有网络/可选局域网、Host 校验、Bearer token、拒绝跨站 Origin）。
+- 方法支持 `GET/POST/PUT/PATCH/DELETE`；同路径方法不匹配返回 405 与 `Allow`，插件未启用/撤销 UI 能力/路由不存在返回 404，请求体上限 256 KB，响应体上限 512 KB。
+- 脚本 payload：`{method, routeId, path, query, headers:{content-type,accept,x-request-id}, body}`；返回值：`{status?, contentType?, headers?, body?}`。
+- 响应头只允许 `x-*`（最多 16 条、无 CR/LF、值 ≤256 字符），宿主强制附加 `x-content-type-options: nosniff`；脚本异常或返回非法时返回 502 并记入插件崩溃记录。
+- 路由随插件启停、撤销能力与代次变化立即失效；同 owner 下 id 或 method+path 重复会在校验阶段拒绝。
+
+### 插件设置 Localization 与高级字段
+
+- 设置 schema 字段支持 `localizedLabels` / `localizedDescriptions`（最多 8 种语言，键为 BCP 47 风格小写标签），设置页按系统语言选择文案并回退到默认 `label` / `description`。
+- 新增 `number` 字段（`^-?[0-9]{1,15}(\.[0-9]{1,6})?$`，非必填可为空）与 `url` 字段（仅 http/https、必须有 host、禁止 userInfo、最长 2048）；统一经 `EtapSettingField.isValidValue` 校验，默认值与运行时保存都走同一规则。
+
+### 可选辅内核：Node 侧车
+
+主内核不内置第二个主循环，而是提供 `EtaSidecarKernel` 契约与 `EtaCoreKernel.sidecars` 注册表。`EtaNodeSidecarKernel` 只连接本机回环 HTTP（`127.0.0.1` / `localhost` / `[::1]`），用 `X-Eta-Sidecar-Token` 认证并解析 `{ok,result|error}`；`sidecar/node/eta-sidecar.mjs` 是参考侧车（`node.info`、`sidecar.echo`、`js.eval`），需用户在 Termux 等外部环境手动启动。详见 `docs/SIDECAR_KERNEL.md`。未内置 Node 二进制，也没有设置页开关与自动拉起。
+
 ## 扩展面规划
 
 | 扩展面 | 状态 |
@@ -117,7 +136,7 @@ ETAP 外部包可在 `package.json` 中声明 `skillProviders: [{id, listScript,
 | 工具、Skills、Prompt、MCP、主题、UI 页面、Provider、TTS、执行环境 | 已有 ETAP 扩展点 |
 | 类型化服务容器、所有者隔离服务表、事件总线 | 已落地 |
 | ETAP v2 描述符与静态装配校验、L1 独占资源仲裁器 | 已落地 |
-| 宿主服务契约与默认实现（主机信息、只读 Skills、作用域存储、事件总线） | 已落地 |
+| 宿主服务契约与默认实现（主机信息、只读 Skills、作用域存储、事件总线、插件设置只读目录、辅内核目录） | 已落地 |
 | ETAP v2 宿主服务 RPC（hostCall/能力校验/配额） | 已落地 |
 | 运行时类型、更多能力配额与配额管理界面 | 规划中 |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
@@ -126,8 +145,9 @@ ETAP 外部包可在 `package.json` 中声明 `skillProviders: [{id, listScript,
 | Agent 中间件接入运行时模型/工具边界 | 已落地 |
 | 外部 ETAP 包声明并注册 Agent 中间件 | 已落地 |
 | 动态 Skill Provider（脚本枚举与按需读取） | 已落地 |
-| Web 路由、插件设置 Locale、设置字段高级类型 | 规划中 |
-| Cordis/Node 可选辅内核 | PoC 阶段规划 |
+| 插件 Web 路由（`/plugins/<owner>/<path>`、方法/体积/响应头约束） | 已落地 |
+| 插件设置 Locale、设置字段高级类型（number/url） | 已落地 |
+| Cordis/Node 可选辅内核 | Node 侧车协议 PoC 已落地；内置 Node 运行时、插件加载与设置页开关未实现 |
 
 ## 性能原则
 

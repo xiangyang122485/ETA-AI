@@ -20,10 +20,23 @@ class EtaHostRpcTest {
             if (id == "demo") EtaSkillContent("demo", "示例技能", "# Demo\nbody", listOf("references/a.md")) else null
     }
 
+    private class FakeSettingsCatalog : EtaPluginSettingsCatalog {
+        override fun read(ownerId: String): Map<String, String>? = when (ownerId) {
+            "plugin.one" -> mapOf("endpoint" to "https://example.com", "retries" to "3")
+            "plugin.broken" -> null
+            else -> emptyMap()
+        }
+    }
+
     private fun services(root: File): EtaServiceContainer = EtaServiceContainer("host-rpc-test").apply {
         provide(EtaHostServiceKeys.HOST_INFO, FakeHostInfo())
         provide(EtaHostServiceKeys.SKILLS, FakeSkillCatalog())
         provide(EtaHostServiceKeys.STORAGE, EtaScopedStorageService(root))
+        provide(EtaHostServiceKeys.SETTINGS, FakeSettingsCatalog())
+        provide(EtaHostServiceKeys.EVENTS, EtaEventBus(historyLimit = 4))
+        provide(EtaHostServiceKeys.SIDECARS, object : EtaSidecarCatalog {
+            override fun list() = listOf(EtaSidecarDescriptor("node.sidecar", "Node 侧车", EtaSidecarKind.NODE))
+        })
     }
 
     private fun JSONObject.errorCode(): String = getJSONObject("error").getString("code")
@@ -82,6 +95,43 @@ class EtaHostRpcTest {
             val delete = JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "storage.delete", """{"path":"a/b.txt"}"""))
             assertTrue(delete.getBoolean("ok"))
             assertTrue(delete.getJSONObject("result").getBoolean("deleted"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun settingsGetReturnsOwnSnapshotAndEventsRecentReturnsSummaries() {
+        val root = Files.createTempDirectory("eta-host-rpc-test").toFile()
+        try {
+            val container = services(root)
+            val settings = JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "settings.get", "{}"))
+            assertTrue(settings.getBoolean("ok"))
+            assertEquals("https://example.com", settings.getJSONObject("result").getString("endpoint"))
+            assertEquals("3", settings.getJSONObject("result").getString("retries"))
+            assertTrue(
+                JSONObject(EtaHostRpc.dispatch(container, "plugin.other", "settings.get", "{}"))
+                    .getJSONObject("result").length() == 0,
+            )
+            assertEquals(
+                "SETTINGS_UNAVAILABLE",
+                JSONObject(EtaHostRpc.dispatch(container, "plugin.broken", "settings.get", "{}")).errorCode(),
+            )
+
+            val bus = container.get(EtaHostServiceKeys.EVENTS)
+            repeat(5) { index -> bus.publish("event-$index") }
+            val recent = JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "events.recent", """{"limit":3}"""))
+            assertTrue(recent.getBoolean("ok"))
+            val events = recent.getJSONArray("result")
+            assertEquals(3, events.length())
+            assertEquals("String", events.getJSONObject(0).getString("type"))
+            assertTrue(events.getJSONObject(0).getLong("sequence") > 0)
+            assertTrue(events.getJSONObject(0).has("delivered"))
+
+            val sidecars = JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "sidecar.list", "{}"))
+            assertTrue(sidecars.getBoolean("ok"))
+            assertEquals("node.sidecar", sidecars.getJSONArray("result").getJSONObject(0).getString("id"))
+            assertEquals("NODE", sidecars.getJSONArray("result").getJSONObject(0).getString("kind"))
         } finally {
             root.deleteRecursively()
         }

@@ -23,10 +23,11 @@ object EtaHostServices {
     const val AUDIO = "audio"
     const val CAMERA = "camera"
     const val OVERLAY = "overlay"
+    const val SIDECAR = "sidecar"
 
     val all: Set<String> = setOf(
         HOST_INFO, LLM, TOOLS, SKILLS, STORAGE, SETTINGS, SCHEDULER, EVENTS, MCP, SECRETS,
-        UI_SLOTS, WEB_SERVER, LOCATION, AUDIO, CAMERA, OVERLAY,
+        UI_SLOTS, WEB_SERVER, LOCATION, AUDIO, CAMERA, OVERLAY, SIDECAR,
     )
 
     /** 手机端必须由常驻权威角色吸收的约束；可替换实现，但不可缺失。 */

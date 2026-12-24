@@ -57,6 +57,12 @@ object ExtensionPoints {
         setOf(PluginCapability.SKILLS),
     )
 
+    /** 插件 Web 路由：通过本地 HTTP 网关按 /plugins/<ownerId>/<path> 暴露脚本端点。 */
+    val WEB_ROUTES = ExtensionPoint<WebRouteContribution>(
+        "web.routes",
+        setOf(PluginCapability.UI),
+    )
+
     /** MCP 服务器：http/stdio 定义并入本轮发现；进程内服务器请改用工具贡献。 */
     val MCP_SERVERS = ExtensionPoint<McpServerContribution>(
         "agent.mcp_servers",
@@ -561,6 +567,29 @@ data class SkillProviderContribution(
 
     private companion object {
         val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    }
+}
+
+/** 插件 Web 路由声明；实际访问路径由宿主加上 `/plugins/<ownerId>/` 前缀。 */
+data class WebRouteContribution(
+    val id: String,
+    val method: String,
+    val path: String,
+    val script: String,
+) {
+    init {
+        require(ID_PATTERN.matches(id)) { "invalid web route id: $id" }
+        require(method in METHODS) { "invalid web route method: $method" }
+        require(PATH_PATTERN.matches(path) && !path.contains("..") && !path.contains("//")) {
+            "invalid web route path: $path"
+        }
+        require(script.isNotBlank()) { "web route $id script is blank" }
+    }
+
+    companion object {
+        val METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
+        private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+        val PATH_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,119}$")
     }
 }
 
