@@ -533,6 +533,30 @@ private fun AgentChatScaffold(
     }
 
     val bottomBallState = remember { BottomBallState() }
+    val pluginHost = EtaKernel.pluginHost()
+    val slotSurfaceRevision = pluginHost?.surfaceRevision?.collectAsStateWithLifecycle()?.value ?: 0L
+    val slotEntries = remember(pluginHost, slotSurfaceRevision) {
+        pluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
+    }
+    val slotContext = LocalContext.current
+    val slotScope = rememberCoroutineScope()
+    val onSlotAction: (String) -> Unit = remember(pluginHost, slotContext) {
+        { actionId ->
+            if (pluginHost != null) {
+                slotScope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching { EtaKernel.runFeature(actionId, pluginHost) }.getOrNull()
+                    }
+                    val message = when {
+                        outcome == null -> "插件功能不存在或已停用"
+                        outcome.success -> outcome.message.ifBlank { "已完成" }
+                        else -> outcome.message
+                    }
+                    Toast.makeText(slotContext, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -691,6 +715,30 @@ internal fun AgentConversationMessages(
     onHistoryViewportChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val messagePluginHost = EtaKernel.pluginHost()
+    val messageSlotRevision = messagePluginHost?.surfaceRevision?.collectAsStateWithLifecycle()?.value ?: 0L
+    val slotEntries = remember(messagePluginHost, messageSlotRevision) {
+        messagePluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
+    }
+    val slotContext = LocalContext.current
+    val slotScope = rememberCoroutineScope()
+    val onSlotAction: (String) -> Unit = remember(messagePluginHost, slotContext) {
+        { actionId ->
+            if (messagePluginHost != null) {
+                slotScope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching { EtaKernel.runFeature(actionId, messagePluginHost) }.getOrNull()
+                    }
+                    val message = when {
+                        outcome == null -> "插件功能不存在或已停用"
+                        outcome.success -> outcome.message.ifBlank { "已完成" }
+                        else -> outcome.message
+                    }
+                    Toast.makeText(slotContext, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     // 上一版条目只作复用比对，不参与组合观察。
     val timelineCache = remember { TimelineEntriesCache() }
     val timelineEntries = remember(visibleMessages) {
@@ -1012,38 +1060,70 @@ internal fun AgentConversationMessages(
                     when (entry) {
                         is AgentTimelineEntry.Message -> {
                             val message = entry.message
-                            ChatMessageItem(
-                                message = message,
-                                contextSummary = (message as? io.github.mangi.eta.ui.model.SystemNoticeMessageUi)
-                                    ?.archiveId
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let(contextSummariesByArchive::get),
-                                assistantOverlay = assistantOverlay,
-                                retainedStreamingState = (message as? AgentMessageUi)
-                                    ?.let { streamingMarkdownStates[it.id] },
-                                onSuggestionClick = onSuggestionClick,
-                                onRunTraceClick = onRunTraceClick,
-                                onOpenBrowser = onOpenBrowser,
-                                showBrowserShortcut = message is ToolActivityMessageUi &&
-                                    message.toolName == "browser_use" &&
-                                    message.id == currentBrowserMessageId,
-                                showCopyAction = message !is AgentMessageUi ||
-                                    message.characterEditable || message.id in finalResultMessageIds,
-                                showMessageActions = !assistantOverlay && (
-                                    message.id in finalResultMessageIds ||
-                                        (message is AgentMessageUi && message.characterEditable)
-                                    ),
-                                messageActionsEnabled = messageActionsEnabled,
-                                showBranchAction = !assistantOverlay && message.id in branchMessageIds,
-                                onBranchMessage = onBranchMessage,
-                                isEditing = message.id == editTargetMessageId,
-                                onEditMessage = onEditMessage,
-                                onDeleteMessage = onDeleteMessage,
-                                onRegenerateMessage = onRegenerateMessage,
-                                onSelectReplyCandidate = onSelectReplyCandidate,
-                                onEditGeneratedImage = if (!assistantOverlay) onEditGeneratedImage else null,
-                                modifier = itemModifier,
-                            )
+                            val messageRole = when (message) {
+                                is UserMessageUi -> "user"
+                                is AgentMessageUi -> "assistant"
+                                else -> "system"
+                            }
+                            val messageFooterEntries = if (assistantOverlay) emptyList() else slotEntries.filter { (_, contribution) ->
+                                contribution.slotId == EtaUiSlots.CHAT_MESSAGE_FOOTER.id &&
+                                    contribution.matchesMessageSlot(message.id, messageRole)
+                            }
+                            val messageOverlayEntries = if (assistantOverlay) emptyList() else slotEntries.filter { (_, contribution) ->
+                                contribution.slotId == EtaUiSlots.CHAT_MESSAGE_OVERLAY.id &&
+                                    contribution.matchesMessageSlot(message.id, messageRole)
+                            }
+                            Box(modifier = itemModifier.fillMaxWidth()) {
+                                ChatMessageItem(
+                                    message = message,
+                                    contextSummary = (message as? io.github.mangi.eta.ui.model.SystemNoticeMessageUi)
+                                        ?.archiveId
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let(contextSummariesByArchive::get),
+                                    assistantOverlay = assistantOverlay,
+                                    retainedStreamingState = (message as? AgentMessageUi)
+                                        ?.let { streamingMarkdownStates[it.id] },
+                                    onSuggestionClick = onSuggestionClick,
+                                    onRunTraceClick = onRunTraceClick,
+                                    onOpenBrowser = onOpenBrowser,
+                                    showBrowserShortcut = message is ToolActivityMessageUi &&
+                                        message.toolName == "browser_use" &&
+                                        message.id == currentBrowserMessageId,
+                                    showCopyAction = message !is AgentMessageUi ||
+                                        message.characterEditable || message.id in finalResultMessageIds,
+                                    showMessageActions = !assistantOverlay && (
+                                        message.id in finalResultMessageIds ||
+                                            (message is AgentMessageUi && message.characterEditable)
+                                        ),
+                                    messageActionsEnabled = messageActionsEnabled,
+                                    showBranchAction = !assistantOverlay && message.id in branchMessageIds,
+                                    onBranchMessage = onBranchMessage,
+                                    isEditing = message.id == editTargetMessageId,
+                                    onEditMessage = onEditMessage,
+                                    onDeleteMessage = onDeleteMessage,
+                                    onRegenerateMessage = onRegenerateMessage,
+                                    onSelectReplyCandidate = onSelectReplyCandidate,
+                                    onEditGeneratedImage = if (!assistantOverlay) onEditGeneratedImage else null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (messageOverlayEntries.isNotEmpty()) {
+                                    AgentChatSlotHost(
+                                        slotId = EtaUiSlots.CHAT_MESSAGE_OVERLAY.id,
+                                        entries = messageOverlayEntries,
+                                        onAction = onSlotAction,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                        fillWidth = false,
+                                    )
+                                }
+                            }
+                            if (messageFooterEntries.isNotEmpty()) {
+                                AgentChatSlotHost(
+                                    slotId = EtaUiSlots.CHAT_MESSAGE_FOOTER.id,
+                                    entries = messageFooterEntries,
+                                    onAction = onSlotAction,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                )
+                            }
                         }
 
                         is AgentTimelineEntry.WorkProcess -> {
@@ -1396,6 +1476,14 @@ private fun AgentChatBottomBar(
                 onAttachFolder = onAttachFolder,
                 onAttachFilePath = onAttachFilePath,
                 onInviteRole = onInviteRole,
+                leadingSlot = {
+                    AgentChatSlotHost(
+                        slotId = EtaUiSlots.CHAT_COMPOSER_LEADING.id,
+                        entries = chatSlotEntries,
+                        onAction = onChatSlotAction,
+                        fillWidth = false,
+                    )
+                },
                 onRemoveFileReference = onRemoveFileReference,
                 onCancelMessageEdit = onCancelMessageEdit,
                 glassBackdrop = glassBackdrop,

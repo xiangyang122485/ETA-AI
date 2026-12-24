@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.mangi.eta.kernel.EtaUiNode
+import io.github.mangi.eta.kernel.EtaUiSlots
 import io.github.mangi.eta.kernel.EtaUiTextStyle
 import io.github.mangi.eta.kernel.EtaUiTone
 import io.github.mangi.eta.plugin.ChatSlotContribution
@@ -63,6 +64,7 @@ internal fun AgentChatSlotHost(
     entries: List<Pair<String, ChatSlotContribution>>,
     onAction: (String) -> Unit,
     modifier: Modifier = Modifier,
+    fillWidth: Boolean = true,
 ) {
     val visible = remember(entries, slotId) {
         entries.filter { it.second.slotId == slotId && it.second.nodes.isNotEmpty() }
@@ -70,14 +72,13 @@ internal fun AgentChatSlotHost(
     }
     if (visible.isEmpty()) return
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         visible.forEach { (ownerId, contribution) ->
             key(ownerId, contribution.id) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                         .squircleSurface(
                             color = MiuixTheme.colorScheme.surfaceContainer,
                             cornerRadius = 18.dp,
@@ -86,7 +87,7 @@ internal fun AgentChatSlotHost(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         contribution.nodes.forEach { node ->
-                            EtaSlotNode(node = node, onAction = onAction)
+                            EtaSlotNode(node = node, onAction = onAction, fillWidth = fillWidth)
                         }
                     }
                 }
@@ -95,22 +96,30 @@ internal fun AgentChatSlotHost(
     }
 }
 
+/** 消息级槽位按消息 id 与角色过滤；未指定角色时默认只挂到助手消息。 */
+internal fun ChatSlotContribution.matchesMessageSlot(messageId: String, role: String): Boolean {
+    if (slotId != EtaUiSlots.CHAT_MESSAGE_FOOTER.id && slotId != EtaUiSlots.CHAT_MESSAGE_OVERLAY.id) return false
+    if (this.messageId != null && this.messageId != messageId) return false
+    val target = messageRole ?: "assistant"
+    return target == "any" || target == role
+}
+
 @Composable
-private fun EtaSlotNode(node: EtaUiNode, onAction: (String) -> Unit) {
+private fun EtaSlotNode(node: EtaUiNode, onAction: (String) -> Unit, fillWidth: Boolean = true) {
     when (node) {
         is EtaUiNode.Row -> Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             horizontalArrangement = Arrangement.spacedBy(node.gapDp.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            node.children.forEach { child -> EtaSlotNode(child, onAction) }
+            node.children.forEach { child -> EtaSlotNode(child, onAction, fillWidth) }
         }
 
         is EtaUiNode.Column -> Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             verticalArrangement = Arrangement.spacedBy(node.gapDp.dp),
         ) {
-            node.children.forEach { child -> EtaSlotNode(child, onAction) }
+            node.children.forEach { child -> EtaSlotNode(child, onAction, fillWidth) }
         }
 
         is EtaUiNode.Text -> Text(
@@ -161,30 +170,28 @@ private fun EtaSlotNode(node: EtaUiNode, onAction: (String) -> Unit) {
 
         is EtaUiNode.Spacer -> Spacer(modifier = Modifier.height(node.heightDp.dp))
 
-        is EtaUiNode.Image -> EtaSlotImage(node)
+        is EtaUiNode.Image -> EtaSlotImage(node, fillWidth)
 
-        is EtaUiNode.WebViewIsland -> EtaSlotWebViewIsland(node)
+        is EtaUiNode.WebViewIsland -> EtaSlotWebViewIsland(node, fillWidth)
     }
 }
 
 @Composable
-private fun EtaSlotImage(node: EtaUiNode.Image) {
+private fun EtaSlotImage(node: EtaUiNode.Image, fillWidth: Boolean = true) {
     val bitmap = rememberChatImageBitmap(node.url, maxDimensionPx = 1024)
     val shape = RoundedCornerShape(node.cornerRadiusDp.dp)
     if (bitmap != null) {
         Image(
             bitmap = bitmap,
             contentDescription = node.contentDescription,
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(160.dp))
                 .height(node.heightDp.dp)
                 .clip(shape),
             contentScale = ContentScale.Crop,
         )
     } else {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(160.dp))
                 .height(node.heightDp.dp)
                 .clip(shape)
                 .background(MiuixTheme.colorScheme.surfaceContainerHigh),
@@ -202,7 +209,7 @@ private fun EtaSlotImage(node: EtaUiNode.Image) {
 }
 
 @Composable
-private fun EtaSlotWebViewIsland(node: EtaUiNode.WebViewIsland) {
+private fun EtaSlotWebViewIsland(node: EtaUiNode.WebViewIsland, fillWidth: Boolean = true) {
     val context = LocalContext.current
     val webView = remember(node.url) {
         WebView(context).apply {
@@ -226,8 +233,7 @@ private fun EtaSlotWebViewIsland(node: EtaUiNode.WebViewIsland) {
     }
     AndroidView(
         factory = { webView },
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(220.dp))
             .height(node.heightDp.dp)
             .clip(RoundedCornerShape(12.dp)),
     )

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.plugin
 
 import io.github.mangi.eta.agent.browser.BrowserSessionProvider
+import io.github.mangi.eta.kernel.EtaMiddlewareStage
 import io.github.mangi.eta.kernel.EtaUiNode
 import io.github.mangi.eta.kernel.EtaUiSlotContribution
 import io.github.mangi.eta.kernel.EtaUiSlotValidator
@@ -37,6 +38,7 @@ object ExtensionPoints {
     val AGENT_TOOLS = ExtensionPoint<AgentToolContribution>("agent.tools", setOf(PluginCapability.AGENT_TOOLS))
     val AGENT_HOOKS = ExtensionPoint<EtapAgentHookContribution>("agent.hooks", setOf(PluginCapability.AGENT_HOOKS))
     val AGENT_TOOL_REVIEWS = ExtensionPoint<EtapToolReviewContribution>("agent.tool_reviews", setOf(PluginCapability.AGENT_HOOKS))
+    val AGENT_MIDDLEWARES = ExtensionPoint<EtapMiddlewareContribution>("agent.middleware", setOf(PluginCapability.AGENT_HOOKS))
 
     /** 系统提示片段：按优先级拼进提示，角色扮演/真实任务可分别限制。 */
     val PROMPT_SEGMENTS = ExtensionPoint<PromptSegment>("agent.prompt", setOf(PluginCapability.PROMPT))
@@ -563,6 +565,10 @@ data class ChatSlotContribution(
     val priority: Int = 0,
     val exclusive: Boolean = false,
     val nodes: List<EtaUiNode>,
+    /** 仅消息级槽位使用：any / user / assistant / system，缺省为 assistant。 */
+    val messageRole: String? = null,
+    /** 仅消息级槽位使用：只在该消息 id 上展示。 */
+    val messageId: String? = null,
 ) {
     init {
         EtaUiSlotValidator.validate(
@@ -574,8 +580,22 @@ data class ChatSlotContribution(
                 nodes = nodes,
             ),
         )
+        if (messageRole != null) {
+            require(messageRole in setOf("any", "user", "assistant", "system")) { "ETAP_CHAT_SLOT_MESSAGE_ROLE_INVALID" }
+        }
+        if (messageId != null) {
+            require(messageId.length in 1..200 && messageId.none { it.code < 0x20 }) { "ETAP_CHAT_SLOT_MESSAGE_ID_INVALID" }
+        }
     }
 }
+
+/** 外部 ETAP 包声明的 Agent 中间件；脚本返回 continue / replace / deny / retry 决策。 */
+data class EtapMiddlewareContribution(
+    val id: String,
+    val stage: EtaMiddlewareStage,
+    val priority: Int,
+    val script: String,
+)
 
 data class UiPageContribution(
     val id: String,
