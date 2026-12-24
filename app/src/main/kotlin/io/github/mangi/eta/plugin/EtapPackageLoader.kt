@@ -122,10 +122,17 @@ internal data class EtapExecutionBackendDefinition(
     val command: Boolean,
 )
 
+internal data class EtapSkillProviderDefinition(
+    val id: String,
+    val listScript: String,
+    val readScript: String,
+)
+
 internal data class LoadedEtapPackage(
     val manifest: PluginManifest,
     val tools: List<EtapToolDefinition>,
     val skills: List<SkillContribution> = emptyList(),
+    val skillProviders: List<EtapSkillProviderDefinition> = emptyList(),
     val promptSegments: List<PromptSegment> = emptyList(),
     val promptPresets: List<PromptPresetContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
@@ -167,6 +174,12 @@ internal data class LoadedEtapPackage(
                 )
             }
             skills.forEach { skill -> context.contribute(ExtensionPoints.SKILLS, skill) }
+            skillProviders.forEach { provider ->
+                context.contribute(
+                    ExtensionPoints.SKILL_PROVIDERS,
+                    SkillProviderContribution(provider.id, provider.listScript, provider.readScript),
+                )
+            }
             promptSegments.forEach { segment -> context.contribute(ExtensionPoints.PROMPT_SEGMENTS, segment) }
             promptPresets.forEach { preset -> context.contribute(ExtensionPoints.PROMPT_PRESETS, preset) }
             uiPages.forEach { page ->
@@ -446,6 +459,7 @@ internal object EtapPackageLoader {
     const val MAX_HOOKS = 32
     const val MAX_PROVIDER_ADAPTERS = 8
     const val MAX_SKILLS = 16
+    const val MAX_SKILL_PROVIDERS = 4
     const val MAX_PROMPT_SEGMENTS = 16
     const val MAX_PROMPT_TEXT_LENGTH = 4_000
     const val MAX_UI_PAGES = 8
@@ -1061,9 +1075,21 @@ internal object EtapPackageLoader {
                 } else hooks.isEmpty() && toolReviews.isEmpty() && middleware.isEmpty(),
             ) { "ETAP_HOOK_COUNT_INVALID" }
             val skillsJson = packageJson.optJSONArray("skills") ?: org.json.JSONArray()
+            require(!packageJson.has("skills") || packageJson.optJSONArray("skills") != null) {
+                "ETAP_SKILL_COUNT_INVALID"
+            }
+            val skillProvidersJson = packageJson.optJSONArray("skillProviders") ?: org.json.JSONArray()
+            require(!packageJson.has("skillProviders") || packageJson.optJSONArray("skillProviders") != null) {
+                "ETAP_SKILL_PROVIDER_PAYLOAD_INVALID"
+            }
             require(
-                if (PluginCapability.SKILLS in manifest.capabilities) skillsJson.length() in 1..MAX_SKILLS
-                else skillsJson.length() == 0,
+                if (PluginCapability.SKILLS in manifest.capabilities) {
+                    skillsJson.length() <= MAX_SKILLS &&
+                        skillProvidersJson.length() <= MAX_SKILL_PROVIDERS &&
+                        (skillsJson.length() > 0 || skillProvidersJson.length() > 0)
+                } else {
+                    skillsJson.length() == 0 && skillProvidersJson.length() == 0
+                },
             ) { "ETAP_SKILL_COUNT_INVALID" }
             val skillIds = mutableSetOf<String>()
             val skills = (0 until skillsJson.length()).map { index ->
@@ -1084,6 +1110,29 @@ internal object EtapPackageLoader {
                     "ETAP_SKILL_TOO_LARGE"
                 }
                 skill
+            }
+            val skillProviderIds = mutableSetOf<String>()
+            val skillProviders = (0 until skillProvidersJson.length()).map { index ->
+                val item = skillProvidersJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "listScript", "readScript"), setOf("id", "listScript", "readScript"))
+                val id = item.getString("id")
+                require(PAYLOAD_ID.matches(id) && skillProviderIds.add(id)) {
+                    "ETAP_SKILL_PROVIDER_ID_INVALID"
+                }
+                fun readProviderScript(key: String): String {
+                    val scriptPath = item.getString(key)
+                    require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                        "ETAP_SKILL_PROVIDER_SCRIPT_INVALID"
+                    }
+                    val scriptEntry = entries[scriptPath] ?: error("ETAP_SKILL_PROVIDER_SCRIPT_MISSING")
+                    return decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                        .also { require(it.isNotBlank()) { "ETAP_SKILL_PROVIDER_SCRIPT_EMPTY" } }
+                }
+                EtapSkillProviderDefinition(
+                    id = id,
+                    listScript = readProviderScript("listScript"),
+                    readScript = readProviderScript("readScript"),
+                )
             }
             require(!packageJson.has("mcpServers") || packageJson.optJSONArray("mcpServers") != null) {
                 "ETAP_MCP_PAYLOAD_INVALID"
@@ -1658,6 +1707,7 @@ internal object EtapPackageLoader {
                 manifest = manifest,
                 tools = tools,
                 skills = skills,
+                skillProviders = skillProviders,
                 promptSegments = promptSegments,
                 promptPresets = promptPresets,
                 uiPages = pages,
@@ -2101,8 +2151,10 @@ internal object EtapPackageLoader {
                 packageDefinition.hooks.size <= MAX_HOOKS && packageDefinition.toolReviews.size <= MAX_HOOKS && packageDefinition.middleware.size <= MAX_HOOKS &&
                 (PluginCapability.AGENT_WORKFLOW in manifest.capabilities) == packageDefinition.workflows.isNotEmpty() &&
                 packageDefinition.workflows.size <= MAX_HOOKS &&
-                (PluginCapability.SKILLS in manifest.capabilities) == packageDefinition.skills.isNotEmpty() &&
+                (PluginCapability.SKILLS in manifest.capabilities) ==
+                    (packageDefinition.skills.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty()) &&
                 packageDefinition.skills.size <= MAX_SKILLS &&
+                packageDefinition.skillProviders.size <= MAX_SKILL_PROVIDERS &&
                 (PluginCapability.PROMPT in manifest.capabilities) == packageDefinition.promptSegments.isNotEmpty() &&
                 packageDefinition.promptSegments.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&

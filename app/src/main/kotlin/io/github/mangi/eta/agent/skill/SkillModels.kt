@@ -25,6 +25,8 @@ data class SkillIndexEntry(
     val installed: Boolean = true,
     val pluginOwnerId: String? = null,
     val pluginGeneration: Long? = null,
+    /** 动态技能所属提供者；为空表示插件包内联的静态技能。 */
+    val pluginProviderId: String? = null,
 )
 
 /**

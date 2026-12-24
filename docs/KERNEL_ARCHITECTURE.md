@@ -101,6 +101,15 @@ Agent 主循环 / 中间件
 - 启用后自动注册进内核中间件链，禁用、崩溃、撤销能力或安全模式时按 owner 精确撤销。
 - 脚本收到的 payload 附带 `_etaMiddleware`（`id/stage/executionId/round/toolName/attempt`）元数据；脚本返回 `{decision:"continue"|"replace"|"deny"|"retry", payload?, payloadJson?, code?, message?, reason?, delayMs?}`，宿主负责校验、限时与错误隔离。
 
+### 动态技能提供者
+
+ETAP 外部包可在 `package.json` 中声明 `skillProviders: [{id, listScript, readScript}]`（需要 `SKILLS` 能力，最多 4 个），把技能枚举与正文读取交给隔离脚本按需生成：
+
+- 列表脚本返回 `{ "skills": [{ "id", "name", "description"?, "hasScripts"?, "hasReferences"?, "hasAssets"?, "hasEvals"? }] }` 或直接返回数组；读取脚本返回 `{ "name"?, "description"?, "body", "references"? }`。
+- 技能 id 由宿主命名空间化为 `<providerId>.<skillId>`；单个提供者最多 32 个技能，正文上限 64 KB，引用最多 32 条，列表输出上限 256 KB。
+- 动态技能与静态插件技能、磁盘技能共用同一技能索引和读取路径；插件禁用、崩溃、撤销能力或代次变化后立即从索引消失。
+- 脚本失败或输出不合法时失败关闭，不影响本轮其他技能。
+
 ## 扩展面规划
 
 | 扩展面 | 状态 |
@@ -116,7 +125,8 @@ Agent 主循环 / 中间件
 | Agent 中间件链原语（6 阶段 / Replace / Deny / Retry） | 已落地 |
 | Agent 中间件接入运行时模型/工具边界 | 已落地 |
 | 外部 ETAP 包声明并注册 Agent 中间件 | 已落地 |
-| 动态 Skill Provider、Web 路由、插件设置 schema、Locale | 规划中 |
+| 动态 Skill Provider（脚本枚举与按需读取） | 已落地 |
+| Web 路由、插件设置 Locale、设置字段高级类型 | 规划中 |
 | Cordis/Node 可选辅内核 | PoC 阶段规划 |
 
 ## 性能原则

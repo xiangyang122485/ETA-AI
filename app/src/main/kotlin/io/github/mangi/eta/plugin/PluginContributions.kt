@@ -51,6 +51,12 @@ object ExtensionPoints {
     /** 技能：进入技能索引，可按 id 读取正文；与磁盘 Skill 同一套 listing。 */
     val SKILLS = ExtensionPoint<SkillContribution>("agent.skills", setOf(PluginCapability.SKILLS))
 
+    /** 动态技能提供者：按需执行脚本枚举与读取技能，随插件启停自动出现或消失。 */
+    val SKILL_PROVIDERS = ExtensionPoint<SkillProviderContribution>(
+        "agent.skill_providers",
+        setOf(PluginCapability.SKILLS),
+    )
+
     /** MCP 服务器：http/stdio 定义并入本轮发现；进程内服务器请改用工具贡献。 */
     val MCP_SERVERS = ExtensionPoint<McpServerContribution>(
         "agent.mcp_servers",
@@ -535,6 +541,22 @@ data class SkillContribution(
     init {
         require(ID_PATTERN.matches(id)) { "invalid skill id: $id" }
         require(instructions.isNotBlank()) { "skill $id instructions are blank" }
+    }
+
+    private companion object {
+        val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    }
+}
+
+/** 动态技能提供者；脚本由宿主在隔离运行时中执行，输出需遵循轻量 JSON 协议。 */
+data class SkillProviderContribution(
+    val id: String,
+    val listScript: String,
+    val readScript: String,
+) {
+    init {
+        require(ID_PATTERN.matches(id)) { "invalid skill provider id: $id" }
+        require(listScript.isNotBlank() && readScript.isNotBlank()) { "skill provider $id scripts are blank" }
     }
 
     private companion object {
