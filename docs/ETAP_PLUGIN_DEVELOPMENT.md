@@ -62,12 +62,14 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 执行环境/backend | 对应 `execution_environment`、`execution_backend` 等 | 对应 payload | 部分能力受宿主功能、profile 和用户授权限制；backend 不接受 command=true |
 | TTS | `tts` | `tts` | 外部注册路径；需目标版本与设备验证 |
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
+| 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件模块，在 Node 侧车进程中运行；需用户明确授予，未授予/未启用不会部署到 rootfs |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
 
 ## 安全与发布清单
 
-- 只声明当前插件实际使用的 capability；解释为什么需要每项权限。需要调用可选 Node 侧车时声明并获授 `sidecar`，通过宿主 RPC `sidecar.health` / `sidecar.call` 访问，默认仅 `node.info`、`sidecar.echo` 可用，`js.eval` 还需用户在“设置 → 扩展 → 辅内核”中显式开启。
+- 只声明当前插件实际使用的 capability；解释为什么需要每项权限。需要调用可选 Node 侧车时声明并获授 `sidecar`，通过宿主 RPC `sidecar.health` / `sidecar.call` 访问，默认仅 `node.info`、`sidecar.echo`、`plugins.list`、`plugins.invoke` 可用，`js.eval` 还需用户在“设置 → 扩展 → 辅内核”中显式开启。
+- 需要把自己的 Node 模块交给侧车运行时，声明并获授 `sidecar_plugin`，在清单中提供 `sidecarPlugins: [{ id, entry, provides?, requires?, timeoutMs? }]`，入口放 `sidecar/<name>.mjs` 并默认导出 `setup(ctx)`；该能力会在 Node 进程中执行代码，不等同于 QuickJS 沙箱，只授予可信插件。启用后在“设置 → 扩展 → 辅内核”点“重新检测”以部署并启动模块。
 - 工具 schema 使用 `additionalProperties: false`，输入只做必要处理；拒绝默认执行写入/网络/设备操作。
 - 所有外部输入都视为不可信；不得将凭据写入 manifest、脚本、Skill 正文、日志或发布仓库。
 - 不提交真实 API key、访问令牌、私钥、设备地址、个人数据或本机路径。

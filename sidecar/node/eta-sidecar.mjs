@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Eta 可选 Node 侧车辅内核参考实现（PoC）。
-// 只监听本机回环地址；Android 主内核通过 EtaNodeSidecarKernel 调用 /rpc。
+// Eta 可选 Node 侧车辅内核：只监听本机回环地址，提供受控 RPC 与可插拔插件图。
+// 主内核通过 EtaNodeSidecarKernel 调用 /rpc；插件图从 --plugins 目录按依赖顺序加载。
 import http from 'node:http';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 function argValue(name, fallback) {
@@ -12,8 +14,10 @@ function argValue(name, fallback) {
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
 }
 
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(argValue('--port', '17890'));
 const tokenFile = argValue('--token-file', '');
+const pluginsDir = path.resolve(argValue('--plugins', path.join(scriptDir, 'plugins')));
 let token = argValue('--token', process.env.ETA_SIDECAR_TOKEN || '');
 if (!token && tokenFile) {
   try {
@@ -39,6 +43,20 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const MAX_REQUEST = 256 * 1024;
 const MAX_RESPONSE = 512 * 1024;
 const METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
+const PLUGIN_LIMIT = 32;
+const PLUGIN_MANIFEST_LIMIT = 64 * 1024;
+const PLUGIN_ENTRY_LIMIT = 256 * 1024;
+const PLUGIN_METHOD_LIMIT = 16;
+const PLUGIN_SERVICE_LIMIT = 8;
+const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9._-]{1,63}$/;
+const PLUGIN_ENTRY_PATTERN = /^[a-zA-Z0-9._-]{1,80}\.(mjs|js)$/;
+const SERVICE_ID_PATTERN = /^[a-z][a-z0-9._-]{1,79}$/;
+const PLUGIN_METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const PLUGIN_CAPABILITIES = ['node.info', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke'];
+
+function codedError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
 
 function send(res, status, payload) {
   const text = JSON.stringify(payload);
@@ -60,8 +78,8 @@ function fail(res, code, message) {
 
 function runEval(params) {
   const code = params && typeof params.code === 'string' ? params.code : '';
-  if (!code.trim()) throw Object.assign(new Error('code is required'), { code: 'SIDECAR_PARAMS_INVALID' });
-  if (code.length > 64 * 1024) throw Object.assign(new Error('code too long'), { code: 'SIDECAR_PARAMS_INVALID' });
+  if (!code.trim()) throw codedError('SIDECAR_PARAMS_INVALID', 'code is required');
+  if (code.length > 64 * 1024) throw codedError('SIDECAR_PARAMS_INVALID', 'code too long');
   const timeout = Math.min(Math.max(Number(params.timeoutMs) || 2000, 50), 5000);
   const logs = [];
   const sandbox = {
@@ -85,13 +103,330 @@ function runEval(params) {
   return { result: serialized, logs };
 }
 
-const server = http.createServer((req, res) => {
-  const path = (req.url || '').split('?')[0];
-  if (req.method === 'GET' && path === '/health') {
-    send(res, 200, { ok: true, name: 'eta-node-sidecar', version: process.version, protocol: 1 });
+function withTimeout(promise, timeoutMs, code) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(codedError(code, `timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer));
+}
+
+function stringList(value, limit, pattern) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > limit || value.some((item) => typeof item !== 'string' || !pattern.test(item))) {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'invalid service list');
+  }
+  if (new Set(value).size !== value.length) throw codedError('PLUGIN_MANIFEST_INVALID', 'duplicate service');
+  return value.slice();
+}
+
+const pluginStates = [];
+const pluginRuntimes = new Map();
+
+function listPlugins() {
+  return pluginStates.map((state) => ({
+    id: state.id,
+    name: state.name,
+    version: state.version,
+    state: state.state,
+    error: state.error || null,
+    provides: state.provides.slice(),
+    requires: state.requires.slice(),
+    methods: state.methods.slice(),
+    timeoutMs: state.timeoutMs,
+  }));
+}
+
+function readManifest(dir, directoryName) {
+  if (!PLUGIN_ID_PATTERN.test(directoryName)) {
+    throw codedError('PLUGIN_DIRECTORY_INVALID', 'plugin directory name is invalid');
+  }
+  const manifestPath = path.join(dir, 'plugin.json');
+  let stat;
+  try {
+    stat = fs.statSync(manifestPath);
+  } catch {
+    throw codedError('PLUGIN_MANIFEST_MISSING', 'plugin.json is missing');
+  }
+  if (!stat.isFile() || stat.size < 2 || stat.size > PLUGIN_MANIFEST_LIMIT) {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'plugin.json size is invalid');
+  }
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'plugin.json is not valid JSON');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'manifest must be an object');
+  }
+  const allowed = new Set(['id', 'name', 'version', 'description', 'entry', 'provides', 'requires', 'timeoutMs']);
+  if (Object.keys(raw).some((key) => !allowed.has(key))) {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'manifest contains an unknown field');
+  }
+  const id = raw.id;
+  if (typeof id !== 'string' || !PLUGIN_ID_PATTERN.test(id)) {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'invalid plugin id');
+  }
+  const entry = raw.entry;
+  if (typeof entry !== 'string' || !PLUGIN_ENTRY_PATTERN.test(entry)) {
+    throw codedError('PLUGIN_ENTRY_INVALID', 'entry must be a single module file name');
+  }
+  const entryPath = path.resolve(dir, entry);
+  if (!entryPath.startsWith(dir + path.sep)) {
+    throw codedError('PLUGIN_ENTRY_INVALID', 'entry escapes plugin directory');
+  }
+  let entryStat;
+  try {
+    entryStat = fs.statSync(entryPath);
+  } catch {
+    throw codedError('PLUGIN_ENTRY_MISSING', 'entry file is missing');
+  }
+  if (!entryStat.isFile() || entryStat.size < 1 || entryStat.size > PLUGIN_ENTRY_LIMIT) {
+    throw codedError('PLUGIN_ENTRY_INVALID', 'entry file size is invalid');
+  }
+  const timeoutMs = raw.timeoutMs === undefined ? 3000 : raw.timeoutMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 5000) {
+    throw codedError('PLUGIN_TIMEOUT_INVALID', 'timeoutMs must be 100..5000');
+  }
+  return {
+    id,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 120) : id,
+    version: typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim().slice(0, 64) : '0.0.0',
+    description: typeof raw.description === 'string' ? raw.description.slice(0, 240) : '',
+    entryPath,
+    timeoutMs,
+    provides: stringList(raw.provides, PLUGIN_SERVICE_LIMIT, SERVICE_ID_PATTERN),
+    requires: stringList(raw.requires, PLUGIN_SERVICE_LIMIT, SERVICE_ID_PATTERN),
+  };
+}
+
+async function instantiatePlugin(meta, serviceValues) {
+  let mod;
+  try {
+    mod = await import(`${pathToFileURL(meta.entryPath).href}?v=${Date.now()}`);
+  } catch (error) {
+    throw codedError('PLUGIN_IMPORT_FAILED', String(error && error.message ? error.message : error));
+  }
+  const setup = typeof mod.default === 'function' ? mod.default : mod.setup;
+  if (typeof setup !== 'function') {
+    throw codedError('PLUGIN_ENTRY_INVALID', 'entry must export a setup function');
+  }
+  const methods = new Map();
+  const provided = new Map();
+  const ctx = Object.freeze({
+    pluginId: meta.id,
+    registerMethod(name, handler) {
+      if (typeof name !== 'string' || !PLUGIN_METHOD_PATTERN.test(name)) {
+        throw codedError('PLUGIN_METHOD_INVALID', 'invalid method name');
+      }
+      if (typeof handler !== 'function') throw codedError('PLUGIN_METHOD_INVALID', 'method handler must be a function');
+      if (methods.has(name)) throw codedError('PLUGIN_METHOD_DUPLICATE', `method already registered: ${name}`);
+      if (methods.size >= PLUGIN_METHOD_LIMIT) throw codedError('PLUGIN_METHOD_LIMIT', 'too many methods');
+      methods.set(name, handler);
+    },
+    provide(service, value) {
+      if (!meta.provides.includes(service)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${service}`);
+      if (provided.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service provided twice: ${service}`);
+      provided.set(service, value === undefined ? null : value);
+    },
+    service(service) {
+      if (!meta.requires.includes(service) && !meta.provides.includes(service)) {
+        throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${service}`);
+      }
+      if (!serviceValues.has(service)) throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${service}`);
+      return serviceValues.get(service);
+    },
+    log(...items) {
+      console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String));
+    },
+  });
+  try {
+    await withTimeout(Promise.resolve().then(() => setup(ctx)), meta.timeoutMs, 'PLUGIN_SETUP_TIMEOUT');
+  } catch (error) {
+    if (error && error.code) throw error;
+    throw codedError('PLUGIN_SETUP_FAILED', String(error && error.message ? error.message : error));
+  }
+  for (const service of meta.provides) {
+    if (!provided.has(service)) throw codedError('PLUGIN_SERVICE_NOT_PROVIDED', `service not provided: ${service}`);
+  }
+  return { meta, methods, provided };
+}
+
+async function loadPlugins(root) {
+  if (!fs.existsSync(root)) {
+    console.log('[eta-sidecar] 插件目录不存在，跳过加载');
     return;
   }
-  if (req.method !== 'POST' || path !== '/rpc') {
+  let rootStat;
+  try {
+    rootStat = fs.statSync(root);
+  } catch {
+    return;
+  }
+  if (!rootStat.isDirectory()) {
+    console.log('[eta-sidecar] 插件路径不是目录，跳过加载');
+    return;
+  }
+  const directories = fs.readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .slice(0, PLUGIN_LIMIT);
+
+  const candidates = [];
+  const usedIds = new Set();
+  const serviceProviders = new Map();
+  for (const directoryName of directories) {
+    const dir = path.join(root, directoryName);
+    let meta = null;
+    try {
+      meta = readManifest(dir, directoryName);
+      if (usedIds.has(meta.id)) throw codedError('PLUGIN_ID_DUPLICATE', `duplicate plugin id: ${meta.id}`);
+      for (const service of meta.provides) {
+        if (serviceProviders.has(service)) {
+          throw codedError('PLUGIN_SERVICE_DUPLICATE', `service ${service} already provided by ${serviceProviders.get(service)}`);
+        }
+      }
+      usedIds.add(meta.id);
+      for (const service of meta.provides) serviceProviders.set(service, meta.id);
+      candidates.push({ dir, meta });
+    } catch (error) {
+      pluginStates.push({
+        id: meta ? meta.id : directoryName,
+        name: meta ? meta.name : directoryName,
+        version: meta ? meta.version : '0.0.0',
+        state: 'failed',
+        error: String(error && error.code ? error.code : 'PLUGIN_MANIFEST_INVALID').slice(0, 240),
+        provides: [],
+        requires: meta ? meta.requires.slice() : [],
+        methods: [],
+        timeoutMs: meta ? meta.timeoutMs : 3000,
+      });
+    }
+  }
+
+  const pending = candidates.slice();
+  const loadedServices = new Map();
+  const failedIds = new Set(pluginStates.filter((state) => state.state === 'failed').map((state) => state.id));
+  let progressed = true;
+  while (progressed && pending.length > 0) {
+    progressed = false;
+    for (let index = 0; index < pending.length;) {
+      const candidate = pending[index];
+      const missing = candidate.meta.requires.filter((service) => !loadedServices.has(service));
+      if (missing.length > 0) {
+        index += 1;
+        continue;
+      }
+      pending.splice(index, 1);
+      progressed = true;
+      try {
+        const runtime = await instantiatePlugin(candidate.meta, loadedServices);
+        pluginRuntimes.set(candidate.meta.id, runtime);
+        runtime.provided.forEach((value, service) => loadedServices.set(service, value));
+        pluginStates.push({
+          id: candidate.meta.id,
+          name: candidate.meta.name,
+          version: candidate.meta.version,
+          state: 'loaded',
+          error: null,
+          provides: candidate.meta.provides.slice(),
+          requires: candidate.meta.requires.slice(),
+          methods: Array.from(runtime.methods.keys()).sort(),
+          timeoutMs: candidate.meta.timeoutMs,
+        });
+      } catch (error) {
+        const code = error && error.code ? error.code : 'PLUGIN_LOAD_FAILED';
+        failedIds.add(candidate.meta.id);
+        pluginStates.push({
+          id: candidate.meta.id,
+          name: candidate.meta.name,
+          version: candidate.meta.version,
+          state: 'failed',
+          error: String(code).slice(0, 240),
+          provides: [],
+          requires: candidate.meta.requires.slice(),
+          methods: [],
+          timeoutMs: candidate.meta.timeoutMs,
+        });
+      }
+    }
+  }
+
+  for (const candidate of pending) {
+    const missing = candidate.meta.requires.filter((service) => !serviceProviders.has(service));
+    const failedDeps = candidate.meta.requires
+      .map((service) => serviceProviders.get(service))
+      .filter((provider) => provider && failedIds.has(provider));
+    const code = missing.length > 0
+      ? `PLUGIN_SERVICE_MISSING: ${missing.join(',')}`
+      : failedDeps.length > 0
+        ? `PLUGIN_DEPENDENCY_FAILED: ${[...new Set(failedDeps)].join(',')}`
+        : 'PLUGIN_DEPENDENCY_CYCLE';
+    pluginStates.push({
+      id: candidate.meta.id,
+      name: candidate.meta.name,
+      version: candidate.meta.version,
+      state: 'failed',
+      error: code.slice(0, 240),
+      provides: [],
+      requires: candidate.meta.requires.slice(),
+      methods: [],
+      timeoutMs: candidate.meta.timeoutMs,
+    });
+  }
+  pluginStates.sort((left, right) => left.id.localeCompare(right.id));
+  const loaded = pluginStates.filter((state) => state.state === 'loaded').length;
+  console.log(`[eta-sidecar] 侧车插件图：已加载 ${loaded} 个，失败 ${pluginStates.length - loaded} 个`);
+}
+
+async function invokePlugin(params) {
+  const pluginId = params && typeof params.plugin === 'string' ? params.plugin : '';
+  const method = params && typeof params.method === 'string' ? params.method : '';
+  const callParams = params && params.params !== undefined ? params.params : {};
+  if (!PLUGIN_ID_PATTERN.test(pluginId)) throw codedError('SIDECAR_PARAMS_INVALID', 'plugin id is invalid');
+  if (!PLUGIN_METHOD_PATTERN.test(method)) throw codedError('SIDECAR_PARAMS_INVALID', 'method is invalid');
+  if (callParams === null || typeof callParams !== 'object' || Array.isArray(callParams)) {
+    throw codedError('SIDECAR_PARAMS_INVALID', 'params must be an object');
+  }
+  const runtime = pluginRuntimes.get(pluginId);
+  if (!runtime) {
+    const state = pluginStates.find((item) => item.id === pluginId);
+    if (state && state.state === 'failed') {
+      throw codedError('PLUGIN_UNAVAILABLE', `plugin is not loaded: ${state.error || 'failed'}`);
+    }
+    throw codedError('PLUGIN_NOT_FOUND', `plugin not found: ${pluginId}`);
+  }
+  const handler = runtime.methods.get(method);
+  if (!handler) throw codedError('PLUGIN_METHOD_UNKNOWN', `plugin method not found: ${method}`);
+  const result = await withTimeout(
+    Promise.resolve().then(() => handler(callParams, { pluginId, method })),
+    runtime.meta.timeoutMs,
+    'PLUGIN_TIMEOUT',
+  );
+  try {
+    return JSON.parse(JSON.stringify(result === undefined ? null : result));
+  } catch {
+    throw codedError('PLUGIN_RESULT_INVALID', 'plugin result is not JSON serializable');
+  }
+}
+
+await loadPlugins(pluginsDir);
+
+const server = http.createServer((req, res) => {
+  const pathname = (req.url || '').split('?')[0];
+  if (req.method === 'GET' && pathname === '/health') {
+    send(res, 200, {
+      ok: true,
+      name: 'eta-node-sidecar',
+      version: process.version,
+      protocol: 1,
+      plugins: pluginStates.filter((state) => state.state === 'loaded').length,
+    });
+    return;
+  }
+  if (req.method !== 'POST' || pathname !== '/rpc') {
     send(res, 404, { ok: false, error: { code: 'SIDECAR_NOT_FOUND', message: 'not found' } });
     return;
   }
@@ -110,7 +445,7 @@ const server = http.createServer((req, res) => {
     }
     chunks.push(chunk);
   });
-  req.on('end', () => {
+  req.on('end', async () => {
     if (res.writableEnded) return;
     let message;
     try {
@@ -129,12 +464,23 @@ const server = http.createServer((req, res) => {
       if (method === 'node.info') {
         send(res, 200, {
           ok: true,
-          result: { version: process.version, protocol: 1, platform: process.platform, arch: process.arch, capabilities: ['node.info', 'sidecar.echo', 'js.eval'] },
+          result: {
+            version: process.version,
+            protocol: 1,
+            platform: process.platform,
+            arch: process.arch,
+            capabilities: PLUGIN_CAPABILITIES.slice(),
+            plugins: pluginStates.filter((state) => state.state === 'loaded').length,
+          },
         });
       } else if (method === 'sidecar.echo') {
         send(res, 200, { ok: true, result: params });
       } else if (method === 'js.eval') {
         send(res, 200, { ok: true, result: runEval(params) });
+      } else if (method === 'plugins.list') {
+        send(res, 200, { ok: true, result: { plugins: listPlugins(), count: pluginStates.length } });
+      } else if (method === 'plugins.invoke') {
+        send(res, 200, { ok: true, result: await invokePlugin(params) });
       } else {
         fail(res, 'SIDECAR_METHOD_UNKNOWN', `unknown method: ${method}`);
       }

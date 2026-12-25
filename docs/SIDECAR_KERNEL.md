@@ -29,13 +29,21 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 设置保存时重新注册并异步调度“准备 rootfs → 启动/复用进程 → 探活”；关闭开关或切到外部模式即停止内置进程并注销侧车。
 - `sidecar/node/eta-sidecar.mjs`
   - Node 22 参考侧车：仅监听 `127.0.0.1`；`GET /health`；`POST /rpc` 需 token。
-  - 方法：`node.info`（返回 `version/protocol/platform/arch/capabilities`）、`sidecar.echo`、`js.eval`（`node:vm`，单次最长 5 秒，同步执行，返回结果与捕获日志）。
+  - 方法：`node.info`（返回 `version/protocol/platform/arch/capabilities/plugins`）、`sidecar.echo`、`js.eval`（`node:vm`，单次最长 5 秒，同步执行，返回结果与捕获日志）、`plugins.list`、`plugins.invoke`。
+  - 插件图：启动时从 `--plugins <dir>`（默认脚本旁的 `plugins/`）按目录名排序读取最多 32 个插件目录；每个目录含 `plugin.json` 与单入口 `.mjs` 模块，模块默认导出 `setup(ctx)`；侧车按 `provides` / `requires` 服务声明做依赖排序，检测缺依赖、循环依赖、重复服务、重复 ID、初始化失败与超时，单个插件失败只标记自身，不影响内建方法和其他插件。
 - 宿主 RPC 与能力
   - `sidecar.list`：`[{id,displayName,kind}]`，只读。
   - `sidecar.health`：经 `AndroidSidecarCatalog` 校验插件已声明并获授 `sidecar` 能力且处于激活状态。
   - `sidecar.call`：`method` 必须符合 `^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$`，`params` 必须是 JSON 对象，结果解析为 JSON 后回传。
   - 授权失败错误码：`SIDECAR_UNAVAILABLE`（宿主未就绪）、`PLUGIN_DISABLED`（插件未激活）、`CAPABILITY_DENIED`（未声明/未获授 `sidecar`）。
-- 测试：`EtaSidecarKernelTest` 覆盖认证头、响应解包、能力解析、地址校验、注册表去重；`EtaSidecarRuntimeTest` 覆盖关闭即失败、白名单、`js.eval` 开关、重新配置、限流、连续失败熔断、探活重置；`EtaHostRpcTest` 覆盖 `sidecar.list/health/call` 与错误信封；`ZhHantStringLocaleGuardTest` 覆盖内置模式新增三语文案。
+  - `plugins.list` / `plugins.invoke` 已在侧车运行时白名单内；宿主 RPC `sidecar.call` 仍要求插件获授 `sidecar` 能力，受每 owner 60 次/分钟限流与 3 次失败熔断约束。
+- 侧车插件图与 ETAP 接入（r21）
+  - ETAP 清单新增可选 `sidecarPlugins`：`[{ id, entry, provides?, requires?, timeoutMs? }]`，必须声明并获授新能力 `sidecar_plugin`；`entry` 必须是包内 `sidecar/*.mjs`，单包最多 8 个模块、单脚本上限 256 KB、服务名最多各 8 个、`timeoutMs` 范围 `100..5000`（默认 3000）。
+  - 内置宿主只在插件处于启用态且用户授予 `sidecar_plugin` 时，把模块部署到 Eta Linux rootfs 的 `/opt/eta-sidecar/plugins/pkg__<owner>__<pluginId>/`（`plugin.json` 由宿主生成，入口统一为 `index.mjs`）；未启用、未授权或清单无效的包不会写入 rootfs。
+  - 插件目录同时包含内置示例 `eta.sample.text`（演示 `ctx.provide` / `ctx.service` / `ctx.registerMethod`）；已启用包更新或撤销后，在“设置 → 扩展 → 辅内核”点“重新检测”或重新保存，宿主会比较插件目录摘要并在变化时重启侧车。
+  - 侧车模块 API：`setup(ctx)` 中可调用 `ctx.registerMethod(name, handler)`（最多 16 个，handler 可返回 Promise，单次调用受该插件 `timeoutMs` 限制）、`ctx.provide(service, value)`（只能提供清单声明的服务，且必须提供）、`ctx.service(service)`（只能读取清单声明的 `requires` / `provides` 服务）、`ctx.log(...)`。方法结果必须可 JSON 序列化。
+  - `plugins.invoke` 参数 `{plugin, method, params?}`；错误码包括 `PLUGIN_NOT_FOUND`、`PLUGIN_UNAVAILABLE`、`PLUGIN_METHOD_UNKNOWN`、`PLUGIN_TIMEOUT`、`PLUGIN_RESULT_INVALID`、`SIDECAR_PARAMS_INVALID`；列表状态包含 `loaded` / `failed` 及 `PLUGIN_SERVICE_MISSING`、`PLUGIN_DEPENDENCY_CYCLE`、`PLUGIN_DEPENDENCY_FAILED`、`PLUGIN_SERVICE_DUPLICATE`、`PLUGIN_SETUP_FAILED` 等原因。
+  - 测试：`EtaSidecarKernelTest` 覆盖认证头、响应解包、能力解析、地址校验、注册表去重；`EtaSidecarRuntimeTest` 覆盖关闭即失败、白名单（含 `plugins.list/invoke`）、`js.eval` 开关、重新配置、限流、连续失败熔断、探活重置；`EtaHostRpcTest` 覆盖 `sidecar.list/health/call` 与错误信封；`EtapSidecarPluginPackageTest` 覆盖清单解析、入口越界拒绝、能力载荷一致性、部署目录生成与摘要；`ZhHantStringLocaleGuardTest` 覆盖内置模式新增三语文案。
 
 ## 在 Android 上使用（推荐：Eta Linux 内置模式）
 
@@ -44,6 +52,8 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 3. 也可以先手动在 Eta 的 Linux 环境/终端里安装 `node` profile，再回到本页点击“重新检测”。
 4. 状态应显示“已连接”、Node 版本、协议版本与能力列表；Linux 环境、Node、侧车进程三行均显示“已就绪/运行中”。
 5. 需要 `js.eval` 时单独开启开关；插件清单必须声明 `capabilities: ["sidecar"]` 并由用户授予该能力，脚本内通过 `hostCall("sidecar.health", "{}")` / `hostCall("sidecar.call", "{\"method\":\"sidecar.echo\",\"params\":{}}")` 调用。
+6. 查看侧车插件图：调用 `sidecar.call`，`method` 为 `plugins.list`；调用示例插件：`method` 为 `plugins.invoke`，`params` 为 `{"plugin":"eta.sample.text","method":"format","params":{"text":"eta","mode":"reverse"}}`。
+7. 向侧车提交自己的模块：ETAP 插件声明 `capabilities:["sidecar_plugin"]` 与 `sidecarPlugins:[{"id":"acme.echo","entry":"sidecar/echo.mjs","provides":["acme.echo"],"timeoutMs":2000}]`，模块 `export default function setup(ctx){ ctx.provide("acme.echo", {...}); ctx.registerMethod("hello", (params) => ({ok:true})); }`；安装、授权并启用后，在“设置 → 扩展 → 辅内核”点“重新检测”让宿主部署并重启侧车。
 
 ### 外部回环模式（可选）
 
@@ -58,5 +68,6 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - proot 与 App 共享网络命名空间，Node 只监听 `127.0.0.1`；若设备/ROM 隔离了回环或 17890 被占用，会表现为 `START_TIMEOUT` / `START_FAILED`，此时可改用外部回环模式排查。
 - 侧车默认关闭，设置页关闭开关即停止内置进程、注销并释放调用面；主内核在侧车不可用、超时或熔断时直接返回结构化错误，不阻塞聊天主链路。
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
-- 后续如要让 Node/Cordis 插件复用 ETAP 清单，需要再定义侧车侧插件加载、服务图与能力授权协议；当前侧车仍是无插件图的受控 RPC 运行时。
-- 可扩展方向：Python/Cordis 侧车、按能力路由、侧车插件市场；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
+- 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 QuickJS 沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
+- 侧车插件图当前是“单文件入口 + 服务依赖排序 + 注册方法”的受控模块图，不直接兼容 DSH/Cordis 的插件 API；DSH 风格压缩包仍按 `DshPackageCompat` 提取声明式 Skills/Prompts，Node 执行体不会被自动搬运或运行。
+- 可扩展方向：Python/Cordis 侧车、按能力路由、侧车插件市场、插件热重载；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

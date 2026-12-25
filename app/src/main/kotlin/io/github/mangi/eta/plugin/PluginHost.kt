@@ -391,6 +391,7 @@ class PluginHost(
             PluginCapability.TTS,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.SECRETS,
+            PluginCapability.SIDECAR_PLUGIN,
         )
         require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
             (PluginCapability.TERMINAL !in manifest.capabilities ||
