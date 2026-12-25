@@ -102,6 +102,8 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     PluginCapability.MCP -> R.string.route_mcp_servers
     PluginCapability.MODEL -> R.string.plugins_capability_model
     PluginCapability.NETWORK -> R.string.plugins_capability_network
+    PluginCapability.IMAGE_GENERATION -> R.string.plugins_capability_image_generation
+    PluginCapability.MULTIMODAL_GENERATION -> R.string.plugins_capability_multimodal_generation
     PluginCapability.EXECUTION_ENVIRONMENT -> R.string.plugins_capability_execution_environment
     PluginCapability.TERMINAL -> R.string.plugins_capability_terminal
     PluginCapability.STORAGE -> R.string.plugins_capability_storage

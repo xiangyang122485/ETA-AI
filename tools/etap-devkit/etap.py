@@ -31,7 +31,7 @@ ALLOWED_CAPABILITIES = {
     "tts", "execution_backend", "agent_tools", "agent_observer", "agent_workflow",
     "agent_hooks", "skills", "prompt", "prompt_override", "ui", "mcp", "model",
     "network", "secrets", "context", "scheduler", "event", "background_events",
-    "execution_environment", "terminal", "storage", "files", "device", "ui_automation", "image_generation",
+    "execution_environment", "terminal", "storage", "files", "device", "ui_automation", "image_generation", "multimodal_generation",
 }
 
 
@@ -189,8 +189,10 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         errors.append("声明 mcp 时必须同时声明 network")
     if "model" in cap_set and "network" not in cap_set:
         errors.append("声明 model 时必须同时声明 network")
-    if "network" in cap_set and not ({"mcp", "model", "image_generation"} & cap_set):
-        errors.append("network 不能单独声明，必须与 mcp、model 或 image_generation 配套")
+    if "network" in cap_set and not ({"mcp", "model", "image_generation", "multimodal_generation"} & cap_set):
+        errors.append("network 不能单独声明，必须与 mcp、model、image_generation 或 multimodal_generation 配套")
+    if "multimodal_generation" in cap_set and "network" not in cap_set:
+        errors.append("声明 multimodal_generation 时必须同时声明 network")
     if "execution_environment" in cap_set and "terminal" not in cap_set:
         errors.append("execution_environment 必须同时声明 terminal")
     if "storage" in cap_set and "execution_environment" not in cap_set:

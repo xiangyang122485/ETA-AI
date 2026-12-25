@@ -3301,6 +3301,8 @@
   <string name="plugins_capability_model">模型访问</string>
   <string name="plugins_capability_prompt_override">替换助手核心人格与行为提示</string>
   <string name="plugins_capability_network">网络访问</string>
+    <string name="plugins_capability_image_generation">AI 生图</string>
+    <string name="plugins_capability_multimodal_generation">多模态生成（图片、视频、音频）</string>
   <string name="plugins_capability_execution_environment">Linux 执行环境</string>
   <string name="plugins_capability_terminal">终端访问</string>
   <string name="plugins_capability_storage">插件 Linux 根文件系统存储</string>

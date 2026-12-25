@@ -65,8 +65,34 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 QuickJS `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
 | 可信 DEX 插件 | `agent_tools` | `tools` + `dex/className` + `dex/*.dex` | 仅信任来源；宿主进程内 `DexClassLoader` 加载，只支持模型工具，无沙箱/能力强制隔离 |
+| 多模态生成结果桥 | `agent_tools` + `multimodal_generation` + `network` | 工具返回 `media_request` | 支持 image/video/audio 的 HTTPS 下载、落盘与聊天原生卡片展示；旧 `image_generation` + `image_request` 继续兼容 |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
+
+## 多模态生成工具结果契约
+
+需要把自己服务生成的图片、视频或音频直接渲染在聊天界面里时，在 `manifest.capabilities` 声明 `multimodal_generation` 与 `network`，并给工具声明 `requiredCapabilities: ["multimodal_generation"]`。工具脚本返回的 JSON 放入 `media_request`：
+
+```json
+{
+  "ok": true,
+  "media_request": {
+    "kind": "video",
+    "url": "https://example.com/generated.mp4",
+    "prompt": "海边日落延时摄影",
+    "model": "my-video-model",
+    "aspect_ratio": "16:9",
+    "resolution": "720p",
+    "duration": 8
+  }
+}
+```
+
+- `kind` 必须是 `image`、`video` 或 `audio`；`url` 必须是 HTTPS 且不超过 4096 字符。
+- 可选字段：`prompt`、`model`、`aspect_ratio`、`resolution`、`duration`（视频 1–60 秒；音频可用 `duration_seconds`）、`voice`、`speed`（0.5–2.0）。
+- 宿主会校验响应 `Content-Type` 前缀（`image/`、`video/`、`audio/`）并限制大小（图片 20 MiB、视频 200 MiB、音频 50 MiB），下载后保存到受管目录并把结构化展示负载写入 `command`，聊天流会按媒体类型渲染原生图片、视频或音频卡片。
+- 旧插件可继续使用 `image_generation` 能力和 `image_request` 字段，宿主会按图片请求兼容处理；新插件建议统一使用 `media_request`。
+- 生成请求只是结果下载与展示桥，真正的生成 API 调用、密钥管理和参数逻辑仍由插件自己完成，并要遵守自己的能力声明与用户授权。
 
 ## 可信 DEX 插件（实验）
 

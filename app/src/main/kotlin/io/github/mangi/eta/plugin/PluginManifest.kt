@@ -16,6 +16,8 @@ object PluginCapability {
     const val UI_AUTOMATION = "ui_automation"
     const val DEVICE = "device"
     const val IMAGE_GENERATION = "image_generation"
+    /** 统一多模态生成：插件工具可返回 image/video/audio 生成结果并由宿主落盘展示。 */
+    const val MULTIMODAL_GENERATION = "multimodal_generation"
     const val STORAGE = "storage"
     const val UI = "ui"
     const val PROMPT = "prompt"
@@ -44,10 +46,10 @@ object PluginCapability {
     const val EXECUTION_ENVIRONMENT = "execution_environment"
     const val EXECUTION_BACKEND = "execution_backend"
 
-    val agentToolRequirements: Set<String> = setOf(FILES, TERMINAL, NETWORK, DEVICE, UI_AUTOMATION, IMAGE_GENERATION)
+    val agentToolRequirements: Set<String> = setOf(FILES, TERMINAL, NETWORK, DEVICE, UI_AUTOMATION, IMAGE_GENERATION, MULTIMODAL_GENERATION)
 
     val all: Set<String> = setOf(
-        NETWORK, FILES, TERMINAL, MCP, MODEL, UI_AUTOMATION, DEVICE, IMAGE_GENERATION, STORAGE, UI, PROMPT, PROMPT_OVERRIDE, SKILLS, SERVICES,
+        NETWORK, FILES, TERMINAL, MCP, MODEL, UI_AUTOMATION, DEVICE, IMAGE_GENERATION, MULTIMODAL_GENERATION, STORAGE, UI, PROMPT, PROMPT_OVERRIDE, SKILLS, SERVICES,
         AGENT_TOOLS, AGENT_HOOKS, AGENT_OBSERVER, AGENT_WORKFLOW, EXECUTION_ENVIRONMENT, SCHEDULER, EVENT, BACKGROUND_EVENTS, CONTEXT,
         TTS, EXECUTION_BACKEND, SECRETS, SIDECAR, SIDECAR_PLUGIN,
     )

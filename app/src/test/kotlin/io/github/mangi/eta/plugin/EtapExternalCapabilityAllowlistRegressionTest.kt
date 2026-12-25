@@ -78,7 +78,7 @@ class EtapExternalCapabilityAllowlistRegressionTest {
         assertEquals(
             PluginCapability.all - PluginCapability.MODEL - PluginCapability.FILES -
                 PluginCapability.DEVICE - PluginCapability.UI_AUTOMATION - PluginCapability.PROMPT_OVERRIDE -
-                PluginCapability.SECRETS - PluginCapability.IMAGE_GENERATION,
+                PluginCapability.SECRETS - PluginCapability.IMAGE_GENERATION - PluginCapability.MULTIMODAL_GENERATION,
             allowed + hostOnly + PluginCapability.SCHEDULER + PluginCapability.TTS +
                 PluginCapability.EXECUTION_BACKEND + PluginCapability.SIDECAR_PLUGIN,
         )

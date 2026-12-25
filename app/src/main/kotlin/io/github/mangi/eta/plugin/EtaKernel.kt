@@ -1154,6 +1154,7 @@ internal object EtaKernel {
                 PluginCapability.DEVICE,
                 PluginCapability.UI_AUTOMATION,
                 PluginCapability.IMAGE_GENERATION,
+                PluginCapability.MULTIMODAL_GENERATION,
                 PluginCapability.TTS,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,

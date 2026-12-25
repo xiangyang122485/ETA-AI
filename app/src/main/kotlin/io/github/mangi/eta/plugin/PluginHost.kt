@@ -390,6 +390,7 @@ class PluginHost(
             PluginCapability.DEVICE,
             PluginCapability.UI_AUTOMATION,
             PluginCapability.IMAGE_GENERATION,
+            PluginCapability.MULTIMODAL_GENERATION,
             PluginCapability.TTS,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.SECRETS,
@@ -414,8 +415,12 @@ class PluginHost(
         ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.NETWORK !in manifest.capabilities ||
             PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
-                PluginCapability.IMAGE_GENERATION in manifest.capabilities
+                PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
+                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.STORAGE !in manifest.capabilities ||
             packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_SET_INVALID" }
