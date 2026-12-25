@@ -3312,6 +3312,8 @@
   <string name="plugins_capability_event">背景事件訂閱</string>
   <string name="plugins_capability_ui">宣告式介面</string>
   <string name="plugins_capability_secrets">外掛密鑰</string>
+  <string name="plugins_capability_sidecar">側車核心呼叫</string>
+  <string name="plugins_capability_sidecar_plugin">側車外掛模組（執行 Node 程式碼）</string>
   <string name="plugins_configure_settings">設定外掛設定</string>
   <string name="plugins_settings_count">%1$d 項設定</string>
   <string name="plugins_settings_title">%1$s 設定</string>

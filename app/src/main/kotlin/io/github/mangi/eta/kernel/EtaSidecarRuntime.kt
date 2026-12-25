@@ -243,7 +243,7 @@ class EtaSidecarRuntime(
         const val CIRCUIT_COOLDOWN_MS = 30_000L
         const val RATE_LIMIT_WINDOW_MS = 60_000L
         const val RATE_LIMIT_MAX = 60
-        val PUBLIC_METHODS = setOf("node.info", "sidecar.echo")
+        val PUBLIC_METHODS = setOf("node.info", "sidecar.echo", "plugins.list", "plugins.invoke")
     }
 }
 

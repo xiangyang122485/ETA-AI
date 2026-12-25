@@ -135,12 +135,22 @@ internal data class EtapWebRouteDefinition(
     val script: String,
 )
 
+/** ETAP 包向可选辅内核提交的 Node 插件模块；脚本在侧车进程中执行，不在 QuickJS 沙箱中。 */
+internal data class EtapSidecarPluginDefinition(
+    val id: String,
+    val script: String,
+    val provides: List<String> = emptyList(),
+    val requires: List<String> = emptyList(),
+    val timeoutMs: Int = 3000,
+)
+
 internal data class LoadedEtapPackage(
     val manifest: PluginManifest,
     val tools: List<EtapToolDefinition>,
     val skills: List<SkillContribution> = emptyList(),
     val skillProviders: List<EtapSkillProviderDefinition> = emptyList(),
     val webRoutes: List<EtapWebRouteDefinition> = emptyList(),
+    val sidecarPlugins: List<EtapSidecarPluginDefinition> = emptyList(),
     val promptSegments: List<PromptSegment> = emptyList(),
     val promptPresets: List<PromptPresetContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
@@ -488,6 +498,9 @@ internal object EtapPackageLoader {
     const val MAX_MCP_SERVERS = 8
     const val MAX_MCP_TEXT_LENGTH = 2_000
     const val MAX_CONTEXT_SOURCES = 16
+    const val MAX_SIDECAR_PLUGINS = 8
+    const val MAX_SIDECAR_SERVICES = 8
+    const val MAX_SIDECAR_SCRIPT_BYTES = 256 * 1024
     const val MAX_EXECUTION_BACKENDS = 8
     const val MAX_EXECUTION_BACKEND_ALIASES = 16
     const val MAX_EXECUTION_BACKEND_LABEL_CHARS = 128
@@ -498,6 +511,9 @@ internal object EtapPackageLoader {
 
     private const val MANIFEST_ENTRY = "manifest.json"
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
+    private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9._-]{1,80}\\.mjs$")
+    private val SIDECAR_PLUGIN_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
@@ -517,12 +533,12 @@ internal object EtapPackageLoader {
                 require(seenNames.add(entry.name)) { "ETAP_ENTRY_INVALID" }
                 require(seenNames.size <= MAX_ENTRIES) { "ETAP_TOO_MANY_ENTRIES" }
                 if (entry.isDirectory) {
-                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" ||
+                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" || entry.name == "sidecar/" ||
                         entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/"
                     ) { "ETAP_ENTRY_PATH_INVALID" }
                     continue
                 }
-                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || THEME_ASSET_PATH.matches(entry.name)) {
+                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || SIDECAR_SCRIPT_PATH.matches(entry.name) || THEME_ASSET_PATH.matches(entry.name)) {
                     "ETAP_ENTRY_PATH_INVALID"
                 }
                 entries[entry.name] = entry
@@ -589,6 +605,7 @@ internal object EtapPackageLoader {
                 PluginCapability.DEVICE,
                 PluginCapability.UI_AUTOMATION,
                 PluginCapability.IMAGE_GENERATION,
+                PluginCapability.SIDECAR_PLUGIN,
             )
             require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
                 (PluginCapability.STORAGE !in manifest.capabilities ||
@@ -1148,6 +1165,57 @@ internal object EtapPackageLoader {
                     listScript = readProviderScript("listScript"),
                     readScript = readProviderScript("readScript"),
                 )
+            }
+            val sidecarPluginsJson = packageJson.optJSONArray("sidecarPlugins") ?: org.json.JSONArray()
+            require(!packageJson.has("sidecarPlugins") || packageJson.optJSONArray("sidecarPlugins") != null) {
+                "ETAP_SIDECAR_PLUGIN_PAYLOAD_INVALID"
+            }
+            require(sidecarPluginsJson.length() <= MAX_SIDECAR_PLUGINS &&
+                (PluginCapability.SIDECAR_PLUGIN in manifest.capabilities || sidecarPluginsJson.length() == 0)
+            ) { "ETAP_SIDECAR_PLUGIN_COUNT_INVALID" }
+            val sidecarPluginIds = mutableSetOf<String>()
+            val sidecarPlugins = (0 until sidecarPluginsJson.length()).map { index ->
+                val item = sidecarPluginsJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "entry", "provides", "requires", "timeoutMs"), setOf("id", "entry"))
+                val id = item.getString("id")
+                require(SIDECAR_PLUGIN_ID.matches(id) && sidecarPluginIds.add(id)) {
+                    "ETAP_SIDECAR_PLUGIN_ID_INVALID"
+                }
+                val scriptPath = item.getString("entry")
+                require(SIDECAR_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_SIDECAR_PLUGIN_ENTRY_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SIDECAR_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" } }
+                fun serviceList(key: String): List<String> {
+                    require(!item.has(key) || item.optJSONArray(key) != null) {
+                        "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID"
+                    }
+                    val array = item.optJSONArray(key) ?: return emptyList()
+                    require(array.length() <= MAX_SIDECAR_SERVICES) { "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID" }
+                    return (0 until array.length()).map { serviceIndex ->
+                        require(array.opt(serviceIndex) is String) { "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID" }
+                        array.getString(serviceIndex).also {
+                            require(SIDECAR_SERVICE_ID.matches(it)) { "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID" }
+                        }
+                    }.also { list -> require(list.distinct().size == list.size) { "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID" } }
+                }
+                val timeoutMs = if (item.has("timeoutMs")) {
+                    require(item.opt("timeoutMs") is Number) { "ETAP_SIDECAR_PLUGIN_TIMEOUT_INVALID" }
+                    item.getInt("timeoutMs")
+                } else 3000
+                require(timeoutMs in 100..5000) { "ETAP_SIDECAR_PLUGIN_TIMEOUT_INVALID" }
+                EtapSidecarPluginDefinition(
+                    id = id,
+                    script = script,
+                    provides = serviceList("provides"),
+                    requires = serviceList("requires"),
+                    timeoutMs = timeoutMs,
+                )
+            }
+            require((PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == sidecarPlugins.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             require(!packageJson.has("mcpServers") || packageJson.optJSONArray("mcpServers") != null) {
                 "ETAP_MCP_PAYLOAD_INVALID"
@@ -1757,6 +1825,7 @@ internal object EtapPackageLoader {
                 skills = skills,
                 skillProviders = skillProviders,
                 webRoutes = webRoutes,
+                sidecarPlugins = sidecarPlugins,
                 promptSegments = promptSegments,
                 promptPresets = promptPresets,
                 uiPages = pages,
@@ -1948,6 +2017,7 @@ internal object EtapPackageLoader {
             PluginCapability.DEVICE,
             PluginCapability.UI_AUTOMATION,
             PluginCapability.IMAGE_GENERATION,
+            PluginCapability.SIDECAR_PLUGIN,
         )
         val hasSecretSettings = packageDefinition.settingsSchema?.fields?.any(EtapSettingField::secret) == true
         require((PluginCapability.SECRETS in manifest.capabilities) == hasSecretSettings) {
@@ -2191,6 +2261,20 @@ internal object EtapPackageLoader {
                 throw IllegalArgumentException(failure.code, failure)
             }
             require(chatSlotIdsForValidation.add(contribution.id)) { "ETAP_CHAT_SLOT_ID_INVALID" }
+        }
+        require(packageDefinition.sidecarPlugins.size <= MAX_SIDECAR_PLUGINS &&
+            (PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == packageDefinition.sidecarPlugins.isNotEmpty()
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        val sidecarPluginIdsForValidation = mutableSetOf<String>()
+        packageDefinition.sidecarPlugins.forEach { plugin ->
+            require(SIDECAR_PLUGIN_ID.matches(plugin.id) && sidecarPluginIdsForValidation.add(plugin.id) &&
+                plugin.script.isNotBlank() && plugin.script.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_SCRIPT_BYTES &&
+                plugin.provides.size <= MAX_SIDECAR_SERVICES && plugin.requires.size <= MAX_SIDECAR_SERVICES &&
+                plugin.provides.distinct().size == plugin.provides.size &&
+                plugin.requires.distinct().size == plugin.requires.size &&
+                plugin.provides.all(SIDECAR_SERVICE_ID::matches) && plugin.requires.all(SIDECAR_SERVICE_ID::matches) &&
+                plugin.timeoutMs in 100..5000
+            ) { "ETAP_SIDECAR_PLUGIN_INVALID" }
         }
         require(
             (PluginCapability.AGENT_TOOLS in manifest.capabilities) == packageDefinition.tools.isNotEmpty() &&

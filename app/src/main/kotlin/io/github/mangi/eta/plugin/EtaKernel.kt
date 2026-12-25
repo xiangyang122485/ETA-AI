@@ -1086,6 +1086,7 @@ internal object EtaKernel {
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
+                PluginCapability.SIDECAR_PLUGIN,
             ),
             logger = { message -> AndroidAgentLogger.warn("plugin: $message") },
             builtInCapabilityGrants = BuiltinPlugins.trustedCapabilities,

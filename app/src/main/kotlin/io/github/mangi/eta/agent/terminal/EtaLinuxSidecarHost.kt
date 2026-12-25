@@ -7,6 +7,11 @@ import io.github.mangi.eta.agent.terminal.linux.linuxPackageProfileReady
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.kernel.EtaNodeSidecarKernel
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.EtaSidecarPluginDeployer
+import io.github.mangi.eta.plugin.EtapPackageLoader
+import io.github.mangi.eta.plugin.PluginCapability
+import io.github.mangi.eta.plugin.PluginHost
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -33,11 +38,15 @@ internal object EtaLinuxSidecarHost {
     private const val PREFS = "eta_sidecar_host"
     private const val KEY_TASK_ID = "task_id"
     private const val KEY_DISTRIBUTION = "distribution"
+    private const val KEY_PLUGINS_DIGEST = "plugins_digest"
     private const val RECORDS_FILE = "sidecar-daemon.json"
     private const val SCRIPT_ASSET = "sidecar/eta-sidecar.mjs"
     private const val HOST_DIR = "/opt/eta-sidecar"
     private const val GUEST_SCRIPT = "$HOST_DIR/eta-sidecar.mjs"
     private const val GUEST_TOKEN_FILE = "$HOST_DIR/token"
+    private const val GUEST_PLUGINS_DIR = "$HOST_DIR/plugins"
+    private const val SAMPLE_MANIFEST_ASSET = "sidecar/plugins/eta.sample.text/plugin.json"
+    private const val SAMPLE_SCRIPT_ASSET = "sidecar/plugins/eta.sample.text/index.mjs"
     private const val GUEST_CWD = "/workspace"
     private const val DEFAULT_PORT = 17890
     private const val HEALTH_POLL_ATTEMPTS = 32
@@ -76,8 +85,9 @@ internal object EtaLinuxSidecarHost {
         if (!envReady) return baseState.copy(error = "LINUX_ENVIRONMENT_NOT_READY", detail = rootfs.absolutePath)
         if (!nodeReady) return baseState.copy(error = "NODE_RUNTIME_MISSING", detail = distribution.wireName)
 
-        val prepError = runCatching { prepareRootfs(app, rootfs, token) }.exceptionOrNull()
-        if (prepError != null) {
+        val deployedDigest = try {
+            prepareRootfs(app, rootfs, token)
+        } catch (prepError: Throwable) {
             return baseState.copy(
                 error = "HOST_WRITE_FAILED",
                 detail = prepError.message?.take(160) ?: prepError.javaClass.simpleName,
@@ -93,14 +103,17 @@ internal object EtaLinuxSidecarHost {
             val status = runCatching {
                 supervisor.list().firstOrNull { it.task.id == existingId && it.task.environment == distribution.terminalEnvironment }
             }.getOrNull()
-            if (status?.running == true && waitForHealth(normalizedEndpoint, token, EXISTING_HEALTH_POLL_ATTEMPTS)) {
+            val digestMatches = prefs.getString(KEY_PLUGINS_DIGEST, null) == deployedDigest
+            if (status?.running == true && digestMatches &&
+                waitForHealth(normalizedEndpoint, token, EXISTING_HEALTH_POLL_ATTEMPTS)
+            ) {
                 return baseState.copy(running = true, taskId = existingId)
             }
             runCatching { supervisor.stop(existingId) }
-            prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).apply()
+            prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
         }
 
-        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE"
+        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE --plugins $GUEST_PLUGINS_DIR"
         val identity = if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
             ExecutionIdentity.USER
         } else {
@@ -121,7 +134,11 @@ internal object EtaLinuxSidecarHost {
                 detail = "${started.code}: ${started.message}",
             )
         }
-        prefs.edit().putString(KEY_TASK_ID, task.id).putString(KEY_DISTRIBUTION, distribution.wireName).apply()
+        prefs.edit()
+            .putString(KEY_TASK_ID, task.id)
+            .putString(KEY_DISTRIBUTION, distribution.wireName)
+            .putString(KEY_PLUGINS_DIGEST, deployedDigest)
+            .apply()
 
         val deadlineAttempts = HEALTH_POLL_ATTEMPTS
         repeat(deadlineAttempts) { index ->
@@ -132,7 +149,7 @@ internal object EtaLinuxSidecarHost {
             if (record?.completedAt != null || record?.exitCode != null) {
                 val tail = runCatching { supervisor.readLogs(task.id, 1600).text }.getOrDefault("").trim()
                 runCatching { supervisor.stop(task.id) }
-                prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).apply()
+                prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
                 return baseState.copy(
                     error = "START_FAILED",
                     detail = tail.ifBlank { "进程提前退出（exit=${record.exitCode}）" }.take(160),
@@ -160,7 +177,7 @@ internal object EtaLinuxSidecarHost {
             val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution)
             runCatching { supervisor(app, rootfs).stop(taskId) }
         }
-        prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).apply()
+        prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
     }
 
     private fun supervisor(app: Context, rootfs: File): DetachedTaskSupervisor = DetachedTaskSupervisor(
@@ -169,11 +186,12 @@ internal object EtaLinuxSidecarHost {
         linuxRootfsPath = rootfs.absolutePath,
     )
 
-    private fun prepareRootfs(app: Context, rootfs: File, token: String) {
+    /** 写入侧车脚本、令牌和插件目录，返回本次部署内容的稳定摘要。 */
+    private fun prepareRootfs(app: Context, rootfs: File, token: String): String {
         val dir = File(rootfs, "opt/eta-sidecar")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建侧车目录")
         val script = File(dir, "eta-sidecar.mjs")
-        val source = app.assets.open(SCRIPT_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val source = readAsset(app, SCRIPT_ASSET)
         if (!script.isFile || runCatching { script.readText() }.getOrNull() != source) {
             script.writeText(source)
         }
@@ -189,7 +207,73 @@ internal object EtaLinuxSidecarHost {
             tokenFile.setReadable(true, true)
             tokenFile.setWritable(true, true)
         }
+        val desired = EtaSidecarPluginDeployer.desiredFiles(
+            bundles = collectEtapSidecarBundles(app),
+            sampleManifest = readAsset(app, SAMPLE_MANIFEST_ASSET),
+            sampleScript = readAsset(app, SAMPLE_SCRIPT_ASSET),
+        )
+        val pluginsDir = File(dir, "plugins")
+        if (!pluginsDir.isDirectory && !pluginsDir.mkdirs()) throw IOException("无法创建侧车插件目录")
+        val desiredTop = desired.keys.map { it.substringBefore('/') }.toSet()
+        pluginsDir.listFiles()?.forEach { child ->
+            if (child.name !in desiredTop) child.deleteRecursively()
+        }
+        val rootPath = pluginsDir.canonicalFile.toPath()
+        for ((relative, content) in desired) {
+            val target = File(pluginsDir, relative).canonicalFile
+            if (!target.toPath().startsWith(rootPath)) throw IOException("侧车插件路径越界")
+            val parent = target.parentFile ?: throw IOException("侧车插件目录无效")
+            if (!parent.isDirectory && !parent.mkdirs()) throw IOException("无法创建侧车插件目录")
+            if (!target.isFile || runCatching { target.readText() }.getOrNull() != content) {
+                target.writeText(content)
+            }
+            runCatching {
+                Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+            }
+        }
+        return EtaSidecarPluginDeployer.digest(desired)
     }
+
+    /**
+     * 只部署已启用且获授 sidecar_plugin 能力的 ETAP 包所声明的侧车模块；
+     * 未启用、未授权或清单无效的包不会把代码写进 rootfs 的插件目录。
+     */
+    private fun collectEtapSidecarBundles(app: Context): List<EtaSidecarPluginDeployer.Bundle> {
+        val host = EtaKernel.pluginHost() ?: return emptyList()
+        val repoDir = File(app.filesDir, "plugins/etap")
+        val bundles = ArrayList<EtaSidecarPluginDeployer.Bundle>()
+        host.status().asSequence()
+            .filter { status ->
+                status.external &&
+                    status.state == PluginHost.PluginState.ENABLED &&
+                    PluginCapability.SIDECAR_PLUGIN in host.grantedCapabilities(status.ownerId)
+            }
+            .forEach { status ->
+                val packageFile = listOf(status.ownerId, status.implementationId).distinct()
+                    .map { owner -> File(repoDir, "$owner.etap") }
+                    .firstOrNull { it.isFile }
+                    ?: return@forEach
+                val definition = runCatching { EtapPackageLoader.load(packageFile) }.getOrNull()
+                    ?: return@forEach
+                if (definition.manifest.id != status.implementationId) return@forEach
+                definition.sidecarPlugins.forEach { plugin ->
+                    bundles += EtaSidecarPluginDeployer.Bundle(
+                        ownerId = status.ownerId,
+                        pluginId = plugin.id,
+                        name = "${definition.manifest.name} · ${plugin.id}",
+                        version = definition.manifest.version,
+                        script = plugin.script,
+                        provides = plugin.provides,
+                        requires = plugin.requires,
+                        timeoutMs = plugin.timeoutMs,
+                    )
+                }
+            }
+        return bundles
+    }
+
+    private fun readAsset(app: Context, assetPath: String): String =
+        app.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
 
     private fun portOf(endpoint: String): Int =
         runCatching { URI(EtaNodeSidecarKernel.normalizeEndpoint(endpoint)).port }.getOrDefault(DEFAULT_PORT)

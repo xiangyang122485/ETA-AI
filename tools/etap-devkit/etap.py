@@ -20,7 +20,10 @@ MAX_SKILLS = 16
 MAX_JSON_DEPTH = 32
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
+SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[a-zA-Z0-9._-]{1,80}\.mjs$")
+SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
+    "sidecar", "sidecar_plugin",
     "tts", "execution_backend", "agent_tools", "agent_observer", "agent_workflow",
     "agent_hooks", "skills", "prompt", "prompt_override", "ui", "mcp", "model",
     "network", "secrets", "context", "scheduler", "event", "background_events",
@@ -54,8 +57,8 @@ def package_files(directory: Path) -> dict[str, bytes]:
             fail(f"不允许隐藏文件或缓存目录：{relative}")
         if (relative.startswith("skills/") and relative.endswith(".md")) or relative == "README.md":
             continue
-        if relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS；skills/*.md 作为源码说明忽略）")
+        if relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative) and not SIDECAR_SCRIPT_RE.fullmatch(relative):
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS、sidecar/*.mjs；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -128,6 +131,46 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         errors.append("execution_environment 必须同时声明 terminal")
     if "storage" in cap_set and "execution_environment" not in cap_set:
         errors.append("storage 必须同时声明 execution_environment")
+    sidecar_plugins = root.get("sidecarPlugins", [])
+    if not isinstance(sidecar_plugins, list):
+        errors.append("sidecarPlugins 必须为数组")
+        sidecar_plugins = []
+    if len(sidecar_plugins) > 8:
+        errors.append("sidecarPlugins 最多 8 个")
+    if ("sidecar_plugin" in cap_set) != bool(sidecar_plugins):
+        errors.append("capability sidecar_plugin 与 sidecarPlugins payload 必须同时存在或同时缺省")
+    sidecar_ids = set()
+    for index, item in enumerate(sidecar_plugins):
+        if not isinstance(item, dict):
+            errors.append(f"sidecarPlugins[{index}] 必须为对象")
+            continue
+        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs"}
+        if unknown_keys:
+            errors.append(f"sidecarPlugins[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
+        plugin_id = item.get("id")
+        if not isinstance(plugin_id, str) or not ID_RE.fullmatch(plugin_id):
+            errors.append(f"sidecarPlugins[{index}].id 必须为 2–64 位小写字母、数字、点、下划线或连字符")
+        elif plugin_id in sidecar_ids:
+            errors.append(f"sidecarPlugins[{index}].id 重复：{plugin_id}")
+        else:
+            sidecar_ids.add(plugin_id)
+        entry = item.get("entry")
+        if not isinstance(entry, str) or not SIDECAR_SCRIPT_RE.fullmatch(entry):
+            errors.append(f"sidecarPlugins[{index}].entry 必须匹配 sidecar/*.mjs")
+        elif entry not in files:
+            errors.append(f"sidecarPlugins[{index}].entry 文件不存在：{entry}")
+        elif len(files[entry]) > 256 * 1024:
+            errors.append(f"sidecarPlugins[{index}] 脚本超过 256 KiB")
+        for key in ("provides", "requires"):
+            services = item.get(key, [])
+            if not isinstance(services, list) or len(services) > 8 or any(not isinstance(s, str) or not SERVICE_RE.fullmatch(s) for s in services):
+                errors.append(f"sidecarPlugins[{index}].{key} 必须是最多 8 个合法服务名")
+            elif len(set(services)) != len(services):
+                errors.append(f"sidecarPlugins[{index}].{key} 不得重复")
+        if "timeoutMs" in item:
+            timeout = item.get("timeoutMs")
+            if isinstance(timeout, bool) or not isinstance(timeout, int) or not 100 <= timeout <= 5000:
+                errors.append(f"sidecarPlugins[{index}].timeoutMs 必须为 100..5000 的整数")
     if "secrets" in cap_set:
         settings = root.get("settings")
         fields = settings.get("fields", []) if isinstance(settings, dict) else []

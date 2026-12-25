@@ -1,0 +1,9 @@
+{
+  "id": "eta.sample.text",
+  "name": "Eta Sidecar 示例插件",
+  "version": "1.0.0",
+  "entry": "index.mjs",
+  "provides": ["eta.sample.text"],
+  "requires": [],
+  "timeoutMs": 3000
+}

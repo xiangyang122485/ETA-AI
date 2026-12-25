@@ -1,0 +1,94 @@
+package io.github.mangi.eta.plugin
+
+import java.security.MessageDigest
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 把 ETAP 包声明的侧车插件整理成 Node 侧车可加载的目录布局。
+ *
+ * 这里只做纯文本装配，不执行任何脚本：每个 ETAP 包最多贡献 8 个模块，宿主总计最多部署 32 个模块；
+ * 模块目录名由包 owner 与模块 id 组成，避免不同包之间因同名目录互相覆盖。
+ */
+internal object EtaSidecarPluginDeployer {
+    const val SAMPLE_PLUGIN_ID = "eta.sample.text"
+    const val MAX_DEPLOYED_PLUGINS = 32
+
+    private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9._-]{1,79}$")
+
+    data class Bundle(
+        val ownerId: String,
+        val pluginId: String,
+        val name: String,
+        val version: String,
+        val script: String,
+        val provides: List<String> = emptyList(),
+        val requires: List<String> = emptyList(),
+        val timeoutMs: Int = 3000,
+    )
+
+    /** 返回相对 plugins 根目录的 `路径 -> 文本内容`；包含内置示例模块。 */
+    fun desiredFiles(
+        bundles: List<Bundle>,
+        sampleManifest: String,
+        sampleScript: String,
+    ): Map<String, String> {
+        val files = sortedMapOf<String, String>()
+        if (sampleManifest.isNotBlank() && sampleScript.isNotBlank()) {
+            files["$SAMPLE_PLUGIN_ID/plugin.json"] = sampleManifest
+            files["$SAMPLE_PLUGIN_ID/index.mjs"] = sampleScript
+        }
+        val usedIds = mutableSetOf(SAMPLE_PLUGIN_ID)
+        val remaining = (MAX_DEPLOYED_PLUGINS - files.keys.map { it.substringBefore('/') }.toSet().size).coerceAtLeast(0)
+        val accepted = bundles.asSequence()
+            .filter { it.isValid() }
+            .sortedWith(compareBy<Bundle> { it.ownerId }.thenBy { it.pluginId })
+            .filter { usedIds.add(it.pluginId) }
+            .take(remaining)
+            .toList()
+        accepted.forEach { bundle ->
+            val folder = folderFor(bundle.ownerId, bundle.pluginId)
+            files["$folder/plugin.json"] = manifestJson(bundle)
+            files["$folder/index.mjs"] = bundle.script
+        }
+        return files
+    }
+
+    fun folderFor(ownerId: String, pluginId: String): String = "pkg__${ownerId}__${pluginId}"
+
+    /** 稳定摘要：路径与内容都参与，用于检测插件集合变化后是否需要重启侧车进程。 */
+    fun digest(files: Map<String, String>): String {
+        val sha = MessageDigest.getInstance("SHA-256")
+        files.toSortedMap().forEach { (path, content) ->
+            sha.update(path.toByteArray(Charsets.UTF_8))
+            sha.update(0)
+            sha.update(content.toByteArray(Charsets.UTF_8))
+            sha.update(0)
+        }
+        return sha.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    private fun manifestJson(bundle: Bundle): String = JSONObject()
+        .put("id", bundle.pluginId)
+        .put("name", bundle.name.trim().take(120).ifBlank { bundle.pluginId })
+        .put("version", bundle.version.trim().take(64).ifBlank { "1.0.0" })
+        .put("entry", "index.mjs")
+        .put("provides", JSONArray(bundle.provides))
+        .put("requires", JSONArray(bundle.requires))
+        .put("timeoutMs", bundle.timeoutMs.coerceIn(100, 5000))
+        .toString()
+
+    private fun Bundle.isValid(): Boolean =
+        ID_PATTERN.matches(ownerId) &&
+            ID_PATTERN.matches(pluginId) &&
+            script.isNotBlank() &&
+            script.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES &&
+            provides.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
+            requires.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
+            provides.distinct().size == provides.size &&
+            requires.distinct().size == requires.size &&
+            provides.all(SERVICE_PATTERN::matches) &&
+            requires.all(SERVICE_PATTERN::matches) &&
+            timeoutMs in 100..5000
+}
