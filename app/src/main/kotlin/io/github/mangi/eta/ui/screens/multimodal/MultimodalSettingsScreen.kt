@@ -24,7 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.repository.AudioGenSettingsRepository
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
@@ -33,8 +35,8 @@ import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.screens.audiogen.AudioGenSettingsScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenSettingsScreen
+import io.github.mangi.eta.ui.screens.imagegen.displayName
 import io.github.mangi.eta.ui.screens.videogen.VideoGenSettingsScreen
-import kotlinx.coroutines.flow.map
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
@@ -53,16 +55,28 @@ internal fun MultimodalSettingsScreen(
         stringResource(R.string.multimodal_tab_video),
         stringResource(R.string.multimodal_tab_audio),
     )
-    val imageEnabled by remember {
-        ImageGenSettingsRepository.settingsFlow().map { it.enabled }
-    }.collectAsState(initial = null)
-    val videoEnabled by remember {
-        VideoGenSettingsRepository.settingsFlow().map { it.enabled }
-    }.collectAsState(initial = null)
-    val audioEnabled by remember {
-        AudioGenSettingsRepository.settingsFlow().map { it.enabled }
-    }.collectAsState(initial = null)
-    val states = listOf(imageEnabled, videoEnabled, audioEnabled)
+    val imageFlow = remember { ImageGenSettingsRepository.settingsFlow() }
+    val videoFlow = remember { VideoGenSettingsRepository.settingsFlow() }
+    val audioFlow = remember { AudioGenSettingsRepository.settingsFlow() }
+    val imageSettings by imageFlow.collectAsState(initial = null)
+    val videoSettings by videoFlow.collectAsState(initial = null)
+    val audioSettings by audioFlow.collectAsState(initial = null)
+    val states = listOf(imageSettings?.enabled, videoSettings?.enabled, audioSettings?.enabled)
+
+    val imageBackend = imageSettings?.backend
+    val imageProvider = if (imageBackend != null) imageBackend.displayName() else ""
+    val details = listOf(
+        listOf(imageProvider, imageSettings?.currentModel().orEmpty())
+            .filter { it.isNotBlank() }.joinToString(" · "),
+        listOf(
+            videoSettings?.backend?.displayName.orEmpty(),
+            videoSettings?.currentModel().orEmpty(),
+        ).filter { it.isNotBlank() }.joinToString(" · "),
+        listOf(
+            audioSettings?.backend?.displayName.orEmpty(),
+            audioSettings?.currentModel().orEmpty(),
+        ).filter { it.isNotBlank() }.joinToString(" · "),
+    )
 
     PageScaffold(
         title = stringResource(R.string.multimodal_settings_title),
@@ -89,6 +103,7 @@ internal fun MultimodalSettingsScreen(
             MultimodalCapabilityOverview(
                 tabs = tabs,
                 states = states,
+                details = details,
                 selectedTab = selectedTab,
                 onSelectTab = { selectedTab = it },
                 modifier = Modifier
@@ -123,6 +138,7 @@ internal fun MultimodalSettingsScreen(
 private fun MultimodalCapabilityOverview(
     tabs: List<String>,
     states: List<Boolean?>,
+    details: List<String>,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -187,6 +203,13 @@ private fun MultimodalCapabilityOverview(
                     style = MiuixTheme.textStyles.footnote2,
                     color = if (state == true) StatusSuccess else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
+                )
+                Text(
+                    text = details.getOrNull(index)?.takeIf { it.isNotBlank() } ?: "—",
+                    style = MiuixTheme.textStyles.footnote2.copy(fontSize = 10.sp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
