@@ -5,7 +5,7 @@ import io.github.mangi.eta.plugin.PluginTtsProviderContribution
 import io.github.mangi.eta.plugin.PluginTtsRequest
 import io.github.mangi.eta.plugin.PluginTtsSession
 import io.github.mangi.eta.plugin.EtapTtsStreamProtocol
-import io.github.mangi.eta.plugin.IsolatedQuickJsRunner
+import io.github.mangi.eta.plugin.IsolatedV8Runner
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -30,7 +30,7 @@ internal fun interface EtapTtsStreamExecutor {
     )
 }
 
-/** Factory intentionally contains no QuickJS or Android references; execution stays host-owned. */
+/** Factory intentionally contains no JS engine references; execution stays host-owned. */
 internal object EtapTtsScriptProviderFactory {
     fun isolatedExecutor(context: Context): EtapTtsStreamExecutor = EtapTtsStreamExecutor {
             ownerId, generation, script, request, isCancelled, onPcm ->
@@ -41,7 +41,7 @@ internal object EtapTtsScriptProviderFactory {
             .put("speed", request.speed)
             .toString()
         withContext(Dispatchers.IO) {
-            IsolatedQuickJsRunner.streamTts(
+            IsolatedV8Runner.streamTts(
                 context = context.applicationContext,
                 ownerId = ownerId,
                 generation = generation,

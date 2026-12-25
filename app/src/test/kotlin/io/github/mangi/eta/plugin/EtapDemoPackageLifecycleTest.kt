@@ -99,7 +99,7 @@ class EtapDemoPackageLifecycleTest {
         val generation = requireNotNull(host.activationGeneration(pluginId))
         var cancelledCalls = 0
         var closedResources = 0
-        assertTrue(IsolatedQuickJsCalls.register(pluginId, generation, "demo-lifecycle-call") { cancelledCalls++ })
+        assertTrue(IsolatedJsCalls.register(pluginId, generation, "demo-lifecycle-call") { cancelledCalls++ })
         assertNotNull(
             host.registerOwnedResource(
                 pluginId,

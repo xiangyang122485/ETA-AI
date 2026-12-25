@@ -10,21 +10,22 @@ import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
-MAX_ARCHIVE_BYTES = 4 * 1024 * 1024
-MAX_ENTRIES = 32
+# 公共安全上限按 V8 大包档设置；各运行时仍使用自己的配额。
+V8_QUOTA = {"archive": 32 * 1024 * 1024, "expanded": 64 * 1024 * 1024, "script": 4 * 1024 * 1024, "entries": 256}
+RUNTIME_QUOTAS = {"V8": V8_QUOTA, "JS": V8_QUOTA, "QUICKJS": V8_QUOTA}
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_EXPANDED_BYTES = 64 * 1024 * 1024
+MAX_ENTRIES = 256
 MAX_MANIFEST_BYTES = 128 * 1024
 MAX_SCRIPT_BYTES = 128 * 1024
 MAX_SKILL_BYTES = 64 * 1024
 MAX_TOOLS = 16
 MAX_SKILLS = 16
-MAX_DEX_BYTES = 3 * 1024 * 1024
 MAX_JSON_DEPTH = 32
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
 PROVIDER_SCRIPT_RE = re.compile(r"^providers/[a-zA-Z0-9._-]{1,80}\.js$")
 PROVIDER_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
-DEX_ENTRY_RE = re.compile(r"^dex/[a-zA-Z0-9._-]{1,80}\.dex$")
-DEX_CLASS_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\.(mjs|js)$")
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
@@ -65,8 +66,8 @@ def package_files(directory: Path) -> dict[str, bytes]:
             continue
         if (relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative)
                 and not PROVIDER_SCRIPT_RE.fullmatch(relative)
-                and not SIDECAR_SCRIPT_RE.fullmatch(relative) and not DEX_ENTRY_RE.fullmatch(relative)):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js 模块、dex/*.dex；skills/*.md 作为源码说明忽略）")
+                and not SIDECAR_SCRIPT_RE.fullmatch(relative)):
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js 模块；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -79,67 +80,10 @@ def json_depth(value: object) -> int:
     return 0
 
 
-def validate_dex(root: dict, manifest: dict, files: dict[str, bytes], errors: list[str]) -> None:
-    if set(root) - {"manifest", "dex", "tools"}:
-        errors.append("DEX 包根节点只允许 manifest、dex、tools")
-    capabilities = manifest.get("capabilities", [])
-    if capabilities != ["agent_tools"]:
-        errors.append('DEX 包当前只允许 capabilities=["agent_tools"]')
-    entry = manifest.get("entry")
-    if not isinstance(entry, str) or not DEX_ENTRY_RE.fullmatch(entry):
-        errors.append("DEX 包必须声明 dex/<name>.dex 形式的 manifest.entry")
-        entry = None
-    dex_descriptor = root.get("dex")
-    if not isinstance(dex_descriptor, dict) or set(dex_descriptor) != {"className"}:
-        errors.append("DEX 包必须提供仅含 className 的 dex 对象")
-        className = None
-    else:
-        className = dex_descriptor.get("className")
-        if not isinstance(className, str) or not DEX_CLASS_RE.fullmatch(className):
-            errors.append("dex.className 必须是完整 Java/Kotlin 类名")
-    expected = {"manifest.json"} | ({entry} if entry else set())
-    if set(files) != expected:
-        errors.append("DEX 包只能包含 manifest.json 与 manifest.entry 指向的一个 dex 文件")
-    if entry and entry in files:
-        payload = files[entry]
-        if len(payload) > MAX_DEX_BYTES:
-            errors.append("dex 文件超过 3 MiB")
-        if len(payload) < 112 or payload[:4] != b"dex\n" or not all(48 <= payload[i] <= 57 for i in range(4, 7)) or payload[7] != 0:
-            errors.append("dex 文件头无效（需要标准 dex\\n0xx 文件）")
-    tools = root.get("tools")
-    if not isinstance(tools, list) or not (1 <= len(tools) <= MAX_TOOLS):
-        errors.append(f"DEX 包必须声明 1–{MAX_TOOLS} 个 tools")
-        return
-    names: set[str] = set()
-    for index, tool in enumerate(tools):
-        if not isinstance(tool, dict):
-            errors.append(f"tools[{index}] 必须为对象")
-            continue
-        if set(tool) - {"name", "schema", "risk"} or not {"name", "schema"} <= set(tool):
-            errors.append(f"tools[{index}] 只允许 name、schema、可选 risk")
-        name = tool.get("name")
-        if not isinstance(name, str) or not TOOL_NAME_RE.fullmatch(name) or len(name) > 40:
-            errors.append(f"tools[{index}].name 必须匹配 ^[a-z][a-z0-9_]*$ 且不超过 40 字符")
-        elif name in names:
-            errors.append(f"tools[{index}].name 重复：{name}")
-        else:
-            names.add(name)
-        if tool.get("risk", "HIGH_RISK") not in ("READ_ONLY", "ACTION", "HIGH_RISK"):
-            errors.append(f"tools[{index}].risk 无效")
-        schema = tool.get("schema")
-        function = schema.get("function") if isinstance(schema, dict) else None
-        parameters = function.get("parameters") if isinstance(function, dict) else None
-        if not (isinstance(schema, dict) and schema.get("type") == "function" and isinstance(function, dict)
-                and function.get("name") == name and isinstance(parameters, dict) and parameters.get("type") == "object"):
-            errors.append(f"tools[{index}].schema 必须是名称匹配的 function/object schema")
-
-
 def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     errors: list[str] = []
     if "manifest.json" not in files:
         fail("缺少根目录 manifest.json")
-    if len(files) > MAX_ENTRIES:
-        errors.append(f"文件数超过 {MAX_ENTRIES}")
     manifest_data = files["manifest.json"]
     if len(manifest_data) > MAX_MANIFEST_BYTES:
         errors.append("manifest.json 超过 128 KiB")
@@ -160,17 +104,18 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
         errors.append("manifest.version 不能为空")
     runtime = manifest.get("runtime")
-    if runtime not in ("JS", "DEX"):
-        errors.append('外部 ETAP 只接受 runtime="JS" 或实验性的 runtime="DEX"')
+    if runtime not in RUNTIME_QUOTAS:
+        errors.append('外部 ETAP 统一使用 runtime="V8"（旧包 "JS"/"QUICKJS" 也会按 V8 运行）')
+        runtime = "JS"
+    quota = RUNTIME_QUOTAS[runtime]
+    if len(files) > quota["entries"]:
+        errors.append(f"文件数超过该运行时上限 {quota['entries']}（当前 {runtime} 档）")
     if manifest.get("defaultEnabled", False) is not False:
         errors.append("外部插件必须 defaultEnabled=false，需由用户手动启用")
     if manifest.get("essential", False) is not False:
         errors.append("外部插件必须 essential=false")
     if manifest.get("maxCrashes", 1) != 1:
         errors.append("外部 ETAP 当前要求 maxCrashes=1")
-    if runtime == "DEX":
-        validate_dex(root, manifest, files, errors)
-        return root, errors
     if manifest.get("entry") not in (None, ""):
         errors.append("外部 ETAP 不接受 manifest.entry")
 
@@ -344,8 +289,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             errors.append(f"tools[{index}] 使用 fileOperation 时必须 requiredCapabilities 包含 files")
 
     for path, data in files.items():
-        if path.endswith(".js") and len(data) > MAX_SCRIPT_BYTES:
-            errors.append(f"脚本超过 128 KiB：{path}")
+        if path.endswith(".js") and len(data) > quota["script"]:
+            errors.append(f"脚本超过该运行时上限 {quota['script'] // 1024} KiB：{path}")
     skills = root.get("skills", [])
     if not isinstance(skills, list):
         errors.append("skills 必须为数组")
@@ -421,8 +366,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             errors.append(f"multimodalProviders[{index}].script 必须匹配 providers/<名称>.js")
         elif script not in files:
             errors.append(f"multimodalProviders[{index}].script 不存在：{script}")
-        elif not files[script] or len(files[script]) > MAX_SCRIPT_BYTES:
-            errors.append(f"multimodalProviders[{index}].script 不能为空且不得超过 128 KiB")
+        elif not files[script] or len(files[script]) > quota["script"]:
+            errors.append(f"multimodalProviders[{index}].script 不能为空且不得超过 {quota['script'] // 1024} KiB")
 
     if "tools" in root and "agent_tools" not in cap_set and tools:
         errors.append("存在 tools payload 但未声明 agent_tools")
@@ -447,8 +392,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if path.endswith(".js") and path not in referenced_scripts:
             errors.append(f"脚本未被任何 payload 引用：{path}")
 
-    if sum(map(len, files.values())) > MAX_ARCHIVE_BYTES:
-        errors.append("ETAP 解压内容总量超过 4 MiB")
+    if sum(map(len, files.values())) > quota["expanded"]:
+        errors.append(f"ETAP 解压内容总量超过该运行时上限 {quota['expanded'] // (1024 * 1024)} MiB")
 
     return root, errors
 
@@ -501,16 +446,18 @@ def main() -> int:
         if args.command == "validate":
             print(f"通过：{manifest['manifest']['id']}，{len(files)} 个文件。仍需在 Eta 中导入并显式授权验证运行时行为。")
             return 0
-        if sum(map(len, files.values())) > MAX_ARCHIVE_BYTES:
-            fail("ETAP 解压内容总量超过 4 MiB")
+        runtime_name = manifest["manifest"].get("runtime", "JS")
+        pack_quota = RUNTIME_QUOTAS.get(runtime_name, RUNTIME_QUOTAS["JS"])
+        if sum(map(len, files.values())) > pack_quota["expanded"]:
+            fail(f"ETAP 解压内容总量超过该运行时上限 {pack_quota['expanded'] // (1024 * 1024)} MiB")
         output = args.out or args.directory.with_suffix(".etap")
         output.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for name, data in sorted(files.items()):
                 archive.writestr(name, data)
-        if output.stat().st_size > MAX_ARCHIVE_BYTES:
+        if output.stat().st_size > pack_quota["archive"]:
             output.unlink(missing_ok=True)
-            fail("生成包超过 4 MiB")
+            fail(f"生成包超过该运行时上限 {pack_quota['archive'] // (1024 * 1024)} MiB")
         print(f"已打包：{output}（{output.stat().st_size} 字节）")
         print("提示：此工具做本地静态合同校验；请再用 Eta 导入、显式授权并验证运行时行为。")
         return 0

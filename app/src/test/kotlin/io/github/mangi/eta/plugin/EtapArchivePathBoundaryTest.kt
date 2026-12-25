@@ -164,7 +164,7 @@ class EtapArchivePathBoundaryTest {
     @Test
     fun acceptsExpandedContentWithinBudget() {
         val scripts: List<Pair<String, ByteArray>> = (0 until EtapPackageLoader.MAX_TOOLS).map { index ->
-            "tools/script$index.js" to ByteArray(EtapPackageLoader.MAX_SCRIPT_BYTES) { 'x'.code.toByte() }
+            "tools/script$index.js" to ByteArray(256 * 1024) { 'x'.code.toByte() }
         }
         val manifestScripts = scripts.map { (path, _) -> path to "x" }
         val entries = listOf(ArchiveEntry("manifest.json", manifest(manifestScripts))) +

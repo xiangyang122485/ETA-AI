@@ -8,7 +8,7 @@ class EtapUpdatePreflightTest {
     private val source = EtapSourceProvenance("local:content-uri:opaque")
 
     private fun loaded(version: String, capabilities: Set<String>, id: String = "sample.plugin") = LoadedEtapPackage(
-        manifest = PluginManifest(id, id, version, PluginRuntime.JS, capabilities = capabilities),
+        manifest = PluginManifest(id, id, version, PluginRuntime.V8, capabilities = capabilities),
         tools = emptyList(),
     )
 

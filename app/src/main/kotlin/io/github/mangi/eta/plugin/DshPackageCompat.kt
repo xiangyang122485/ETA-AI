@@ -12,7 +12,7 @@ import org.json.JSONObject
 /**
  * DSH 风格插件包的兼容导入：把声明式的 Skills 与 Prompts 迁移为 Eta 原生 ETAP 包。
  *
- * DSH 的 Node/Cordis 执行代码不能进入 QuickJS 沙箱；转换时只做源码打包，不执行脚本，
+ * DSH 的 Node/Cordis 执行代码不能进入 V8 标准插件沙箱；转换时只做源码打包，不执行脚本，
  * 并把可独立部署的 ESM 入口及其相对模块交给可选辅内核，静态识别到的工具声明生成 sidecarTools。
  */
 internal object DshPackageCompat {
@@ -194,7 +194,7 @@ internal object DshPackageCompat {
                 appendLine("# ${packageName} 兼容说明")
                 if (description.isNotEmpty()) appendLine().appendLine(description)
                 if (cordisEntry != null) {
-                    appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 QuickJS 沙箱中执行。")
+                    appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 V8 标准插件沙箱中执行。")
                     appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit 事件/storage 持久化与在 provides/requires 中声明的自定义服务；依赖 npm 包或未声明宿主服务的模块可能初始化失败。")
                     if (generatedTools.length() > 0) {
                         appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名与风险等级可在 sidecarTools 中覆盖。")
@@ -225,7 +225,7 @@ internal object DshPackageCompat {
             .put("id", manifestId)
             .put("name", packageName.take(120))
             .put("version", version.take(64))
-            .put("runtime", PluginRuntime.JS.name)
+            .put("runtime", PluginRuntime.V8.name)
             .put("defaultEnabled", false)
             .put("essential", false)
             .put("capabilities", capabilities)

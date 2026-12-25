@@ -24,5 +24,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "Eta"
 include(":app")
-// Kept as an isolated, unused module; it is not an app dependency in any variant.
-include(":rhino-bridge")

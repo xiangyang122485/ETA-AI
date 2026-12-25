@@ -744,7 +744,7 @@ class PluginHostTest {
                 id = "js.plugin",
                 name = "js",
                 version = "1.0.0",
-                runtime = PluginRuntime.JS,
+                runtime = PluginRuntime.V8,
                 defaultEnabled = true,
             ),
             object : EtaPlugin {},

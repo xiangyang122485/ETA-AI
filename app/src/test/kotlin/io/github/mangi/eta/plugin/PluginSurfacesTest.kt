@@ -95,7 +95,7 @@ class PluginSurfacesTest {
             },
         )
         host.register(
-            manifest("demo.js").copy(runtime = PluginRuntime.JS, capabilities = setOf(PluginCapability.AGENT_TOOLS)),
+            manifest("demo.js").copy(runtime = PluginRuntime.V8, capabilities = setOf(PluginCapability.AGENT_TOOLS)),
             object : EtaPlugin {
                 override fun enable(context: PluginContext) {
                     context.contribute(
@@ -125,7 +125,7 @@ class PluginSurfacesTest {
     fun `JS runtime remains unavailable without an isolated executor`() {
         val host = PluginHost(MemoryPluginStateStore(), PluginCapability.all)
         host.register(
-            manifest("demo.js").copy(runtime = PluginRuntime.JS),
+            manifest("demo.js").copy(runtime = PluginRuntime.V8),
             object : EtaPlugin {},
         )
 

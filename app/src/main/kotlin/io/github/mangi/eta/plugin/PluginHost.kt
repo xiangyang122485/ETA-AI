@@ -48,7 +48,7 @@ internal object PluginCrashGuard {
  * 三条硬规则：
  * 1. 任何插件回调抛异常都只归因到该插件；达到 [PluginManifest.maxCrashes] 就自动停用并持久化。
  * 2. 安全模式跳过全部插件，宿主回落到内置默认实现，行为与没有插件时完全一致。
- * 3. 未就绪的运行时（JS/PROCESS/DEX/WEB 在加载器落地前）明确拒绝启用，不静默降级。
+ * 3. 未就绪的运行时（V8/PROCESS/WEB 在加载器落地前）明确拒绝启用，不静默降级。
  */
 class PluginHost internal constructor(
     private val store: PluginStateStore,
@@ -365,7 +365,7 @@ class PluginHost internal constructor(
     private fun externalRegistrationPlan(packageDefinition: LoadedEtapPackage): PluginRegistrationPlan {
         EtapPackageLoader.validateLoadedPackage(packageDefinition)
         val manifest = packageDefinition.manifest
-        require(!manifest.defaultEnabled && manifest.runtime in setOf(PluginRuntime.JS, PluginRuntime.DEX) &&
+        require(!manifest.defaultEnabled && manifest.runtime == PluginRuntime.V8 &&
             manifest.maxCrashes == 1
         ) {
             "ETAP_PACKAGE_POLICY_INVALID"
@@ -433,7 +433,7 @@ class PluginHost internal constructor(
             (PluginCapability.STORAGE in manifest.capabilities) ==
                 packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
-        require(!manifest.essential && manifest.entry == packageDefinition.dexEntry) {
+        require(!manifest.essential && manifest.entry == null) {
             "ETAP_MANIFEST_POLICY_INVALID"
         }
         require((PluginCapability.SKILLS in manifest.capabilities) ==
@@ -474,8 +474,7 @@ class PluginHost internal constructor(
                 packageDefinition.workflows.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() ||
                 packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
                 packageDefinition.webRoutes.isNotEmpty() ||
-                packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty() ||
-                packageDefinition.dexClassName != null,
+                packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() ||
@@ -583,7 +582,7 @@ class PluginHost internal constructor(
             throw PluginException("SAFE_MODE", "safe mode is on; plugin $id is not loaded")
         }
         val runtimeReady = !entry.runtimeRequired || entry.manifest.runtime.ready ||
-            (entry.manifest.runtime == PluginRuntime.JS && isolatedScriptExecutor != null)
+            (entry.manifest.runtime == PluginRuntime.V8 && isolatedScriptExecutor != null)
         if (!runtimeReady) {
             entry.state = PluginState.UNAVAILABLE
             throw PluginException(
@@ -657,8 +656,8 @@ class PluginHost internal constructor(
         }
         entry.activationGeneration = store.beginActivation(id, resumePersistedProfileLease)
         entry.activation = ActivationScope(entry.activationGeneration)
-        if (entry.manifest.runtime == PluginRuntime.JS) {
-            IsolatedQuickJsCalls.activate(id, entry.activationGeneration)
+        if (entry.manifest.runtime == PluginRuntime.V8) {
+            IsolatedJsCalls.activate(id, entry.activationGeneration)
         }
         val context = HostPluginContext(
             entry.manifest,
@@ -699,8 +698,8 @@ class PluginHost internal constructor(
                 store.profileGeneration(id),
                 includeHostStopSurvivors = true,
             )
-            if (entry.manifest.runtime == PluginRuntime.JS) {
-                IsolatedQuickJsCalls.cancelPlugin(id, previousGeneration)
+            if (entry.manifest.runtime == PluginRuntime.V8) {
+                IsolatedJsCalls.cancelPlugin(id, previousGeneration)
             }
             clearOwnedResources(id)
             entry.state = PluginState.DISABLED
@@ -1153,7 +1152,7 @@ class PluginHost internal constructor(
     ): String {
         synchronized(this) {
             val entry = entries[id] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $id is not registered")
-            if (entry.manifest.runtime != PluginRuntime.JS) {
+            if (entry.manifest.runtime != PluginRuntime.V8) {
                 throw PluginException("RUNTIME_MISMATCH", "plugin $id is not a JS plugin")
             }
             if (PluginCapability.AGENT_TOOLS !in entry.manifest.capabilities ||
@@ -1186,7 +1185,7 @@ class PluginHost internal constructor(
         synchronized(this) {
             val entry = entries[ownerId]
                 ?: return EtaHostRpc.failure("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
-            if (entry.manifest.runtime != PluginRuntime.JS) {
+            if (entry.manifest.runtime != PluginRuntime.V8) {
                 return EtaHostRpc.failure("RUNTIME_MISMATCH", "plugin $ownerId is not a JS plugin")
             }
             if (method == MultimodalHttpBroker.METHOD_NAME) {
@@ -1240,8 +1239,6 @@ class PluginHost internal constructor(
         includeSecrets: Boolean = false,
         isCancelled: () -> Boolean,
     ): String {
-        val executor = isolatedScriptExecutor
-            ?: throw PluginException("RUNTIME_UNAVAILABLE", "isolated JS execution is unavailable")
         val enrichedArguments = synchronized(this) {
             val entry = entries[ownerId] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
             if (!isCurrentActivation(entry, generation, allowEnabling = true)) {
@@ -1256,6 +1253,8 @@ class PluginHost internal constructor(
             }
             JSONObject(argumentsJson).put("settings", settings).toString()
         }
+        val executor = isolatedScriptExecutor
+            ?: throw PluginException("RUNTIME_UNAVAILABLE", "isolated JS execution is unavailable")
         return executor(ownerId, generation, script, enrichedArguments, isCancelled)
     }
 
@@ -1341,7 +1340,7 @@ class PluginHost internal constructor(
             if (required.any { it !in entry.manifest.capabilities || it !in effectiveGrants(id) }) {
                 throw PluginException("CAPABILITY_DENIED", "plugin $id is not granted model network access")
             }
-            if (entry.manifest.runtime != PluginRuntime.JS || !isActive(id, generation)) {
+            if (entry.manifest.runtime != PluginRuntime.V8 || !isActive(id, generation)) {
                 throw PluginException("PLUGIN_DISABLED", "plugin $id is disabled")
             }
         }
@@ -2175,7 +2174,7 @@ class PluginHost internal constructor(
         }
         val id = entry.ownerId
         if (revokeActivation) revokePersistentLeases(id, previousGeneration)
-        IsolatedQuickJsCalls.cancelPlugin(id, previousGeneration)
+        IsolatedJsCalls.cancelPlugin(id, previousGeneration)
         closeActivationResources(entry, previousGeneration)
         try {
             PluginCrashGuard.run(id) {
