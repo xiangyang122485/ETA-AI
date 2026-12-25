@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.terminal
 
 import io.github.mangi.eta.agent.terminal.linux.VerifiedArtifact
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * 精选运行时清单：每个版本钉死官方制品、摘要与大小，镜像只替换传输路径，下载后仍按这里的摘要校验。
@@ -70,6 +72,8 @@ internal data class RuntimeFamily(
     val id: String,
     val displayName: String,
     val versions: List<RuntimeVersion>,
+    /** 非空表示由该外部插件提供；内置运行时为 null。 */
+    val ownerId: String? = null,
 )
 
 internal object RuntimeCatalog {
@@ -83,6 +87,41 @@ internal object RuntimeCatalog {
 
     fun version(familyId: String, version: String): RuntimeVersion? =
         family(familyId)?.versions?.firstOrNull { it.version == version }
+
+    fun isBuiltinFamily(id: String): Boolean = builtinFamilies.any { it.id == id }
+
+    /**
+     * 注册或替换某个插件提供的运行时 family。内置 family 保留同名所有权，
+     * 其他插件已占用的 ID 会整批拒绝，避免市场里出现同名不同来源的版本。
+     */
+    fun registerContributed(ownerId: String, contributed: List<RuntimeFamily>) {
+        if (contributed.isEmpty()) return
+        synchronized(lock) {
+            val ids = contributed.map { it.id }
+            require(ids.distinct().size == ids.size) { "duplicate runtime family id in contribution" }
+            require(ids.none { id -> builtinFamilies.any { it.id == id } }) {
+                "runtime family id conflicts with built-in catalog"
+            }
+            require(ids.none { id ->
+                val existing = contributedFamilies[id]
+                existing != null && existing.ownerId != ownerId
+            }) { "runtime family id is already provided by another plugin" }
+            contributedFamilies.entries.removeAll { it.value.ownerId == ownerId }
+            contributed.forEach { family -> contributedFamilies[family.id] = family.copy(ownerId = ownerId) }
+            revisions.update { it + 1L }
+        }
+    }
+
+    fun unregisterOwner(ownerId: String) {
+        synchronized(lock) {
+            if (contributedFamilies.entries.removeAll { it.value.ownerId == ownerId }) {
+                revisions.update { it + 1L }
+            }
+        }
+    }
+
+    /** 插件运行时清单变化时递增；运行时市场据此重扫。 */
+    val revisions = MutableStateFlow(0L)
 
     /**
      * python-build-standalone 的 install_only 包自带解释器、标准库与 pip，解包即可用；
@@ -478,5 +517,12 @@ internal object RuntimeCatalog {
         )
     }
 
-    val families: List<RuntimeFamily> = listOf(python(), node(), jdk(), go(), rust(), android(), gradle())
+    private val lock = Any()
+    private val builtinFamilies: List<RuntimeFamily> by lazy {
+        listOf(python(), node(), jdk(), go(), rust(), android(), gradle())
+    }
+    private val contributedFamilies = LinkedHashMap<String, RuntimeFamily>()
+
+    val families: List<RuntimeFamily>
+        get() = synchronized(lock) { builtinFamilies + contributedFamilies.values }
 }

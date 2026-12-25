@@ -12,8 +12,8 @@ internal object AgentLinuxEnvironmentToolCatalog {
     val names = setOf(TOOL_NAME)
 
     /** 运行时清单的唯一来源是 `RuntimeCatalog`；schema 里的版本列表随它生成，避免两处不一致。 */
-    private val runtimeFamilies = RuntimeCatalog.families
-    private val runtimeIds = runtimeFamilies.map { it.id }
+    private val runtimeFamilies get() = RuntimeCatalog.families
+    private val runtimeIds get() = runtimeFamilies.map { it.id }
 
     fun appendTo(tools: JSONArray) {
         tools.put(

@@ -3339,6 +3339,7 @@
   <string name="plugins_capability_services">Host service RPC (hostCall)</string>
   <string name="plugins_capability_sidecar">Sidecar kernel calls</string>
   <string name="plugins_capability_sidecar_plugin">Sidecar plugin modules (runs Node code)</string>
+  <string name="plugins_capability_runtime_families">Third-party Linux runtimes (downloads and runs plugin-pinned binaries)</string>
   <string name="plugins_configure_settings">Configure settings</string>
   <string name="plugins_settings_count">%1$d field(s)</string>
   <string name="plugins_settings_title">%1$s settings</string>

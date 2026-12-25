@@ -35,7 +35,7 @@ ALLOWED_CAPABILITIES = {
     "agent_hooks", "skills", "prompt", "prompt_override", "ui", "mcp", "model",
     "network", "secrets", "context", "scheduler", "event", "background_events",
     "execution_environment", "terminal", "storage", "files", "device", "ui_automation", "image_generation", "multimodal_generation",
-    "services",
+    "services", "runtime_families",
 }
 
 
@@ -337,6 +337,104 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 any(not isinstance(method, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", method) for method in methods) or
                 len(set(methods)) != len(methods)):
             errors.append(f"serviceProviders[{index}].methods 必须为 1–16 个不重复的合法方法名")
+
+    runtime_families = root.get("runtimeFamilies", [])
+    if not isinstance(runtime_families, list):
+        errors.append("runtimeFamilies 必须为数组")
+        runtime_families = []
+    elif len(runtime_families) > 4:
+        errors.append("runtimeFamilies 最多 4 个")
+    if runtime_families and "runtime_families" not in cap_set:
+        errors.append("runtimeFamilies 需要同时声明 capability：runtime_families")
+    builtin_runtime_ids = {"python", "node", "jdk", "go", "rust", "android", "gradle"}
+    runtime_family_ids = set()
+    for index, family in enumerate(runtime_families):
+        if not isinstance(family, dict):
+            errors.append(f"runtimeFamilies[{index}] 必须为对象")
+            continue
+        unknown_keys = set(family) - {"id", "displayName", "versions"}
+        if unknown_keys:
+            errors.append(f"runtimeFamilies[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
+        family_id = family.get("id")
+        if not isinstance(family_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,23}", family_id):
+            errors.append(f"runtimeFamilies[{index}].id 不合法")
+        elif family_id in builtin_runtime_ids:
+            errors.append(f"runtimeFamilies[{index}].id 与内置运行时冲突：{family_id}")
+        elif family_id in runtime_family_ids:
+            errors.append(f"runtimeFamilies[{index}].id 重复：{family_id}")
+        else:
+            runtime_family_ids.add(family_id)
+        display_name = family.get("displayName")
+        if not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 48:
+            errors.append(f"runtimeFamilies[{index}].displayName 不合法")
+        versions = family.get("versions")
+        if not isinstance(versions, list) or not 1 <= len(versions) <= 8:
+            errors.append(f"runtimeFamilies[{index}].versions 必须为 1–8 个版本对象")
+            continue
+        version_ids = set()
+        for vindex, version in enumerate(versions):
+            if not isinstance(version, dict):
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}] 必须为对象")
+                continue
+            version_id = version.get("version")
+            if not isinstance(version_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,40}", version_id):
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].version 不合法")
+            elif version_id in version_ids:
+                errors.append(f"runtimeFamilies[{index}].versions 重复版本：{version_id}")
+            else:
+                version_ids.add(version_id)
+            if version.get("stripComponents") not in (0, 1):
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].stripComponents 必须为 0 或 1")
+            install_bytes = version.get("installBytes")
+            if not isinstance(install_bytes, int) or not 1 <= install_bytes <= 6 * 1024 * 1024 * 1024:
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].installBytes 不合法")
+            commands = version.get("commands")
+            if (not isinstance(commands, list) or not 1 <= len(commands) <= 16 or
+                    any(not isinstance(command, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]{0,63}", command) for command in commands) or
+                    len(set(commands)) != len(commands)):
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].commands 必须为 1–16 个不重复的合法命令名")
+                commands = []
+            version_args = version.get("versionArgs")
+            if (not isinstance(version_args, list) or not 1 <= len(version_args) <= 16 or
+                    any(not isinstance(arg, str) or not arg.strip() or len(arg) > 128 for arg in version_args) or
+                    (commands and version_args[0] not in commands)):
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].versionArgs 不合法且首项必须属于 commands")
+            expected = version.get("versionExpect")
+            if not isinstance(expected, str) or not expected.strip() or len(expected.strip()) > 64:
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].versionExpect 不合法")
+            artifacts = version.get("artifacts")
+            if not isinstance(artifacts, list) or not 1 <= len(artifacts) <= 4:
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].artifacts 必须为 1–4 个制品对象")
+                continue
+            artifact_ids = set()
+            sizes = 0
+            for aindex, artifact in enumerate(artifacts):
+                prefix = f"runtimeFamilies[{index}].versions[{vindex}].artifacts[{aindex}]"
+                if not isinstance(artifact, dict):
+                    errors.append(f"{prefix} 必须为对象")
+                    continue
+                unknown_keys = set(artifact) - {"id", "fileName", "url", "sha256", "sizeBytes"}
+                if unknown_keys:
+                    errors.append(f"{prefix} 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
+                artifact_id = artifact.get("id")
+                if not isinstance(artifact_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", artifact_id) or artifact_id in artifact_ids:
+                    errors.append(f"{prefix}.id 不合法或重复")
+                else:
+                    artifact_ids.add(artifact_id)
+                if not isinstance(artifact.get("fileName"), str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}", artifact.get("fileName", "")):
+                    errors.append(f"{prefix}.fileName 不合法")
+                url = artifact.get("url")
+                if not isinstance(url, str) or not url.startswith("https://") or len(url) > 2048:
+                    errors.append(f"{prefix}.url 必须是 https 地址")
+                if not isinstance(artifact.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", artifact.get("sha256", "")):
+                    errors.append(f"{prefix}.sha256 必须是 64 位小写十六进制")
+                size = artifact.get("sizeBytes")
+                if not isinstance(size, int) or not 1 <= size <= 1536 * 1024 * 1024:
+                    errors.append(f"{prefix}.sizeBytes 不合法")
+                else:
+                    sizes += size
+            if isinstance(install_bytes, int) and install_bytes < sizes:
+                errors.append(f"runtimeFamilies[{index}].versions[{vindex}].installBytes 不能小于制品总大小")
 
     capability_payloads = (
         ("agent_hooks", ("hooks", "toolReviews")),
