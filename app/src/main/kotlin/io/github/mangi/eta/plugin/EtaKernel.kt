@@ -1179,7 +1179,7 @@ internal object EtaKernel {
                     isCancelled = isCancelled,
                     hostCallHandler = { method, payload ->
                         val host = pluginHostRef ?: throw IllegalStateException("PLUGIN_HOST_UNAVAILABLE")
-                        host.handleIsolatedHostCall(pluginId, generation, method, payload)
+                        host.handleIsolatedHostCall(pluginId, generation, method, payload, isCancelled = isCancelled)
                     },
                 )
             },
@@ -1197,6 +1197,9 @@ internal object EtaKernel {
                     script = script,
                     executor = EtapTtsScriptProviderFactory.isolatedExecutor(appContext),
                 )
+            },
+            networkRequestBroker = { payload, isCancelled ->
+                io.github.mangi.eta.agent.multimodal.MultimodalHttpBroker.request(payload, isCancelled)
             },
             multimodalProviderContributionFactory = { ownerId, generation, definition ->
                 io.github.mangi.eta.agent.multimodal.EtapMultimodalProviderFactory.contributions(

@@ -117,10 +117,57 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 ```
 
 - 每个插件最多 8 个服务商、最多 3 种媒体类型；`providerId` 需匹配 `^[a-z][a-z0-9._-]{1,63}$` 且在包内唯一；`label` 1–64 字符，`summary` 可选且不超过 240 字符。
-- 脚本路径必须是 `providers/<名称>.js`（≤ 128 KiB）。宿主调用脚本时传入的 `args` 包含：`providerId`、`kind`（`image` / `video` / `audio`）、`prompt`、`aspectRatio`、`resolution`、`count`、`durationSeconds`、`voice`、`speed`；若插件声明了 `settings`，宿主还会附带非敏感配置（获授 `secrets` 时含 secret 字段），插件可在自己的设置页配置参数。
-- 脚本返回 JSON。成功：`{"ok": true, "url": "https://...", "model": "可选", "duration_seconds": 8, "revised_prompt": "可选"}`；失败：`{"ok": false, "code": "MY_ERROR", "message": "可读原因"}`。
-- `url` 必须是 HTTPS 且不超过 4096 字符，由宿主统一下载：不跟随重定向、严格校验 `Content-Type` 前缀、限制大小（图片 20 MiB、视频 200 MiB、音频 50 MiB）并写入受管目录，脚本本身拿不到任意网络请求能力。因此该脚本通道当前适合返回可直接下载的媒体地址（例如提示词直出的公开 GET 接口）；需要 POST 提交、异步任务轮询或自定义鉴权头的服务请等待后续宿主 HTTP broker，或先用原生受信任 Provider 通道。
+- 脚本路径必须是 `providers/<名称>.js`（≤ 128 KiB），脚本以 IIFE 或顶层表达式返回结果对象。宿主调用脚本时传入的 `args` 包含：`providerId`、`kind`（`image` / `video` / `audio`）、`prompt`、`aspectRatio`、`resolution`、`count`、`durationSeconds`、`voice`、`speed`；若插件声明了 `settings`，宿主还会附带非敏感配置（获授 `secrets` 时含 secret 字段），插件可在自己的设置页配置参数。
+- 脚本返回对象。成功：`{"ok": true, "url": "https://...", "model": "可选", "duration_seconds": 8, "revised_prompt": "可选"}`；失败：`{"ok": false, "code": "MY_ERROR", "message": "可读原因"}`。
+- 生成 API 调用通过宿主 HTTP broker 完成：脚本使用 `hostCall("http.request", JSON.stringify({...}))` 发起请求。成功返回宿主 RPC 信封，`result` 含 `status`（HTTP 状态码）、`contentType`、`body`（UTF-8 文本，最多 192 KiB）；HTTP 4xx/5xx 仍返回 `ok:true`，由脚本按 `status` 处理。网络失败或参数被拒绝时返回 `ok:false` 与 `error.code/message`。
+- broker 请求字段：`method`（`GET` / `POST` / `PUT` / `PATCH` / `DELETE`，默认 `GET`）、`url`、`headers`（对象，可选）、`body`（字符串或 JSON 对象/数组，可选）、`delayMs`（0–10000，进入请求前在宿主侧等待，用于异步任务轮询且可响应取消）。单次脚本执行最多 32 次 `hostCall`（含 `http.request`），每次请求有连接/读写超时（10s / 30s / 15s，总 45s）且不自动重试。
+- broker 安全边界：只允许 `https://` 且端口必须是 443，拒绝 URL 内嵌账号密码；目标主机的 DNS 解析结果必须全部是公网单播地址，阻断 `localhost`、`.local` / `.internal` / `.home.arpa`、私网、回环、链路本地、CGNAT、组播、文档保留地址及云元数据地址；不跟随重定向；`Host`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Upgrade`、`Proxy-*`、`TE`、`Trailer`、`Keep-Alive`、`Expect`、`Accept-Encoding` 等传输层请求头禁止脚本设置（压缩编码由宿主 OkHttp 透明处理）；请求头最多 24 个、单个值最多 2048 字节、总量最多 8 KiB；请求体最多 128 KiB，响应体最多 192 KiB。
+- broker 仅对同时声明并获授 `multimodal_generation` 与 `network` 的已激活 JS 插件开放；未授予、插件已停用或激活代际失效都会返回宿主 RPC 错误。获授 `secrets` 时脚本可通过 `args.settings` 使用密钥并自行放入 `Authorization` 请求头，但密钥只会发送给脚本指定的、通过上述校验的公网 HTTPS 地址。
+- 脚本返回结果中的 `url` 必须是 HTTPS 且不超过 4096 字符，由宿主统一下载：不跟随重定向、严格校验 `Content-Type` 前缀、限制大小（图片 20 MiB、视频 200 MiB、音频 50 MiB）并写入受管目录。脚本自身的网络访问只能经过上面的 `http.request` broker，不能直连网络或写出受管目录。
 - 脚本服务商暂不支持参考图；图片编辑请求请选用内置服务商，避免静默丢弃参考图。
+
+下面是一个通过 POST 提交异步任务并轮询结果的最小脚本示例（返回对象，不需要 `JSON.stringify` 结果）：
+
+```js
+(function () {
+  function call(req) {
+    var envelope = JSON.parse(hostCall("http.request", JSON.stringify(req)));
+    if (!envelope.ok) throw new Error(envelope.error.code + ": " + envelope.error.message);
+    return envelope.result;
+  }
+  var settings = args.settings || {};
+  var submit = call({
+    method: "POST",
+    url: "https://api.example.com/v1/generations",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + (settings.api_key || "")
+    },
+    body: { kind: args.kind, prompt: args.prompt, duration: args.durationSeconds }
+  });
+  if (submit.status < 200 || submit.status >= 300) {
+    return { ok: false, code: "SUBMIT_FAILED", message: "HTTP " + submit.status };
+  }
+  var job = JSON.parse(submit.body);
+  for (var i = 0; i < 12; i += 1) {
+    var poll = call({
+      method: "GET",
+      url: "https://api.example.com/v1/generations/" + encodeURIComponent(job.id),
+      headers: { "Authorization": "Bearer " + (settings.api_key || "") },
+      delayMs: 2000
+    });
+    if (poll.status !== 200) continue;
+    var state = JSON.parse(poll.body);
+    if (state.status === "succeeded") {
+      return { ok: true, url: state.result_url, model: state.model, duration_seconds: args.durationSeconds };
+    }
+    if (state.status === "failed") {
+      return { ok: false, code: "GENERATION_FAILED", message: state.error || "生成失败" };
+    }
+  }
+  return { ok: false, code: "POLL_TIMEOUT", message: "生成任务轮询超时" };
+})()
+```
 - 用户选择插件服务商后，设置会保存在对应多模态配置中；插件被停用、卸载或所选服务商不存在时，执行会返回明确错误卡片并提示重新选择，不会退回错误的第三方服务。
 - 内置的图片（Gemini / OpenAI 兼容 / xAI / 豆包 / 千问 / 硅基流动）、视频（Veo / OpenAI 兼容 / 豆包 / 可灵 / 通义万相）与音频（OpenAI 兼容 / Gemini / 硅基流动）服务商现在由内置插件 `core.multimodal_providers` 通过同一扩展点注册，内置与第三方 Provider 共享统一请求、结果与错误处理。内置 Provider 可使用原生客户端的高级能力（参考图、自定义 Header、轮询和取消），并受同一份设置与授权控制。
 - 服务商插件必须同时获授 `multimodal_generation` 与 `network`；未授权时不会注册任何 Provider。
