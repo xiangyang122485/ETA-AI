@@ -348,7 +348,11 @@ internal object GeneratedImageStore {
         return tempFile to mimeType
     }
 
-    internal fun decodeSourceBytes(source: String, context: Context? = null): Pair<ByteArray, String>? {
+    internal fun decodeSourceBytes(
+        source: String,
+        context: Context? = null,
+        contentReader: ((String) -> Pair<ByteArray, String>?)? = null,
+    ): Pair<ByteArray, String>? {
         val trimmed = source.trim()
         if (trimmed.isEmpty()) return null
         if (RemoteMediaCache.isRemote(trimmed)) {
@@ -364,10 +368,26 @@ internal object GeneratedImageStore {
                 .getOrNull() ?: return null
             return bytes to normalizeMimeType(mime, bytes)
         }
+        if (trimmed.startsWith("content://", ignoreCase = true)) {
+            val reader = contentReader ?: context?.applicationContext?.let { appContext ->
+                { raw: String -> readContentUriImage(appContext, raw) }
+            } ?: return null
+            return reader(trimmed)
+        }
         val file = File(trimmed.removePrefix("file://"))
         if (!file.isFile) return null
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         return bytes to normalizeMimeType(mimeForExtension(file.extension), bytes)
+    }
+
+    private fun readContentUriImage(context: Context, raw: String): Pair<ByteArray, String>? {
+        val uri = Uri.parse(raw)
+        val resolver = context.contentResolver
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: return null
+        val declared = runCatching { resolver.getType(uri) }.getOrNull()
+            ?.takeIf { it.startsWith("image/", ignoreCase = true) } ?: "image/png"
+        return bytes to normalizeMimeType(declared, bytes)
     }
 
     internal fun normalizeMimeType(mimeType: String, bytes: ByteArray): String {
