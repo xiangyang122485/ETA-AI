@@ -3562,6 +3562,7 @@
     <string name="multimodal_tab_image">Image</string>
     <string name="multimodal_tab_video">Video</string>
     <string name="multimodal_tab_audio">Audio</string>
+  <string name="multimodal_status_loading">Loading…</string>
     <string name="audiogen_settings_title">Audio generation</string>
     <string name="audiogen_enable_title">Enable audio generation</string>
     <string name="audiogen_enable_summary">Let the assistant synthesize speech, narration and sound through the generate_audio tool</string>
