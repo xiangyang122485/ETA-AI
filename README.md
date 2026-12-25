@@ -17,7 +17,7 @@
 
 - **ETAP 外部插件系统**：插件以 `.etap` ZIP 包分发，通过 `manifest.json` 声明能力；默认不启用，必须由用户在 Eta 中显式授权并手动启用。支持崩溃阈值 `maxCrashes = 1` 自动停用、本地安装内容 SHA-256 校验、更新预检与回滚历史。
 - **多种插件安装来源**：支持本地导入 `.etap` 包、HTTPS 直达 `.etap` 文件链接、GitHub 仓库（读取 latest Release 中唯一的 `.etap` 资产）、npm 包（`npm:包名` 或 `npm:包名@精确版本`，校验 registry 提供的 SHA-512 integrity），以及内置插件市场目录。
-- **隔离 JS 插件运行时**：外部 ETAP 插件运行在独立隔离进程的 QuickJS 沙箱中（不是 Kotlin 内置插件，也不能直接调用任意 Android API）；宿主提供 Agent 工具、Skills、UI 页面/功能/主题/启动动画、MCP、静态上下文、Prompt 与覆盖预设、Hooks/Observer/Workflow、定时与后台事件、Provider Adapter、执行环境/后端、TTS、Secret 设置等扩展点。
+- **隔离 JS 插件运行时**：外部 ETAP 插件运行在独立隔离进程的 V8 沙箱中（标准 ETAP 运行时统一为 V8；DEX 通道已移除；Node/Cordis 侧车默认关闭，仅用于兼容 Node/DSH 生态）（不是 Kotlin 内置插件，也不能直接调用任意 Android API）；宿主提供 Agent 工具、Skills、UI 页面/功能/主题/启动动画、MCP、静态上下文、Prompt 与覆盖预设、Hooks/Observer/Workflow、定时与后台事件、Provider Adapter、执行环境/后端、TTS、Secret 设置等扩展点。
 - **内置连接器目录（MCP Connectors）**：内置 193 条连接器目录（含自定义入口），分为办公文档、邮箱、开发工具、数据与云、协作任务、设计、商业支付、云盘、机器人/IM、本地工具等分类；支持 OAuth 浏览器登录（含动态注册与 PKCE 回环）、令牌/自定义 Header、Bearer、URL Key、公开端点、本机 stdio 命令、云盘账号登录、手动配置以及自定义 HTTP/命令。邮箱支持浏览器登录、密码、应用专用密码与授权码，并支持网页登录取 Cookie、内置云盘/机器人/云搜索等适配器。覆盖 Notion、Linear、Figma、Slack、GitHub、GitLab、Supabase、Vercel、腾讯文档、飞书、企业微信、钉钉、金数据、高德/百度地图、Gitee、支付宝等国内外服务。
 - **ADB 无线执行身份（无需 Root）**：在「系统增强」中开启「ADB 无线执行身份」后，Eta 会查找本机 `adbd` 端口并完成无线调试配对（输入开发者选项里的 6 位配对码），以 adb shell 身份执行命令，获得写入系统设置、读取系统日志与系统统计等能力；支持自动重连、连接状态显示，并可作为后台虚拟屏等需要 root/adb 身份功能的执行身份。关闭开关时不生成密钥、不发起连接。
 - **`image_generation` 能力与示例插件**：新增 `image_generation` 能力，插件工具可据此声明并调用联网生图能力；仓库附带 `samples/plugins/eta-pollinations-image`（Pollinations 生图示例）与 `samples/plugins/eta-text-checklist`。

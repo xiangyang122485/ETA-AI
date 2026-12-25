@@ -15,7 +15,7 @@ class EtapDemoPackageLoaderTest {
         val loaded = EtapPackageLoader.load(File(root, "samples/plugins/eta-text-checklist.etap"))
 
         assertEquals("eta.text.checklist", loaded.manifest.id)
-        assertEquals(PluginRuntime.JS, loaded.manifest.runtime)
+        assertEquals(PluginRuntime.V8, loaded.manifest.runtime)
         assertEquals(
             setOf(PluginCapability.AGENT_TOOLS, PluginCapability.SKILLS),
             loaded.manifest.capabilities,
@@ -66,7 +66,7 @@ class EtapDemoPackageLoaderTest {
 
         assertEquals("eta.demo.kit", loaded.manifest.id)
         assertEquals("Eta Demo Kit", loaded.manifest.name)
-        assertEquals(PluginRuntime.JS, loaded.manifest.runtime)
+        assertEquals(PluginRuntime.V8, loaded.manifest.runtime)
         assertFalse(loaded.manifest.defaultEnabled)
         assertEquals(1, loaded.manifest.maxCrashes)
         assertEquals(setOf(PluginCapability.AGENT_TOOLS, PluginCapability.SKILLS, PluginCapability.UI), loaded.manifest.capabilities)

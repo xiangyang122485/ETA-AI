@@ -4,7 +4,7 @@
 
 ## 先选对插件类型
 
-本文讲的是 **外部 ETAP 插件**：以 `.etap` ZIP 文件安装。默认形态由 Eta 的 JS 沙箱与宿主扩展点运行；另有一条受限的 **可信 DEX 插件** 实验通道，只允许 `agent_tools` 能力与单个 `dex/*.dex` 载荷，详见下文「可信 DEX 插件」。它不是随 Eta 编译的 Kotlin 内置插件，也不开放 Compose/View 注入、任意 Android API、任意进程或 Web runtime。
+本文讲的是 **外部 ETAP 插件**：以 `.etap` ZIP 文件安装。脚本插件由 Eta 的 **V8 隔离进程**运行（标准 ETAP JS 运行时，单档统一为 V8），并与宿主扩展点协作；它不提供 DEX/原生字节码通道，不开放 Compose/View 注入、任意 Android API、任意进程或 Web runtime。需要 Node/Cordis 生态的包可走默认关闭的可选 Node 侧车兼容层。
 
 外部插件默认不启用；使用者必须在 Eta 中明确授予清单声明的能力，再手动启用。只申请完成任务所需的最小能力。撤销授权会影响运行时可见的贡献，但不要把本地 SHA-256 内容 pin 当作发布者身份认证。
 
@@ -28,7 +28,8 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 
 - `manifest.id`：稳定、唯一、反向域名风格 ID；限定小写字母、数字、点、下划线、连字符。
 - `manifest.version`：插件版本字符串。升级时递增版本，但当前本地重复导入需要先卸载旧包。
-- 普通脚本包 `runtime` 必须为 `JS`；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。可信 DEX 包使用 `runtime: "DEX"` 与 `entry: "dex/<name>.dex"`，规则见下节。
+- 脚本包 `runtime` 必须为 `V8`（旧包的 `JS` / `QUICKJS` 在读取时会自动映射为 `V8`）；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。
+- V8 打包配额按层限制：`.etap` 压缩包 ≤ 32 MB、解压总大小 ≤ 64 MB、单个脚本 ≤ 4 MB、包内条目 ≤ 256 个。语法为 ES5/SES 风格受限脚本，不应假设 Node.js、DOM、Compose 或任意 npm 包存在。
 - `capabilities` 是插件申请的能力，不是自动授予。工具的 `requiredCapabilities` 也必须包含在清单能力里。
 - 工具 schema 的 function 名称必须与工具 `name` 相同；必须声明唯一执行器：`script`、受限 `browserAction` 或受限 `fileOperation`。
 
@@ -63,8 +64,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | TTS | `tts` | `tts` | 外部注册路径；需目标版本与设备验证 |
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
 | 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
-| 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 QuickJS `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
-| 可信 DEX 插件 | `agent_tools` | `tools` + `dex/className` + `dex/*.dex` | 仅信任来源；宿主进程内 `DexClassLoader` 加载，只支持模型工具，无沙箱/能力强制隔离 |
+| 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 V8 `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
 | 多模态生成结果桥 | `agent_tools` + `multimodal_generation` + `network` | 工具返回 `media_request` | 支持 image/video/audio 的 HTTPS 下载、落盘与聊天原生卡片展示；旧 `image_generation` + `image_request` 继续兼容 |
 | 多模态服务商 | `multimodal_generation` + `network` | `multimodalProviders` + `providers/*.js` | 注册 image/video/audio 生成服务商，设置页可与内置服务商并列选择；内置服务商也通过同一扩展点贡献 |
 
@@ -172,49 +172,16 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 内置的图片（Gemini / OpenAI 兼容 / xAI / 豆包 / 千问 / 硅基流动）、视频（Veo / OpenAI 兼容 / 豆包 / 可灵 / 通义万相）与音频（OpenAI 兼容 / Gemini / 硅基流动）服务商现在由内置插件 `core.multimodal_providers` 通过同一扩展点注册，内置与第三方 Provider 共享统一请求、结果与错误处理。内置 Provider 可使用原生客户端的高级能力（参考图、自定义 Header、轮询和取消），并受同一份设置与授权控制。
 - 服务商插件必须同时获授 `multimodal_generation` 与 `network`；未授权时不会注册任何 Provider。
 
-## 可信 DEX 插件（实验）
+## 运行时模型与安全边界
 
-DEX 插件用于把已经信任的原生 Kotlin/Java 逻辑接成 Eta 工具，但它的隔离模型与 QuickJS 不同：**DEX 代码在 Eta 进程内运行，共享 Eta 的 Android 权限，宿主无法对其强制隔离能力**。因此当前只开放 `agent_tools` 单一能力、只有工具处理器一个入口，并且只应安装你信任来源的 `.etap` 包。
-
-包结构：
-
-```text
-manifest.json
-dex/plugin.dex
-```
-
-`manifest.json` 关键字段：
-
-- `manifest.runtime` 为 `DEX`，`manifest.entry` 必须指向包内的 `dex/<name>.dex`，例如 `dex/plugin.dex`。
-- `manifest.capabilities` 只能是 `["agent_tools"]`；`defaultEnabled=false`、`essential=false`、`maxCrashes=1`。
-- 根对象 `dex.className` 指向实现 `io.github.mangi.eta.plugin.dex.EtaDexPlugin` 的类，类名需为完整包名。
-- `tools` 声明名称、schema 与可选 `risk`（默认 `HIGH_RISK`），不能使用 `script`、`browserAction`、`fileOperation`、`requiredCapabilities` 或 `sidecarTools`；每个工具调用统一进入 `EtaDexPlugin.invoke(toolName, argumentsJson)`，最多 16 个工具。
-- 包内只允许 `manifest.json`、一个 `dex/*.dex`（≤ 3 MiB）与 `tools`/`dex` 声明，不接受设置、Skills、Hooks、UI 等其他载荷。
-
-原生插件实现 `EtaDexPlugin`：
-
-```kotlin
-class DexSamplePlugin : EtaDexPlugin {
-    private lateinit var context: EtaDexPluginContext
-
-    override fun onLoad(context: EtaDexPluginContext) {
-        this.context = context
-    }
-
-    override fun invoke(toolName: String, argumentsJson: String): String {
-        return "{\"ok\":true,\"tool\":\"$toolName\"}"
-    }
-
-    override fun onUnload() {}
-}
-```
-
-宿主启用时会把 dex 写入 `files/dex-plugins/<ownerId>/plugin.dex`，设为只读后用 `DexClassLoader` 加载，并通过每个插件独立的类加载器调用；不会把 `Activity`、`View` 或 `Context` 传给插件。加载失败、构造失败或 `onLoad` 抛错会走现有崩溃保护；停用/重载会调用 `onUnload`。这条通道仍是实验能力，能力声明用于审阅提示，不能替代用户对来源的信任判断。
+- 标准 ETAP 脚本统一在独立隔离进程中由 **V8** 执行，脚本和结果通过文件描述符传递，宿主调用走 `hostCall(method, payload)` JSON 桥。V8 隔离进程拥有 128 MB 旧生代堆上限、30 秒单次执行预算、2 MB 结果上限、32 次宿主调用上限，以及 256 KB 请求 / 512 KB 返回的单次载荷上限。
+- V8 只加载 JavaScript，不加载 DEX、Kotlin/Java 字节码或原生库；需要额外原生能力时应由宿主扩展点提供受控接口，而不是把原生代码塞进 `.etap`。
+- 需要 Node.js/Cordis 包时使用默认关闭的 **Node 侧车兼容层**，在用户明确授予 `sidecar_plugin` 后作为外部进程运行；它不是主插件运行时，也不应依赖它承载所有插件。
 
 ## 安全与发布清单
 
 - 只声明当前插件实际使用的 capability；解释为什么需要每项权限。需要调用可选 Node 侧车时声明并获授 `sidecar`，通过宿主 RPC `sidecar.health` / `sidecar.call` 访问，默认仅 `node.info`、`sidecar.echo`、`plugins.list`、`plugins.invoke`、`plugins.invokeTool` 可用，`js.eval` 还需用户在“设置 → 扩展 → 辅内核”中显式开启。
-- 需要把自己的 Node 模块交给侧车运行时，声明并获授 `sidecar_plugin`，在清单中提供 `sidecarPlugins: [{ id, entry, provides?, requires?, timeoutMs?, compat?, config? }]`（`compat` 为 `eta` 或 `cordis`，`timeoutMs` 100..15000，`config` 为最多 8 KiB 的 JSON 对象，会原样传给插件 `setup(ctx, config)` / `apply(ctx, config)`），入口可放 `sidecar/<name>.mjs`（单文件），或多文件包放 `sidecar/<目录>/lib/index.js` 并通过相对路径导入同包模块（`.js` 需在包内提供 `package.json` 声明 `type: module`；单包最多 24 个文件、单文件 256 KiB、总大小 1 MiB）：`eta` 默认导出 `setup(ctx)`，`cordis` 导出 `apply(ctx, config)` 并可使用 `ctx.inject`（必需/可选依赖）、`ctx.provide` / `ctx.service` / `ctx.get`（自定义服务须在 `provides`/`requires` 声明）、`ctx.tools.register`、`ctx.systemPrompt.section`、`ctx.effect`、`ctx.on('ready'|'dispose')`、跨插件事件 `ctx.on(event, handler)` / `ctx.emit(event, ...args)`、持久化键值存储 `ctx.storage` 与 `ctx.config`；该能力会在 Node 进程中执行代码，不等同于 QuickJS 沙箱，只授予可信插件。启用后在“设置 → 扩展 → 辅内核”点“重新检测”以部署并启动模块；内置模式下还可在“侧车插件”面板对单个插件编辑 JSON 配置覆盖，保存后会重建侧车并把覆盖值作为 `config` 传入插件。
+- 需要把自己的 Node 模块交给侧车运行时，声明并获授 `sidecar_plugin`，在清单中提供 `sidecarPlugins: [{ id, entry, provides?, requires?, timeoutMs?, compat?, config? }]`（`compat` 为 `eta` 或 `cordis`，`timeoutMs` 100..15000，`config` 为最多 8 KiB 的 JSON 对象，会原样传给插件 `setup(ctx, config)` / `apply(ctx, config)`），入口可放 `sidecar/<name>.mjs`（单文件），或多文件包放 `sidecar/<目录>/lib/index.js` 并通过相对路径导入同包模块（`.js` 需在包内提供 `package.json` 声明 `type: module`；单包最多 24 个文件、单文件 256 KiB、总大小 1 MiB）：`eta` 默认导出 `setup(ctx)`，`cordis` 导出 `apply(ctx, config)` 并可使用 `ctx.inject`（必需/可选依赖）、`ctx.provide` / `ctx.service` / `ctx.get`（自定义服务须在 `provides`/`requires` 声明）、`ctx.tools.register`、`ctx.systemPrompt.section`、`ctx.effect`、`ctx.on('ready'|'dispose')`、跨插件事件 `ctx.on(event, handler)` / `ctx.emit(event, ...args)`、持久化键值存储 `ctx.storage` 与 `ctx.config`；该能力会在 Node 进程中执行代码，不等同于 V8 隔离沙箱，只授予可信插件。启用后在“设置 → 扩展 → 辅内核”点“重新检测”以部署并启动模块；内置模式下还可在“侧车插件”面板对单个插件编辑 JSON 配置覆盖，保存后会重建侧车并把覆盖值作为 `config` 传入插件。
 - 需要把侧车模块里的工具交给 Agent 调用时，在同一清单声明 `sidecarTools: [{ name, plugin, tool, schema, risk? }]`，并同时具备并获授 `agent_tools`、`sidecar_plugin`；`plugin` 必须是本包 `sidecarPlugins` 声明的 id，`name` 必须匹配 `^[a-z][a-z0-9_]{0,39}$`，`schema` 与普通 ETAP 工具相同（`function.name` 等于 `name`、`parameters.type` 为 `object`）。工具执行经宿主专用通道 `sidecar.invokePluginTool`，不会因此放开通用 `services` 或 `sidecar` 能力。`tools` 与 `sidecarTools` 合计最多 16 个，其中 `sidecarTools` 最多 8 个。 未在 `sidecarTools` 中声明的侧车运行时工具也会自动桥接（最多 64 条，单工具参数 JSON ≤ 32 KiB，名称匹配 `^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$`）；动态工具默认 `HIGH_RISK`，模型侧名称由插件与方法名生成，超过上限或名称冲突时跳过。
 - 工具 schema 使用 `additionalProperties: false`，输入只做必要处理；拒绝默认执行写入/网络/设备操作。
 - 所有外部输入都视为不可信；不得将凭据写入 manifest、脚本、Skill 正文、日志或发布仓库。
@@ -225,10 +192,9 @@ class DexSamplePlugin : EtaDexPlugin {
 
 ## 常见问题
 
-- **ETAP 里能直接写 Kotlin/Java 吗？** 普通脚本包不能，必须 `runtime: "JS"`；需要可信原生逻辑时可使用上述实验性 `runtime: "DEX"` 包，但必须自担来源信任与进程内风险。
+- **ETAP 里能直接写 Kotlin/Java 或 DEX 吗？** 不能。外部脚本包统一使用 `runtime: "V8"`（旧 `JS`/`QUICKJS` 自动兼容）；DEX 通道已移除，需要原生能力请走宿主内置扩展点或受控桥接。
 - **为何 `validate` 通过，Eta 仍拒绝？** 校验工具只覆盖高频合同子集；loader 对 payload schema、字段白名单、ID、URL、容量及能力组合还有更细检查。以 Eta 错误码和 loader 实现为准。
 - **插件导入后为什么没出现工具？** 检查是否已明确授予 `agent_tools`、手动启用插件，并确认脚本/manifest 中名称完全一致。
-- **DEX 插件能调用网络/文件/设备能力吗？** 原生代码在主机进程内运行，技术上可以访问 Eta 已有 Android 权限；当前 manifest 能力面只接受 `agent_tools`，不提供细粒度强制执行，因此这条通道只面向可信插件，不要用来运行来路不明的包。
 - **我想新增 SDK API 或原生界面？** 这是宿主产品能力/架构提案，不是当前 ETAP 插件的可用能力；先确认外部合同与安全边界，再扩展 loader 和宿主运行时。
 
 ## 兼容 DSH 风格插件包

@@ -117,7 +117,7 @@ class EtaPluginDescriptorTest {
             id = "demo.search",
             name = "Demo Search",
             version = "1.0.0",
-            runtime = PluginRuntime.JS,
+            runtime = PluginRuntime.V8,
             descriptor = descriptor,
         )
         val restored = PluginManifest.fromJson(manifest.toJson())

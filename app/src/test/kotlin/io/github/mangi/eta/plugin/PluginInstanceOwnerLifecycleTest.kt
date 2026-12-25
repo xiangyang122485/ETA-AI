@@ -168,7 +168,7 @@ class PluginInstanceOwnerLifecycleTest {
                 id = packageId,
                 name = "External collision",
                 version = "1.0.0",
-                runtime = PluginRuntime.JS,
+                runtime = PluginRuntime.V8,
                 defaultEnabled = false,
                 capabilities = setOf(PluginCapability.AGENT_TOOLS),
                 maxCrashes = 1,

@@ -42,7 +42,7 @@ class SidecarDynamicToolBindingTest {
             )
         host.registerInstalledPackage(
             LoadedEtapPackage(
-                manifest = PluginManifest(owner, "Dynamic tools", "1.0.0", PluginRuntime.JS, capabilities = capabilities),
+                manifest = PluginManifest(owner, "Dynamic tools", "1.0.0", PluginRuntime.V8, capabilities = capabilities),
                 tools = emptyList(),
                 sidecarPlugins = listOf(
                     EtapSidecarPluginDefinition("demo.menu", "export default function setup(ctx) {}"),

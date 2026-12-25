@@ -1170,7 +1170,7 @@ internal object EtaKernel {
             pluginFilesDir = appContext.filesDir,
             secretStore = EncryptedEtapPluginSecretStore(appContext),
             isolatedScriptExecutor = { pluginId, generation, script, argumentsJson, isCancelled ->
-                IsolatedQuickJsRunner.evaluate(
+                IsolatedV8Runner.evaluate(
                     appContext,
                     pluginId,
                     generation,

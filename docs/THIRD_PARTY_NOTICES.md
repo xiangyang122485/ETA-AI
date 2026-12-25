@@ -163,9 +163,9 @@ GitHub 的实际制品域名不可达或较慢时，安装器可能通过 `gh-pr
 
 设备 SSH 通道使用 [mwiede/jsch](https://github.com/mwiede/jsch) 0.2.20（`app/libs/jsch-0.2.20.jar`），采用 BSD 风格许可（JSch 0.0.* 早期版本为 LGPL，后改为 BSD-style），版权归 © 2002-2015 Atsuhiko Yamanaka, JCraft, Inc. 及后续贡献者。许可全文保存在 [`assets/licenses/jsch-BSD.txt`](../app/src/main/assets/licenses/jsch-BSD.txt)。
 
-## ETAP 插件沙箱（QuickJS）
+## ETAP 插件运行时（J2V8 / V8）
 
-外部 ETAP 插件的隔离 JS 执行环境使用 QuickJS（[bellard/quickjs](https://github.com/bellard/quickjs)，MIT License）及其 Android 包装库 `wang.harlon.quickjs:wrapper-android`（Apache License 2.0）。QuickJS 许可全文保存在 [`assets/licenses/quickjs-MIT.txt`](../app/src/main/assets/licenses/quickjs-MIT.txt)。
+外部 ETAP 插件的隔离 JS 执行环境使用 [J2V8](https://github.com/eclipsesource/j2v8) 6.3.4（Eclipse Public License 1.0）及其内置的 V8 12.4.254.21（BSD 风格许可）。J2V8 许可全文保存在 [`assets/licenses/j2v8-EPL-1.0.txt`](../app/src/main/assets/licenses/j2v8-EPL-1.0.txt)，V8 许可全文保存在 [`assets/licenses/v8-BSD.txt`](../app/src/main/assets/licenses/v8-BSD.txt)。QuickJS 与实验性 DEX 插件通道已从当前版本移除。
 
 ## 其他随包依赖
 
@@ -180,9 +180,6 @@ GitHub 的实际制品域名不可达或较慢时，安装器可能通过 `gh-pr
 | Apache Commons Compress | [apache/commons-compress](https://commons.apache.org/proper/commons-compress/) | Apache License 2.0 |
 | XZ for Java | [tukaani-project/xz-java](https://tukaani.org/xz/java.html) | Public Domain |
 | BoringSSL（ADB 配对 SPAKE2，prefab 预编译包） | [vvb2060/BoringSSL_Android](https://github.com/vvb2060/BoringSSL_Android) / [google/boringssl](https://boringssl.googlesource.com/boringssl/) | OpenSSL License + ISC License |
-| Rhino（`rhino-bridge` 独立模块，不随 APK 分发） | [mozilla/rhino](https://github.com/mozilla/rhino) | MPL 2.0（全文：[`assets/licenses/rhino-MPL-2.0.txt`](../app/src/main/assets/licenses/rhino-MPL-2.0.txt)） |
-
-其中 `rhino-bridge` 模块的桥接源码（`rhino-bridge/src/main/kotlin/io/github/rhinobridge/`）取自 [Bxdj99/rhino-java-bridge](https://github.com/Bxdj99/rhino-java-bridge)（commit `6e4a28b`），采用 MIT License，许可全文见 [`rhino-bridge/LICENSE`](../rhino-bridge/LICENSE)。
 
 ## Frida 动态插桩运行时
 

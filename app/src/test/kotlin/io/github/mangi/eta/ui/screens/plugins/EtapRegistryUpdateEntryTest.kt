@@ -60,7 +60,7 @@ class EtapRegistryUpdateEntryTest {
         val request = createEtapRegistryImportRequest(candidate(bytes), bytes)
         assertEquals("demo.plugin", request.manifest.id)
         assertEquals("1.2.3", request.manifest.version)
-        assertEquals(io.github.mangi.eta.plugin.PluginRuntime.JS, request.manifest.runtime)
+        assertEquals(io.github.mangi.eta.plugin.PluginRuntime.V8, request.manifest.runtime)
         assertEquals(setOf("context"), request.manifest.capabilities)
         var installed: ByteArray? = null
 

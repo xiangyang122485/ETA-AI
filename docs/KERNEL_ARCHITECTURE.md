@@ -20,9 +20,8 @@ Agent 主循环 / 中间件
 主内核：服务容器 + 事件/瀑布 + 能力代理 + 进程监督 + 状态存储
         │
 插件运行时适配层（PluginRuntime）
-  ├─ QuickJS 运行时（默认，强隔离）
-  ├─ Cordis/Node 运行时（可选，按需启动）
-  ├─ 可信 DEX 运行时（实验，进程内、仅信任来源、当前仅工具）
+  ├─ V8 运行时（标准 ETAP JS 运行时，isolatedProcess 强隔离）
+  ├─ Node/Cordis 侧车（可选，默认关闭，仅做 Node/DSH 生态兼容）
   └─ 其他运行时（后续扩展）
 ```
 
@@ -54,7 +53,7 @@ Agent 主循环 / 中间件
 
 ### ETAP v2 宿主服务 RPC
 
-隔离 QuickJS 进程通过 `hostCall(method, payload)` 调用宿主服务，返回 JSON 信封字符串（`ok/result` 或 `ok/error`）。宿主侧在独立 RPC 线程执行，不阻塞主线程或脚本进程主循环。
+隔离 V8 进程通过 `hostCall(method, payload)` 调用宿主服务，返回 JSON 信封字符串（`ok/result` 或 `ok/error`）。宿主侧在独立 RPC 线程执行，不阻塞主线程或脚本进程主循环。
 
 - 传输：`EXECUTE` 请求携带 `host_rpc_enabled`；脚本进程回发 `HOST_CALL`，宿主处理后以 `HOST_CALL_RESULT` 回传，按调用 id 匹配。
 - 身份：owner 与 activation generation 由宿主绑定，脚本不能伪造命名空间；每次调用都重新校验插件激活状态。

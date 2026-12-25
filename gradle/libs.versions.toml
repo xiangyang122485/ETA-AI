@@ -41,9 +41,7 @@ xz = "1.12"
 healthConnect = "1.1.0"
 # document-start 脚本：让浏览器钩子在页面自己的脚本之前就位，解析期请求不再溜走。
 androidxWebkit = "1.16.0"
-# 残留隔离模块的依赖别名；app 变体不依赖此模块。
-rhino = "1.8.0"
-quickjs = "3.2.3"
+j2v8 = "6.3.4"
 dexmaker = "2.28.5"
 
 [libraries]
@@ -95,8 +93,7 @@ androidxTestExtJunit = { group = "androidx.test.ext", name = "junit", version.re
 json = { group = "org.json", name = "json", version.ref = "json" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 boringssl = { group = "io.github.vvb2060.ndk", name = "boringssl", version.ref = "boringssl" }
-rhino = { group = "org.mozilla", name = "rhino", version.ref = "rhino" }
-quickjs-android = { group = "wang.harlon.quickjs", name = "wrapper-android", version.ref = "quickjs" }
+j2v8 = { group = "com.eclipsesource.j2v8", name = "j2v8", version.ref = "j2v8" }
 dexmaker = { group = "com.linkedin.dexmaker", name = "dexmaker", version.ref = "dexmaker" }
 
 [plugins]

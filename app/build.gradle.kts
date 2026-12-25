@@ -148,6 +148,9 @@ android {
             excludes += "META-INF/*.kotlin_module"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            // J2V8 的 AAR 资源里带有桌面平台原生库，Android 只保留 jniLibs 下的 arm64 .so
+            excludes += "libj2v8-*.dylib"
+            excludes += "libj2v8-*.dll"
         }
     }
 
@@ -267,7 +270,7 @@ dependencies {
 
     // androidx.webkit：document-start 脚本，让浏览器钩子在页面脚本之前就位。
     implementation(libs.androidx.webkit)
-    implementation(libs.quickjs.android)
+    implementation(libs.j2v8)
 
     // Kotlinx Serialization：Provider 设置与运行时配置 JSON
     implementation(libs.kotlinx.serialization.json)

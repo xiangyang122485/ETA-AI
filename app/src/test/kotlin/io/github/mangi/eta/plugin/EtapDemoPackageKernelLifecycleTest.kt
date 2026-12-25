@@ -121,7 +121,7 @@ class EtapDemoPackageKernelLifecycleTest {
             assertNull("an old-generation Skill index must stop resolving", EtaKernel.pluginSkill(skillEntry, "after revoke", source = host))
             assertFalse(
                 "a late QuickJS call from the old generation must not register",
-                IsolatedQuickJsCalls.register(pluginId, oldGeneration, "revoked-demo-generation") {},
+                IsolatedJsCalls.register(pluginId, oldGeneration, "revoked-demo-generation") {},
             )
 
             val oldCall = AgentModelClient.ToolCall("revoked-demo-call", oldBinding.modelName, "{\"text\":\"Eta plugins are explicit.\"}")

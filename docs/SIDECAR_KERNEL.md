@@ -1,6 +1,6 @@
 # 可选辅内核：Node 侧车
 
-Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 UI 与宿主服务。辅内核不是第二个进程内主内核，而是**可插拔的外部执行侧车**：主内核通过受控协议调用，侧车不可用时主内核照常工作。侧车是次级运行时，不能直接访问 Android API、数据库或 UI 树。
+Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运行时、声明式 UI 与宿主服务。辅内核不是第二个进程内主内核，而是**可插拔的外部执行侧车**：主内核通过受控协议调用，侧车不可用时主内核照常工作。侧车是次级运行时，不能直接访问 Android API、数据库或 UI 树。
 
 ## 已落地内容
 
@@ -48,7 +48,7 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - Cordis/DSH 兼容与侧车工具桥接（r22）
   - `sidecarPlugins[].compat = "cordis"` 时，侧车按 Cordis 风格加载模块：入口导出 `apply(ctx, config)`（可用 `export const inject` 声明依赖）；兼容 `ctx.inject(deps, callback)`、`ctx.tools.register(tool)`（最多 16 个，`tool.execute(args, exec)` 可返回 Promise）、`ctx.systemPrompt.section({name, order, text})` 与 `ctx.logger` / `ctx.log`。支持的注入服务名只有 `tools`、`systemPrompt`、`logger`，其他名称返回 `PLUGIN_SERVICE_UNSUPPORTED`；`ctx.tools.register` 的工具名校验失败、重复或超限会返回 `PLUGIN_TOOL_INVALID` / `PLUGIN_TOOL_DUPLICATE` / `PLUGIN_TOOL_LIMIT`。
   - `plugins.list` 的每项新增 `compat` 与 `tools: [{name, description, parameters}]`；新增 `plugins.invokeTool`，参数 `{plugin, tool, args?}`，返回工具结果，错误码包括 `PLUGIN_TOOL_NOT_FOUND`、`PLUGIN_TIMEOUT`、`PLUGIN_EXECUTION_FAILED`。
-  - ETAP 清单可声明 `sidecarTools: [{name, plugin, tool, schema, risk?}]`，把本包 `sidecarPlugins` 中某模块的工具暴露为 Agent 工具。加载器生成 QuickJS 代理脚本，通过专用宿主通道 `hostCall("sidecar.invokePluginTool", {plugin, tool, args})` 调用侧车；该包只需同时声明并获授 `agent_tools`、`sidecar_plugin`，不开放通用 `services` / `sidecar` 能力。宿主只为生成的侧车工具代理放行该通道，并再次校验插件激活态与两项能力；`plugin` 只能指向本包声明的侧车插件，`name` 必须符合 Agent 工具命名（小写字母开头、最多 40 位），工具 schema 使用与普通 ETAP 工具相同的 `function` 结构。单包 `tools + sidecarTools` 合计不超过 16 个，其中 `sidecarTools` 不超过 8 个；`tools/etap-devkit/etap.py` 同步校验这些字段。
+  - ETAP 清单可声明 `sidecarTools: [{name, plugin, tool, schema, risk?}]`，把本包 `sidecarPlugins` 中某模块的工具暴露为 Agent 工具。加载器生成 V8 代理脚本，通过专用宿主通道 `hostCall("sidecar.invokePluginTool", {plugin, tool, args})` 调用侧车；该包只需同时声明并获授 `agent_tools`、`sidecar_plugin`，不开放通用 `services` / `sidecar` 能力。宿主只为生成的侧车工具代理放行该通道，并再次校验插件激活态与两项能力；`plugin` 只能指向本包声明的侧车插件，`name` 必须符合 Agent 工具命名（小写字母开头、最多 40 位），工具 schema 使用与普通 ETAP 工具相同的 `function` 结构。单包 `tools + sidecarTools` 合计不超过 16 个，其中 `sidecarTools` 不超过 8 个；`tools/etap-devkit/etap.py` 同步校验这些字段。
   - `DshPackageCompat` 遇到带 `package.json` 且含可识别 ESM 导出的单入口 Cordis 模块（`main` 或 `lib/index.js` / `index.js` 等，单文件 ≤ 256 KB）时，会将其作为 `compat: "cordis"` 的 `sidecarPlugins` 模块打包进转换后的 ETAP 包，并声明 `sidecar_plugin` 能力；Skills/Prompts 照旧迁移。依赖 npm 包或宿主专有服务的模块可能在侧车初始化时失败，转换时会保留说明技能与兼容提示。
   - 测试：`EtapSidecarPluginPackageTest` 新增 `compat`/长超时、`sidecarTools` 代理脚本与目标越界拒绝用例；`DshPackageCompatTest` 覆盖 Cordis 单入口打包与纯声明式 Skills 转换。
 
@@ -75,7 +75,7 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - proot 与 App 共享网络命名空间，Node 只监听 `127.0.0.1`；若设备/ROM 隔离了回环或 17890 被占用，会表现为 `START_TIMEOUT` / `START_FAILED`，此时可改用外部回环模式排查。
 - 侧车默认关闭，设置页关闭开关即停止内置进程、注销并释放调用面；主内核在侧车不可用、超时或熔断时直接返回结构化错误，不阻塞聊天主链路。
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
-- 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 QuickJS 沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
+- 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 V8 隔离沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
 - 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持内置注入服务（`tools`、`systemPrompt`、`logger`）与在 `provides`/`requires` 中声明的自定义服务，支持 `ctx.provide/service/get/inject/effect/on/emit/config`、`ready`/`dispose` 生命周期、跨插件事件协作、重载前释放、以及 `apply(ctx, config)` 配置；不实现完整 Cordis 服务隔离、类型系统、依赖 npm 包解析或按插件独立热重载（当前为整图重载）。复杂 DSH 插件仍可能初始化失败。
 - DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是 ESM Cordis 模块时连同同包相对模块打包为兼容侧车包，自动生成可静态识别的 `sidecarTools`；npm 依赖树、动态注册和宿主专有 API 不会自动搬运。动态工具或需要调整风险等级/命名时，可在 ETAP 清单中显式声明或覆盖 `sidecarTools`。
 - r23 侧车增强
@@ -115,6 +115,6 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - r29 侧车动态工具自动桥接
   - 侧车 `plugins.list` 会返回每个已加载插件经 `ctx.tools.register` 注册的工具（名称、描述、JSON Schema）；Node 侧车与 `EtaSidecarRuntime` 会缓存这些运行时工具（最多 64 条，单工具参数 JSON ≤ 32 KiB，工具名需匹配 `^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$`），并在探活、`plugins.list`、`plugins.reload` 成功时刷新；插件配置变化、插件失败或侧车重载后旧快照立即失效。
   - 主内核在生成 Agent 工具绑定时，除静态 `sidecarTools` 外，还会把已加载且带 `owner` 的运行时工具自动追加为动态侧车工具；无需在 ETAP 清单预先写 `sidecarTools` 即可暴露动态注册的工具。动态绑定要求所属外部插件处于启用态、非安全模式，并同时获授 `agent_tools` 与 `sidecar_plugin`；插件停用、撤权、代际变化或重载后工具消失都会让旧绑定立即失效，每次调用仍按当前绑定重新鉴权。
-  - 若清单已用静态 `sidecarTools` 代理同一插件的同一工具，自动跳过动态重复项，静态声明继续负责自定义名称、描述与风险等级；动态工具默认按 `HIGH_RISK` 处理、不跳过审批，且不声明额外能力，执行复用现有 QuickJS 隔离桥与 `sidecar.invokePluginTool` 的插件侧方法名校验。动态工具名按插件与方法名清洗生成（小写字母、数字、下划线，长度受限），冲突时跳过该工具。
+  - 若清单已用静态 `sidecarTools` 代理同一插件的同一工具，自动跳过动态重复项，静态声明继续负责自定义名称、描述与风险等级；动态工具默认按 `HIGH_RISK` 处理、不跳过审批，且不声明额外能力，执行复用现有 V8 隔离桥与 `sidecar.invokePluginTool` 的插件侧方法名校验。动态工具名按插件与方法名清洗生成（小写字母、数字、下划线，长度受限），冲突时跳过该工具。
   - 该桥接只覆盖 `plugins.list` 快照中声明 owner 的已加载插件；手工外部插件（无 owner）不会进入 Agent 工具表；工具数量、名称与参数大小上限用于控制上下文与 RPC 开销。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

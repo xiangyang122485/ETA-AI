@@ -33,7 +33,7 @@ class PluginUninstallTest {
             id = id,
             name = id,
             version = "1.0.0",
-            runtime = PluginRuntime.JS,
+            runtime = PluginRuntime.V8,
             defaultEnabled = false,
             capabilities = setOf(PluginCapability.AGENT_TOOLS),
         ),
@@ -262,7 +262,7 @@ class PluginUninstallTest {
         val generation = host.status().single().let { store.activationGeneration(it.id) }
         var cancelled = 0
         var closed = 0
-        assertTrue(IsolatedQuickJsCalls.register(loaded.manifest.id, generation, "uninstall-call") { cancelled++ })
+        assertTrue(IsolatedJsCalls.register(loaded.manifest.id, generation, "uninstall-call") { cancelled++ })
         assertNotNull(
             host.registerOwnedResource(
                 loaded.manifest.id,
@@ -276,7 +276,7 @@ class PluginUninstallTest {
 
         assertEquals(1, cancelled)
         assertEquals(1, closed)
-        assertFalse(IsolatedQuickJsCalls.register(loaded.manifest.id, generation, "late-call") { cancelled++ })
+        assertFalse(IsolatedJsCalls.register(loaded.manifest.id, generation, "late-call") { cancelled++ })
         assertFalse(host.status().any { it.id == loaded.manifest.id })
     }
 
