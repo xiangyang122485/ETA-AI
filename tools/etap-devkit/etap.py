@@ -144,7 +144,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if not isinstance(item, dict):
             errors.append(f"sidecarPlugins[{index}] 必须为对象")
             continue
-        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs", "compat"}
+        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs", "compat", "config"}
         if unknown_keys:
             errors.append(f"sidecarPlugins[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
         plugin_id = item.get("id")
@@ -188,6 +188,12 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 errors.append(f"sidecarPlugins[{index}].timeoutMs 必须为 100..15000 的整数")
         if "compat" in item and item.get("compat") not in {"eta", "cordis"}:
             errors.append(f"sidecarPlugins[{index}].compat 必须为 eta 或 cordis")
+        if "config" in item:
+            config = item.get("config")
+            if not isinstance(config, dict):
+                errors.append(f"sidecarPlugins[{index}].config 必须为对象")
+            elif len(json.dumps(config, ensure_ascii=False).encode("utf-8")) > 8192:
+                errors.append(f"sidecarPlugins[{index}].config 超过 8 KiB")
     sidecar_tools = root.get("sidecarTools", [])
     if not isinstance(sidecar_tools, list):
         errors.append("sidecarTools 必须为数组")

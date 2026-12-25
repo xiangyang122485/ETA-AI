@@ -60,4 +60,6 @@
     <string name="eta_sidecar_plugin_tools">工具：%1$s</string>
     <string name="eta_sidecar_plugin_stats">呼叫 %1$d · 失敗 %2$d · 逾時 %3$d · 最近耗時 %4$dms</string>
     <string name="eta_sidecar_plugin_error">錯誤：%1$s</string>
+    <string name="eta_sidecar_plugin_prompts">提示段：%1$s</string>
+    <string name="eta_sidecar_plugin_config_keys">設定項：%1$s</string>
 </resources>

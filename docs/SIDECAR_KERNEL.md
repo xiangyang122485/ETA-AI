@@ -76,11 +76,17 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - 侧车默认关闭，设置页关闭开关即停止内置进程、注销并释放调用面；主内核在侧车不可用、超时或熔断时直接返回结构化错误，不阻塞聊天主链路。
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
 - 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 QuickJS 沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
-- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层只覆盖 `tools`、`systemPrompt`、`logger` 三个注入服务与 `ctx.tools.register` / `ctx.systemPrompt.section`，不实现完整 Cordis 服务容器、热重载或 npm 依赖解析。复杂 DSH 插件仍可能初始化失败。
+- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持内置注入服务（`tools`、`systemPrompt`、`logger`）与在 `provides`/`requires` 中声明的自定义服务，支持 `ctx.provide/service/get/inject/effect/on/config`、`ready`/`dispose` 生命周期、重载前释放、以及 `apply(ctx, config)` 配置；不实现完整 Cordis 服务隔离、类型系统、依赖 npm 包解析或按插件独立热重载（当前为整图重载）。复杂 DSH 插件仍可能初始化失败。
 - DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是 ESM Cordis 模块时连同同包相对模块打包为兼容侧车包，自动生成可静态识别的 `sidecarTools`；npm 依赖树、动态注册和宿主专有 API 不会自动搬运。动态工具或需要调整风险等级/命名时，可在 ETAP 清单中显式声明或覆盖 `sidecarTools`。
 - r23 侧车增强
   - 多文件模块包：入口与相对导入模块按原相对路径部署到 `pkg__<owner>__<pluginId>/`，侧车模块加载器支持嵌套入口与 `package.json type=module`；ETAP 加载器、部署器与开发套件同步校验文件数量、单文件与总大小上限。
   - 自动工具桥接：`DshPackageCompat` 打包入口及其同包 `.js/.mjs` 模块（最多 24 个、1 MiB），并静态识别 `tools.register` / `defineTool` / `registerTool` 的对象字面量，提取 `name/description/parameters` 生成 `sidecarTools`；参数支持扁平键值写法与 JSON Schema 写法，`required: true` 转为标准 `required` 数组，非合法 Agent 名的工具名会转换为 `^[a-z][a-z0-9_]{0,39}$`。工具名、动态注册或变量引用的参数仍需在 ETAP 清单里手写覆盖。
   - 插件诊断：`plugins.list` 每项新增 `stats: {calls, failures, timeouts, totalDurationMs, lastDurationMs, lastError, lastCalledAt}`，记录方法调用与工具调用；`plugins.reload` 清空加载缓存后按当前目录重载插件图并返回最新列表，模块 import URL 使用递增版本避免 Node ESM 缓存。
   - 设置页“辅内核”新增“侧车插件”面板：显示每个插件的名称/版本/兼容模式/加载状态、暴露的工具或方法、调用/失败/超时/最近耗时与错误原因，并提供“刷新列表”“重载插件”操作。
+- r24 Cordis 服务容器、插件配置与 DSH 提示/风险提取
+  - 插件清单新增可选 `config` 对象（≤ 8 KiB，不允许数组/标量）：ETAP `sidecarPlugins[].config` 由加载器校验、部署器写入侧车 `plugin.json`；侧车把深拷贝后的配置传给 `apply(ctx, config)` / `setup(ctx, config)`，并提供只读性质的 `ctx.config`。`plugins.list` 只返回 `configKeys` 键名列表，不泄露配置值。
+  - Cordis 兼容层支持在 `provides` / `requires` 中声明的自定义服务：`ctx.provide(name, value)`、`ctx.service(name)` / `ctx.get(name)`、`ctx.inject(deps, callback)`（数组或 `{required, optional}`，可选未声明的外部服务会被跳过，必需缺失返回 `PLUGIN_SERVICE_UNAVAILABLE`，未声明必需服务返回 `PLUGIN_SERVICE_UNSUPPORTED`）；插件图拓扑仍按 `requires` 排序，声明了 `provides` 却未实际提供的模块返回 `PLUGIN_SERVICE_NOT_PROVIDED`。
+  - 生命周期：`ctx.effect(callback)` 支持返回清理函数；`ctx.on('dispose', handler)`、`ctx.on('ready', handler)` 或导出的 `dispose(ctx)` 会在 `plugins.reload` / 插件重载前调用；初始化失败同样会回收已注册清理器。
+  - `plugins.list` 每项新增 `promptSections: [{name, order, text}]`（最多 8 条，每条最多 8000 字符）与 `configKeys`；设置页插件面板同步显示提示段名和配置键。
+  - DSH 转换：静态识别 `systemPrompt.section({ name, order, text })` 字面量并转为 ETAP `promptSegments`（优先级 `100 + order`，上限仍为 16 条，文本上限 4000）；工具风险等级支持显式 `risk`（`read_only`/`action`/`high_risk` 等别名）与 `annotations.readOnlyHint`，无法确认时保持 `HIGH_RISK`。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

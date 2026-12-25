@@ -19,6 +19,13 @@ internal object DshToolExtractor {
         val sourceName: String,
         val description: String,
         val schema: JSONObject,
+        val risk: String = "HIGH_RISK",
+    )
+
+    data class ExtractedPromptSection(
+        val name: String,
+        val order: Int,
+        val text: String,
     )
 
     fun extract(sources: Collection<String>): List<ExtractedTool> {
@@ -51,8 +58,75 @@ internal object DshToolExtractor {
         return rawTools.values.take(EtapPackageLoader.MAX_SIDECAR_TOOLS).map { raw ->
             val agentName = agentName(raw.name, usedNames)
             val description = raw.description.ifBlank { "DSH 兼容工具 ${raw.name}" }.take(MAX_DESCRIPTION_LENGTH)
-            ExtractedTool(agentName, raw.name, description, buildSchema(agentName, description, raw.parameters))
+            ExtractedTool(agentName, raw.name, description, buildSchema(agentName, description, raw.parameters), classifyRisk(raw))
         }
+    }
+
+    fun extractPromptSections(sources: Collection<String>): List<ExtractedPromptSection> {
+        val sections = ArrayList<ExtractedPromptSection>()
+        val seenTexts = LinkedHashSet<String>()
+        sources.forEach { source ->
+            var cursor = 0
+            while (cursor < source.length && sections.size < 8) {
+                val marker = "systemPrompt.section"
+                val hit = source.indexOf(marker, cursor)
+                if (hit < 0) break
+                cursor = hit + marker.length
+                var open = cursor
+                while (open < source.length && source[open].isWhitespace()) open++
+                if (open >= source.length || source[open] != '(') continue
+                var literalStart = open + 1
+                while (literalStart < source.length && source[literalStart].isWhitespace()) literalStart++
+                if (literalStart >= source.length || source[literalStart] != '{') continue
+                val literal = readBalancedObject(source, literalStart) ?: continue
+                val section = parseSectionLiteral(literal) ?: continue
+                if (seenTexts.add(section.text)) sections += section
+            }
+        }
+        return sections
+    }
+
+    private fun parseSectionLiteral(literal: String): ExtractedPromptSection? {
+        val body = literal.trim().removePrefix("{").removeSuffix("}")
+        var name = "section"
+        var order = 0
+        var text = ""
+        splitTopLevel(body, ',').forEach { segment ->
+            val colon = findTopLevelColon(segment) ?: return@forEach
+            val rawKey = segment.substring(0, colon).trim()
+            val key = when {
+                rawKey.length >= 2 && (rawKey.first() == '"' || rawKey.first() == '\'') && rawKey.last() == rawKey.first() ->
+                    unescape(rawKey.substring(1, rawKey.length - 1)) ?: return@forEach
+                IDENTIFIER.matches(rawKey) -> rawKey
+                else -> return@forEach
+            }
+            val rawValue = segment.substring(colon + 1).trim()
+            when (key) {
+                "name" -> name = parseStringLiteral(rawValue)?.take(80).orEmpty().ifBlank { "section" }
+                "order" -> order = (parseJsLiteral(rawValue) as? Number)?.toInt() ?: 0
+                "text" -> text = parseStringLiteral(rawValue).orEmpty()
+            }
+        }
+        val normalized = text.trim().take(EtapPackageLoader.MAX_PROMPT_TEXT_LENGTH)
+        if (normalized.isEmpty()) return null
+        return ExtractedPromptSection(name, order, normalized)
+    }
+
+    private fun classifyRisk(raw: RawTool): String {
+        val explicit = raw.risk.trim().lowercase().replace('-', '_').replace(' ', '_')
+        when (explicit) {
+            "read_only", "readonly", "read", "safe" -> return "READ_ONLY"
+            "action", "write", "confirm" -> return "ACTION"
+            "high_risk", "highrisk", "dangerous" -> return "HIGH_RISK"
+        }
+        val annotations = raw.annotations
+        if (annotations != null && (
+                annotations.optBoolean("readOnlyHint", false) ||
+                    annotations.optBoolean("readonlyHint", false) ||
+                    annotations.optBoolean("read_only_hint", false)
+                )
+        ) return "READ_ONLY"
+        return "HIGH_RISK"
     }
 
     fun agentName(sourceName: String, used: MutableSet<String>): String {
@@ -165,6 +239,8 @@ internal object DshToolExtractor {
         val name: String,
         val description: String,
         val parameters: JSONObject?,
+        val risk: String = "",
+        val annotations: JSONObject? = null,
     )
 
     private fun isMarkerBoundary(source: String, hit: Int, marker: String): Boolean {
@@ -224,6 +300,8 @@ internal object DshToolExtractor {
         var name = ""
         var description = ""
         var parameters: JSONObject? = null
+        var risk = ""
+        var annotations: JSONObject? = null
         splitTopLevel(body, ',').forEach { segment ->
             val colon = findTopLevelColon(segment) ?: return@forEach
             val rawKey = segment.substring(0, colon).trim()
@@ -240,10 +318,12 @@ internal object DshToolExtractor {
                 "parameters", "inputSchema", "schema" -> if (parameters == null) {
                     parameters = parseJsLiteral(rawValue) as? JSONObject
                 }
+                "risk" -> risk = parseStringLiteral(rawValue).orEmpty()
+                "annotations" -> annotations = parseJsLiteral(rawValue) as? JSONObject
             }
         }
         if (name.isBlank() || !TOOL_NAME_PATTERN.matches(name)) return null
-        return RawTool(name, description, parameters)
+        return RawTool(name, description, parameters, risk, annotations)
     }
 
     private fun splitTopLevel(text: String, delimiter: Char): List<String> {
