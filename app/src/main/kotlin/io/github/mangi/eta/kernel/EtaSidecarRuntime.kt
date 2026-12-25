@@ -47,6 +47,15 @@ data class EtaSidecarPromptSection(
     val text: String,
 )
 
+/** 侧车插件运行时注册的工具；由 plugins.list / plugins.reload 快照缓存，供宿主按权限生成 Agent 工具绑定。 */
+data class EtaSidecarTool(
+    val ownerId: String,
+    val pluginId: String,
+    val name: String,
+    val description: String,
+    val parametersJson: String,
+)
+
 data class EtaSidecarStatus(
     val enabled: Boolean = false,
     val configured: Boolean = false,
@@ -72,6 +81,7 @@ class EtaSidecarRuntime(
     private var consecutiveFailures = 0
     private var circuitOpenUntil = 0L
     private var pluginPromptSections: List<EtaSidecarPromptSection> = emptyList()
+    private var pluginRuntimeTools: List<EtaSidecarTool> = emptyList()
     private val rateWindows = HashMap<String, ArrayDeque<Long>>()
     private val _status = MutableStateFlow(EtaSidecarStatus())
     val status: StateFlow<EtaSidecarStatus> = _status.asStateFlow()
@@ -87,6 +97,7 @@ class EtaSidecarRuntime(
         consecutiveFailures = 0
         circuitOpenUntil = 0L
         pluginPromptSections = emptyList()
+        pluginRuntimeTools = emptyList()
         rateWindows.clear()
         if (!config.enabled) {
             _status.value = EtaSidecarStatus(enabled = false)
@@ -154,6 +165,7 @@ class EtaSidecarRuntime(
             } else {
                 recordFailureLocked()
                 pluginPromptSections = emptyList()
+                pluginRuntimeTools = emptyList()
             }
             _status.value = statusFromHealthLocked(health)
         }
@@ -234,38 +246,66 @@ class EtaSidecarRuntime(
     /** 当前缓存的侧车插件提示段；由 health() 与 plugins.list/reload 的返回结果刷新。 */
     fun promptSections(): List<EtaSidecarPromptSection> = synchronized(lock) { pluginPromptSections }
 
+    fun runtimeTools(): List<EtaSidecarTool> = synchronized(lock) { pluginRuntimeTools }
+
     private fun updatePromptSnapshotLocked(raw: String) {
-        pluginPromptSections = runCatching { parsePromptSections(raw) }.getOrElse { emptyList() }
+        val snapshot = runCatching { parsePluginSnapshot(raw) }.getOrNull()
+        pluginPromptSections = snapshot?.first ?: emptyList()
+        pluginRuntimeTools = snapshot?.second ?: emptyList()
     }
 
-    private fun parsePromptSections(raw: String): List<EtaSidecarPromptSection> {
+    private fun parsePluginSnapshot(raw: String): Pair<List<EtaSidecarPromptSection>, List<EtaSidecarTool>> {
         val root = JSONObject(raw.trim())
         val payload = root.optJSONObject("result") ?: root
-        val plugins = payload.optJSONArray("plugins") ?: return emptyList()
+        val plugins = payload.optJSONArray("plugins") ?: return emptyList<EtaSidecarPromptSection>() to emptyList()
         val sections = ArrayList<EtaSidecarPromptSection>()
+        val tools = ArrayList<EtaSidecarTool>()
         for (index in 0 until plugins.length()) {
             val plugin = plugins.optJSONObject(index) ?: continue
             if (plugin.optString("state") != "loaded") continue
             val ownerId = plugin.optString("owner").trim()
             val pluginId = plugin.optString("id").trim()
             if (ownerId.isEmpty() || pluginId.isEmpty()) continue
-            val promptArray = plugin.optJSONArray("promptSections") ?: continue
-            for (sectionIndex in 0 until promptArray.length()) {
-                val section = promptArray.optJSONObject(sectionIndex) ?: continue
-                val text = section.optString("text").trim().take(4_000)
-                if (text.isEmpty()) continue
-                sections += EtaSidecarPromptSection(
+            val promptArray = plugin.optJSONArray("promptSections")
+            if (promptArray != null) {
+                for (sectionIndex in 0 until promptArray.length()) {
+                    val section = promptArray.optJSONObject(sectionIndex) ?: continue
+                    val text = section.optString("text").trim().take(4_000)
+                    if (text.isEmpty()) continue
+                    sections += EtaSidecarPromptSection(
+                        ownerId = ownerId,
+                        pluginId = pluginId,
+                        name = section.optString("name").trim().ifEmpty { "section" },
+                        order = section.optInt("order", 0),
+                        text = text,
+                    )
+                }
+            }
+            val toolArray = plugin.optJSONArray("tools") ?: continue
+            for (toolIndex in 0 until toolArray.length()) {
+                if (tools.size >= MAX_SIDECAR_RUNTIME_TOOLS) break
+                val tool = toolArray.optJSONObject(toolIndex) ?: continue
+                val name = tool.optString("name").trim()
+                if (!SIDECAR_TOOL_NAME_PATTERN.matches(name)) continue
+                val parameters = tool.optJSONObject("parameters") ?: JSONObject().put("type", "object").put("properties", JSONObject())
+                val parametersJson = parameters.toString()
+                if (parametersJson.toByteArray(Charsets.UTF_8).size > MAX_SIDECAR_TOOL_PARAMS_BYTES) continue
+                tools += EtaSidecarTool(
                     ownerId = ownerId,
                     pluginId = pluginId,
-                    name = section.optString("name").trim().ifEmpty { "section" },
-                    order = section.optInt("order", 0),
-                    text = text,
+                    name = name,
+                    description = tool.optString("description").trim().take(2_000),
+                    parametersJson = parametersJson,
                 )
             }
         }
-        return sections
+        val orderedSections = sections
             .sortedWith(compareBy<EtaSidecarPromptSection> { it.ownerId }.thenBy { it.pluginId }.thenBy { it.order })
             .take(MAX_SIDECAR_PROMPT_SECTIONS)
+        val orderedTools = tools
+            .sortedWith(compareBy<EtaSidecarTool> { it.ownerId }.thenBy { it.pluginId }.thenBy { it.name })
+            .take(MAX_SIDECAR_RUNTIME_TOOLS)
+        return orderedSections to orderedTools
     }
 
     private fun recordFailureLocked() {
@@ -301,6 +341,9 @@ class EtaSidecarRuntime(
         const val RATE_LIMIT_WINDOW_MS = 60_000L
         const val RATE_LIMIT_MAX = 60
         const val MAX_SIDECAR_PROMPT_SECTIONS = 16
+        const val MAX_SIDECAR_RUNTIME_TOOLS = 64
+        private const val MAX_SIDECAR_TOOL_PARAMS_BYTES = 32 * 1024
+        private val SIDECAR_TOOL_NAME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$")
         val PUBLIC_METHODS = setOf("node.info", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload")
     }
 }
@@ -322,4 +365,6 @@ object EtaSidecarManager {
     fun call(ownerId: String, method: String, paramsJson: String): String = runtime.call(ownerId, method, paramsJson)
 
     fun promptSections(): List<EtaSidecarPromptSection> = runtime.promptSections()
+
+    fun runtimeTools(): List<EtaSidecarTool> = runtime.runtimeTools()
 }

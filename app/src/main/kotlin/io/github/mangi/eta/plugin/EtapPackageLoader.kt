@@ -31,6 +31,8 @@ internal data class EtapToolDefinition(
     val browserAction: String? = null,
     val requiredCapabilities: Set<String> = emptySet(),
     val fileOperation: String? = null,
+    val sidecarPluginId: String? = null,
+    val sidecarToolName: String? = null,
 )
 
 internal data class EtapStaticFeatureDefinition(
@@ -193,6 +195,8 @@ internal data class LoadedEtapPackage(
                         isolatedScript = tool.script,
                         browserAction = tool.browserAction,
                         fileOperation = tool.fileOperation,
+                        sidecarPluginId = tool.sidecarPluginId,
+                        sidecarToolName = tool.sidecarToolName,
                     ),
                 )
             }
@@ -1332,7 +1336,17 @@ internal object EtapPackageLoader {
                         isolatedScript = script,
                     )
                 }.getOrElse { error("ETAP_TOOL_SCHEMA_INVALID") }
-                EtapToolDefinition(name, schema, script, risk, null, emptySet(), null)
+                EtapToolDefinition(
+                    name,
+                    schema,
+                    script,
+                    risk,
+                    null,
+                    emptySet(),
+                    null,
+                    sidecarPluginId = pluginId,
+                    sidecarToolName = methodName,
+                )
             }
             require(sidecarTools.isEmpty() || (
                 PluginCapability.AGENT_TOOLS in manifest.capabilities &&
@@ -2761,7 +2775,7 @@ internal object EtapPackageLoader {
         }
     }
 
-    private fun buildSidecarToolScript(pluginId: String, tool: String): String {
+    internal fun buildSidecarToolScript(pluginId: String, tool: String): String {
         val pluginJson = JSONObject.quote(pluginId)
         val toolJson = JSONObject.quote(tool)
         return """(function () {

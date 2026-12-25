@@ -149,10 +149,10 @@ class EtaSidecarRuntimeTest {
         kernel.callHandler = { method, _ ->
             when (method) {
                 "plugins.list" -> """{"plugins":[
-                    {"id":"demo.consumer","owner":"com.acme.dsh","state":"loaded","promptSections":[{"name":"guide","order":5,"text":"Keep answers short."}]},
-                    {"id":"demo.broken","owner":"com.acme.dsh","state":"failed","promptSections":[{"name":"bad","text":"must not leak"}]},
-                    {"id":"demo.orphan","owner":"","state":"loaded","promptSections":[{"name":"orphan","text":"must not leak"}]},
-                    {"id":"demo.sample","owner":"com.acme.dsh","state":"loaded","promptSections":[]}
+                    {"id":"demo.consumer","owner":"com.acme.dsh","state":"loaded","promptSections":[{"name":"guide","order":5,"text":"Keep answers short."}],"tools":[{"name":"multi.echo","description":"Echo text","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}]},
+                    {"id":"demo.broken","owner":"com.acme.dsh","state":"failed","promptSections":[{"name":"bad","text":"must not leak"}],"tools":[{"name":"leak.tool","description":"must not load","parameters":{"type":"object"}}]},
+                    {"id":"demo.orphan","owner":"","state":"loaded","promptSections":[{"name":"orphan","text":"must not leak"}],"tools":[{"name":"orphan.tool","description":"must not load","parameters":{"type":"object"}}]},
+                    {"id":"demo.sample","owner":"com.acme.dsh","state":"loaded","promptSections":[],"tools":[]}
                 ]}"""
                 "plugins.reload" -> """{"plugins":[{"id":"demo.consumer","owner":"com.acme.dsh","state":"loaded","promptSections":[{"name":"guide","order":7,"text":"Reloaded prompt."}]}]}"""
                 else -> "{}"
@@ -168,6 +168,13 @@ class EtaSidecarRuntimeTest {
         assertEquals("guide", sections.single().name)
         assertEquals(5, sections.single().order)
         assertEquals("Keep answers short.", sections.single().text)
+        val tools = runtime.runtimeTools()
+        assertEquals(1, tools.size)
+        assertEquals("com.acme.dsh", tools.single().ownerId)
+        assertEquals("demo.consumer", tools.single().pluginId)
+        assertEquals("multi.echo", tools.single().name)
+        assertEquals("Echo text", tools.single().description)
+        assertTrue(tools.single().parametersJson.contains("\"required\""))
 
         val reloadRaw = runtime.call("plugin.one", "plugins.reload", "{}")
         assertTrue(reloadRaw.contains("demo.consumer"))
@@ -175,6 +182,7 @@ class EtaSidecarRuntimeTest {
         assertEquals(1, reloaded.size)
         assertEquals(7, reloaded.single().order)
         assertEquals("Reloaded prompt.", reloaded.single().text)
+        assertTrue(runtime.runtimeTools().isEmpty())
     }
 
     @Test
