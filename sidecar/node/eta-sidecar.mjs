@@ -4,6 +4,7 @@
 import http from 'node:http';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 
 const args = process.argv.slice(2);
 function argValue(name, fallback) {
@@ -12,10 +13,23 @@ function argValue(name, fallback) {
 }
 
 const port = Number(argValue('--port', '17890'));
+const tokenFile = argValue('--token-file', '');
 let token = argValue('--token', process.env.ETA_SIDECAR_TOKEN || '');
+if (!token && tokenFile) {
+  try {
+    token = fs.readFileSync(tokenFile, 'utf8').trim();
+  } catch (error) {
+    console.error('[eta-sidecar] 无法读取 token 文件');
+    process.exit(1);
+  }
+  if (!token) {
+    console.error('[eta-sidecar] token 文件为空');
+    process.exit(1);
+  }
+}
 if (!token) {
   token = crypto.randomBytes(16).toString('hex');
-  console.log(`[eta-sidecar] 未指定 --token，已生成临时 token：${token}`);
+  console.log('[eta-sidecar] 未指定 --token，已生成临时 token（值不写入日志）');
 }
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   console.error('[eta-sidecar] 端口无效');

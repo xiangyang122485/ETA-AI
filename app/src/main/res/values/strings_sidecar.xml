@@ -24,4 +24,27 @@
     <string name="eta_sidecar_saved">Sidecar settings saved</string>
     <string name="eta_sidecar_invalid_endpoint">Endpoint must be http://127.0.0.1:port, localhost or [::1]</string>
     <string name="eta_sidecar_setup_hint">Start in Termux: node eta-sidecar.mjs --port 17890 --token &lt;token&gt;</string>
+    <string name="eta_sidecar_mode_section">Run location</string>
+    <string name="eta_sidecar_mode_builtin">Eta Linux (built-in)</string>
+    <string name="eta_sidecar_mode_builtin_summary">Runs inside Eta\'s own Linux environment. Termux is not required.</string>
+    <string name="eta_sidecar_mode_external">External loopback (Termux, etc.)</string>
+    <string name="eta_sidecar_mode_external_summary">Connect to a sidecar you start manually on a local loopback address.</string>
+    <string name="eta_sidecar_linux_section">Eta Linux environment</string>
+    <string name="eta_sidecar_linux_env_label">Linux environment</string>
+    <string name="eta_sidecar_linux_node_label">Node runtime</string>
+    <string name="eta_sidecar_linux_ready">Ready</string>
+    <string name="eta_sidecar_linux_missing">Not installed</string>
+    <string name="eta_sidecar_linux_process_label">Sidecar process</string>
+    <string name="eta_sidecar_linux_running">Running</string>
+    <string name="eta_sidecar_linux_stopped">Not running</string>
+    <string name="eta_sidecar_linux_install_node">Install Node runtime</string>
+    <string name="eta_sidecar_linux_installing">Installing Linux/Node runtime…</string>
+    <string name="eta_sidecar_linux_prepare_hint">On first enable, Eta installs Node in its own Linux environment and starts the sidecar. Termux is no longer needed.</string>
+    <string name="eta_sidecar_linux_retry">Check again</string>
+    <string name="eta_sidecar_linux_error_environment">The Eta Linux environment is not installed. Install Node runtime or set up the base environment first.</string>
+    <string name="eta_sidecar_linux_error_node">Node runtime is missing in Eta Linux. Tap “Install Node runtime”.</string>
+    <string name="eta_sidecar_linux_error_start">Sidecar process failed to start: %1$s</string>
+    <string name="eta_sidecar_linux_error_timeout">Sidecar startup timed out. Check again or inspect the logs.</string>
+    <string name="eta_sidecar_linux_install_failed">Installation failed: %1$s</string>
+    <string name="eta_sidecar_linux_busy">Another installation task is running. Try again later.</string>
 </resources>

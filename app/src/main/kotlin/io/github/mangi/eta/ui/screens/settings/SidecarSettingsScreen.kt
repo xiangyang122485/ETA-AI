@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -24,9 +25,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.terminal.LinuxEnvironmentInstallHost
+import io.github.mangi.eta.agent.terminal.LinuxEnvironmentInstallState
+import io.github.mangi.eta.agent.terminal.LinuxEnvironmentStart
+import io.github.mangi.eta.agent.terminal.LinuxEnvironmentTarget
+import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.kernel.EtaSidecarConfig
 import io.github.mangi.eta.kernel.EtaSidecarManager
+import io.github.mangi.eta.kernel.EtaSidecarMode
 import io.github.mangi.eta.plugin.SidecarSettingsRepository
+import io.github.mangi.eta.ui.components.EtaRadioButtonPreference
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SecureTextField
 import io.github.mangi.eta.ui.components.StatusError
@@ -45,21 +53,26 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 可选 Node 侧车辅内核的设置与探活页。 */
+/** 可选 Node 侧车辅内核的设置、Linux 托管与探活页。 */
 @Composable
 internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val config by SidecarSettingsRepository.config.collectAsStateWithLifecycle()
     val status by EtaSidecarManager.status.collectAsStateWithLifecycle()
+    val hostState by SidecarSettingsRepository.hostState.collectAsStateWithLifecycle()
 
     var enabled by remember { mutableStateOf(config.enabled) }
+    var mode by remember { mutableStateOf(config.mode) }
     var endpoint by remember { mutableStateOf(config.endpoint) }
     var allowEval by remember { mutableStateOf(config.allowScriptEval) }
     var token by remember { mutableStateOf("") }
     var tokenLoaded by remember { mutableStateOf(false) }
     var tokenVisible by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf(false) }
+    var installStage by remember { mutableStateOf<String?>(null) }
+    var installPercent by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -67,51 +80,132 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     val tokenField = rememberDraftTextFieldState(token) { token = it }
     val invalidEndpointText = stringResource(R.string.eta_sidecar_invalid_endpoint)
     val savedText = stringResource(R.string.eta_sidecar_saved)
+    val builtinMode = mode == EtaSidecarMode.ETA_LINUX
 
     LaunchedEffect(Unit) {
         val storedToken = withContext(Dispatchers.IO) { SidecarSettingsRepository.token(context) }
         token = storedToken
         tokenLoaded = true
         if (config.enabled) {
-            withContext(Dispatchers.IO) { EtaSidecarManager.health() }
+            withContext(Dispatchers.IO) { SidecarSettingsRepository.retry(context.applicationContext) }
         }
     }
 
     fun apply(testOnly: Boolean) {
-        if (busy) return
+        if (busy || installing) return
         scope.launch {
             busy = true
             error = null
             message = null
-            val endpointError = if (enabled) {
-                withContext(Dispatchers.IO) { SidecarSettingsRepository.validateEndpoint(endpoint) }
-            } else {
-                null
-            }
-            if (endpointError != null) {
-                error = invalidEndpointText
-                busy = false
-                return@launch
+            val normalizedEndpoint = if (builtinMode) EtaSidecarConfig.DEFAULT_ENDPOINT else endpoint.trim()
+            if (!builtinMode && enabled) {
+                val endpointIssue = withContext(Dispatchers.IO) {
+                    SidecarSettingsRepository.validateEndpoint(normalizedEndpoint)
+                }
+                if (endpointIssue != null) {
+                    error = invalidEndpointText
+                    busy = false
+                    return@launch
+                }
             }
             val next = EtaSidecarConfig(
                 enabled = enabled,
-                endpoint = endpoint.trim(),
+                mode = mode,
+                endpoint = normalizedEndpoint,
                 timeoutMs = config.timeoutMs,
                 allowScriptEval = allowEval,
             )
             val saved = withContext(Dispatchers.IO) {
-                SidecarSettingsRepository.save(context, next, token.trim())
+                SidecarSettingsRepository.save(
+                    context.applicationContext,
+                    next,
+                    if (builtinMode) null else token.trim(),
+                )
             }
             if (!saved) {
                 error = invalidEndpointText
                 busy = false
                 return@launch
             }
-            if (enabled) {
-                withContext(Dispatchers.IO) { EtaSidecarManager.health() }
+            if (testOnly) {
+                withContext(Dispatchers.IO) { SidecarSettingsRepository.retry(context.applicationContext) }
+            } else {
+                message = savedText
             }
-            message = if (testOnly) null else savedText
             busy = false
+        }
+    }
+
+    fun installNodeRuntime() {
+        if (installing || busy) return
+        val desiredEnabled = enabled
+        val desiredMode = mode
+        val desiredEndpoint = if (builtinMode) EtaSidecarConfig.DEFAULT_ENDPOINT else endpoint.trim()
+        val desiredAllowEval = allowEval
+        scope.launch {
+            installing = true
+            installStage = null
+            installPercent = null
+            error = null
+            message = null
+            val startResult = withContext(Dispatchers.IO) {
+                LinuxEnvironmentInstallHost.start(
+                    context.applicationContext,
+                    LinuxEnvironmentSettingsRepository.current(context.applicationContext),
+                    LinuxEnvironmentTarget.NODE,
+                )
+            }
+            val jobId = when (startResult) {
+                is LinuxEnvironmentStart.Started -> startResult.job.id
+                is LinuxEnvironmentStart.Busy -> {
+                    error = context.getString(R.string.eta_sidecar_linux_busy)
+                    installing = false
+                    return@launch
+                }
+                is LinuxEnvironmentStart.Rejected -> {
+                    error = context.getString(R.string.eta_sidecar_linux_install_failed, startResult.message)
+                    installing = false
+                    return@launch
+                }
+            }
+            var succeeded = false
+            var failureMessage: String? = null
+            while (true) {
+                val response = withContext(Dispatchers.IO) { LinuxEnvironmentInstallHost.waitFor(jobId, 1500) }
+                val job = response.optJSONObject("job")
+                installPercent = job?.optInt("progress_percent", -1)?.takeIf { it in 0..100 }
+                val step = job?.optString("step").orEmpty().takeIf(String::isNotBlank)
+                val stage = job?.optString("stage").orEmpty().takeIf(String::isNotBlank)
+                installStage = listOfNotNull(step, stage).joinToString(" · ").takeIf(String::isNotBlank)
+                if (response.optBoolean("wait_timed_out", false)) continue
+                val state = job?.optString("state").orEmpty()
+                if (state == LinuxEnvironmentInstallState.SUCCEEDED.wireName) {
+                    succeeded = true
+                } else {
+                    val failure = job?.optJSONObject("failure")
+                    failureMessage = failure?.optString("message").orEmpty().takeIf(String::isNotBlank)
+                        ?: state.ifBlank { "failed" }
+                }
+                break
+            }
+            installing = false
+            installStage = null
+            installPercent = null
+            if (succeeded) {
+                val next = EtaSidecarConfig(
+                    enabled = desiredEnabled,
+                    mode = desiredMode,
+                    endpoint = desiredEndpoint,
+                    timeoutMs = config.timeoutMs,
+                    allowScriptEval = desiredAllowEval,
+                )
+                withContext(Dispatchers.IO) {
+                    SidecarSettingsRepository.save(context.applicationContext, next, null)
+                }
+                message = context.getString(R.string.eta_sidecar_saved)
+            } else {
+                error = context.getString(R.string.eta_sidecar_linux_install_failed, failureMessage.orEmpty())
+            }
         }
     }
 
@@ -121,6 +215,22 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
         status.available -> stringResource(R.string.eta_sidecar_status_available)
         else -> stringResource(R.string.eta_sidecar_status_unavailable)
     }
+
+    val hostErrorText: String? = when (hostState.error) {
+        "LINUX_ENVIRONMENT_NOT_READY" -> stringResource(R.string.eta_sidecar_linux_error_environment)
+        "NODE_RUNTIME_MISSING" -> stringResource(R.string.eta_sidecar_linux_error_node)
+        "START_TIMEOUT" -> stringResource(R.string.eta_sidecar_linux_error_timeout)
+        "HOST_WRITE_FAILED", "START_FAILED" -> stringResource(
+            R.string.eta_sidecar_linux_error_start,
+            hostState.detail ?: hostState.error.orEmpty(),
+        )
+        null -> null
+        else -> stringResource(R.string.eta_sidecar_linux_error_start, hostState.detail ?: hostState.error.orEmpty())
+    }
+    val installProgressSuffix = listOfNotNull(
+        installStage,
+        installPercent?.let { "$it%" },
+    ).joinToString(" · ")
 
     ScaffoldPage(
         title = stringResource(R.string.eta_sidecar_settings_title),
@@ -139,45 +249,142 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                 )
             }
         }
-        item(key = "eta_sidecar_connection") {
-            SmallTitle(text = stringResource(R.string.eta_sidecar_section_connection))
+        item(key = "eta_sidecar_mode") {
+            SmallTitle(text = stringResource(R.string.eta_sidecar_mode_section))
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TextField(
-                        state = endpointField,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        label = stringResource(R.string.eta_sidecar_endpoint_label),
+                Column {
+                    EtaRadioButtonPreference(
+                        title = stringResource(R.string.eta_sidecar_mode_builtin),
+                        summary = stringResource(R.string.eta_sidecar_mode_builtin_summary),
+                        selected = builtinMode,
+                        onClick = { mode = EtaSidecarMode.ETA_LINUX },
                     )
-                    SecureTextField(
-                        state = tokenField,
-                        label = stringResource(R.string.eta_sidecar_token_label),
-                        enabled = tokenLoaded,
-                        visible = tokenVisible,
-                        trailingIcon = {
-                            IconButton(onClick = { tokenVisible = !tokenVisible }) {
-                                Icon(
-                                    imageVector = if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null,
-                                )
-                            }
-                        },
-                    )
-                    Text(
-                        text = stringResource(R.string.eta_sidecar_token_hint),
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Text(
-                        text = stringResource(R.string.eta_sidecar_setup_hint),
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    EtaRadioButtonPreference(
+                        title = stringResource(R.string.eta_sidecar_mode_external),
+                        summary = stringResource(R.string.eta_sidecar_mode_external_summary),
+                        selected = !builtinMode,
+                        onClick = { mode = EtaSidecarMode.EXTERNAL },
                     )
                 }
+            }
+        }
+        if (builtinMode) {
+            item(key = "eta_sidecar_linux_host") {
+                SmallTitle(text = stringResource(R.string.eta_sidecar_linux_section))
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HostStateRow(
+                            label = stringResource(R.string.eta_sidecar_linux_env_label),
+                            ready = hostState.linuxEnvironmentReady,
+                        )
+                        HostStateRow(
+                            label = stringResource(R.string.eta_sidecar_linux_node_label),
+                            ready = hostState.nodeReady,
+                        )
+                        HostStateRow(
+                            label = stringResource(R.string.eta_sidecar_linux_process_label),
+                            ready = hostState.running && hostState.error == null,
+                        )
+                        Text(
+                            text = stringResource(R.string.eta_sidecar_linux_prepare_hint),
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        if (installing) {
+                            Text(
+                                text = stringResource(R.string.eta_sidecar_linux_installing) +
+                                    if (installProgressSuffix.isNotBlank()) " $installProgressSuffix" else "",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                        if (!hostErrorText.isNullOrBlank()) {
+                            Text(text = hostErrorText, fontSize = 13.sp, color = StatusError)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (!hostState.nodeReady || hostState.error != null) {
+                                TextButton(
+                                    text = stringResource(R.string.eta_sidecar_linux_install_node),
+                                    onClick = { installNodeRuntime() },
+                                    enabled = !installing && !busy,
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            TextButton(
+                                text = stringResource(R.string.eta_sidecar_linux_retry),
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            SidecarSettingsRepository.retry(context.applicationContext)
+                                            EtaSidecarManager.health()
+                                        }
+                                    }
+                                },
+                                enabled = !installing && !busy,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            item(key = "eta_sidecar_connection") {
+                SmallTitle(text = stringResource(R.string.eta_sidecar_section_connection))
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TextField(
+                            state = endpointField,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            label = stringResource(R.string.eta_sidecar_endpoint_label),
+                        )
+                        SecureTextField(
+                            state = tokenField,
+                            label = stringResource(R.string.eta_sidecar_token_label),
+                            enabled = tokenLoaded,
+                            visible = tokenVisible,
+                            trailingIcon = {
+                                IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                    Icon(
+                                        imageVector = if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                    )
+                                }
+                            },
+                        )
+                        Text(
+                            text = stringResource(R.string.eta_sidecar_token_hint),
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            text = stringResource(R.string.eta_sidecar_setup_hint),
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "eta_sidecar_eval") {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+            ) {
                 SwitchPreference(
                     title = stringResource(R.string.eta_sidecar_allow_eval_title),
                     summary = stringResource(R.string.eta_sidecar_allow_eval_summary),
@@ -251,17 +458,39 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                         if (busy) R.string.eta_sidecar_action_saving else R.string.eta_sidecar_action_save,
                     ),
                     onClick = { apply(testOnly = false) },
-                    enabled = tokenLoaded && !busy,
+                    enabled = (builtinMode || tokenLoaded) && !busy && !installing,
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(
                     text = stringResource(R.string.eta_sidecar_action_test),
                     onClick = { apply(testOnly = true) },
-                    enabled = tokenLoaded && !busy,
+                    enabled = (builtinMode || tokenLoaded) && !busy && !installing,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HostStateRow(label: String, ready: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = stringResource(
+                if (ready) R.string.eta_sidecar_linux_ready else R.string.eta_sidecar_linux_missing,
+            ),
+            fontSize = 13.sp,
+            color = if (ready) MiuixTheme.colorScheme.primary else StatusError,
+        )
     }
 }

@@ -127,7 +127,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 
 ### 可选辅内核：Node 侧车
 
-主内核不内置第二个主循环，而是提供 `EtaSidecarKernel` 契约与 `EtaCoreKernel.sidecars` 注册表。`EtaNodeSidecarKernel` 只连接本机回环 HTTP（`127.0.0.1` / `localhost` / `[::1]`），用 `X-Eta-Sidecar-Token` 认证并解析 `{ok,result|error}`；`sidecar/node/eta-sidecar.mjs` 是参考侧车（`node.info`、`sidecar.echo`、`js.eval`），需用户在 Termux 等外部环境手动启动。`EtaSidecarRuntime`/`EtaSidecarManager` 负责配置、探活、按插件限流（60 次/分钟）与连续失败熔断（3 次 / 30 秒）；设置的“扩展 → 辅内核”页可启停、保存回环地址与加密令牌、单独开启 `js.eval` 并查看状态与能力。`sidecar.health`/`sidecar.call` 只对声明并获授 `sidecar` 能力的激活插件开放。详见 `docs/SIDECAR_KERNEL.md`。未内置 Node 二进制，也不会自动拉起外部进程。
+主内核不内置第二个主循环，而是提供 `EtaSidecarKernel` 契约与 `EtaCoreKernel.sidecars` 注册表。`EtaNodeSidecarKernel` 只连接本机回环 HTTP（`127.0.0.1` / `localhost` / `[::1]`），用 `X-Eta-Sidecar-Token` 认证并解析 `{ok,result|error}`；`sidecar/node/eta-sidecar.mjs` 是参考侧车（`node.info`、`sidecar.echo`、`js.eval`）。默认 `ETA_LINUX` 模式下，`EtaLinuxSidecarHost` 把脚本与私有令牌文件部署到 Eta 自己的 Alpine/Debian rootfs `/opt/eta-sidecar`，通过 `DetachedTaskSupervisor` 启动/认领/停止 Node 进程，设置页可直接安装 `NODE` 运行时并展示 Linux/Node/进程状态；外部回环模式保留 Termux 等手动启动方式。`EtaSidecarRuntime`/`EtaSidecarManager` 负责配置、探活、按插件限流（60 次/分钟）与连续失败熔断（3 次 / 30 秒）；`sidecar.health`/`sidecar.call` 只对声明并获授 `sidecar` 能力的激活插件开放。详见 `docs/SIDECAR_KERNEL.md`。Node 二进制不打入 APK，由现有 Linux 运行时档案按需下载安装。
 
 ## 扩展面规划
 
@@ -147,7 +147,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 | 动态 Skill Provider（脚本枚举与按需读取） | 已落地 |
 | 插件 Web 路由（`/plugins/<owner>/<path>`、方法/体积/响应头约束） | 已落地 |
 | 插件设置 Locale、设置字段高级类型（number/url） | 已落地 |
-| Cordis/Node 可选辅内核 | 侧车配置页、加密令牌、探活、受控 RPC、能力授权、限流与熔断已落地；内置 Node 运行时与侧车侧插件图未实现 |
+| Cordis/Node 可选辅内核 | 侧车配置页、加密令牌、探活、受控 RPC、能力授权、限流与熔断已落地；默认由 Eta Linux 托管 Node 进程并可按需安装 Node 运行时；侧车侧插件图未实现 |
 
 ## 性能原则
 

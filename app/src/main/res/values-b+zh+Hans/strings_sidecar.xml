@@ -24,4 +24,27 @@
     <string name="eta_sidecar_saved">保存成功</string>
     <string name="eta_sidecar_invalid_endpoint">地址必须是 http://127.0.0.1:端口、localhost 或 [::1]</string>
     <string name="eta_sidecar_setup_hint">在 Termux 中运行：node eta-sidecar.mjs --port 17890 --token 你的令牌</string>
+    <string name="eta_sidecar_mode_section">运行位置</string>
+    <string name="eta_sidecar_mode_builtin">Eta Linux（内置）</string>
+    <string name="eta_sidecar_mode_builtin_summary">在 Eta 自己的 Linux 环境中运行，无需 Termux。</string>
+    <string name="eta_sidecar_mode_external">外部回环（Termux 等）</string>
+    <string name="eta_sidecar_mode_external_summary">连接手动启动在本机回环地址的侧车。</string>
+    <string name="eta_sidecar_linux_section">Eta Linux 环境</string>
+    <string name="eta_sidecar_linux_env_label">Linux 环境</string>
+    <string name="eta_sidecar_linux_node_label">Node 运行时</string>
+    <string name="eta_sidecar_linux_ready">已就绪</string>
+    <string name="eta_sidecar_linux_missing">未安装</string>
+    <string name="eta_sidecar_linux_process_label">侧车进程</string>
+    <string name="eta_sidecar_linux_running">运行中</string>
+    <string name="eta_sidecar_linux_stopped">未运行</string>
+    <string name="eta_sidecar_linux_install_node">安装 Node 运行时</string>
+    <string name="eta_sidecar_linux_installing">正在安装 Linux/Node 运行时…</string>
+    <string name="eta_sidecar_linux_prepare_hint">首次启用会在 Eta 的 Linux 环境中安装 Node 并启动侧车，不再需要 Termux。</string>
+    <string name="eta_sidecar_linux_retry">重新检测</string>
+    <string name="eta_sidecar_linux_error_environment">Eta Linux 环境尚未安装，请先安装基础环境或点击“安装 Node 运行时”。</string>
+    <string name="eta_sidecar_linux_error_node">Eta Linux 环境中缺少 Node 运行时，请点击“安装 Node 运行时”。</string>
+    <string name="eta_sidecar_linux_error_start">侧车进程启动失败：%1$s</string>
+    <string name="eta_sidecar_linux_error_timeout">侧车启动超时，请重新检测或查看日志。</string>
+    <string name="eta_sidecar_linux_install_failed">安装失败：%1$s</string>
+    <string name="eta_sidecar_linux_busy">已有安装任务正在进行，请稍后再试。</string>
 </resources>
