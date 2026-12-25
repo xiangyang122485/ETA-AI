@@ -4,6 +4,8 @@ import android.media.MediaPlayer
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -99,8 +102,15 @@ private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
     var player by remember(payload.filePath) { mutableStateOf<MediaPlayer?>(null) }
     var ready by remember(payload.filePath) { mutableStateOf(false) }
     var playing by remember(payload.filePath) { mutableStateOf(false) }
-    var progress by remember(payload.filePath) { mutableFloatStateOf(0f) }
+    var durationMs by remember(payload.filePath) { mutableIntStateOf(0) }
+    var positionMs by remember(payload.filePath) { mutableIntStateOf(0) }
+    var scrubbing by remember(payload.filePath) { mutableStateOf(false) }
     var failed by remember(payload.filePath) { mutableStateOf(false) }
+    val progress = if (durationMs > 0) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     DisposableEffect(payload.filePath) {
         onDispose {
@@ -108,20 +118,16 @@ private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
             runCatching { player?.release() }
         }
     }
-    LaunchedEffect(playing, ready) {
-        if (playing && ready) {
-            while (true) {
-                delay(300L)
-                val current = player
-                if (current == null || !playing) break
-                val duration = current.duration.coerceAtLeast(1)
-                progress = (current.currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                if (!current.isPlaying && progress >= 0.999f) {
-                    playing = false
-                    progress = 0f
-                    runCatching { current.seekTo(0) }
-                    break
-                }
+    LaunchedEffect(player, ready) {
+        if (!ready) return@LaunchedEffect
+        while (true) {
+            delay(200L)
+            val current = player ?: break
+            if (current.isPlaying && !scrubbing) {
+                val duration = runCatching { current.duration }.getOrDefault(durationMs)
+                if (duration > 0) durationMs = duration
+                val pos = runCatching { current.currentPosition }.getOrDefault(positionMs)
+                positionMs = if (duration > 0) pos.coerceIn(0, duration) else pos.coerceAtLeast(0)
             }
         }
     }
@@ -159,12 +165,13 @@ private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
                                     created.setOnPreparedListener { mp ->
                                         player = mp
                                         ready = true
+                                        durationMs = runCatching { mp.duration }.getOrDefault(0).coerceAtLeast(0)
                                         mp.start()
                                         playing = true
                                     }
                                     created.setOnCompletionListener {
                                         playing = false
-                                        progress = 0f
+                                        positionMs = 0
                                         runCatching { it.seekTo(0) }
                                     }
                                     created.setOnErrorListener { _, _, _ ->
@@ -181,8 +188,13 @@ private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
                             } else if (ready) {
                                 if (current.isPlaying) {
                                     current.pause()
+                                    positionMs = runCatching { current.currentPosition }.getOrDefault(positionMs)
                                     playing = false
                                 } else {
+                                    if (durationMs > 0 && positionMs >= durationMs - 150) {
+                                        current.seekTo(0)
+                                        positionMs = 0
+                                    }
                                     current.start()
                                     playing = true
                                 }
@@ -216,20 +228,74 @@ private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text(
+                    text = formatPlaybackTime(positionMs, durationMs),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MiuixTheme.colorScheme.primary),
-                )
+                        .weight(1f)
+                        .height(28.dp)
+                        .pointerInput(player, ready, durationMs) {
+                            awaitEachGesture {
+                                fun seekAt(x: Float) {
+                                    val current = player ?: return
+                                    if (!ready || durationMs <= 0) return
+                                    val target = seekTargetMs(seekFractionAt(x, size.width), durationMs)
+                                    positionMs = target
+                                    runCatching { current.seekTo(target) }
+                                }
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (ready && durationMs > 0) {
+                                    scrubbing = true
+                                    seekAt(down.position.x)
+                                }
+                                down.consume()
+                                var active = true
+                                while (active) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change != null && change.pressed) {
+                                        seekAt(change.position.x)
+                                        change.consume()
+                                    } else {
+                                        active = false
+                                    }
+                                }
+                                scrubbing = false
+                                if (ready) {
+                                    player?.let { current ->
+                                        positionMs = runCatching { current.currentPosition }
+                                            .getOrDefault(positionMs)
+                                            .coerceAtLeast(0)
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MiuixTheme.colorScheme.primary),
+                    )
+                }
             }
             if (payload.prompt.isNotBlank()) {
                 Text(
