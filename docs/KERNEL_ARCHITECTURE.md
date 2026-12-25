@@ -140,6 +140,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 | ETAP v2 宿主服务 RPC（hostCall/能力校验/配额） | 已落地 |
 | 外部 V8 插件间 JSON 服务（`serviceProviders` + `services.list/call`） | 已落地（构建验证，待真机验收） |
 | 外部插件贡献 Linux 运行时 family（`runtimeFamilies` + 运行时市场/工具清单动态刷新） | 已落地（构建验证，待真机验收） |
+| 外部插件贡献 MCP 连接器目录（`connectorCatalog` + 插件停用自动撤下） | 已落地（构建验证，待真机验收） |
 | 更多能力配额与配额管理界面 | 规划中 |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
 | 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（全部 6 个槽位） |

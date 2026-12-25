@@ -192,6 +192,7 @@ internal data class LoadedEtapPackage(
     val browserSessionProviders: List<EtapBrowserSessionProviderDefinition> = emptyList(),
     val serviceProviders: List<EtapPluginServiceDefinition> = emptyList(),
     val runtimeFamilies: List<RuntimeFamily> = emptyList(),
+    val connectorCatalog: List<ConnectorCatalogContribution> = emptyList(),
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
@@ -284,6 +285,9 @@ internal data class LoadedEtapPackage(
                     ExtensionPoints.MCP_SERVERS,
                     server.copy(definitionJson = JSONObject(server.definitionJson.toString())),
                 )
+            }
+            connectorCatalog.forEach { entry ->
+                context.contribute(ExtensionPoints.CONNECTOR_CATALOG, entry)
             }
             contextSources.forEach { source -> context.contribute(ExtensionPoints.CONTEXT_SOURCES, source.copy()) }
             ttsProviders.forEach { definition ->
@@ -553,6 +557,7 @@ internal object EtapPackageLoader {
     const val MAX_RUNTIME_COMMANDS = 16
     const val MAX_RUNTIME_ARTIFACT_BYTES = 1536L * 1024L * 1024L
     const val MAX_RUNTIME_INSTALL_BYTES = 6L * 1024L * 1024L * 1024L
+    const val MAX_CONNECTOR_CATALOG = 16
     const val MAX_THEME_ASSET_BYTES = 2 * 1024 * 1024
     const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
     const val MAX_THEME_ASSET_DIMENSION = 2048
@@ -579,6 +584,13 @@ internal object EtapPackageLoader {
     private val RUNTIME_FILE_NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
     private val RUNTIME_SHA256 = Regex("^[0-9a-f]{64}$")
     private val RUNTIME_COMMAND = Regex("^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,63}$")
+    private val CONNECTOR_CATALOG_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    private val CONNECTOR_KEY_PARAM = Regex("^[A-Za-z_][A-Za-z0-9_.-]{0,40}$")
+    private val CONNECTOR_ENV_KEY = Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    private val CONNECTOR_OAUTH_PATH = Regex("^/[A-Za-z0-9/_-]{1,64}$")
+    private val CONNECTOR_COLOR = Regex("^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+    private val CONNECTOR_CATEGORIES = setOf("office", "email", "dev", "data", "collab", "design", "commerce", "cloud", "bot", "local")
+    private val CONNECTOR_AUTHS = setOf("oauth", "bearer", "headers", "url_key", "public", "command", "manual", "custom")
     private val PACKAGE_NAME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     private val BROWSER_ACTIONS = setOf("navigate", "get_readable", "get_text", "find_elements", "click", "type", "scroll", "screenshot", "get_page_info", "go_back", "go_forward", "reload", "wait_for_selector")
     private val BROWSER_READ_ACTIONS = setOf("get_readable", "get_text", "find_elements", "screenshot", "get_page_info", "wait_for_selector")
@@ -1124,6 +1136,7 @@ internal object EtapPackageLoader {
             require(serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
+            val connectorCatalog = parseConnectorCatalog(packageJson, manifest)
             val runtimeFamiliesJson = packageJson.optJSONArray("runtimeFamilies") ?: org.json.JSONArray()
             require(!packageJson.has("runtimeFamilies") || packageJson.optJSONArray("runtimeFamilies") != null) {
                 "ETAP_RUNTIME_FAMILIES_INVALID"
@@ -2243,12 +2256,131 @@ internal object EtapPackageLoader {
                 browserSessionProviders = browserSessionProviders,
                 serviceProviders = serviceProviders,
                 runtimeFamilies = runtimeFamilies,
+                connectorCatalog = connectorCatalog,
                 ttsProviders = ttsProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
             )
         }
+    }
+
+    private fun parseConnectorCatalog(
+        packageJson: JSONObject,
+        manifest: PluginManifest,
+    ): List<ConnectorCatalogContribution> {
+        if (!packageJson.has("connectorCatalog")) return emptyList()
+        val entriesJson = packageJson.optJSONArray("connectorCatalog")
+            ?: error("ETAP_CONNECTOR_CATALOG_INVALID")
+        require(entriesJson.length() <= MAX_CONNECTOR_CATALOG) { "ETAP_CONNECTOR_CATALOG_COUNT_INVALID" }
+        val ids = mutableSetOf<String>()
+        val result = (0 until entriesJson.length()).map { index ->
+            val item = entriesJson.opt(index) as? JSONObject ?: error("ETAP_CONNECTOR_CATALOG_INVALID")
+            val required = setOf("id", "name", "description", "category", "auth")
+            val optional = setOf(
+                "endpoint", "monogram", "color", "domestic", "tokenUrl", "hint", "headersTemplate",
+                "keyParam", "command", "environmentTemplate", "optionalEnvironmentTemplate",
+                "cookieLoginUrl", "cookieEnvKey", "oauthCallbackPath",
+            )
+            requireKeys(item, required, required + optional)
+            require(item.opt("id") is String && item.opt("name") is String && item.opt("description") is String &&
+                item.opt("category") is String && item.opt("auth") is String
+            ) { "ETAP_CONNECTOR_CATALOG_INVALID" }
+            val id = item.getString("id")
+            require(CONNECTOR_CATALOG_ID.matches(id) && ids.add(id)) { "ETAP_CONNECTOR_CATALOG_ID_INVALID" }
+            val name = item.getString("name").trim()
+            val description = item.getString("description").trim()
+            require(name.isNotEmpty() && name.length <= 48 && description.isNotEmpty() && description.length <= 240) {
+                "ETAP_CONNECTOR_CATALOG_TEXT_INVALID"
+            }
+            val category = item.getString("category").trim().lowercase()
+            val auth = item.getString("auth").trim().lowercase()
+            require(category in CONNECTOR_CATEGORIES && auth in CONNECTOR_AUTHS) { "ETAP_CONNECTOR_CATALOG_KIND_INVALID" }
+            val endpoint = item.optString("endpoint", "").trim()
+            require(endpoint.length <= 512 && (endpoint.isBlank() || endpoint.isValidHttpsUrl())) {
+                "ETAP_CONNECTOR_CATALOG_ENDPOINT_INVALID"
+            }
+            if (auth in setOf("oauth", "bearer", "headers", "url_key", "public")) {
+                require(endpoint.isNotBlank()) { "ETAP_CONNECTOR_CATALOG_ENDPOINT_MISSING" }
+            }
+            val monogramRaw = item.optString("monogram", "").trim()
+            require(monogramRaw.length <= 4) { "ETAP_CONNECTOR_CATALOG_MONOGRAM_INVALID" }
+            val monogram = monogramRaw.ifBlank { name.take(2).uppercase(java.util.Locale.ROOT) }
+            val colorRaw = item.optString("color", "").trim()
+            val color = if (colorRaw.isBlank()) {
+                0xFF5B6CFFL
+            } else {
+                require(CONNECTOR_COLOR.matches(colorRaw)) { "ETAP_CONNECTOR_CATALOG_COLOR_INVALID" }
+                val hex = colorRaw.substring(1)
+                if (hex.length == 6) 0xFF000000L or hex.toLong(16) else hex.toLong(16)
+            }
+            val domestic = if (!item.has("domestic")) false else {
+                item.opt("domestic") as? Boolean ?: error("ETAP_CONNECTOR_CATALOG_DOMESTIC_INVALID")
+            }
+            val tokenUrl = item.optString("tokenUrl", "").trim()
+            require(tokenUrl.length <= 512 && (tokenUrl.isBlank() || tokenUrl.isValidHttpsUrl())) {
+                "ETAP_CONNECTOR_CATALOG_TOKEN_URL_INVALID"
+            }
+            val hint = item.optString("hint", "").trim()
+            require(hint.length <= 300) { "ETAP_CONNECTOR_CATALOG_HINT_INVALID" }
+            val headersTemplate = item.optString("headersTemplate", "").trim()
+            require(headersTemplate.length <= 512) { "ETAP_CONNECTOR_CATALOG_HEADERS_INVALID" }
+            if (auth == "headers") require(headersTemplate.isNotBlank()) { "ETAP_CONNECTOR_CATALOG_HEADERS_MISSING" }
+            val keyParam = item.optString("keyParam", "key").trim()
+            require(CONNECTOR_KEY_PARAM.matches(keyParam)) { "ETAP_CONNECTOR_CATALOG_KEY_PARAM_INVALID" }
+            val command = item.optString("command", "").trim()
+            require(command.length <= 512 && !command.contains('\n')) { "ETAP_CONNECTOR_CATALOG_COMMAND_INVALID" }
+            if (auth == "command") require(command.isNotBlank()) { "ETAP_CONNECTOR_CATALOG_COMMAND_MISSING" }
+            val environmentTemplate = item.optString("environmentTemplate", "")
+            val optionalEnvironmentTemplate = item.optString("optionalEnvironmentTemplate", "")
+            require(environmentTemplate.length <= 1024 && optionalEnvironmentTemplate.length <= 1024) {
+                "ETAP_CONNECTOR_CATALOG_ENV_INVALID"
+            }
+            val cookieLoginUrl = item.optString("cookieLoginUrl", "").trim()
+            require(cookieLoginUrl.length <= 512 && (cookieLoginUrl.isBlank() || cookieLoginUrl.isValidHttpsUrl())) {
+                "ETAP_CONNECTOR_CATALOG_COOKIE_URL_INVALID"
+            }
+            val cookieEnvKey = item.optString("cookieEnvKey", "").trim()
+            if (cookieLoginUrl.isNotBlank()) {
+                require(CONNECTOR_ENV_KEY.matches(cookieEnvKey)) { "ETAP_CONNECTOR_CATALOG_COOKIE_KEY_INVALID" }
+            } else {
+                require(cookieEnvKey.isBlank() || CONNECTOR_ENV_KEY.matches(cookieEnvKey)) {
+                    "ETAP_CONNECTOR_CATALOG_COOKIE_KEY_INVALID"
+                }
+            }
+            val oauthCallbackPath = item.optString("oauthCallbackPath", "/auth/callback").trim()
+            require(CONNECTOR_OAUTH_PATH.matches(oauthCallbackPath)) { "ETAP_CONNECTOR_CATALOG_OAUTH_PATH_INVALID" }
+            ConnectorCatalogContribution(
+                id = id,
+                name = name,
+                description = description,
+                category = category,
+                auth = auth,
+                endpoint = endpoint,
+                monogram = monogram,
+                color = color,
+                domestic = domestic,
+                tokenUrl = tokenUrl,
+                hint = hint,
+                headersTemplate = headersTemplate,
+                keyParam = keyParam,
+                command = command,
+                environmentTemplate = environmentTemplate,
+                optionalEnvironmentTemplate = optionalEnvironmentTemplate,
+                cookieLoginUrl = cookieLoginUrl,
+                cookieEnvKey = cookieEnvKey,
+                oauthCallbackPath = oauthCallbackPath,
+            )
+        }
+        require(result.isEmpty() || PluginCapability.MCP in manifest.capabilities && PluginCapability.NETWORK in manifest.capabilities) {
+            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+        }
+        return result
+    }
+
+    private fun String.isValidHttpsUrl(): Boolean {
+        val parsed = toHttpUrlOrNull() ?: return false
+        return parsed.scheme == "https"
     }
 
     private fun parseChatSlotNodes(
@@ -2525,6 +2657,17 @@ internal object EtapPackageLoader {
         require(packageDefinition.browserSessionProviders.size <= 1 &&
             (PluginCapability.AGENT_TOOLS in manifest.capabilities || packageDefinition.browserSessionProviders.isEmpty())
         ) { "ETAP_BROWSER_SESSION_PROVIDER_CAPABILITY_INVALID" }
+        require(packageDefinition.connectorCatalog.size <= MAX_CONNECTOR_CATALOG &&
+            (packageDefinition.connectorCatalog.isEmpty() ||
+                PluginCapability.MCP in manifest.capabilities && PluginCapability.NETWORK in manifest.capabilities)
+        ) { "ETAP_CONNECTOR_CATALOG_CAPABILITY_INVALID" }
+        val connectorIdsForValidation = mutableSetOf<String>()
+        packageDefinition.connectorCatalog.forEach { entry ->
+            require(CONNECTOR_CATALOG_ID.matches(entry.id) && connectorIdsForValidation.add(entry.id) &&
+                entry.name.isNotBlank() && entry.name.length <= 48 && entry.description.isNotBlank() &&
+                entry.description.length <= 240 && entry.category in CONNECTOR_CATEGORIES && entry.auth in CONNECTOR_AUTHS
+            ) { "ETAP_CONNECTOR_CATALOG_INVALID" }
+        }
         require(packageDefinition.runtimeFamilies.size <= MAX_RUNTIME_FAMILIES &&
             (packageDefinition.runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities)
         ) { "ETAP_RUNTIME_FAMILY_CAPABILITY_INVALID" }

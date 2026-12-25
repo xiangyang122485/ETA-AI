@@ -3,6 +3,9 @@
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.mcp.BuiltinQqMcp
+import io.github.mangi.eta.plugin.ConnectorCatalogContribution
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
 
 /** 点 `+` 之后怎么拿到凭证；目录条目不写死表单，按这一档分派。 */
 internal enum class McpConnectorAuth {
@@ -56,7 +59,9 @@ internal enum class McpConnectorCategory(@StringRes val labelRes: Int) {
  */
 internal data class McpConnectorEntry(
     val id: String,
-    val descriptionRes: Int,
+    /** 内置条目走字符串资源；插件条目为 null，改读 [description]。 */
+    val descriptionRes: Int? = null,
+    val description: String = "",
     val category: McpConnectorCategory,
     val auth: McpConnectorAuth,
     val monogram: String,
@@ -67,6 +72,8 @@ internal data class McpConnectorEntry(
     /** URL_KEY 档拼在地址后面的参数名：高德是 key，百度地图是 ak。 */
     val keyParam: String = "key",
     val headersTemplateId: String? = null,
+    /** 插件目录条目自带请求头骨架；内置条目仍由 headersTemplateId 指向模板。 */
+    val headersTemplate: String = "",
     val command: String = "",
     /** stdio 档预填的环境变量骨架，逐行 `KEY=VALUE`；值留空等用户填，凭证仍走 Keystore。 */
     val environmentTemplate: String = "",
@@ -80,6 +87,8 @@ internal data class McpConnectorEntry(
     /** 登录完成后把整段 Cookie 写进这个环境变量。 */
     val cookieEnvKey: String = "",
     @StringRes val hintRes: Int? = null,
+    /** 插件目录自带提示文案；内置条目走 hintRes。 */
+    val hint: String = "",
     /** 令牌要去哪里拿；有值的条目在填表时会显示直达按钮。 */
     val tokenUrl: String = "",
     /** 直达按钮的文案；邮箱这类是「去获取授权码」，默认「去获取令牌」。 */
@@ -130,7 +139,7 @@ internal enum class EmailLoginMethod(@StringRes val labelRes: Int) {
 
 internal object McpConnectorCatalog {
 
-    val ALL: List<McpConnectorEntry> = listOf(
+    private val BUILTIN: List<McpConnectorEntry> = listOf(
         McpConnectorEntry(
             id = "qq_robot",
             nameRes = R.string.mcp_connector_qq_robot,
@@ -2644,6 +2653,62 @@ internal object McpConnectorCatalog {
             color = 0xFF757575,
             hintRes = R.string.mcp_catalog_hint_custom,
         ),
+    )
+
+    /**
+     * 内置目录 + 当前已启用插件贡献的目录条目。插件条目只追加，不覆盖内置 ID；
+     * 停用插件后 contribution 立即撤回，目录下次读取就会消失。
+     */
+    val ALL: List<McpConnectorEntry>
+        get() {
+            val external = EtaKernel.pluginHost()
+                ?.activeExtensions(ExtensionPoints.CONNECTOR_CATALOG)
+                .orEmpty()
+                .map { it.toCatalogEntry() }
+            return (BUILTIN + external).distinctBy { it.id }
+        }
+
+    private fun ConnectorCatalogContribution.toCatalogEntry(): McpConnectorEntry = McpConnectorEntry(
+        id = id,
+        descriptionRes = null,
+        description = description,
+        category = when (category) {
+            "office" -> McpConnectorCategory.OFFICE
+            "email" -> McpConnectorCategory.EMAIL
+            "dev" -> McpConnectorCategory.DEV
+            "data" -> McpConnectorCategory.DATA
+            "collab" -> McpConnectorCategory.COLLAB
+            "design" -> McpConnectorCategory.DESIGN
+            "commerce" -> McpConnectorCategory.COMMERCE
+            "cloud" -> McpConnectorCategory.CLOUD
+            "bot" -> McpConnectorCategory.BOT
+            else -> McpConnectorCategory.LOCAL
+        },
+        auth = when (auth) {
+            "oauth" -> McpConnectorAuth.OAUTH
+            "bearer" -> McpConnectorAuth.BEARER
+            "headers" -> McpConnectorAuth.HEADERS
+            "url_key" -> McpConnectorAuth.URL_KEY
+            "public" -> McpConnectorAuth.PUBLIC
+            "command" -> McpConnectorAuth.COMMAND
+            "manual" -> McpConnectorAuth.MANUAL
+            else -> McpConnectorAuth.CUSTOM
+        },
+        monogram = monogram,
+        color = color,
+        name = name,
+        endpoint = endpoint,
+        keyParam = keyParam,
+        headersTemplate = headersTemplate,
+        command = command,
+        environmentTemplate = environmentTemplate,
+        optionalEnvironmentTemplate = optionalEnvironmentTemplate,
+        cookieLoginUrl = cookieLoginUrl,
+        cookieEnvKey = cookieEnvKey,
+        hint = hint,
+        tokenUrl = tokenUrl,
+        domestic = domestic,
+        oauthCallbackPath = oauthCallbackPath,
     )
 
     /**

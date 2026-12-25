@@ -55,6 +55,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | Skills | `skills` | `skills` | instructions 随包内嵌；不是任意 Skill 文件系统访问 |
 | UI 页面/功能/主题 | `ui` | `uiPages`、`features`、`browserUi`、`themes`、`startupAnimations` | 宿主声明式渲染；不能注入 Compose/View/WebView |
 | MCP server | `mcp` + `network` | `mcpServers` | 远端 HTTP 定义；不是在插件中启动任意本地服务 |
+| MCP 连接器目录 | `mcp` + `network` | `connectorCatalog` | 向连接器市场追加预填条目（名称、分类、认证方式、端点、提示与令牌入口）；只展示与预填，不自动创建连接 |
 | 静态上下文 | `context` | `context` | 包作者提供的固定文本，不会自动获得会话/历史数据 |
 | Prompt | `prompt` / `prompt_override` | `promptSegments` / `promptPresets` | 分别为片段与预设；谨慎避免覆盖用户意图 |
 | Hooks/observer/workflow | 对应 `agent_hooks`、`agent_observer`、`agent_workflow` | 对应 payload | 事件与脚本须遵循 loader 白名单及运行时合同 |
@@ -71,6 +72,40 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 第三方运行时 | `runtime_families` | `runtimeFamilies` | 向 Linux 运行时市场贡献 aarch64 运行时 family；制品为 HTTPS + SHA-256 钉死的 tar 包，启用后出现在市场，停用即撤下 |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
+
+## MCP 连接器目录契约（connectorCatalog）
+
+插件可以向 MCP 连接器市场追加预填条目，让第三方或自建服务出现在“连接器目录”里，而不用改宿主代码：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["mcp", "network"]
+  },
+  "connectorCatalog": [
+    {
+      "id": "demo_notes",
+      "name": "Demo Notes",
+      "description": "Example third-party MCP connector contributed by a plugin.",
+      "category": "office",
+      "auth": "bearer",
+      "endpoint": "https://mcp.example.com/mcp",
+      "monogram": "DN",
+      "color": "#5B6CFF",
+      "tokenUrl": "https://example.com/account/tokens",
+      "hint": "Create a personal access token, then paste it here."
+    }
+  ]
+}
+```
+
+- 声明 `connectorCatalog` 时必须同时声明 `mcp` 与 `network` capability，并在插件页显式授予；单包最多 16 条。
+- 必填字段：`id`（包内唯一，不能覆盖内置目录 ID）、`name`、`description`、`category`、`auth`。
+- `category`：`office`、`email`、`dev`、`data`、`collab`、`design`、`commerce`、`cloud`、`bot`、`local`。
+- `auth`：`oauth`、`bearer`、`headers`、`url_key`、`public`、`command`、`manual`、`custom`。`oauth`/`bearer`/`headers`/`url_key`/`public` 必须提供 `https://` 的 `endpoint`；`headers` 必须提供 `headersTemplate`；`command` 必须提供 `command`。
+- 可选字段：`monogram`（最多 4 字符）、`color`（`#RRGGBB` 或 `#AARRGGBB`）、`domestic`、`tokenUrl`、`hint`、`keyParam`、`environmentTemplate`、`optionalEnvironmentTemplate`、`cookieLoginUrl`、`cookieEnvKey`、`oauthCallbackPath`。
+- 目录条目只负责展示和预填表单，不会自动创建 MCP 服务器、不会执行脚本、也不会替用户连接；真正保存仍走 MCP 设置页统一的发现/授权流程。
+- 内置目录仍然优先；插件条目停用后立即从市场消失。`oauth` 条目若服务端不支持动态注册，保存失败后会回退到令牌/自定义表单。
 
 ## 第三方运行时契约（runtimeFamilies）
 

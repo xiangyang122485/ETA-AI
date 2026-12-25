@@ -1,0 +1,27 @@
+{
+  "manifest": {
+    "id": "eta.connector.demo",
+    "name": "Eta Connector Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["mcp", "network"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "connectorCatalog": [
+    {
+      "id": "demo_notes",
+      "name": "Demo Notes",
+      "description": "Example third-party MCP connector contributed by a plugin.",
+      "category": "office",
+      "auth": "bearer",
+      "endpoint": "https://mcp.example.com/mcp",
+      "monogram": "DN",
+      "color": "#5B6CFF",
+      "tokenUrl": "https://example.com/account/tokens",
+      "hint": "Create a personal access token on the provider's website, then paste it here."
+    }
+  ]
+}

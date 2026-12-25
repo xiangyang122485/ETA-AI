@@ -69,6 +69,12 @@ object ExtensionPoints {
         setOf(PluginCapability.MCP, PluginCapability.NETWORK),
     )
 
+    /** 连接器目录：插件可向 MCP 连接器市场补充预填条目，不直接创建连接。 */
+    val CONNECTOR_CATALOG = ExtensionPoint<ConnectorCatalogContribution>(
+        "agent.connector_catalog",
+        setOf(PluginCapability.MCP, PluginCapability.NETWORK),
+    )
+
     /** 界面页：声明式 spec，由宿主渲染；插件拿不到 Compose 树。 */
     val UI_PAGES = ExtensionPoint<UiPageContribution>("ui.pages", setOf(PluginCapability.UI))
 
@@ -615,6 +621,36 @@ data class McpServerContribution(val id: String, val definitionJson: JSONObject)
     init {
         require(id.isNotBlank()) { "mcp server contribution id is blank" }
         require(definitionJson.optString("id") == id) { "mcp server definition id must equal contribution id" }
+    }
+}
+
+/**
+ * MCP 连接器市场条目：只负责在目录里展示并预填表单，不自动创建服务器、不执行脚本。
+ * 实际连接仍由用户点 + 后走宿主统一的 MCP 保存/登录流程。
+ */
+data class ConnectorCatalogContribution(
+    val id: String,
+    val name: String,
+    val description: String,
+    val category: String,
+    val auth: String,
+    val endpoint: String = "",
+    val monogram: String = "",
+    val color: Long = 0xFF5B6CFFL,
+    val domestic: Boolean = false,
+    val tokenUrl: String = "",
+    val hint: String = "",
+    val headersTemplate: String = "",
+    val keyParam: String = "key",
+    val command: String = "",
+    val environmentTemplate: String = "",
+    val optionalEnvironmentTemplate: String = "",
+    val cookieLoginUrl: String = "",
+    val cookieEnvKey: String = "",
+    val oauthCallbackPath: String = "/auth/callback",
+) {
+    init {
+        require(id.isNotBlank()) { "connector catalog contribution id is blank" }
     }
 }
 
