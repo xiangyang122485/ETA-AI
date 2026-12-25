@@ -3632,4 +3632,29 @@
     <string name="evolution_failure_title">Failure lessons</string>
     <string name="evolution_failure_empty_title">No failure lessons yet</string>
     <string name="evolution_failure_empty_summary">Failures from real tool calls are distilled here and fed back into future rounds to avoid repeating mistakes.</string>
+
+  <string name="plugins_quota_title">Contribution quotas</string>
+  <string name="plugins_quota_usage">%1$d / %2$d</string>
+  <string name="plugins_quota_tools">Agent tools</string>
+  <string name="plugins_quota_sidecar_tools">Sidecar tools</string>
+  <string name="plugins_quota_hooks">Agent hooks</string>
+  <string name="plugins_quota_middleware">Agent middleware</string>
+  <string name="plugins_quota_skills">Skills</string>
+  <string name="plugins_quota_skill_providers">Dynamic skill providers</string>
+  <string name="plugins_quota_web_routes">Web routes</string>
+  <string name="plugins_quota_prompt_segments">Prompt segments</string>
+  <string name="plugins_quota_prompt_presets">Prompt presets</string>
+  <string name="plugins_quota_ui_pages">UI pages</string>
+  <string name="plugins_quota_features">Feature entries</string>
+  <string name="plugins_quota_chat_slots">Chat slots</string>
+  <string name="plugins_quota_chat_suggestions">Chat starter suggestions</string>
+  <string name="plugins_quota_mcp_servers">MCP servers</string>
+  <string name="plugins_quota_context_sources">Context sources</string>
+  <string name="plugins_quota_service_providers">Plugin services</string>
+  <string name="plugins_quota_runtime_families">Linux runtime families</string>
+  <string name="plugins_quota_connector_catalog">Connector catalog entries</string>
+  <string name="plugins_quota_provider_adapters">Model provider adapters</string>
+  <string name="plugins_quota_multimodal_providers">Multimodal providers</string>
+  <string name="plugins_quota_execution_backends">Execution backends</string>
+  <string name="plugins_quota_sidecar_plugins">Sidecar plugins</string>
 </resources>

@@ -157,6 +157,7 @@ internal fun McpServersScreen(
     onBack: () -> Unit,
     startInCatalog: Boolean = false,
     catalogIsRoot: Boolean = false,
+    initialConnectorId: String? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -839,6 +840,14 @@ internal fun McpServersScreen(
             entry.auth == McpConnectorAuth.OAUTH -> startOAuth(entry)
             else -> openEntryForm(entry, entry.auth)
         }
+    }
+
+    // 从聊天推荐点进来时，直接定位并打开对应连接器；没有这个 id 时保持市场列表。
+    LaunchedEffect(initialConnectorId) {
+        val entryId = initialConnectorId ?: return@LaunchedEffect
+        if (showAdd || oauthRunning || presetEntryId == entryId) return@LaunchedEffect
+        val entry = McpConnectorCatalog.byId(entryId) ?: return@LaunchedEffect
+        onPickCatalog(entry)
     }
 
     val activeHintRes = catalogHintRes

@@ -232,6 +232,9 @@ internal fun AgentChatBody(
     topInset: Dp = 0.dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val showFileChanges = Prefs.isEnabled(Prefs.Keys.AGENT_SHOW_FILE_CHANGES)
@@ -416,6 +419,9 @@ internal fun AgentChatBody(
                 topInset = topInset,
                 emptyContent = emptyContent,
                 inputPlaceholderOverride = inputPlaceholderOverride,
+                connectorSuggestion = connectorSuggestion,
+                onOpenConnectorSuggestion = onOpenConnectorSuggestion,
+                onDismissConnectorSuggestion = onDismissConnectorSuggestion,
                 modifier = modifier,
             )
             inspectedSubagent?.let { item ->
@@ -507,6 +513,9 @@ private fun AgentChatScaffold(
     topInset: Dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val chatBackdrop = rememberGlassBackdrop()
@@ -617,6 +626,9 @@ private fun AgentChatScaffold(
                 onRemoveFileReference = onRemoveFileReference,
                 onCancelMessageEdit = onCancelMessageEdit,
                 inputPlaceholderOverride = inputPlaceholderOverride,
+                connectorSuggestion = connectorSuggestion,
+                onOpenConnectorSuggestion = onOpenConnectorSuggestion,
+                onDismissConnectorSuggestion = onDismissConnectorSuggestion,
             )
         },
     ) { innerPadding ->
@@ -636,6 +648,7 @@ private fun AgentChatScaffold(
                     EmptyChatState(
                         showSuggestions = showEmptySuggestions,
                         onSuggestionClick = onSuggestionClick,
+                        pluginHost = pluginHost,
                         modifier = emptyModifier,
                     )
                 }
@@ -1357,6 +1370,9 @@ private fun AgentChatBottomBar(
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
     inputPlaceholderOverride: String? = null,
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
 ) {
     val surface = MiuixTheme.colorScheme.surface
     val bottomBarInsets = rememberFloatingBottomBarInsets(
@@ -1435,6 +1451,14 @@ private fun AgentChatBottomBar(
                 onAction = onChatSlotAction,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
+            connectorSuggestion?.let { suggestion ->
+                ConnectorSuggestionBanner(
+                    suggestion = suggestion,
+                    onOpen = onOpenConnectorSuggestion,
+                    onDismiss = onDismissConnectorSuggestion,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+            }
             AgentChatInputBar(
                 input = input,
                 isCompacting = isCompacting,
@@ -1723,11 +1747,29 @@ internal fun shouldRequestInitialBottom(
 private fun EmptyChatState(
     showSuggestions: Boolean,
     onSuggestionClick: (String) -> Unit,
+    pluginHost: io.github.mangi.eta.plugin.PluginHost?,
     modifier: Modifier = Modifier,
 ) {
     val character = LocalRoleplayChat.current
     val isCharacterConversation = character != null
-    val suggestions = listOf(
+    val suggestionRevision = pluginHost?.surfaceRevision?.collectAsStateWithLifecycle()?.value ?: 0L
+    val pluginSuggestions = remember(pluginHost, suggestionRevision) {
+        pluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SUGGESTIONS).orEmpty()
+            .sortedByDescending { it.second.priority }
+            .take(4)
+            .map { (_, contribution) ->
+                SuggestionItem(
+                    title = contribution.title,
+                    icon = when (contribution.icon) {
+                        "code" -> Icons.Rounded.Terminal
+                        "search" -> Icons.Rounded.Language
+                        else -> Icons.Rounded.DocumentScanner
+                    },
+                    prompt = contribution.prompt,
+                )
+            }
+    }
+    val builtinSuggestions = listOf(
         SuggestionItem(
             title = stringResource(R.string.ui_analyze_current_screen_ebf08f),
             icon = Icons.Rounded.DocumentScanner,
@@ -1749,6 +1791,7 @@ private fun EmptyChatState(
             prompt = stringResource(R.string.suggestion_memory_pressure_prompt),
         ),
     )
+    val suggestions = (pluginSuggestions + builtinSuggestions).take(4)
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(

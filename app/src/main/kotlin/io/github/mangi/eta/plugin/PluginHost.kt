@@ -472,8 +472,8 @@ class PluginHost internal constructor(
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         require(
             packageDefinition.uiPages.isEmpty() && packageDefinition.features.isEmpty() && packageDefinition.browserUi.isEmpty() &&
-                packageDefinition.chatSlots.isEmpty() && packageDefinition.webRoutes.isEmpty() &&
-                packageDefinition.themes.isEmpty() && packageDefinition.startupAnimations.isEmpty() ||
+                packageDefinition.chatSlots.isEmpty() && packageDefinition.chatSuggestions.isEmpty() &&
+                packageDefinition.webRoutes.isEmpty() && packageDefinition.themes.isEmpty() && packageDefinition.startupAnimations.isEmpty() ||
                 PluginCapability.UI in manifest.capabilities,
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         return PluginRegistrationPlan(
@@ -493,8 +493,9 @@ class PluginHost internal constructor(
                 packageDefinition.serviceProviders.isNotEmpty() || packageDefinition.runtimeFamilies.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
-                packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() ||
-                packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty(),
+                packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() ||
+                packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() ||
+                packageDefinition.startupAnimations.isNotEmpty(),
         )
     }
 
@@ -2239,6 +2240,12 @@ class PluginHost internal constructor(
         }
     }
 
+    data class ContributionQuota(
+        val kind: String,
+        val used: Int,
+        val limit: Int,
+    )
+
     @Synchronized
     fun status(): List<PluginStatus> =
         entries.values.map {
@@ -2251,6 +2258,36 @@ class PluginHost internal constructor(
                 implementationId = it.implementationId,
             )
         }
+
+    /** 外部插件当前声明的贡献数量与宿主硬上限；未加载或内置插件返回空列表。 */
+    @Synchronized
+    fun contributionQuotas(ownerId: String): List<ContributionQuota> {
+        val def = entries[ownerId]?.externalDefinition ?: return emptyList()
+        return listOf(
+            ContributionQuota("tools", def.tools.size, EtapPackageLoader.MAX_TOOLS),
+            ContributionQuota("sidecar_tools", def.sidecarTools.size, EtapPackageLoader.MAX_SIDECAR_TOOLS),
+            ContributionQuota("hooks", def.hooks.size, EtapPackageLoader.MAX_HOOKS),
+            ContributionQuota("middleware", def.middleware.size, EtapPackageLoader.MAX_HOOKS),
+            ContributionQuota("skills", def.skills.size, EtapPackageLoader.MAX_SKILLS),
+            ContributionQuota("skill_providers", def.skillProviders.size, EtapPackageLoader.MAX_SKILL_PROVIDERS),
+            ContributionQuota("web_routes", def.webRoutes.size, EtapPackageLoader.MAX_WEB_ROUTES),
+            ContributionQuota("prompt_segments", def.promptSegments.size, EtapPackageLoader.MAX_PROMPT_SEGMENTS),
+            ContributionQuota("prompt_presets", def.promptPresets.size, EtapPackageLoader.MAX_PROMPT_SEGMENTS),
+            ContributionQuota("ui_pages", def.uiPages.size, EtapPackageLoader.MAX_UI_PAGES),
+            ContributionQuota("features", def.features.size, EtapPackageLoader.MAX_FEATURES),
+            ContributionQuota("chat_slots", def.chatSlots.size, EtapPackageLoader.MAX_CHAT_SLOTS),
+            ContributionQuota("chat_suggestions", def.chatSuggestions.size, EtapPackageLoader.MAX_CHAT_SUGGESTIONS),
+            ContributionQuota("mcp_servers", def.mcpServers.size, EtapPackageLoader.MAX_MCP_SERVERS),
+            ContributionQuota("context_sources", def.contextSources.size, EtapPackageLoader.MAX_CONTEXT_SOURCES),
+            ContributionQuota("service_providers", def.serviceProviders.size, EtapPackageLoader.MAX_SERVICE_PROVIDERS),
+            ContributionQuota("runtime_families", def.runtimeFamilies.size, EtapPackageLoader.MAX_RUNTIME_FAMILIES),
+            ContributionQuota("connector_catalog", def.connectorCatalog.size, EtapPackageLoader.MAX_CONNECTOR_CATALOG),
+            ContributionQuota("provider_adapters", def.providerAdapters.size, EtapPackageLoader.MAX_PROVIDER_ADAPTERS),
+            ContributionQuota("multimodal_providers", def.multimodalProviders.size, EtapPackageLoader.MAX_MULTIMODAL_PROVIDERS),
+            ContributionQuota("execution_backends", def.executionBackends.size, EtapPackageLoader.MAX_EXECUTION_BACKENDS),
+            ContributionQuota("sidecar_plugins", def.sidecarPlugins.size, EtapPackageLoader.MAX_SIDECAR_PLUGINS),
+        )
+    }
 
     fun lastCrash(): String? = store.lastCrash()
 

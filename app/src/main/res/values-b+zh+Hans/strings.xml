@@ -3609,4 +3609,29 @@
   <string name="plugins_replace_title">替换 %1$s（%2$s）？</string>
   <string name="plugins_replaced">已替换 %1$s；启用前请检查插件授权</string>
   <string name="plugins_review_title">查看 %1$s %2$s</string>
+
+  <string name="plugins_quota_title">贡献配额</string>
+  <string name="plugins_quota_usage">%1$d / %2$d</string>
+  <string name="plugins_quota_tools">Agent 工具</string>
+  <string name="plugins_quota_sidecar_tools">侧车工具</string>
+  <string name="plugins_quota_hooks">Agent 钩子</string>
+  <string name="plugins_quota_middleware">Agent 中间件</string>
+  <string name="plugins_quota_skills">技能</string>
+  <string name="plugins_quota_skill_providers">动态技能提供者</string>
+  <string name="plugins_quota_web_routes">Web 路由</string>
+  <string name="plugins_quota_prompt_segments">提示词片段</string>
+  <string name="plugins_quota_prompt_presets">提示词预设</string>
+  <string name="plugins_quota_ui_pages">界面页</string>
+  <string name="plugins_quota_features">功能入口</string>
+  <string name="plugins_quota_chat_slots">聊天展示位</string>
+  <string name="plugins_quota_chat_suggestions">聊天建议卡片</string>
+  <string name="plugins_quota_mcp_servers">MCP 服务器</string>
+  <string name="plugins_quota_context_sources">上下文来源</string>
+  <string name="plugins_quota_service_providers">插件间服务</string>
+  <string name="plugins_quota_runtime_families">Linux 运行时族</string>
+  <string name="plugins_quota_connector_catalog">连接器目录条目</string>
+  <string name="plugins_quota_provider_adapters">模型服务商适配器</string>
+  <string name="plugins_quota_multimodal_providers">多模态服务商</string>
+  <string name="plugins_quota_execution_backends">执行后端</string>
+  <string name="plugins_quota_sidecar_plugins">侧车插件</string>
 </resources>

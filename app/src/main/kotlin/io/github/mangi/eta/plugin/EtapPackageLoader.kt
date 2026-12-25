@@ -178,6 +178,7 @@ internal data class LoadedEtapPackage(
     val startupAnimations: List<EtapStartupAnimationContribution> = emptyList(),
     val features: List<EtapStaticFeatureDefinition> = emptyList(),
     val chatSlots: List<ChatSlotContribution> = emptyList(),
+    val chatSuggestions: List<ChatSuggestionContribution> = emptyList(),
     val middleware: List<EtapMiddlewareDefinition> = emptyList(),
     val mcpServers: List<McpServerContribution> = emptyList(),
     val contextSources: List<ContextSourceContribution> = emptyList(),
@@ -262,6 +263,9 @@ internal data class LoadedEtapPackage(
             }
             chatSlots.forEach { contribution ->
                 context.contribute(ExtensionPoints.CHAT_SLOTS, contribution)
+            }
+            chatSuggestions.forEach { contribution ->
+                context.contribute(ExtensionPoints.CHAT_SUGGESTIONS, contribution)
             }
             middleware.forEach { definition ->
                 context.contribute(
@@ -528,6 +532,7 @@ internal object EtapPackageLoader {
     const val MAX_UI_PAGES = 8
     const val MAX_FEATURES = 16
     const val MAX_CHAT_SLOTS = 8
+    const val MAX_CHAT_SUGGESTIONS = 8
     const val MAX_UI_SECTIONS = 32
     const val MAX_LIST_ITEMS = 32
     const val MAX_UI_TEXT_LENGTH = 2_000
@@ -558,6 +563,8 @@ internal object EtapPackageLoader {
     const val MAX_RUNTIME_ARTIFACT_BYTES = 1536L * 1024L * 1024L
     const val MAX_RUNTIME_INSTALL_BYTES = 6L * 1024L * 1024L * 1024L
     const val MAX_CONNECTOR_CATALOG = 16
+    const val MAX_CONNECTOR_KEYWORDS = 8
+    const val MAX_CONNECTOR_KEYWORD_LENGTH = 24
     const val MAX_THEME_ASSET_BYTES = 2 * 1024 * 1024
     const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
     const val MAX_THEME_ASSET_DIMENSION = 2048
@@ -1874,6 +1881,10 @@ internal object EtapPackageLoader {
             val browserUiJson = packageJson.optJSONArray("browserUi") ?: org.json.JSONArray()
             val featuresJson = packageJson.optJSONArray("features") ?: org.json.JSONArray()
             val chatSlotsJson = packageJson.optJSONArray("chatSlots") ?: org.json.JSONArray()
+            val chatSuggestionsJson = packageJson.optJSONArray("chatSuggestions") ?: org.json.JSONArray()
+            require(!packageJson.has("chatSuggestions") || packageJson.optJSONArray("chatSuggestions") != null) {
+                "ETAP_CHAT_SUGGESTIONS_PAYLOAD_INVALID"
+            }
             val webRoutesJson = packageJson.optJSONArray("webRoutes") ?: org.json.JSONArray()
             require(!packageJson.has("webRoutes") || packageJson.optJSONArray("webRoutes") != null) {
                 "ETAP_WEB_ROUTES_PAYLOAD_INVALID"
@@ -1890,10 +1901,10 @@ internal object EtapPackageLoader {
             }
             require(
                 if (PluginCapability.UI in manifest.capabilities) {
-                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8
-                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
+                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || chatSuggestionsJson.length() in 1..MAX_CHAT_SUGGESTIONS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8
+                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && chatSuggestionsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
             ) { "ETAP_UI_PAYLOAD_INVALID" }
-            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && chatSlotsJson.length() <= MAX_CHAT_SLOTS) {
+            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && chatSlotsJson.length() <= MAX_CHAT_SLOTS && chatSuggestionsJson.length() <= MAX_CHAT_SUGGESTIONS) {
                 "ETAP_UI_COUNT_INVALID"
             }
             require(webRoutesJson.length() <= MAX_WEB_ROUTES &&
@@ -2110,6 +2121,31 @@ internal object EtapPackageLoader {
                     throw IllegalArgumentException(failure.code, failure)
                 }
             }
+            val chatSuggestionIds = mutableSetOf<String>()
+            val chatSuggestions = (0 until chatSuggestionsJson.length()).map { index ->
+                val item = chatSuggestionsJson.getJSONObject(index)
+                requireKeys(item, setOf("id", "title", "prompt", "icon", "priority"), setOf("id", "title", "prompt"))
+                val id = item.getString("id")
+                require(ChatSuggestionContribution.ID_PATTERN.matches(id) && chatSuggestionIds.add(id)) {
+                    "ETAP_CHAT_SUGGESTION_ID_INVALID"
+                }
+                val title = item.optString("title", "").trim()
+                val prompt = item.optString("prompt", "").trim()
+                val icon = item.optString("icon", "sparkles").trim().lowercase()
+                val priority = if (item.has("priority")) {
+                    require(item.opt("priority") is Number) { "ETAP_CHAT_SUGGESTION_PRIORITY_INVALID" }
+                    item.getInt("priority")
+                } else 0
+                require(title.isNotEmpty() && title.length <= 48 && title.none { it.isISOControl() }) {
+                    "ETAP_CHAT_SUGGESTION_TITLE_INVALID"
+                }
+                require(prompt.isNotEmpty() && prompt.length <= 2000) { "ETAP_CHAT_SUGGESTION_PROMPT_INVALID" }
+                try {
+                    ChatSuggestionContribution(id, title, prompt, icon, priority)
+                } catch (failure: IllegalArgumentException) {
+                    throw IllegalArgumentException(failure.message ?: "ETAP_CHAT_SUGGESTION_INVALID", failure)
+                }
+            }
             val pageIds = mutableSetOf<String>()
             val pages = (0 until pagesJson.length()).map { index ->
                 val descriptor = pagesJson.getJSONObject(index)
@@ -2239,6 +2275,7 @@ internal object EtapPackageLoader {
                 uiPages = pages,
                 browserUi = browserUi,
                 chatSlots = chatSlots,
+                chatSuggestions = chatSuggestions,
                 middleware = middleware,
                 themes = themes,
                 startupAnimations = startupAnimations,
@@ -2278,7 +2315,7 @@ internal object EtapPackageLoader {
             val item = entriesJson.opt(index) as? JSONObject ?: error("ETAP_CONNECTOR_CATALOG_INVALID")
             val required = setOf("id", "name", "description", "category", "auth")
             val optional = setOf(
-                "endpoint", "monogram", "color", "domestic", "tokenUrl", "hint", "headersTemplate",
+                "keywords", "endpoint", "monogram", "color", "domestic", "tokenUrl", "hint", "headersTemplate",
                 "keyParam", "command", "environmentTemplate", "optionalEnvironmentTemplate",
                 "cookieLoginUrl", "cookieEnvKey", "oauthCallbackPath",
             )
@@ -2296,6 +2333,22 @@ internal object EtapPackageLoader {
             val category = item.getString("category").trim().lowercase()
             val auth = item.getString("auth").trim().lowercase()
             require(category in CONNECTOR_CATEGORIES && auth in CONNECTOR_AUTHS) { "ETAP_CONNECTOR_CATALOG_KIND_INVALID" }
+            val keywordsJson = item.optJSONArray("keywords") ?: org.json.JSONArray()
+            require(!item.has("keywords") || item.opt("keywords") is org.json.JSONArray) {
+                "ETAP_CONNECTOR_CATALOG_KEYWORDS_INVALID"
+            }
+            require(keywordsJson.length() <= MAX_CONNECTOR_KEYWORDS) { "ETAP_CONNECTOR_CATALOG_KEYWORDS_INVALID" }
+            val keywords = (0 until keywordsJson.length()).map { keywordIndex ->
+                require(keywordsJson.opt(keywordIndex) is String) { "ETAP_CONNECTOR_CATALOG_KEYWORDS_INVALID" }
+                keywordsJson.getString(keywordIndex).trim().also { keyword ->
+                    require(keyword.length in 2..MAX_CONNECTOR_KEYWORD_LENGTH &&
+                        keyword.none { it.isISOControl() }
+                    ) { "ETAP_CONNECTOR_CATALOG_KEYWORDS_INVALID" }
+                }
+            }
+            require(keywords.distinctBy { it.lowercase(java.util.Locale.ROOT) }.size == keywords.size) {
+                "ETAP_CONNECTOR_CATALOG_KEYWORDS_INVALID"
+            }
             val endpoint = item.optString("endpoint", "").trim()
             require(endpoint.length <= 512 && (endpoint.isBlank() || endpoint.isValidHttpsUrl())) {
                 "ETAP_CONNECTOR_CATALOG_ENDPOINT_INVALID"
@@ -2356,6 +2409,7 @@ internal object EtapPackageLoader {
                 description = description,
                 category = category,
                 auth = auth,
+                keywords = keywords,
                 endpoint = endpoint,
                 monogram = monogram,
                 color = color,
@@ -2665,7 +2719,10 @@ internal object EtapPackageLoader {
         packageDefinition.connectorCatalog.forEach { entry ->
             require(CONNECTOR_CATALOG_ID.matches(entry.id) && connectorIdsForValidation.add(entry.id) &&
                 entry.name.isNotBlank() && entry.name.length <= 48 && entry.description.isNotBlank() &&
-                entry.description.length <= 240 && entry.category in CONNECTOR_CATEGORIES && entry.auth in CONNECTOR_AUTHS
+                entry.description.length <= 240 && entry.category in CONNECTOR_CATEGORIES && entry.auth in CONNECTOR_AUTHS &&
+                entry.keywords.size <= MAX_CONNECTOR_KEYWORDS && entry.keywords.all {
+                    it.length in 2..MAX_CONNECTOR_KEYWORD_LENGTH && it.none(Char::isISOControl)
+                }
             ) { "ETAP_CONNECTOR_CATALOG_INVALID" }
         }
         require(packageDefinition.runtimeFamilies.size <= MAX_RUNTIME_FAMILIES &&
@@ -2851,6 +2908,9 @@ internal object EtapPackageLoader {
             }
             require(chatSlotIdsForValidation.add(contribution.id)) { "ETAP_CHAT_SLOT_ID_INVALID" }
         }
+        require(packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&
+            packageDefinition.chatSuggestions.map { it.id }.distinct().size == packageDefinition.chatSuggestions.size
+        ) { "ETAP_CHAT_SUGGESTIONS_INVALID" }
         require(packageDefinition.sidecarPlugins.size <= MAX_SIDECAR_PLUGINS &&
             (PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == packageDefinition.sidecarPlugins.isNotEmpty()
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
@@ -2926,8 +2986,8 @@ internal object EtapPackageLoader {
                 (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
                 packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.UI in manifest.capabilities) ==
-                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
-                packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS &&
+                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
+                packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS && packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&
                 packageDefinition.webRoutes.size <= MAX_WEB_ROUTES &&
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
                 (PluginCapability.NETWORK in manifest.capabilities) ==

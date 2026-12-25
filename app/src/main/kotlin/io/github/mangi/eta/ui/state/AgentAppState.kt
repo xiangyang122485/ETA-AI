@@ -54,6 +54,7 @@ import io.github.mangi.eta.data.model.ProjectWorkingDirKind
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.enabledModel
+import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProjectRepository
 import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 import io.github.mangi.eta.data.repository.backup.EtaBackupSummary
@@ -68,6 +69,7 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
+import io.github.mangi.eta.ui.model.ConnectorSuggestionUi
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationHistoryLoadState
 import io.github.mangi.eta.ui.model.MessageEditUiState
@@ -103,6 +105,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.ui.app.AgentRunAutoResume
+import io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationStore
 import io.github.mangi.eta.plugin.ContextSourceDescriptor
 import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
 import io.github.mangi.eta.plugin.EtaKernel
@@ -114,6 +117,7 @@ internal class AgentAppState(
     private val titleGenerator: ConversationTitleGenerator = ConversationTitleGenerator(),
 ) {
     private val appContext = context.applicationContext
+    private val connectorRecommendationStore = ConnectorRecommendationStore(appContext)
     private val runMessageProjector = AgentRunMessageProjector()
     private val runStore = AgentRunStore(scope) { runId, event -> applyRunEvent(runId, event) }
     private val pendingConversationDeletes = mutableSetOf<String>()
@@ -232,6 +236,10 @@ internal class AgentAppState(
         private set
 
     var modelPickerState by mutableStateOf(AgentModelPickerUiState())
+        private set
+
+    /** 聊天页里的一次性连接器推荐；发送消息时异步匹配目录，不阻塞主链路。 */
+    var connectorSuggestion by mutableStateOf<ConnectorSuggestionUi?>(null)
         private set
 
     var conversationPaneState by mutableStateOf(
@@ -1945,6 +1953,7 @@ internal class AgentAppState(
     )
 
     fun sendCurrentMessage(submittedText: String? = null, draftWasCleared: Boolean = false) {
+        maybeRecommendConnector(submittedText ?: homeState.input)
         when (Prefs.agentSendMode()) {
             AgentSendMode.SYSTEM, AgentSendMode.QUEUE ->
                 submitOrQueueCurrentMessage(submittedText, immediateInterrupt = false, draftWasCleared = draftWasCleared)
@@ -1999,7 +2008,42 @@ internal class AgentAppState(
     }
 
     fun interruptAndSendCurrentMessage(submittedText: String? = null, draftWasCleared: Boolean = false) {
+        maybeRecommendConnector(submittedText ?: homeState.input)
         submitOrQueueCurrentMessage(submittedText, immediateInterrupt = true, draftWasCleared = draftWasCleared)
+    }
+
+    /** 用户点了“忽略”：该连接器以后不再推荐。 */
+    fun dismissConnectorSuggestion() {
+        connectorSuggestion?.let { connectorRecommendationStore.dismiss(it.id) }
+        connectorSuggestion = null
+    }
+
+    /** 用户点了“去连接”：返回连接器 id，由界面跳转到连接器表单。 */
+    fun acceptConnectorSuggestion(): String? {
+        val current = connectorSuggestion ?: return null
+        connectorRecommendationStore.accept(current.id)
+        connectorSuggestion = null
+        return current.id
+    }
+
+    private fun maybeRecommendConnector(rawText: String) {
+        val prompt = rawText.trim()
+        if (prompt.length < 2 || connectorSuggestion != null || homeState.messageEdit != null || homeState.roleplay != null) {
+            return
+        }
+        scope.launch {
+            val servers = try {
+                McpServerRepository.enabledServers()
+            } catch (failure: Throwable) {
+                return@launch
+            }
+            val suggestion = connectorRecommendationStore.maybeRecommend(prompt, servers) ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (connectorSuggestion == null && homeState.messageEdit == null && homeState.roleplay == null) {
+                    connectorSuggestion = suggestion
+                }
+            }
+        }
     }
 
     fun steerQueuedMessage(id: String) {

@@ -29,3 +29,9 @@
 ## 验证范围
 
 `EtapDemoPackageLoaderTest` 验证仓库中的二进制包可被真实 `EtapPackageLoader` 加载，与可读源码一致，并声明了可配置的大小写预览开关。`EtapDemoPackageKernelLifecycleTest.real sample install activates skill then revoke rejects old generation and falls back` 使用真实示例档案走 `EtaKernel.installEtapPackage` 安装、缺少 UI grant 时拒绝启用、显式授权后执行静态 feature，并验证撤权后代际失效与执行 fail-closed。该 JVM 测试验证 Kernel 消费路径，不自动等同于 Android 真实屏幕点击验收。`EtapDemoPackageLifecycleTest` 验证 Skill 索引/读取、Agent Tool 扩展与宿主执行接线、停用撤销以及仓库 pin/重复导入边界；工具执行使用注入的测试 executor，不代表 V8 已运行。真实 V8 脚本执行需要 Android 隔离进程；仓库现有 `IsolatedV8DeviceTest` 是该运行时的设备侧测试边界。本示例未在真机或模拟器上执行，不能据此宣称完整端到端验收已通过。
+
+
+## 其它扩展示例
+
+- `eta-connector-demo/`：贡献 MCP 连接器目录条目与推荐关键词。
+- `eta-chat-suggestions-demo/`：向空聊天页贡献快捷建议卡片（仅声明式文案，不执行脚本）。

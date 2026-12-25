@@ -1,0 +1,31 @@
+{
+  "manifest": {
+    "id": "eta.chat.suggestions.demo",
+    "name": "Eta Chat Suggestions Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": [
+      "ui"
+    ],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "chatSuggestions": [
+    {
+      "id": "daily-plan",
+      "title": "帮我规划今天",
+      "prompt": "请根据我今天的待办和空闲时间，帮我安排一份清晰可执行的日程。",
+      "icon": "sparkles",
+      "priority": 50
+    },
+    {
+      "id": "summarize-note",
+      "title": "总结一段笔记",
+      "prompt": "请把下面这段笔记提炼成要点和下一步行动：",
+      "icon": "edit",
+      "priority": 40
+    }
+  ]
+}
