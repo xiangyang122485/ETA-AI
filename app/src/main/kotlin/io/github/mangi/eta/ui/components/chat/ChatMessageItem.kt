@@ -19,7 +19,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -88,6 +87,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -553,8 +553,7 @@ private fun UserMessageImages(
         }
         UserMessageImageCard(
             bitmap = bitmap,
-            width = cardW,
-            height = cardH,
+            modifier = Modifier.size(width = cardW, height = cardH),
             cornerRadius = cornerRadius,
             assistantOverlay = assistantOverlay,
             borderWidth = borderWidth,
@@ -576,63 +575,178 @@ private fun UserMessageImages(
         return
     }
 
-    val twoUp = images.size == 2
-    val cardW = when {
-        assistantOverlay && twoUp -> 94.dp
-        assistantOverlay -> 80.dp
-        twoUp -> 118.dp
-        else -> 98.dp
-    }
-    val cardH = when {
-        assistantOverlay && twoUp -> 118.dp
-        assistantOverlay -> 100.dp
-        twoUp -> 148.dp
-        else -> 124.dp
-    }
-    val rowModifier = if (images.size > 2) {
-        Modifier
-            .widthIn(max = if (assistantOverlay) 248.dp else 316.dp)
-            .horizontalScroll(rememberScrollState())
-    } else {
-        Modifier
-    }
-    Row(
-        modifier = rowModifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        images.forEachIndexed { index, dataUrl ->
-            val bitmap = rememberDataUrlBitmap(dataUrl) ?: return@forEachIndexed
-            UserMessageImageCard(
-                bitmap = bitmap,
-                width = cardW,
-                height = cardH,
-                cornerRadius = cornerRadius,
-                assistantOverlay = assistantOverlay,
-                borderWidth = borderWidth,
-                borderColor = borderColor,
-                isHiddenInViewer = { previewer?.isPresenting(messageId, index) == true },
-                onBoundsChanged = { itemBounds[index] = it },
-                onClick = previewer?.let { viewer ->
-                    {
-                        viewer.open(
+    val plan = remember(images.size) { planUserImageCollage(images.size) }
+    val gap = if (assistantOverlay) 4.dp else 5.dp
+    val collageSide = if (assistantOverlay) 204.dp else 240.dp
+    when (plan.style) {
+        UserImageCollageStyle.Pair -> {
+            val cardW = when {
+                assistantOverlay -> 94.dp
+                else -> 118.dp
+            }
+            val cardH = when {
+                assistantOverlay -> 118.dp
+                else -> 148.dp
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(2) { index ->
+                    UserMessageCollageCell(
+                        messageId = messageId,
+                        images = images,
+                        index = index,
+                        modifier = Modifier.size(cardW, cardH),
+                        cornerRadius = cornerRadius,
+                        assistantOverlay = assistantOverlay,
+                        borderWidth = borderWidth,
+                        borderColor = borderColor,
+                        previewer = previewer,
+                        itemBounds = itemBounds,
+                    )
+                }
+            }
+        }
+        UserImageCollageStyle.Triptych -> {
+            Row(
+                modifier = Modifier.size(collageSide, collageSide),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                UserMessageCollageCell(
+                    messageId = messageId,
+                    images = images,
+                    index = 0,
+                    modifier = Modifier.weight(1.42f).fillMaxHeight(),
+                    cornerRadius = cornerRadius,
+                    assistantOverlay = assistantOverlay,
+                    borderWidth = borderWidth,
+                    borderColor = borderColor,
+                    previewer = previewer,
+                    itemBounds = itemBounds,
+                )
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    UserMessageCollageCell(
+                        messageId = messageId,
+                        images = images,
+                        index = 1,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        cornerRadius = cornerRadius,
+                        assistantOverlay = assistantOverlay,
+                        borderWidth = borderWidth,
+                        borderColor = borderColor,
+                        previewer = previewer,
+                        itemBounds = itemBounds,
+                    )
+                    UserMessageCollageCell(
+                        messageId = messageId,
+                        images = images,
+                        index = 2,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        cornerRadius = cornerRadius,
+                        assistantOverlay = assistantOverlay,
+                        borderWidth = borderWidth,
+                        borderColor = borderColor,
+                        previewer = previewer,
+                        itemBounds = itemBounds,
+                    )
+                }
+            }
+        }
+        UserImageCollageStyle.Grid -> {
+            Column(
+                modifier = Modifier.size(collageSide, collageSide),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    repeat(2) { column ->
+                        UserMessageCollageCell(
+                            messageId = messageId,
                             images = images,
-                            initialIndex = index,
-                            groupKey = messageId,
-                            sourceBoundsProvider = { itemBounds[it] },
-                            sourceCornerRadius = cornerRadius,
+                            index = column,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            cornerRadius = cornerRadius,
+                            assistantOverlay = assistantOverlay,
+                            borderWidth = borderWidth,
+                            borderColor = borderColor,
+                            previewer = previewer,
+                            itemBounds = itemBounds,
                         )
                     }
-                },
-            )
+                }
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    repeat(2) { column ->
+                        val index = column + 2
+                        UserMessageCollageCell(
+                            messageId = messageId,
+                            images = images,
+                            index = index,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            cornerRadius = cornerRadius,
+                            assistantOverlay = assistantOverlay,
+                            borderWidth = borderWidth,
+                            borderColor = borderColor,
+                            previewer = previewer,
+                            itemBounds = itemBounds,
+                            badgeCount = if (index == 3) plan.hiddenCount else 0,
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
+/** 拼贴中的单格：独立加载位图，加载期间保留占位，避免多图布局跳动。 */
+@Composable
+private fun UserMessageCollageCell(
+    messageId: String,
+    images: List<String>,
+    index: Int,
+    modifier: Modifier,
+    cornerRadius: Dp,
+    assistantOverlay: Boolean,
+    borderWidth: Dp,
+    borderColor: Color,
+    previewer: ChatImagePreviewer?,
+    itemBounds: HashMap<Int, Rect>,
+    badgeCount: Int = 0,
+) {
+    val bitmap = rememberDataUrlBitmap(images[index])
+    UserMessageImageCard(
+        bitmap = bitmap,
+        modifier = modifier,
+        cornerRadius = cornerRadius,
+        assistantOverlay = assistantOverlay,
+        borderWidth = borderWidth,
+        borderColor = borderColor,
+        isHiddenInViewer = { previewer?.isPresenting(messageId, index) == true },
+        onBoundsChanged = { itemBounds[index] = it },
+        onClick = previewer?.let { viewer ->
+            {
+                viewer.open(
+                    images = images,
+                    initialIndex = index,
+                    groupKey = messageId,
+                    sourceBoundsProvider = { itemBounds[it] },
+                    sourceCornerRadius = cornerRadius,
+                )
+            }
+        },
+        badgeCount = badgeCount,
+    )
+}
+
 @Composable
 private fun UserMessageImageCard(
-    bitmap: ImageBitmap,
-    width: Dp,
-    height: Dp,
+    bitmap: ImageBitmap?,
+    modifier: Modifier,
     cornerRadius: Dp,
     assistantOverlay: Boolean,
     borderWidth: Dp,
@@ -640,11 +754,11 @@ private fun UserMessageImageCard(
     isHiddenInViewer: () -> Boolean,
     onBoundsChanged: (Rect) -> Unit,
     onClick: (() -> Unit)?,
+    badgeCount: Int = 0,
 ) {
     val clickModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     Box(
-        modifier = Modifier
-            .size(width = width, height = height)
+        modifier = modifier
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) onBoundsChanged(coords.boundsInWindow())
             }
@@ -666,15 +780,41 @@ private fun UserMessageImageCard(
                 },
             )
             .then(clickModifier),
+        contentAlignment = Alignment.Center,
     ) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = stringResource(
-                if (onClick != null) R.string.chat_view_image else R.string.chat_image_attachment,
-            ),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = stringResource(
+                    if (onClick != null) R.string.chat_view_image else R.string.chat_image_attachment,
+                ),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+            )
+        }
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.42f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+$badgeCount",
+                    style = MiuixTheme.textStyles.body1.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                    ),
+                    color = Color.White,
+                )
+            }
+        }
         if (!assistantOverlay) {
             // squircleBorder 在 onDrawBehind 中绘制，置于前景层才能叠在位图之上收边。
             Box(
