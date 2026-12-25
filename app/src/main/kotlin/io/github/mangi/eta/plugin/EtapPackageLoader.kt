@@ -142,6 +142,7 @@ internal data class EtapSidecarPluginDefinition(
     val provides: List<String> = emptyList(),
     val requires: List<String> = emptyList(),
     val timeoutMs: Int = 3000,
+    val compat: String = "eta",
 )
 
 internal data class LoadedEtapPackage(
@@ -151,6 +152,7 @@ internal data class LoadedEtapPackage(
     val skillProviders: List<EtapSkillProviderDefinition> = emptyList(),
     val webRoutes: List<EtapWebRouteDefinition> = emptyList(),
     val sidecarPlugins: List<EtapSidecarPluginDefinition> = emptyList(),
+    val sidecarTools: List<EtapToolDefinition> = emptyList(),
     val promptSegments: List<PromptSegment> = emptyList(),
     val promptPresets: List<PromptPresetContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
@@ -177,7 +179,7 @@ internal data class LoadedEtapPackage(
 ) {
     fun asPlugin(): EtaPlugin = object : EtaPlugin {
         override fun enable(context: PluginContext) {
-            tools.forEach { tool ->
+            (tools + sidecarTools).forEach { tool ->
                 context.contribute(
                     ExtensionPoints.AGENT_TOOLS,
                     AgentToolContribution(
@@ -501,6 +503,8 @@ internal object EtapPackageLoader {
     const val MAX_SIDECAR_PLUGINS = 8
     const val MAX_SIDECAR_SERVICES = 8
     const val MAX_SIDECAR_SCRIPT_BYTES = 256 * 1024
+    const val MAX_SIDECAR_TOOLS = 8
+    const val MAX_SIDECAR_TIMEOUT_MS = 15000
     const val MAX_EXECUTION_BACKENDS = 8
     const val MAX_EXECUTION_BACKEND_ALIASES = 16
     const val MAX_EXECUTION_BACKEND_LABEL_CHARS = 128
@@ -513,6 +517,8 @@ internal object EtapPackageLoader {
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9._-]{1,80}\\.mjs$")
     private val SIDECAR_PLUGIN_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val SIDECAR_TOOL_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+    private val SIDECAR_TOOL_AGENT_NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
     private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -628,9 +634,15 @@ internal object EtapPackageLoader {
                 "ETAP_MANIFEST_POLICY_INVALID"
             }
             val toolsJson = packageJson.optJSONArray("tools") ?: org.json.JSONArray()
+            val sidecarToolsJson = packageJson.optJSONArray("sidecarTools") ?: org.json.JSONArray()
+            require(!packageJson.has("sidecarTools") || packageJson.optJSONArray("sidecarTools") != null) {
+                "ETAP_SIDECAR_TOOL_PAYLOAD_INVALID"
+            }
+            require(sidecarToolsJson.length() <= MAX_SIDECAR_TOOLS) { "ETAP_SIDECAR_TOOL_COUNT_INVALID" }
+            val totalToolCount = toolsJson.length() + sidecarToolsJson.length()
             require(
-                if (PluginCapability.AGENT_TOOLS in manifest.capabilities) toolsJson.length() in 1..MAX_TOOLS
-                else toolsJson.length() == 0,
+                if (PluginCapability.AGENT_TOOLS in manifest.capabilities) totalToolCount in 1..MAX_TOOLS
+                else totalToolCount == 0,
             ) { "ETAP_TOOL_COUNT_INVALID" }
             val usedScripts = mutableSetOf(MANIFEST_ENTRY)
             val usedEntries = mutableSetOf(MANIFEST_ENTRY)
@@ -1176,7 +1188,7 @@ internal object EtapPackageLoader {
             val sidecarPluginIds = mutableSetOf<String>()
             val sidecarPlugins = (0 until sidecarPluginsJson.length()).map { index ->
                 val item = sidecarPluginsJson.getJSONObject(index)
-                requireKeys(item, setOf("id", "entry", "provides", "requires", "timeoutMs"), setOf("id", "entry"))
+                requireKeys(item, setOf("id", "entry", "provides", "requires", "timeoutMs", "compat"), setOf("id", "entry"))
                 val id = item.getString("id")
                 require(SIDECAR_PLUGIN_ID.matches(id) && sidecarPluginIds.add(id)) {
                     "ETAP_SIDECAR_PLUGIN_ID_INVALID"
@@ -1205,18 +1217,64 @@ internal object EtapPackageLoader {
                     require(item.opt("timeoutMs") is Number) { "ETAP_SIDECAR_PLUGIN_TIMEOUT_INVALID" }
                     item.getInt("timeoutMs")
                 } else 3000
-                require(timeoutMs in 100..5000) { "ETAP_SIDECAR_PLUGIN_TIMEOUT_INVALID" }
+                require(timeoutMs in 100..MAX_SIDECAR_TIMEOUT_MS) { "ETAP_SIDECAR_PLUGIN_TIMEOUT_INVALID" }
+                val compat = if (item.has("compat")) {
+                    require(item.opt("compat") is String) { "ETAP_SIDECAR_PLUGIN_COMPAT_INVALID" }
+                    item.getString("compat")
+                } else "eta"
+                require(compat in setOf("eta", "cordis")) { "ETAP_SIDECAR_PLUGIN_COMPAT_INVALID" }
                 EtapSidecarPluginDefinition(
                     id = id,
                     script = script,
                     provides = serviceList("provides"),
                     requires = serviceList("requires"),
                     timeoutMs = timeoutMs,
+                    compat = compat,
                 )
             }
             require((PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == sidecarPlugins.isNotEmpty()) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
+            val sidecarTools = (0 until sidecarToolsJson.length()).map { index ->
+                val descriptor = sidecarToolsJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf("name", "plugin", "tool", "schema", "risk"),
+                    setOf("name", "plugin", "tool", "schema"),
+                )
+                val name = descriptor.getString("name")
+                require(SIDECAR_TOOL_AGENT_NAME.matches(name)) { "ETAP_TOOL_SCHEMA_INVALID" }
+                require(toolNames.add(name)) { "ETAP_TOOL_DUPLICATE" }
+                val pluginId = descriptor.getString("plugin")
+                val methodName = descriptor.getString("tool")
+                require(pluginId in sidecarPluginIds && SIDECAR_TOOL_PATTERN.matches(methodName)) {
+                    "ETAP_SIDECAR_TOOL_TARGET_INVALID"
+                }
+                val risk = runCatching {
+                    PluginToolRisk.valueOf(descriptor.optString("risk", PluginToolRisk.HIGH_RISK.name))
+                }.getOrElse { error("ETAP_TOOL_RISK_INVALID") }
+                val schema = descriptor.getJSONObject("schema")
+                val function = schema.optJSONObject("function")
+                val parameters = function?.optJSONObject("parameters")
+                require(schema.optString("type") == "function" && function?.optString("name") == name &&
+                    parameters?.optString("type") == "object"
+                ) { "ETAP_TOOL_SCHEMA_INVALID" }
+                val script = buildSidecarToolScript(pluginId, methodName)
+                runCatching {
+                    AgentToolContribution(
+                        name,
+                        schema,
+                        risk,
+                        emptySet(),
+                        isolatedScript = script,
+                    )
+                }.getOrElse { error("ETAP_TOOL_SCHEMA_INVALID") }
+                EtapToolDefinition(name, schema, script, risk, null, emptySet(), null)
+            }
+            require(sidecarTools.isEmpty() || (
+                PluginCapability.AGENT_TOOLS in manifest.capabilities &&
+                    PluginCapability.SIDECAR_PLUGIN in manifest.capabilities
+                )) { "ETAP_SIDECAR_TOOL_CAPABILITY_REQUIRED" }
             require(!packageJson.has("mcpServers") || packageJson.optJSONArray("mcpServers") != null) {
                 "ETAP_MCP_PAYLOAD_INVALID"
             }
@@ -1826,6 +1884,7 @@ internal object EtapPackageLoader {
                 skillProviders = skillProviders,
                 webRoutes = webRoutes,
                 sidecarPlugins = sidecarPlugins,
+                sidecarTools = sidecarTools,
                 promptSegments = promptSegments,
                 promptPresets = promptPresets,
                 uiPages = pages,
@@ -2273,12 +2332,45 @@ internal object EtapPackageLoader {
                 plugin.provides.distinct().size == plugin.provides.size &&
                 plugin.requires.distinct().size == plugin.requires.size &&
                 plugin.provides.all(SIDECAR_SERVICE_ID::matches) && plugin.requires.all(SIDECAR_SERVICE_ID::matches) &&
-                plugin.timeoutMs in 100..5000
+                plugin.timeoutMs in 100..MAX_SIDECAR_TIMEOUT_MS && plugin.compat in setOf("eta", "cordis")
             ) { "ETAP_SIDECAR_PLUGIN_INVALID" }
         }
+        require(packageDefinition.sidecarTools.size <= MAX_SIDECAR_TOOLS) { "ETAP_SIDECAR_TOOL_COUNT_INVALID" }
+        require(packageDefinition.sidecarTools.isEmpty() || (
+            PluginCapability.AGENT_TOOLS in manifest.capabilities &&
+                PluginCapability.SIDECAR_PLUGIN in manifest.capabilities
+            )) { "ETAP_SIDECAR_TOOL_CAPABILITY_REQUIRED" }
+        val combinedToolNames = mutableSetOf<String>()
+        packageDefinition.tools.forEach { tool ->
+            require(combinedToolNames.add(tool.name)) { "ETAP_TOOL_DUPLICATE" }
+        }
+        packageDefinition.sidecarTools.forEach { tool ->
+            val script = tool.script.orEmpty()
+            val pluginId = Regex("plugin:\\s*\"([^\"]+)\"").find(script)?.groupValues?.get(1).orEmpty()
+            val methodName = Regex("tool:\\s*\"([^\"]+)\"").find(script)?.groupValues?.get(1).orEmpty()
+            require(combinedToolNames.add(tool.name) && SIDECAR_TOOL_AGENT_NAME.matches(tool.name)) {
+                "ETAP_SIDECAR_TOOL_INVALID"
+            }
+            require(pluginId.isNotEmpty() && pluginId in sidecarPluginIdsForValidation) {
+                "ETAP_SIDECAR_TOOL_INVALID"
+            }
+            require(methodName.isNotEmpty() && SIDECAR_TOOL_PATTERN.matches(methodName) &&
+                script == buildSidecarToolScript(pluginId, methodName)
+            ) { "ETAP_SIDECAR_TOOL_INVALID" }
+            runCatching {
+                AgentToolContribution(
+                    tool.name,
+                    JSONObject(tool.schema.toString()),
+                    tool.risk,
+                    tool.requiredCapabilities,
+                    isolatedScript = tool.script,
+                )
+            }.getOrElse { error("ETAP_SIDECAR_TOOL_INVALID") }
+        }
         require(
-            (PluginCapability.AGENT_TOOLS in manifest.capabilities) == packageDefinition.tools.isNotEmpty() &&
-                packageDefinition.tools.size <= MAX_TOOLS &&
+            (PluginCapability.AGENT_TOOLS in manifest.capabilities) ==
+                (packageDefinition.tools.isNotEmpty() || packageDefinition.sidecarTools.isNotEmpty()) &&
+                packageDefinition.tools.size + packageDefinition.sidecarTools.size <= MAX_TOOLS &&
                 (PluginCapability.AGENT_HOOKS in manifest.capabilities) ==
                     (packageDefinition.hooks.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() || packageDefinition.middleware.isNotEmpty()) &&
                 packageDefinition.hooks.size <= MAX_HOOKS && packageDefinition.toolReviews.size <= MAX_HOOKS && packageDefinition.middleware.size <= MAX_HOOKS &&
@@ -2593,6 +2685,20 @@ internal object EtapPackageLoader {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun buildSidecarToolScript(pluginId: String, tool: String): String {
+        val pluginJson = JSONObject.quote(pluginId)
+        val toolJson = JSONObject.quote(tool)
+        return """(function () {
+  var envelope = hostCall("sidecar.invokePluginTool", { plugin: $pluginJson, tool: $toolJson, args: (args && typeof args === "object") ? args : {} });
+  var parsed = JSON.parse(envelope);
+  if (!parsed || parsed.ok !== true) {
+    var error = parsed && parsed.error ? parsed.error : {};
+    throw new Error((error.code || "SIDECAR_CALL_FAILED") + ": " + (error.message || "sidecar tool call failed"));
+  }
+  return parsed.result;
+})()"""
     }
 
     private fun readBounded(

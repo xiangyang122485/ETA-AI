@@ -31,6 +31,7 @@ internal object DshPackageCompat {
         val skillCount: Int = 0,
         val promptCount: Int = 0,
         val unsupportedToolHints: List<String> = emptyList(),
+        val sidecarEmbedded: Boolean = false,
     )
 
     fun convertIfNeeded(bytes: ByteArray): Conversion {
@@ -111,17 +112,40 @@ internal object DshPackageCompat {
         val scriptText = entries.entries
             .filter { it.key.startsWith("${rootPrefix}lib/") && it.key.endsWith(".js") }
             .joinToString("\n") { it.value }
+
+        // 单入口 Cordis/DSH 模块可由辅内核的兼容适配层加载；只打包入口源码，不解析依赖树。
+        val mainCandidate = packageJson.optString("main").trim().trimStart('.', '/')
+        val entryCandidates = listOf(mainCandidate, "lib/index.js", "lib/index.mjs", "index.js", "index.mjs")
+            .filter { it.isNotEmpty() && !it.contains("..") }
+            .distinct()
+        val cordisEntry = entryCandidates.firstNotNullOfOrNull { relative ->
+            val source = entries["${rootPrefix}$relative"] ?: return@firstNotNullOfOrNull null
+            val bytesInEntry = source.toByteArray(Charsets.UTF_8).size
+            if (bytesInEntry !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) return@firstNotNullOfOrNull null
+            if (!Regex("\\bexport\\s+(async\\s+)?(function|const|let|var)\\b|\\bexport\\s*\\{").containsMatchIn(source)) {
+                return@firstNotNullOfOrNull null
+            }
+            source
+        }
+        val cordisPluginId = "dsh.${baseId.take(40)}.cordis"
         val toolHints = Regex("tool[s]?\\.register\\s*\\(").findAll(scriptText).count().let { count ->
-            if (count > 0) listOf("原包含 $count 处 Node/Cordis 工具注册，脚本未被执行或迁移")
-            else emptyList()
+            if (count > 0) {
+                if (cordisEntry != null) listOf("原包含 $count 处 Node/Cordis 工具注册，已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后可运行")
+                else listOf("原包含 $count 处 Node/Cordis 工具注册，脚本未被执行或迁移")
+            } else emptyList()
         }
 
         if (skills.length() == 0 && prompts.length() == 0) {
             val note = buildString {
                 appendLine("# ${packageName} 兼容说明")
                 if (description.isNotEmpty()) appendLine().appendLine(description)
-                appendLine().appendLine("此插件由 DSH 声明式包转换而来；它只包含 Node/Cordis 执行逻辑，Eta 沙箱不会运行这些脚本。")
-                append(toolHints.joinToString("\n"))
+                if (cordisEntry != null) {
+                    appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 QuickJS 沙箱中执行。")
+                    appendLine().appendLine("兼容入口只覆盖 apply(ctx)/inject/tools.register/systemPrompt.section 与 logger；依赖 npm 包或宿主专有服务的模块可能初始化失败。")
+                } else {
+                    appendLine().appendLine("此插件由 DSH 声明式包转换而来；它只包含 Node/Cordis 执行逻辑，Eta 沙箱不会运行这些脚本。")
+                }
+                if (toolHints.isNotEmpty()) appendLine().appendLine(toolHints.joinToString("\n"))
             }.trim()
             skills.put(
                 JSONObject()
@@ -135,6 +159,7 @@ internal object DshPackageCompat {
         val capabilities = JSONArray()
         if (skills.length() > 0) capabilities.put(PluginCapability.SKILLS)
         if (prompts.length() > 0) capabilities.put(PluginCapability.PROMPT)
+        if (cordisEntry != null) capabilities.put(PluginCapability.SIDECAR_PLUGIN)
         val manifest = JSONObject()
             .put("id", manifestId)
             .put("name", packageName.take(120))
@@ -148,12 +173,29 @@ internal object DshPackageCompat {
         val etap = JSONObject().put("manifest", manifest)
         if (skills.length() > 0) etap.put("skills", skills)
         if (prompts.length() > 0) etap.put("promptSegments", prompts)
+        if (cordisEntry != null) {
+            etap.put(
+                "sidecarPlugins",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", cordisPluginId)
+                        .put("entry", "sidecar/module.mjs")
+                        .put("compat", "cordis")
+                        .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS),
+                ),
+            )
+        }
 
         val archive = ByteArrayOutputStream().use { output ->
             ZipOutputStream(output).use { zip ->
                 zip.putNextEntry(ZipEntry("manifest.json"))
                 zip.write(etap.toString().toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
+                if (cordisEntry != null) {
+                    zip.putNextEntry(ZipEntry("sidecar/module.mjs"))
+                    zip.write(cordisEntry.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
             }
             output.toByteArray()
         }
@@ -164,6 +206,7 @@ internal object DshPackageCompat {
             skillCount = skills.length(),
             promptCount = prompts.length(),
             unsupportedToolHints = toolHints,
+            sidecarEmbedded = cordisEntry != null,
         )
     }
 

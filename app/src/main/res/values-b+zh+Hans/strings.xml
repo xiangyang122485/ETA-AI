@@ -3312,6 +3312,7 @@
   <string name="plugins_capability_event">后台事件订阅</string>
   <string name="plugins_capability_ui">声明式界面</string>
   <string name="plugins_capability_secrets">插件密钥</string>
+  <string name="plugins_capability_services">宿主服务调用（hostCall）</string>
   <string name="plugins_capability_sidecar">侧车内核调用</string>
   <string name="plugins_capability_sidecar_plugin">侧车插件模块（运行 Node 代码）</string>
   <string name="plugins_configure_settings">配置插件设置</string>

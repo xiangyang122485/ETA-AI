@@ -266,6 +266,7 @@ internal object EtaLinuxSidecarHost {
                         provides = plugin.provides,
                         requires = plugin.requires,
                         timeoutMs = plugin.timeoutMs,
+                        compat = plugin.compat,
                     )
                 }
             }

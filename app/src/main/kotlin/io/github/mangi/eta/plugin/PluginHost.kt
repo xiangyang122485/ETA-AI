@@ -1176,9 +1176,14 @@ class PluginHost(
             if (entry.manifest.runtime != PluginRuntime.JS) {
                 return EtaHostRpc.failure("RUNTIME_MISMATCH", "plugin $ownerId is not a JS plugin")
             }
-            if (PluginCapability.SERVICES !in entry.manifest.capabilities ||
-                PluginCapability.SERVICES !in effectiveGrants(ownerId)
-            ) {
+            val servicesGranted = PluginCapability.SERVICES in entry.manifest.capabilities &&
+                PluginCapability.SERVICES in effectiveGrants(ownerId)
+            val sidecarToolBridge = method == "sidecar.invokePluginTool" &&
+                PluginCapability.SIDECAR_PLUGIN in entry.manifest.capabilities &&
+                PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId) &&
+                PluginCapability.AGENT_TOOLS in entry.manifest.capabilities &&
+                PluginCapability.AGENT_TOOLS in effectiveGrants(ownerId)
+            if (!servicesGranted && !sidecarToolBridge) {
                 return EtaHostRpc.failure("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SERVICES}")
             }
             if (!isActive(ownerId, generation)) {

@@ -26,6 +26,7 @@ internal object EtaSidecarPluginDeployer {
         val provides: List<String> = emptyList(),
         val requires: List<String> = emptyList(),
         val timeoutMs: Int = 3000,
+        val compat: String = "eta",
     )
 
     /** 返回相对 plugins 根目录的 `路径 -> 文本内容`；包含内置示例模块。 */
@@ -76,7 +77,8 @@ internal object EtaSidecarPluginDeployer {
         .put("entry", "index.mjs")
         .put("provides", JSONArray(bundle.provides))
         .put("requires", JSONArray(bundle.requires))
-        .put("timeoutMs", bundle.timeoutMs.coerceIn(100, 5000))
+        .put("compat", bundle.compat)
+        .put("timeoutMs", bundle.timeoutMs.coerceIn(100, EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS))
         .toString()
 
     private fun Bundle.isValid(): Boolean =
@@ -90,5 +92,6 @@ internal object EtaSidecarPluginDeployer {
             requires.distinct().size == requires.size &&
             provides.all(SERVICE_PATTERN::matches) &&
             requires.all(SERVICE_PATTERN::matches) &&
-            timeoutMs in 100..5000
+            timeoutMs in 100..EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS &&
+            compat in setOf("eta", "cordis")
 }

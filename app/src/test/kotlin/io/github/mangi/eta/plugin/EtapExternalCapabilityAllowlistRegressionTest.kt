@@ -73,14 +73,14 @@ class EtapExternalCapabilityAllowlistRegressionTest {
     @Test
     fun `host only capabilities and the empty set are rejected at both gates`() {
         val hostOnly = setOf(
-            PluginCapability.SERVICES, PluginCapability.STORAGE,
+            PluginCapability.SERVICES, PluginCapability.STORAGE, PluginCapability.SIDECAR,
         )
         assertEquals(
             PluginCapability.all - PluginCapability.MODEL - PluginCapability.FILES -
                 PluginCapability.DEVICE - PluginCapability.UI_AUTOMATION - PluginCapability.PROMPT_OVERRIDE -
                 PluginCapability.SECRETS - PluginCapability.IMAGE_GENERATION,
             allowed + hostOnly + PluginCapability.SCHEDULER + PluginCapability.TTS +
-                PluginCapability.EXECUTION_BACKEND,
+                PluginCapability.EXECUTION_BACKEND + PluginCapability.SIDECAR_PLUGIN,
         )
         val valid = loadAllSurfaces()
         for (capability in hostOnly) {
