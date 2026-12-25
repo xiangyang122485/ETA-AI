@@ -4,8 +4,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class EtaSidecarMode(val wireName: String) {
+    /** 在 Eta 自己的 Linux（Alpine/Debian）环境里由主内核托管 Node 进程。 */
+    ETA_LINUX("eta_linux"),
+    /** 连接用户自行启动在回环地址的侧车（Termux、桌面桥接等）。 */
+    EXTERNAL("external"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): EtaSidecarMode =
+            entries.firstOrNull { it.wireName == value?.trim()?.lowercase() } ?: ETA_LINUX
+    }
+}
+
 data class EtaSidecarConfig(
     val enabled: Boolean = false,
+    val mode: EtaSidecarMode = EtaSidecarMode.ETA_LINUX,
     val endpoint: String = DEFAULT_ENDPOINT,
     val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     /** 默认关闭；只有显式开启且插件获授 SIDECAR 能力时才允许调用 js.eval。 */

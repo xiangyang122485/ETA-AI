@@ -1,0 +1,205 @@
+package io.github.mangi.eta.agent.terminal
+
+import android.content.Context
+import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.linux.LinuxPackageProfiles
+import io.github.mangi.eta.agent.terminal.linux.linuxPackageProfileReady
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
+import io.github.mangi.eta.kernel.EtaNodeSidecarKernel
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+
+/** 内置 Linux 侧车宿主的可观察状态；与 HTTP 探活状态互补，用来区分具体缺失项。 */
+internal data class EtaLinuxSidecarHostState(
+    val linuxEnvironmentReady: Boolean = false,
+    val nodeReady: Boolean = false,
+    val running: Boolean = false,
+    val taskId: String? = null,
+    val distribution: String? = null,
+    val error: String? = null,
+    val detail: String? = null,
+)
+
+/**
+ * 在 Eta 自己的 Alpine/Debian 环境中托管 Node 侧车进程：
+ * 脚本与令牌放在 rootfs 的 /opt/eta-sidecar（宿主私有目录，不依赖 Termux 或共享存储）；
+ * 进程复用终端的分离任务托管器，App 重启后按 taskId 重新认领，关闭开关时停止进程。
+ */
+internal object EtaLinuxSidecarHost {
+    private const val PREFS = "eta_sidecar_host"
+    private const val KEY_TASK_ID = "task_id"
+    private const val KEY_DISTRIBUTION = "distribution"
+    private const val RECORDS_FILE = "sidecar-daemon.json"
+    private const val SCRIPT_ASSET = "sidecar/eta-sidecar.mjs"
+    private const val HOST_DIR = "/opt/eta-sidecar"
+    private const val GUEST_SCRIPT = "$HOST_DIR/eta-sidecar.mjs"
+    private const val GUEST_TOKEN_FILE = "$HOST_DIR/token"
+    private const val GUEST_CWD = "/workspace"
+    private const val DEFAULT_PORT = 17890
+    private const val HEALTH_POLL_ATTEMPTS = 32
+    private const val HEALTH_POLL_INTERVAL_MS = 250L
+    private const val EXISTING_HEALTH_POLL_ATTEMPTS = 12
+
+    fun inspect(context: Context): EtaLinuxSidecarHostState {
+        val app = context.applicationContext
+        val distribution = LinuxEnvironmentSettingsRepository.current(app)
+        val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution)
+        val envReady = LinuxEnvironmentPaths.rootfsReady(rootfs.absolutePath)
+        val nodeReady = envReady && linuxPackageProfileReady(rootfs, LinuxPackageProfiles.NODE)
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val taskId = prefs.getString(KEY_TASK_ID, null)
+        return EtaLinuxSidecarHostState(
+            linuxEnvironmentReady = envReady,
+            nodeReady = nodeReady,
+            running = taskId != null,
+            taskId = taskId,
+            distribution = distribution.wireName,
+        )
+    }
+
+    /** 确保内置侧车已启动并探活；可重复调用，已有存活进程时只做复核与必要的重启。 */
+    fun ensureStarted(context: Context, endpoint: String, token: String): EtaLinuxSidecarHostState {
+        val app = context.applicationContext
+        val distribution = LinuxEnvironmentSettingsRepository.current(app)
+        val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution)
+        val envReady = LinuxEnvironmentPaths.rootfsReady(rootfs.absolutePath)
+        val nodeReady = envReady && linuxPackageProfileReady(rootfs, LinuxPackageProfiles.NODE)
+        val baseState = EtaLinuxSidecarHostState(
+            linuxEnvironmentReady = envReady,
+            nodeReady = nodeReady,
+            distribution = distribution.wireName,
+        )
+        if (!envReady) return baseState.copy(error = "LINUX_ENVIRONMENT_NOT_READY", detail = rootfs.absolutePath)
+        if (!nodeReady) return baseState.copy(error = "NODE_RUNTIME_MISSING", detail = distribution.wireName)
+
+        val prepError = runCatching { prepareRootfs(app, rootfs, token) }.exceptionOrNull()
+        if (prepError != null) {
+            return baseState.copy(
+                error = "HOST_WRITE_FAILED",
+                detail = prepError.message?.take(160) ?: prepError.javaClass.simpleName,
+            )
+        }
+        val supervisor = supervisor(app, rootfs)
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val port = portOf(endpoint)
+        val normalizedEndpoint = "http://127.0.0.1:$port"
+
+        val existingId = prefs.getString(KEY_TASK_ID, null)
+        if (!existingId.isNullOrBlank()) {
+            val status = runCatching {
+                supervisor.list().firstOrNull { it.task.id == existingId && it.task.environment == distribution.terminalEnvironment }
+            }.getOrNull()
+            if (status?.running == true && waitForHealth(normalizedEndpoint, token, EXISTING_HEALTH_POLL_ATTEMPTS)) {
+                return baseState.copy(running = true, taskId = existingId)
+            }
+            runCatching { supervisor.stop(existingId) }
+            prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).apply()
+        }
+
+        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE"
+        val identity = if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
+            ExecutionIdentity.USER
+        } else {
+            ExecutionIdentity.ROOT
+        }
+        val started = supervisor.start(
+            command = command,
+            cwd = GUEST_CWD,
+            identity = identity,
+            environment = distribution.terminalEnvironment,
+            commandTask = false,
+            description = "Eta Node 侧车",
+        )
+        val task = when (started) {
+            is DaemonStartResult.Started -> started.task
+            is DaemonStartResult.Failed -> return baseState.copy(
+                error = "START_FAILED",
+                detail = "${started.code}: ${started.message}",
+            )
+        }
+        prefs.edit().putString(KEY_TASK_ID, task.id).putString(KEY_DISTRIBUTION, distribution.wireName).apply()
+
+        val deadlineAttempts = HEALTH_POLL_ATTEMPTS
+        repeat(deadlineAttempts) { index ->
+            if (waitForHealth(normalizedEndpoint, token, 1)) {
+                return baseState.copy(running = true, taskId = task.id)
+            }
+            val record = runCatching { supervisor.findTask(task.id) }.getOrNull()
+            if (record?.completedAt != null || record?.exitCode != null) {
+                val tail = runCatching { supervisor.readLogs(task.id, 1600).text }.getOrDefault("").trim()
+                runCatching { supervisor.stop(task.id) }
+                prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).apply()
+                return baseState.copy(
+                    error = "START_FAILED",
+                    detail = tail.ifBlank { "进程提前退出（exit=${record.exitCode}）" }.take(160),
+                )
+            }
+            if (index < deadlineAttempts - 1) Thread.sleep(HEALTH_POLL_INTERVAL_MS)
+        }
+        return baseState.copy(
+            running = false,
+            taskId = task.id,
+            error = "START_TIMEOUT",
+            detail = "Node 侧车在 ${HEALTH_POLL_ATTEMPTS * HEALTH_POLL_INTERVAL_MS / 1000} 秒内未通过健康检查",
+        )
+    }
+
+    /** 停止当前托管的内置侧车；无记录或已退出时静默成功。 */
+    fun stop(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val taskId = prefs.getString(KEY_TASK_ID, null)
+        if (!taskId.isNullOrBlank()) {
+            val distribution = prefs.getString(KEY_DISTRIBUTION, null)
+                ?.let { wire -> LinuxDistribution.entries.firstOrNull { it.wireName == wire } }
+                ?: LinuxEnvironmentSettingsRepository.current(app)
+            val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution)
+            runCatching { supervisor(app, rootfs).stop(taskId) }
+        }
+        prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).apply()
+    }
+
+    private fun supervisor(app: Context, rootfs: File): DetachedTaskSupervisor = DetachedTaskSupervisor(
+        logger = AndroidAgentLogger,
+        recordsFile = File(app.filesDir, RECORDS_FILE),
+        linuxRootfsPath = rootfs.absolutePath,
+    )
+
+    private fun prepareRootfs(app: Context, rootfs: File, token: String) {
+        val dir = File(rootfs, "opt/eta-sidecar")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建侧车目录")
+        val script = File(dir, "eta-sidecar.mjs")
+        val source = app.assets.open(SCRIPT_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        if (!script.isFile || runCatching { script.readText() }.getOrNull() != source) {
+            script.writeText(source)
+        }
+        val tokenFile = File(dir, "token")
+        if (!tokenFile.isFile || runCatching { tokenFile.readText().trim() }.getOrNull() != token) {
+            tokenFile.writeText(token)
+        }
+        runCatching {
+            Files.setPosixFilePermissions(script.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+            Files.setPosixFilePermissions(tokenFile.toPath(), PosixFilePermissions.fromString("rw-------"))
+        }.onFailure {
+            tokenFile.setReadable(false, false)
+            tokenFile.setReadable(true, true)
+            tokenFile.setWritable(true, true)
+        }
+    }
+
+    private fun portOf(endpoint: String): Int =
+        runCatching { URI(EtaNodeSidecarKernel.normalizeEndpoint(endpoint)).port }.getOrDefault(DEFAULT_PORT)
+
+    private fun waitForHealth(endpoint: String, token: String, attempts: Int): Boolean {
+        val kernel = EtaNodeSidecarKernel(endpoint = endpoint, token = token, timeoutMs = 1200)
+        repeat(attempts) { index ->
+            if (runCatching { kernel.health().available }.getOrDefault(false)) return true
+            if (index < attempts - 1) Thread.sleep(HEALTH_POLL_INTERVAL_MS)
+        }
+        return false
+    }
+}
