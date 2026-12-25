@@ -3389,6 +3389,10 @@
   <string name="rich_media_video_replay_inline">重新播放</string>
   <string name="rich_media_video_fullscreen">全螢幕播放</string>
   <string name="rich_media_video_failed">影片播放失敗</string>
+  <string name="rich_media_video_pause">暫停</string>
+  <string name="rich_media_video_mute">靜音</string>
+  <string name="rich_media_video_unmute">取消靜音</string>
+  <string name="rich_media_video_loading">影片載入中…</string>
   <string name="rich_media_video_fullscreen_hint">使用畫面控制條可暫停、拖動進度</string>
   <string name="video_gen_settings_title">AI 影片生成</string>
   <string name="video_gen_configure_action">設定影片生成</string>

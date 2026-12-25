@@ -3496,6 +3496,10 @@
   <string name="rich_media_video_replay_inline">Replay</string>
   <string name="rich_media_video_fullscreen">Full screen</string>
   <string name="rich_media_video_failed">Playback failed</string>
+  <string name="rich_media_video_pause">Pause</string>
+  <string name="rich_media_video_mute">Mute</string>
+  <string name="rich_media_video_unmute">Unmute</string>
+  <string name="rich_media_video_loading">Loading video…</string>
   <string name="rich_media_video_fullscreen_hint">Use the player controls to pause, seek or exit full screen.</string>
   <string name="video_gen_settings_title">AI Video Generation</string>
   <string name="video_gen_configure_action">Configure video</string>

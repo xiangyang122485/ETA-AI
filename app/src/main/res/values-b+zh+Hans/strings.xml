@@ -3464,6 +3464,10 @@
   <string name="rich_media_video_replay_inline">重新播放</string>
   <string name="rich_media_video_fullscreen">全屏播放</string>
   <string name="rich_media_video_failed">视频播放失败</string>
+  <string name="rich_media_video_pause">暂停</string>
+  <string name="rich_media_video_mute">静音</string>
+  <string name="rich_media_video_unmute">取消静音</string>
+  <string name="rich_media_video_loading">视频加载中…</string>
   <string name="rich_media_video_fullscreen_hint">使用画面控制条可暂停、拖动进度</string>
   <string name="video_gen_settings_title">AI 视频生成</string>
   <string name="video_gen_configure_action">配置视频生成</string>
