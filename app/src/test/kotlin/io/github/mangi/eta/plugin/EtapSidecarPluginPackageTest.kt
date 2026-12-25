@@ -225,6 +225,7 @@ class EtapSidecarPluginPackageTest {
         )
         val manifest = JSONObject(files.getValue("pkg__com.acme.tools__acme.echo/plugin.json"))
         assertEquals("acme.echo", manifest.getString("id"))
+        assertEquals("com.acme.tools", manifest.getString("owner"))
         assertEquals("index.mjs", manifest.getString("entry"))
         assertEquals(listOf("acme.text"), manifest.getJSONArray("provides").let { array ->
             (0 until array.length()).map(array::getString)
