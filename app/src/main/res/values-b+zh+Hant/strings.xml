@@ -3455,6 +3455,7 @@
     <string name="multimodal_tab_image">圖片</string>
     <string name="multimodal_tab_video">影片</string>
     <string name="multimodal_tab_audio">音訊</string>
+  <string name="multimodal_status_loading">讀取中…</string>
     <string name="audiogen_settings_title">音訊生成</string>
     <string name="audiogen_enable_title">啟用音訊生成</string>
     <string name="audiogen_enable_summary">允許助手透過 generate_audio 工具合成語音、旁白與音效</string>
