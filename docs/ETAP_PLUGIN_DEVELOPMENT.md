@@ -54,6 +54,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | Agent 工具 | `agent_tools` | `tools` | JS、受限浏览器动作或受限文件操作三选一；单包最多 16 个 |
 | Skills | `skills` | `skills` | instructions 随包内嵌；不是任意 Skill 文件系统访问 |
 | UI 页面/功能/主题 | `ui` | `uiPages`、`features`、`browserUi`、`themes`、`startupAnimations` | 宿主声明式渲染；不能注入 Compose/View/WebView |
+| 空聊天页快捷建议 | `ui` | `chatSuggestions` | 最多 8 项，声明 `id/title/prompt`，可选 `icon/priority`；宿主与内置建议合并后最多展示 4 张卡片，纯文案不执行脚本 |
 | MCP server | `mcp` + `network` | `mcpServers` | 远端 HTTP 定义；不是在插件中启动任意本地服务 |
 | MCP 连接器目录 | `mcp` + `network` | `connectorCatalog` | 向连接器市场追加预填条目（名称、分类、认证方式、端点、提示与令牌入口）；只展示与预填，不自动创建连接 |
 | 静态上下文 | `context` | `context` | 包作者提供的固定文本，不会自动获得会话/历史数据 |
@@ -89,6 +90,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
       "description": "Example third-party MCP connector contributed by a plugin.",
       "category": "office",
       "auth": "bearer",
+      "keywords": ["demo notes", "demo笔记"],
       "endpoint": "https://mcp.example.com/mcp",
       "monogram": "DN",
       "color": "#5B6CFF",
@@ -103,7 +105,8 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 必填字段：`id`（包内唯一，不能覆盖内置目录 ID）、`name`、`description`、`category`、`auth`。
 - `category`：`office`、`email`、`dev`、`data`、`collab`、`design`、`commerce`、`cloud`、`bot`、`local`。
 - `auth`：`oauth`、`bearer`、`headers`、`url_key`、`public`、`command`、`manual`、`custom`。`oauth`/`bearer`/`headers`/`url_key`/`public` 必须提供 `https://` 的 `endpoint`；`headers` 必须提供 `headersTemplate`；`command` 必须提供 `command`。
-- 可选字段：`monogram`（最多 4 字符）、`color`（`#RRGGBB` 或 `#AARRGGBB`）、`domestic`、`tokenUrl`、`hint`、`keyParam`、`environmentTemplate`、`optionalEnvironmentTemplate`、`cookieLoginUrl`、`cookieEnvKey`、`oauthCallbackPath`。
+- 可选字段：`monogram`（最多 4 字符）、`color`（`#RRGGBB` 或 `#AARRGGBB`）、`domestic`、`tokenUrl`、`hint`、`keywords`、`keyParam`、`environmentTemplate`、`optionalEnvironmentTemplate`、`cookieLoginUrl`、`cookieEnvKey`、`oauthCallbackPath`。
+- `keywords`：最多 8 个触发词（2–24 字、不含控制字符、大小写不敏感去重）。聊天页仅在用户消息明确命中服务名称、id、内置别名或 `keywords` 且该连接器未连接时，在输入框上方显示一条轻量推荐；全局最多 24 小时一次，同一连接器 7 天一次，点“去连接”直接进入对应连接流程，点忽略后该连接器永久不再推荐。角色扮演会话不触发。
 - 目录条目只负责展示和预填表单，不会自动创建 MCP 服务器、不会执行脚本、也不会替用户连接；真正保存仍走 MCP 设置页统一的发现/授权流程。
 - 内置目录仍然优先；插件条目停用后立即从市场消失。`oauth` 条目若服务端不支持动态注册，保存失败后会回退到令牌/自定义表单。
 
@@ -284,6 +287,26 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 标准 ETAP 脚本统一在独立隔离进程中由 **V8** 执行，脚本和结果通过文件描述符传递，宿主调用走 `hostCall(method, payload)` JSON 桥。V8 隔离进程拥有 128 MB 旧生代堆上限、30 秒单次执行预算、2 MB 结果上限、32 次宿主调用上限，以及 256 KB 请求 / 512 KB 返回的单次载荷上限。
 - V8 只加载 JavaScript，不加载 DEX、Kotlin/Java 字节码或原生库；需要额外原生能力时应由宿主扩展点提供受控接口，而不是把原生代码塞进 `.etap`。
 - 需要 Node.js/Cordis 包时使用默认关闭的 **Node 侧车兼容层**，在用户明确授予 `sidecar_plugin` 后作为外部进程运行；它不是主插件运行时，也不应依赖它承载所有插件。
+
+## 空聊天页快捷建议契约（chatSuggestions）
+
+插件可以让自己的常用入口直接出现在空聊天页建议卡片里，而不必改宿主界面：
+
+```json
+{
+  "manifest": { "id": "com.example.starter", "capabilities": ["ui"] },
+  "chatSuggestions": [
+    { "id": "daily-plan", "title": "帮我规划今天", "prompt": "请根据我今天的待办和空闲时间，帮我安排一份清晰可执行的日程。", "icon": "sparkles", "priority": 50 }
+  ]
+}
+```
+
+- 需要声明并获授 `ui` 能力；停止插件或撤销 `ui` 后卡片自动消失。
+- 最多 8 项，`id` 包内唯一；`title` 不超过 48 字，`prompt` 不超过 2000 字；`icon` 取 `sparkles`、`code`、`search`、`edit`、`extension`、`chat`，`priority` 取 -1000–1000。
+- 点击卡片只会把 `prompt` 交给聊天发送入口，由用户确认发送；插件不能借此自动发送、读取历史或注入节点。
+- 宿主将已启用插件的卡片按 `priority` 降序排在内置建议之前，总计最多展示 4 张；角色扮演会话不展示。
+
+示例见 `samples/plugins/eta-chat-suggestions-demo/`。
 
 ## 安全与发布清单
 

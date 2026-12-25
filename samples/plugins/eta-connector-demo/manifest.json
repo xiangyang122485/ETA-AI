@@ -17,6 +17,7 @@
       "description": "Example third-party MCP connector contributed by a plugin.",
       "category": "office",
       "auth": "bearer",
+      "keywords": ["demo notes", "demo笔记"],
       "endpoint": "https://mcp.example.com/mcp",
       "monogram": "DN",
       "color": "#5B6CFF",

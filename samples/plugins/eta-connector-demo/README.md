@@ -14,5 +14,6 @@
 - 必填：`id`、`name`、`description`、`category`、`auth`。
 - `category`：`office`、`email`、`dev`、`data`、`collab`、`design`、`commerce`、`cloud`、`bot`、`local`。
 - `auth`：`oauth`、`bearer`、`headers`、`url_key`、`public`、`command`、`manual`、`custom`。
+- `keywords`：可选，最多 8 个触发词（2-24 字，不区分大小写去重）；用户对话里明确提到服务名或其中某个词、且尚未连接时，聊天输入框上方最多给一次轻量推荐（24 小时全局冷却，忽略后永久不再提示）。不填时只按名称与 id 匹配。
 - 可选：`endpoint`、`monogram`、`color`（`#RRGGBB` / `#AARRGGBB`）、`domestic`、`tokenUrl`、`hint`、`headersTemplate`、`keyParam`、`command`、`environmentTemplate`、`optionalEnvironmentTemplate`、`cookieLoginUrl`、`cookieEnvKey`、`oauthCallbackPath`。
 - 同一 ID 内置目录优先；插件不能覆盖内置条目。停用插件后其目录项立即从市场消失。

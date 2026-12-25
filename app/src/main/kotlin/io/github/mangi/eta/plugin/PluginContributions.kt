@@ -87,6 +87,9 @@ object ExtensionPoints {
     /** 聊天/设置展示位：声明式节点由宿主渲染，不接受 Compose、View 或任意脚本。 */
     val CHAT_SLOTS = ExtensionPoint<ChatSlotContribution>("ui.chat_slots", setOf(PluginCapability.UI))
 
+    /** 空聊天页的建议卡片：插件贡献标题与完整发送文本，不执行脚本、不注入 UI 树。 */
+    val CHAT_SUGGESTIONS = ExtensionPoint<ChatSuggestionContribution>("ui.chat_suggestions", setOf(PluginCapability.UI))
+
     /** Static color tokens rendered by the host; no plugin code is evaluated. */
     val THEMES = ExtensionPoint<EtapThemeContribution>("ui.themes", setOf(PluginCapability.UI))
 
@@ -634,6 +637,8 @@ data class ConnectorCatalogContribution(
     val description: String,
     val category: String,
     val auth: String,
+    /** 用于对话中“用到时推荐”的触发词；不填时只按名称/id 匹配。 */
+    val keywords: List<String> = emptyList(),
     val endpoint: String = "",
     val monogram: String = "",
     val color: Long = 0xFF5B6CFFL,
@@ -687,6 +692,27 @@ data class ChatSlotContribution(
         if (messageId != null) {
             require(messageId.length in 1..200 && messageId.none { it.code < 0x20 }) { "ETAP_CHAT_SLOT_MESSAGE_ID_INVALID" }
         }
+    }
+}
+
+/** 空聊天页建议卡片；只包含固定文案，点击后由宿主把 prompt 交给发送入口。 */
+data class ChatSuggestionContribution(
+    val id: String,
+    val title: String,
+    val prompt: String,
+    val icon: String = "sparkles",
+    val priority: Int = 0,
+) {
+    init {
+        require(ID_PATTERN.matches(id)) { "ETAP_CHAT_SUGGESTION_ID_INVALID" }
+        require(title.isNotBlank() && title.length <= 48 && title.none { it.isISOControl() }) { "ETAP_CHAT_SUGGESTION_TITLE_INVALID" }
+        require(prompt.isNotBlank() && prompt.length <= 2000 && prompt.none { it.isISOControl() && it !in "\n\r\t" }) { "ETAP_CHAT_SUGGESTION_PROMPT_INVALID" }
+        require(icon in setOf("sparkles", "code", "search", "edit", "extension", "chat")) { "ETAP_CHAT_SUGGESTION_ICON_INVALID" }
+        require(priority in -1000..1000) { "ETAP_CHAT_SUGGESTION_PRIORITY_INVALID" }
+    }
+
+    companion object {
+        val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     }
 }
 

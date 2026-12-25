@@ -80,6 +80,7 @@ private data class PluginSnapshot(
     val capabilities: Map<String, CapabilitySnapshot>,
     val settingsSchemas: Map<String, io.github.mangi.eta.plugin.EtapPluginSettingsSchema>,
     val runtimeRequirements: Map<String, List<io.github.mangi.eta.plugin.PluginRuntimeRequirementResult>>,
+    val quotas: Map<String, List<PluginHost.ContributionQuota>>,
     val lastCrash: String?,
     val rollback: Map<String, io.github.mangi.eta.plugin.EtapRollbackHistoryStatus>,
     val invalidUnregisteredPackages: List<String>,
@@ -118,6 +119,32 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     else -> R.string.plugins_status_title
 }
 
+private fun pluginQuotaLabelRes(kind: String): Int = when (kind) {
+    "tools" -> R.string.plugins_quota_tools
+    "sidecar_tools" -> R.string.plugins_quota_sidecar_tools
+    "hooks" -> R.string.plugins_quota_hooks
+    "middleware" -> R.string.plugins_quota_middleware
+    "skills" -> R.string.plugins_quota_skills
+    "skill_providers" -> R.string.plugins_quota_skill_providers
+    "web_routes" -> R.string.plugins_quota_web_routes
+    "prompt_segments" -> R.string.plugins_quota_prompt_segments
+    "prompt_presets" -> R.string.plugins_quota_prompt_presets
+    "ui_pages" -> R.string.plugins_quota_ui_pages
+    "features" -> R.string.plugins_quota_features
+    "chat_slots" -> R.string.plugins_quota_chat_slots
+    "chat_suggestions" -> R.string.plugins_quota_chat_suggestions
+    "mcp_servers" -> R.string.plugins_quota_mcp_servers
+    "context_sources" -> R.string.plugins_quota_context_sources
+    "service_providers" -> R.string.plugins_quota_service_providers
+    "runtime_families" -> R.string.plugins_quota_runtime_families
+    "connector_catalog" -> R.string.plugins_quota_connector_catalog
+    "provider_adapters" -> R.string.plugins_quota_provider_adapters
+    "multimodal_providers" -> R.string.plugins_quota_multimodal_providers
+    "execution_backends" -> R.string.plugins_quota_execution_backends
+    "sidecar_plugins" -> R.string.plugins_quota_sidecar_plugins
+    else -> R.string.plugins_status_title
+}
+
 private fun readSnapshot(): PluginSnapshot {
     val host = EtaKernel.pluginHost()
     return PluginSnapshot(
@@ -141,6 +168,11 @@ private fun readSnapshot(): PluginSnapshot {
         runtimeRequirements = host?.let { pluginHost ->
             pluginHost.status().filter { it.external }.associate { status ->
                 status.id to pluginHost.runtimeRequirementResults(status.id)
+            }
+        }.orEmpty(),
+        quotas = host?.let { pluginHost ->
+            pluginHost.status().filter { it.external }.associate { status ->
+                status.id to pluginHost.contributionQuotas(status.id)
             }
         }.orEmpty(),
         lastCrash = host?.lastCrash(),
@@ -817,6 +849,18 @@ internal fun PluginSettingsScreen(
                             },
                         )
                         if (detail.external) {
+                            val usedQuotas = snapshot.quotas[detail.id].orEmpty().filter { it.used > 0 }
+                            if (usedQuotas.isNotEmpty()) {
+                                SmallTitle(stringResource(R.string.plugins_quota_title))
+                                usedQuotas.forEach { quota ->
+                                    EtaArrowPreference(
+                                        title = stringResource(pluginQuotaLabelRes(quota.kind)),
+                                        summary = stringResource(R.string.plugins_quota_usage, quota.used, quota.limit),
+                                        enabled = false,
+                                        onClick = {},
+                                    )
+                                }
+                            }
                             snapshot.settingsSchemas[detail.id]?.let { schema ->
                                 EtaArrowPreference(
                                     title = stringResource(R.string.plugins_configure_settings),

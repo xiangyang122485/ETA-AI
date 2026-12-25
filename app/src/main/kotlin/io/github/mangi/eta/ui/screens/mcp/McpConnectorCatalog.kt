@@ -89,6 +89,8 @@ internal data class McpConnectorEntry(
     @StringRes val hintRes: Int? = null,
     /** 插件目录自带提示文案；内置条目走 hintRes。 */
     val hint: String = "",
+    /** 对话推荐触发词；为空时按名称与 id 匹配。 */
+    val keywords: List<String> = emptyList(),
     /** 令牌要去哪里拿；有值的条目在填表时会显示直达按钮。 */
     val tokenUrl: String = "",
     /** 直达按钮的文案；邮箱这类是「去获取授权码」，默认「去获取令牌」。 */
@@ -111,6 +113,12 @@ internal data class McpConnectorEntry(
      * 失败弹窗直接给一个换成本机版的入口，用户不用自己去市场里找。
      */
     val localAlternativeId: String? = null,
+)
+
+/** 对话推荐命中：条目与触发词，供宿主做轻量提示。 */
+internal data class ConnectorSuggestionMatch(
+    val entry: McpConnectorEntry,
+    val term: String,
 )
 
 /** 通用表单里可选的凭证方式；顺序即下拉顺序。 */
@@ -138,6 +146,27 @@ internal enum class EmailLoginMethod(@StringRes val labelRes: Int) {
 }
 
 internal object McpConnectorCatalog {
+
+    /** 内置条目里别名与英文名不一致的少量常用服务；插件条目直接自带 keywords。 */
+    private val BUILTIN_RECOMMENDATION_KEYWORDS = mapOf(
+        "amap" to listOf("高德地图", "高德"),
+        "feishu" to listOf("飞书"),
+        "feishu_local" to listOf("飞书"),
+        "tencent_docs" to listOf("腾讯文档"),
+        "tencent_lbs" to listOf("腾讯地图"),
+        "baidu_map" to listOf("百度地图"),
+        "yuque" to listOf("语雀"),
+        "dingtalk" to listOf("钉钉"),
+        "wecom" to listOf("企业微信"),
+        "alipay" to listOf("支付宝"),
+        "ticket12306" to listOf("12306", "火车票"),
+        "qweather" to listOf("和风天气"),
+        "gitee" to listOf("码云"),
+        "qq_robot" to listOf("QQ机器人", "QQ 机器人"),
+    )
+
+    /** 这些内置工具的英文名太日常，不能只凭单词触发推荐；需要用户显式提到完整名称。 */
+    private val BUILTIN_GENERIC_IDS = setOf("time", "fetch", "memory", "filesystem", "git")
 
     private val BUILTIN: List<McpConnectorEntry> = listOf(
         McpConnectorEntry(
@@ -2706,6 +2735,7 @@ internal object McpConnectorCatalog {
         cookieLoginUrl = cookieLoginUrl,
         cookieEnvKey = cookieEnvKey,
         hint = hint,
+        keywords = keywords,
         tokenUrl = tokenUrl,
         domestic = domestic,
         oauthCallbackPath = oauthCallbackPath,
@@ -2808,6 +2838,54 @@ internal object McpConnectorCatalog {
     }
 
     fun byId(id: String): McpConnectorEntry? = ALL.firstOrNull { it.id == id }
+
+    /**
+     * 从用户刚发出的文本里找一条可能用得上的目录条目：只匹配显式名称或插件提供的关键词，
+     * 已连接的（按端点或名称）跳过；命中多个时优先更长的词，避免短词误报。
+     */
+    fun recommendFor(
+        text: String,
+        connectedEndpoints: Set<String>,
+        connectedNames: Set<String>,
+    ): ConnectorSuggestionMatch? {
+        val haystack = text.take(4000)
+        if (haystack.length < 2) return null
+        return ALL.asSequence()
+            .filter { entry ->
+                val displayName = entry.name.ifBlank { entry.id }
+                !isConnected(entry, connectedEndpoints) &&
+                    connectedNames.none { it.trim().equals(displayName, ignoreCase = true) }
+            }
+            .mapNotNull { entry -> matchConnectorTerm(entry, haystack)?.let { ConnectorSuggestionMatch(entry, it) } }
+            .sortedByDescending { it.term.length }
+            .firstOrNull()
+    }
+
+    private fun matchConnectorTerm(entry: McpConnectorEntry, text: String): String? {
+        val allowIntrinsicMatch = entry.descriptionRes == null || entry.id !in BUILTIN_GENERIC_IDS
+        val terms = buildList {
+            addAll(entry.keywords)
+            addAll(BUILTIN_RECOMMENDATION_KEYWORDS[entry.id].orEmpty())
+            if (allowIntrinsicMatch) {
+                if (entry.name.length >= 2) add(entry.name)
+                if (entry.id.length >= 2) {
+                    add(entry.id)
+                    add(entry.id.replace('_', ' '))
+                }
+            }
+        }.map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+        return terms.firstOrNull { term ->
+            if (term.all { it.code < 128 }) {
+                Regex(
+                    "(?i)(?<![A-Za-z0-9])" + Regex.escape(term) + "(?![A-Za-z0-9])"
+                ).containsMatchIn(text)
+            } else {
+                text.contains(term, ignoreCase = true)
+            }
+        }
+    }
 
     /** 邮箱表单里的地址示例，按服务商给最像它自己的写法。 */
     fun emailAddressHint(id: String): String = when (id) {

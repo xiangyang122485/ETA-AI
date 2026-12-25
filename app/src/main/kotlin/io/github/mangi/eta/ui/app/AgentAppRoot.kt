@@ -769,6 +769,13 @@ fun AgentAppRoot(
                                 isBranching = agentState.isBranchingCurrentConversation,
                                 conversationKey = agentState.conversationPaneState.selectedConversationId,
                                 topInset = shellPadding.calculateTopPadding(),
+                                connectorSuggestion = agentState.connectorSuggestion,
+                                onOpenConnectorSuggestion = {
+                                    agentState.acceptConnectorSuggestion()?.let { connectorId ->
+                                        pushRoute(AppRoute.McpConnectorPrompt(connectorId))
+                                    }
+                                },
+                                onDismissConnectorSuggestion = { agentState.dismissConnectorSuggestion() },
                                 onAction = { action ->
                                     when (action) {
                                         is AgentHomeAction.ReasoningEffortChanged ->
@@ -1345,6 +1352,15 @@ fun AgentAppRoot(
                             onBack = ::popRoute,
                             startInCatalog = true,
                             catalogIsRoot = true,
+                        )
+                    }
+                    entry<AppRoute.McpConnectorPrompt>(swipeDismiss = activeSwipeDismiss) { route ->
+                        McpServersScreen(
+                            onNavigate = { next -> pushRoute(next) },
+                            onBack = ::popRoute,
+                            startInCatalog = true,
+                            catalogIsRoot = true,
+                            initialConnectorId = route.connectorId,
                         )
                     }
                     entry<AppRoute.VirtualScreenSettings>(swipeDismiss = activeSwipeDismiss) {

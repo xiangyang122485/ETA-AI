@@ -210,6 +210,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object McpConnectorMarket : AppRoute
 
+    /** 从对话推荐点进来的连接器市场：定位到指定条目并直接打开它的连接流程。 */
+    @Serializable
+    data class McpConnectorPrompt(val connectorId: String) : AppRoute
+
     @Serializable
     data class McpServerDetail(val serverId: String) : AppRoute
 

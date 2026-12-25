@@ -455,7 +455,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             errors.append(f"connectorCatalog[{index}] 必须为对象")
             continue
         unknown = set(entry) - {
-            "id", "name", "description", "category", "auth", "endpoint", "monogram", "color", "domestic",
+            "id", "name", "description", "category", "auth", "keywords", "endpoint", "monogram", "color", "domestic",
             "tokenUrl", "hint", "headersTemplate", "keyParam", "command", "environmentTemplate",
             "optionalEnvironmentTemplate", "cookieLoginUrl", "cookieEnvKey", "oauthCallbackPath",
         }
@@ -479,6 +479,21 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         auth = entry.get("auth")
         if auth not in allowed_connector_auths:
             errors.append(f"connectorCatalog[{index}].auth 不合法")
+        keywords = entry.get("keywords", [])
+        if not isinstance(keywords, list) or len(keywords) > 8:
+            errors.append(f"connectorCatalog[{index}].keywords 必须为不超过 8 项的字符串数组")
+        else:
+            normalized_keywords = set()
+            for keyword in keywords:
+                if (not isinstance(keyword, str) or not (2 <= len(keyword.strip()) <= 24)
+                        or any(ord(ch) < 32 or ord(ch) == 127 for ch in keyword.strip())):
+                    errors.append(f"connectorCatalog[{index}].keywords 每项长度须为 2-24 且不能含控制字符")
+                    break
+                lowered = keyword.strip().lower()
+                if lowered in normalized_keywords:
+                    errors.append(f"connectorCatalog[{index}].keywords 不能重复")
+                    break
+                normalized_keywords.add(lowered)
         endpoint = entry.get("endpoint", "")
         if not isinstance(endpoint, str) or len(endpoint) > 512:
             errors.append(f"connectorCatalog[{index}].endpoint 不合法")
@@ -495,6 +510,42 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if "tokenUrl" in entry and entry.get("tokenUrl") and (not isinstance(entry.get("tokenUrl"), str) or not entry.get("tokenUrl").startswith("https://")):
             errors.append(f"connectorCatalog[{index}].tokenUrl 必须是 https 地址")
 
+    chat_suggestions = root.get("chatSuggestions", [])
+    if not isinstance(chat_suggestions, list):
+        errors.append("chatSuggestions 必须为数组")
+        chat_suggestions = []
+    if len(chat_suggestions) > 8:
+        errors.append("chatSuggestions 最多 8 个")
+    suggestion_ids: set[str] = set()
+    allowed_suggestion_icons = {"sparkles", "code", "search", "edit", "extension", "chat"}
+    for index, item in enumerate(chat_suggestions):
+        if not isinstance(item, dict):
+            errors.append(f"chatSuggestions[{index}] 必须为对象")
+            continue
+        unknown = set(item) - {"id", "title", "prompt", "icon", "priority"}
+        if unknown:
+            errors.append(f"chatSuggestions[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown)))
+        suggestion_id = item.get("id")
+        if not isinstance(suggestion_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", suggestion_id):
+            errors.append(f"chatSuggestions[{index}].id 不合法")
+        elif suggestion_id in suggestion_ids:
+            errors.append(f"chatSuggestions[{index}].id 重复：{suggestion_id}")
+        else:
+            suggestion_ids.add(suggestion_id)
+        title = item.get("title")
+        if (not isinstance(title, str) or not title.strip() or len(title.strip()) > 48
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in title.strip())):
+            errors.append(f"chatSuggestions[{index}].title 必须为 1-48 字且不能含控制字符")
+        prompt = item.get("prompt")
+        if (not isinstance(prompt, str) or not prompt.strip() or len(prompt.strip()) > 2000):
+            errors.append(f"chatSuggestions[{index}].prompt 必须为 1-2000 字")
+        icon = item.get("icon", "sparkles")
+        if not isinstance(icon, str) or icon.lower() not in allowed_suggestion_icons:
+            errors.append(f"chatSuggestions[{index}].icon 不合法")
+        priority = item.get("priority", 0)
+        if isinstance(priority, bool) or not isinstance(priority, int) or not (-1000 <= priority <= 1000):
+            errors.append(f"chatSuggestions[{index}].priority 必须为 -1000 到 1000 的整数")
+
     capability_payloads = (
         ("agent_hooks", ("hooks", "toolReviews")),
         ("agent_observer", ("observers",)),
@@ -507,7 +558,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         ("prompt", ("promptSegments",)),
         ("prompt_override", ("promptPresets",)),
         ("model", ("providerAdapters",)),
-        ("ui", ("uiPages", "features", "browserUi", "themes", "startupAnimations")),
+        ("ui", ("uiPages", "features", "browserUi", "chatSlots", "chatSuggestions", "themes", "startupAnimations")),
     )
     for capability, payload_names in capability_payloads:
         present = any(bool(root.get(payload)) for payload in payload_names)
