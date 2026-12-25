@@ -22,7 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class IsolatedQuickJsAcceptanceTest {
+class IsolatedV8AcceptanceTest {
     @Test
     fun installedEtapAuthorizationRevocationAndStaleGenerationReachProductionConsumer() {
         EtaKernel.shutdown()
@@ -98,7 +98,7 @@ class IsolatedQuickJsAcceptanceTest {
             val before = servicePids(context)
             val pending = calls.submit<Throwable?> {
                 runCatching {
-                    IsolatedQuickJsRunner.evaluate(
+                    IsolatedV8Runner.evaluate(
                         context,
                         PLUGIN_ID,
                         binding.activationGeneration,
@@ -147,7 +147,7 @@ class IsolatedQuickJsAcceptanceTest {
             isolatedProcesses(context).firstOrNull { it.pid !in before }?.let { return it }
             SystemClock.sleep(50L)
         }
-        throw AssertionError("the installed APK did not start its isolated QuickJS service")
+        throw AssertionError("the installed APK did not start its isolated V8 service")
     }
 
     private fun isolatedProcesses(context: Context): List<IsolatedProcess> {

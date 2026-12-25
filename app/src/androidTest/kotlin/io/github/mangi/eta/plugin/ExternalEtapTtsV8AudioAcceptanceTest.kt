@@ -27,9 +27,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class ExternalEtapTtsQuickJsAudioAcceptanceTest {
+class ExternalEtapTtsV8AudioAcceptanceTest {
     @Test
-    fun installedArchiveQuickJsPcmReachesAudioTrackAndRevocationCancelsThePendingStream() = runBlocking {
+    fun installedArchiveV8PcmReachesAudioTrackAndRevocationCancelsThePendingStream() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val id = "androidtest.tts.${UUID.randomUUID().toString().replace('-', '.') }"
         val directory = File(context.cacheDir, "etap-tts-${UUID.randomUUID()}")
