@@ -15,7 +15,7 @@ class EtapRegistryUpdateEntryTest {
         ZipOutputStream(output).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(
-                """{"manifest":{"id":"demo.plugin","name":"Demo","version":"$version","runtime":"JS","defaultEnabled":false,"capabilities":["context"]},"context":{"version":1,"sources":[{"sourceId":"about","title":"About","text":"demo"}]}}"""
+                """{"manifest":{"id":"demo.plugin","name":"Demo","version":"$version","runtime":"V8","defaultEnabled":false,"capabilities":["context"]},"context":{"version":1,"sources":[{"sourceId":"about","title":"About","text":"demo"}]}}"""
                     .toByteArray(),
             )
             zip.closeEntry()

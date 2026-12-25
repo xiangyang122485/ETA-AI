@@ -3,7 +3,7 @@
     "id": "com.example.hello",
     "name": "Hello Eta",
     "version": "1.0.0",
-    "runtime": "JS",
+    "runtime": "V8",
     "defaultEnabled": false,
     "essential": false,
     "capabilities": ["agent_tools"],

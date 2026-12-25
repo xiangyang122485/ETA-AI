@@ -173,12 +173,8 @@ data class PluginManifest(
 
         fun fromJson(json: JSONObject): PluginManifest {
             val runtimeName = json.optString("runtime", "")
-            val runtime = when (runtimeName) {
-                // 旧 ETAP 包沿用 runtime="JS"（以及实验别名 QUICKJS），统一迁移到 V8 标准运行时。
-                "JS", "QUICKJS", "V8" -> PluginRuntime.V8
-                else -> PluginRuntime.entries.firstOrNull { it.name == runtimeName }
-                    ?: throw IllegalArgumentException("unknown runtime: $runtimeName")
-            }
+            val runtime = PluginRuntime.entries.firstOrNull { it.name == runtimeName }
+                ?: throw IllegalArgumentException("unknown runtime: $runtimeName")
             fun stringSet(key: String): Set<String> {
                 val array = json.optJSONArray(key) ?: return emptySet()
                 return (0 until array.length()).mapNotNull { index ->

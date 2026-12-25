@@ -3,7 +3,7 @@
     "id": "eta.text.checklist",
     "name": "Eta Text Checklist",
     "version": "1.0.0",
-    "runtime": "JS",
+    "runtime": "V8",
     "defaultEnabled": false,
     "essential": false,
     "capabilities": ["agent_tools", "skills"],

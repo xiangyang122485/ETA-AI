@@ -165,7 +165,7 @@ GitHub 的实际制品域名不可达或较慢时，安装器可能通过 `gh-pr
 
 ## ETAP 插件运行时（J2V8 / V8）
 
-外部 ETAP 插件的隔离 JS 执行环境使用 [J2V8](https://github.com/eclipsesource/j2v8) 6.3.4（Eclipse Public License 1.0）及其内置的 V8 12.4.254.21（BSD 风格许可）。J2V8 许可全文保存在 [`assets/licenses/j2v8-EPL-1.0.txt`](../app/src/main/assets/licenses/j2v8-EPL-1.0.txt)，V8 许可全文保存在 [`assets/licenses/v8-BSD.txt`](../app/src/main/assets/licenses/v8-BSD.txt)。QuickJS 与实验性 DEX 插件通道已从当前版本移除。
+外部 ETAP 插件的隔离 JS 执行环境使用 [J2V8](https://github.com/eclipsesource/j2v8) 6.3.4（Eclipse Public License 1.0）及其内置的 V8 12.4.254.21（BSD 风格许可）。J2V8 许可全文保存在 [`assets/licenses/j2v8-EPL-1.0.txt`](../app/src/main/assets/licenses/j2v8-EPL-1.0.txt)，V8 许可全文保存在 [`assets/licenses/v8-BSD.txt`](../app/src/main/assets/licenses/v8-BSD.txt)。QuickJS（含旧清单运行时别名）与实验性 DEX 插件通道已从当前版本移除。
 
 ## 其他随包依赖
 

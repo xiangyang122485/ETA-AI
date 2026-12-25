@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 # 公共安全上限按 V8 大包档设置；各运行时仍使用自己的配额。
 V8_QUOTA = {"archive": 32 * 1024 * 1024, "expanded": 64 * 1024 * 1024, "script": 4 * 1024 * 1024, "entries": 256}
-RUNTIME_QUOTAS = {"V8": V8_QUOTA, "JS": V8_QUOTA, "QUICKJS": V8_QUOTA}
+RUNTIME_QUOTAS = {"V8": V8_QUOTA}
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 MAX_ENTRIES = 256
@@ -105,8 +105,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         errors.append("manifest.version 不能为空")
     runtime = manifest.get("runtime")
     if runtime not in RUNTIME_QUOTAS:
-        errors.append('外部 ETAP 统一使用 runtime="V8"（旧包 "JS"/"QUICKJS" 也会按 V8 运行）')
-        runtime = "JS"
+        errors.append('外部 ETAP 统一使用 runtime="V8"')
+        runtime = "V8"
     quota = RUNTIME_QUOTAS[runtime]
     if len(files) > quota["entries"]:
         errors.append(f"文件数超过该运行时上限 {quota['entries']}（当前 {runtime} 档）")

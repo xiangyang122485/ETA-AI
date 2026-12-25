@@ -28,7 +28,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 
 - `manifest.id`：稳定、唯一、反向域名风格 ID；限定小写字母、数字、点、下划线、连字符。
 - `manifest.version`：插件版本字符串。升级时递增版本，但当前本地重复导入需要先卸载旧包。
-- 脚本包 `runtime` 必须为 `V8`（旧包的 `JS` / `QUICKJS` 在读取时会自动映射为 `V8`）；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。
+- 脚本包 `runtime` 必须为 `V8`，不再接受 `JS` / `QUICKJS` 等旧运行时名；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。
 - V8 打包配额按层限制：`.etap` 压缩包 ≤ 32 MB、解压总大小 ≤ 64 MB、单个脚本 ≤ 4 MB、包内条目 ≤ 256 个。语法为 ES5/SES 风格受限脚本，不应假设 Node.js、DOM、Compose 或任意 npm 包存在。
 - `capabilities` 是插件申请的能力，不是自动授予。工具的 `requiredCapabilities` 也必须包含在清单能力里。
 - 工具 schema 的 function 名称必须与工具 `name` 相同；必须声明唯一执行器：`script`、受限 `browserAction` 或受限 `fileOperation`。
@@ -192,7 +192,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 
 ## 常见问题
 
-- **ETAP 里能直接写 Kotlin/Java 或 DEX 吗？** 不能。外部脚本包统一使用 `runtime: "V8"`（旧 `JS`/`QUICKJS` 自动兼容）；DEX 通道已移除，需要原生能力请走宿主内置扩展点或受控桥接。
+- **ETAP 里能直接写 Kotlin/Java 或 DEX 吗？** 不能。外部脚本包统一使用 `runtime: "V8"`，旧 `JS`/`QUICKJS` 声明会被直接拒绝；DEX 通道已移除，需要原生能力请走宿主内置扩展点或受控桥接。
 - **为何 `validate` 通过，Eta 仍拒绝？** 校验工具只覆盖高频合同子集；loader 对 payload schema、字段白名单、ID、URL、容量及能力组合还有更细检查。以 Eta 错误码和 loader 实现为准。
 - **插件导入后为什么没出现工具？** 检查是否已明确授予 `agent_tools`、手动启用插件，并确认脚本/manifest 中名称完全一致。
 - **我想新增 SDK API 或原生界面？** 这是宿主产品能力/架构提案，不是当前 ETAP 插件的可用能力；先确认外部合同与安全边界，再扩展 loader 和宿主运行时。

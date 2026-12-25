@@ -93,17 +93,19 @@ class EtapRuntimeQuotaTest {
     }
 
     @Test
-    fun legacyJsRuntimeAliasMapsToV8() {
-        val loaded = EtapPackageLoader.load(archive("JS", "JSON.stringify(args)"))
-        assertEquals(PluginRuntime.V8, loaded.manifest.runtime)
-        val quickJsAlias = PluginManifest.fromJson(
-            JSONObject()
-                .put("id", "test.alias")
-                .put("name", "Alias")
-                .put("version", "1.0.0")
-                .put("runtime", "QUICKJS"),
-        )
-        assertEquals(PluginRuntime.V8, quickJsAlias.runtime)
+    fun legacyRuntimeNamesAreRejected() {
+        val jsFailure = runCatching { EtapPackageLoader.load(archive("JS", "JSON.stringify(args)")) }.exceptionOrNull()
+        assertTrue(jsFailure?.message.orEmpty().contains("unknown runtime"))
+        val legacyFailure = runCatching {
+            PluginManifest.fromJson(
+                JSONObject()
+                    .put("id", "test.alias")
+                    .put("name", "Alias")
+                    .put("version", "1.0.0")
+                    .put("runtime", "QUICKJS"),
+            )
+        }.exceptionOrNull()
+        assertTrue(legacyFailure?.message.orEmpty().contains("unknown runtime"))
     }
 
     @Test

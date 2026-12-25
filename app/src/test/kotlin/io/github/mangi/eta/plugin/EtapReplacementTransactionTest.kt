@@ -18,7 +18,7 @@ class EtapReplacementTransactionTest {
     val temporaryFolder = TemporaryFolder()
 
     private fun archive(script: String, version: String = "1.0.0"): ByteArray {
-        val manifest = """{"manifest":{"id":"replacement.test","name":"Replacement","version":"$version","runtime":"JS","defaultEnabled":false,"capabilities":["${PluginCapability.AGENT_TOOLS}"]},"tools":[{"name":"echo","schema":{"type":"function","function":{"name":"echo","description":"echo","parameters":{"type":"object","properties":{}}}},"script":"tools/echo.js","risk":"READ_ONLY"}]}"""
+        val manifest = """{"manifest":{"id":"replacement.test","name":"Replacement","version":"$version","runtime":"V8","defaultEnabled":false,"capabilities":["${PluginCapability.AGENT_TOOLS}"]},"tools":[{"name":"echo","schema":{"type":"function","function":{"name":"echo","description":"echo","parameters":{"type":"object","properties":{}}}},"script":"tools/echo.js","risk":"READ_ONLY"}]}"""
         return ByteArrayOutputStream().also { bytes ->
             ZipOutputStream(bytes).use { zip ->
                 zip.putNextEntry(ZipEntry("manifest.json"))
