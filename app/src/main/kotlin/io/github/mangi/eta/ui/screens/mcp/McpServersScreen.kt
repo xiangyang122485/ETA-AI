@@ -221,6 +221,7 @@ internal fun McpServersScreen(
     }
     var catalogOpen by remember { mutableStateOf(startInCatalog) }
     var catalogHintRes by remember { mutableStateOf<Int?>(null) }
+    var catalogHintText by remember { mutableStateOf<String?>(null) }
     // 从连接器市场点进来的这一条带着它自己的最佳配置；表单只留真正需要用户补的那几格。
     var presetEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var oauthRunning by remember { mutableStateOf(false) }
@@ -328,6 +329,7 @@ internal fun McpServersScreen(
         presetEntryId = null
         error = null
         catalogHintRes = null
+        catalogHintText = null
         formTokenUrl = null
         formTokenLabelRes = null
     }
@@ -616,6 +618,7 @@ internal fun McpServersScreen(
         connectorIndex = index
         presetEntryId = null
         catalogHintRes = null
+        catalogHintText = null
         formTokenUrl = null
         formTokenLabelRes = null
         val template = McpConnectorTemplates.ALL[index]
@@ -672,7 +675,7 @@ internal fun McpServersScreen(
                     .joinToString("\n")
                 url = ""
             }
-            McpConnectorAuth.HEADERS -> headersText = template.headersText
+            McpConnectorAuth.HEADERS -> headersText = entry.headersTemplate.ifBlank { template.headersText }
             McpConnectorAuth.URL_KEY -> urlKeyName = entry.keyParam
             McpConnectorAuth.MANUAL, McpConnectorAuth.CUSTOM -> {
                 if (entry.endpoint.isBlank()) url = template.url
@@ -683,9 +686,10 @@ internal fun McpServersScreen(
         }
         credentialIndex = credentialMethodFor(
             auth = choice,
-            hasHeaderTemplate = template.headersText.isNotBlank(),
+            hasHeaderTemplate = entry.headersTemplate.ifBlank { template.headersText }.isNotBlank(),
         ).ordinal
         catalogHintRes = entry.hintRes ?: template.hintRes
+        catalogHintText = entry.hint.takeIf { it.isNotBlank() }
         formTokenUrl = entry.tokenUrl.takeIf { it.isNotBlank() }
         formTokenLabelRes = entry.tokenLabelRes
         showAdd = true
@@ -1007,9 +1011,9 @@ internal fun McpServersScreen(
                         enabled = !working,
                         onSelectedIndexChange = onSelectConnector,
                     )
-                    activeHintRes?.let { hint ->
+                    (catalogHintText ?: activeHintRes?.let { stringResource(it) })?.let { hint ->
                         Text(
-                            text = stringResource(hint),
+                            text = hint,
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -1283,7 +1287,7 @@ internal fun McpServersScreen(
                 oauthFailureEntry = null
                 openEntryForm(
                     entry,
-                    if (entry.headersTemplateId != null) {
+                    if (entry.headersTemplateId != null || entry.headersTemplate.isNotBlank()) {
                         McpConnectorAuth.HEADERS
                     } else {
                         McpConnectorAuth.CUSTOM

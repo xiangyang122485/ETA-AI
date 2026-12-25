@@ -69,7 +69,7 @@ internal fun McpConnectorCatalogPage(
         CatalogRowData(
             entry = entry,
             name = entry.nameRes?.let { stringResource(it) } ?: entry.name,
-            description = stringResource(entry.descriptionRes),
+            description = entry.descriptionRes?.let { stringResource(it) } ?: entry.description,
         )
     }
     val needle = query.trim()

@@ -441,7 +441,8 @@ class PluginHost internal constructor(
         require(packageDefinition.runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities) {
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
-        require((PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
+        require((PluginCapability.MCP in manifest.capabilities) ==
+            (packageDefinition.mcpServers.isNotEmpty() || packageDefinition.connectorCatalog.isNotEmpty()) &&
             (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
             (PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities) == packageDefinition.executionEnvironments.isNotEmpty() &&
             (PluginCapability.STORAGE in manifest.capabilities) ==

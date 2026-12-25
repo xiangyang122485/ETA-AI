@@ -130,10 +130,13 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     unknown = cap_set - ALLOWED_CAPABILITIES
     if unknown:
         errors.append("不支持的外部 capability：" + ", ".join(sorted(unknown)))
-    for capability, payload in (("agent_tools", "tools"), ("skills", "skills"), ("mcp", "mcpServers")):
+    for capability, payload in (("agent_tools", "tools"), ("skills", "skills")):
         has_payload = bool(root.get(payload))
         if (capability in cap_set) != has_payload:
             errors.append(f"capability {capability} 与 {payload} payload 必须同时存在或同时缺省")
+    has_mcp_payload = bool(root.get("mcpServers")) or bool(root.get("connectorCatalog"))
+    if ("mcp" in cap_set) != has_mcp_payload:
+        errors.append("capability mcp 与 mcpServers/connectorCatalog payload 必须同时存在或同时缺省")
     if "mcp" in cap_set and "network" not in cap_set:
         errors.append("声明 mcp 时必须同时声明 network")
     if "model" in cap_set and "network" not in cap_set:
@@ -435,6 +438,62 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                     sizes += size
             if isinstance(install_bytes, int) and install_bytes < sizes:
                 errors.append(f"runtimeFamilies[{index}].versions[{vindex}].installBytes 不能小于制品总大小")
+
+    connector_catalog = root.get("connectorCatalog", [])
+    if not isinstance(connector_catalog, list):
+        errors.append("connectorCatalog 必须为数组")
+        connector_catalog = []
+    elif len(connector_catalog) > 16:
+        errors.append("connectorCatalog 最多 16 个")
+    if connector_catalog and not {"mcp", "network"}.issubset(cap_set):
+        errors.append("connectorCatalog 需要同时声明 capability：mcp、network")
+    connector_ids = set()
+    allowed_connector_categories = {"office", "email", "dev", "data", "collab", "design", "commerce", "cloud", "bot", "local"}
+    allowed_connector_auths = {"oauth", "bearer", "headers", "url_key", "public", "command", "manual", "custom"}
+    for index, entry in enumerate(connector_catalog):
+        if not isinstance(entry, dict):
+            errors.append(f"connectorCatalog[{index}] 必须为对象")
+            continue
+        unknown = set(entry) - {
+            "id", "name", "description", "category", "auth", "endpoint", "monogram", "color", "domestic",
+            "tokenUrl", "hint", "headersTemplate", "keyParam", "command", "environmentTemplate",
+            "optionalEnvironmentTemplate", "cookieLoginUrl", "cookieEnvKey", "oauthCallbackPath",
+        }
+        if unknown:
+            errors.append(f"connectorCatalog[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown)))
+        connector_id = entry.get("id")
+        if not isinstance(connector_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", connector_id):
+            errors.append(f"connectorCatalog[{index}].id 不合法")
+        elif connector_id in connector_ids:
+            errors.append(f"connectorCatalog[{index}].id 重复：{connector_id}")
+        else:
+            connector_ids.add(connector_id)
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 48:
+            errors.append(f"connectorCatalog[{index}].name 不合法")
+        description = entry.get("description")
+        if not isinstance(description, str) or not description.strip() or len(description.strip()) > 240:
+            errors.append(f"connectorCatalog[{index}].description 不合法")
+        if entry.get("category") not in allowed_connector_categories:
+            errors.append(f"connectorCatalog[{index}].category 不合法")
+        auth = entry.get("auth")
+        if auth not in allowed_connector_auths:
+            errors.append(f"connectorCatalog[{index}].auth 不合法")
+        endpoint = entry.get("endpoint", "")
+        if not isinstance(endpoint, str) or len(endpoint) > 512:
+            errors.append(f"connectorCatalog[{index}].endpoint 不合法")
+        elif endpoint and not endpoint.startswith("https://"):
+            errors.append(f"connectorCatalog[{index}].endpoint 必须是 https 地址")
+        elif auth in {"oauth", "bearer", "headers", "url_key", "public"} and not endpoint:
+            errors.append(f"connectorCatalog[{index}] 在 auth={auth} 时必须填写 endpoint")
+        if auth == "command" and (not isinstance(entry.get("command"), str) or not entry.get("command", "").strip()):
+            errors.append(f"connectorCatalog[{index}] 在 auth=command 时必须填写 command")
+        if auth == "headers" and (not isinstance(entry.get("headersTemplate"), str) or not entry.get("headersTemplate", "").strip()):
+            errors.append(f"connectorCatalog[{index}] 在 auth=headers 时必须填写 headersTemplate")
+        if "color" in entry and entry.get("color") and not re.fullmatch(r"#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})", str(entry.get("color"))):
+            errors.append(f"connectorCatalog[{index}].color 必须为 #RRGGBB 或 #AARRGGBB")
+        if "tokenUrl" in entry and entry.get("tokenUrl") and (not isinstance(entry.get("tokenUrl"), str) or not entry.get("tokenUrl").startswith("https://")):
+            errors.append(f"connectorCatalog[{index}].tokenUrl 必须是 https 地址")
 
     capability_payloads = (
         ("agent_hooks", ("hooks", "toolReviews")),
