@@ -93,6 +93,12 @@ internal data class EtapObserverDefinition(
 
 internal data class EtapBrowserSessionProviderDefinition(val id: String, val script: String)
 
+internal data class EtapPluginServiceDefinition(
+    val id: String,
+    val methods: Set<String>,
+    val script: String,
+)
+
 data class EtapThemeContribution(
     val id: String,
     val label: String,
@@ -178,6 +184,7 @@ internal data class LoadedEtapPackage(
     val executionEnvironments: List<EtapExecutionEnvironmentDefinition> = emptyList(),
     val observers: List<EtapObserverDefinition> = emptyList(),
     val browserSessionProviders: List<EtapBrowserSessionProviderDefinition> = emptyList(),
+    val serviceProviders: List<EtapPluginServiceDefinition> = emptyList(),
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
@@ -531,6 +538,8 @@ internal object EtapPackageLoader {
     const val MAX_EXECUTION_BACKEND_ALIASES = 16
     const val MAX_EXECUTION_BACKEND_LABEL_CHARS = 128
     const val MAX_SESSION_PAGES = 8
+    const val MAX_SERVICE_PROVIDERS = 8
+    const val MAX_SERVICE_METHODS = 16
     const val MAX_THEME_ASSET_BYTES = 2 * 1024 * 1024
     const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
     const val MAX_THEME_ASSET_DIMENSION = 2048
@@ -549,6 +558,8 @@ internal object EtapPackageLoader {
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val BROWSER_PROVIDER_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val PLUGIN_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val PLUGIN_SERVICE_METHOD = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
     private val PACKAGE_NAME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     private val BROWSER_ACTIONS = setOf("navigate", "get_readable", "get_text", "find_elements", "click", "type", "scroll", "screenshot", "get_page_info", "go_back", "go_forward", "reload", "wait_for_selector")
     private val BROWSER_READ_ACTIONS = setOf("get_readable", "get_text", "find_elements", "screenshot", "get_page_info", "wait_for_selector")
@@ -1056,6 +1067,43 @@ internal object EtapPackageLoader {
                 val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), scriptLimit, expanded))
                     .also { require(it.isNotBlank()) { "ETAP_BROWSER_SESSION_PROVIDER_SCRIPT_EMPTY" } }
                 EtapBrowserSessionProviderDefinition(id, script)
+            }
+            val serviceProvidersJson = packageJson.optJSONArray("serviceProviders") ?: org.json.JSONArray()
+            require(!packageJson.has("serviceProviders") || packageJson.optJSONArray("serviceProviders") != null) {
+                "ETAP_SERVICE_PROVIDERS_INVALID"
+            }
+            require(serviceProvidersJson.length() <= MAX_SERVICE_PROVIDERS) { "ETAP_SERVICE_PROVIDER_COUNT_INVALID" }
+            val serviceProviderIds = mutableSetOf<String>()
+            val serviceProviders = (0 until serviceProvidersJson.length()).map { index ->
+                val item = serviceProvidersJson.opt(index) as? JSONObject
+                    ?: error("ETAP_SERVICE_PROVIDER_INVALID")
+                requireKeys(item, setOf("id", "script", "methods"), setOf("id", "script", "methods"))
+                require(item.opt("id") is String && item.opt("script") is String && item.opt("methods") is org.json.JSONArray) {
+                    "ETAP_SERVICE_PROVIDER_INVALID"
+                }
+                val id = item.getString("id")
+                require(PLUGIN_SERVICE_ID.matches(id) && serviceProviderIds.add(id)) {
+                    "ETAP_SERVICE_PROVIDER_ID_INVALID"
+                }
+                val methodsJson = item.getJSONArray("methods")
+                require(methodsJson.length() in 1..MAX_SERVICE_METHODS) { "ETAP_SERVICE_METHODS_INVALID" }
+                val methods = (0 until methodsJson.length()).map { methodIndex ->
+                    methodsJson.opt(methodIndex) as? String ?: error("ETAP_SERVICE_METHODS_INVALID")
+                }.toSet()
+                require(methods.size == methodsJson.length() && methods.all { PLUGIN_SERVICE_METHOD.matches(it) }) {
+                    "ETAP_SERVICE_METHODS_INVALID"
+                }
+                val scriptPath = item.getString("script")
+                require(SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_SERVICE_PROVIDER_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_SERVICE_PROVIDER_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), scriptLimit, expanded))
+                    .also { require(it.isNotBlank() && it.length <= scriptLimit) { "ETAP_SERVICE_PROVIDER_SCRIPT_INVALID" } }
+                EtapPluginServiceDefinition(id, methods, script)
+            }
+            require(serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             val workflowsJson = packageJson.optJSONArray("workflows") ?: org.json.JSONArray()
             require(!packageJson.has("workflows") || packageJson.optJSONArray("workflows") != null) {
@@ -2052,6 +2100,7 @@ internal object EtapPackageLoader {
                 executionEnvironments = executionEnvironments,
                 observers = observers,
                 browserSessionProviders = browserSessionProviders,
+                serviceProviders = serviceProviders,
                 ttsProviders = ttsProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
@@ -2334,6 +2383,16 @@ internal object EtapPackageLoader {
         require(packageDefinition.browserSessionProviders.size <= 1 &&
             (PluginCapability.AGENT_TOOLS in manifest.capabilities || packageDefinition.browserSessionProviders.isEmpty())
         ) { "ETAP_BROWSER_SESSION_PROVIDER_CAPABILITY_INVALID" }
+        require(packageDefinition.serviceProviders.size <= MAX_SERVICE_PROVIDERS &&
+            (packageDefinition.serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities)
+        ) { "ETAP_SERVICE_PROVIDER_CAPABILITY_INVALID" }
+        val serviceProviderIdsForValidation = mutableSetOf<String>()
+        packageDefinition.serviceProviders.forEach { provider ->
+            require(PLUGIN_SERVICE_ID.matches(provider.id) && serviceProviderIdsForValidation.add(provider.id) &&
+                provider.script.isNotBlank() && provider.methods.isNotEmpty() && provider.methods.size <= MAX_SERVICE_METHODS &&
+                provider.methods.all { PLUGIN_SERVICE_METHOD.matches(it) }
+            ) { "ETAP_SERVICE_PROVIDER_INVALID" }
+        }
         val browserProviderIds = mutableSetOf<String>()
         packageDefinition.browserSessionProviders.forEach { provider ->
             require(BROWSER_PROVIDER_ID.matches(provider.id) && browserProviderIds.add(provider.id) && provider.script.isNotBlank()) {

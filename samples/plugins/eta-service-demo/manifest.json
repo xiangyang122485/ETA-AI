@@ -1,0 +1,42 @@
+{
+  "manifest": {
+    "id": "eta.service.demo",
+    "name": "Eta Service Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["services", "agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "serviceProviders": [
+    {
+      "id": "demo.greeter",
+      "script": "tools/greeter.js",
+      "methods": ["hello"]
+    }
+  ],
+  "tools": [
+    {
+      "name": "call_demo_service",
+      "script": "tools/call_service.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "call_demo_service",
+          "description": "Call the demo.greeter plugin service through the host service bus.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "description": "Name to greet." }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -59,7 +59,7 @@ Agent 主循环 / 中间件
 - 身份：owner 与 activation generation 由宿主绑定，脚本不能伪造命名空间；每次调用都重新校验插件激活状态。
 - 权限：脚本必须声明并获授 `SERVICES` 能力，否则返回 `CAPABILITY_DENIED`。
 - 配额：单次执行最多 32 次宿主调用；单次 payload 上限 256 KB，响应上限 512 KB，单次调用超时 15 秒。
-- 当前方法：`host.info`、`skills.list`、`skills.read`、`storage.read/write/list/delete`、`settings.get`（仅插件自身非敏感设置）、`events.recent`（最近事件诊断摘要）、`sidecar.list`（已装配辅内核摘要）、`sidecar.health`（需 `sidecar` 能力）、`sidecar.call`（需 `sidecar` 能力；仅白名单方法，受配额与熔断约束）、`sidecar.invokePluginTool`（仅供获授 `agent_tools` + `sidecar_plugin` 的插件侧车工具代理使用，不要求通用 `services`）。
+- 当前方法：`host.info`、`skills.list`、`skills.read`、`storage.read/write/list/delete`、`settings.get`（仅插件自身非敏感设置）、`events.recent`（最近事件诊断摘要）、`sidecar.list`（已装配辅内核摘要）、`sidecar.health`（需 `sidecar` 能力）、`sidecar.call`（需 `sidecar` 能力；仅白名单方法，受配额与熔断约束）、`sidecar.invokePluginTool`（仅供获授 `agent_tools` + `sidecar_plugin` 的插件侧车工具代理使用，不要求通用 `services`）、`services.list` 与 `services.call`（外部插件间 JSON 服务发现与调用；调用方与提供方都必须获授 `services`，服务实现运行在提供方自己的隔离 V8 中，递归深度上限 4）。
 - 错误隔离：宿主服务异常被转换为结构化错误信封，不会穿透到主内核。
 
 ### 聊天 UI Slots
@@ -138,6 +138,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 | ETAP v2 描述符与静态装配校验、L1 独占资源仲裁器 | 已落地 |
 | 宿主服务契约与默认实现（主机信息、只读 Skills、作用域存储、事件总线、插件设置只读目录、辅内核目录） | 已落地 |
 | ETAP v2 宿主服务 RPC（hostCall/能力校验/配额） | 已落地 |
+| 外部 V8 插件间 JSON 服务（`serviceProviders` + `services.list/call`） | 已落地（构建验证，待真机验收） |
 | 运行时类型、更多能力配额与配额管理界面 | 规划中 |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
 | 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（全部 6 个槽位） |

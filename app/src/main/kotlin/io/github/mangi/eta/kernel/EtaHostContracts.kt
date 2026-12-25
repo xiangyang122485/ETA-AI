@@ -132,6 +132,23 @@ interface EtaPluginSettingsCatalog {
     fun read(ownerId: String): Map<String, String>?
 }
 
+/** 一个已启用外部插件向其他插件提供的 JSON 服务。 */
+data class EtaPluginServiceDescriptor(
+    val id: String,
+    val providerId: String,
+    val methods: Set<String>,
+)
+
+/**
+ * 插件间服务总线：外部插件声明 serviceProviders，其他插件通过受控 hostCall 调用。
+ * 调用方与提供方都必须已启用并获授 services 能力。
+ */
+interface EtaPluginServiceBus {
+    fun list(requesterOwnerId: String): List<EtaPluginServiceDescriptor>
+
+    fun call(requesterOwnerId: String, serviceId: String, method: String, argumentsJson: String): String
+}
+
 /** 主内核服务键；与 [EtaHostServices] 的字符串词汇表一一对应。 */
 object EtaHostServiceKeys {
     val HOST_INFO: EtaServiceKey<EtaHostInfoService> = etaServiceKey(EtaHostServices.HOST_INFO)
@@ -140,4 +157,5 @@ object EtaHostServiceKeys {
     val EVENTS: EtaServiceKey<EtaEventBus> = etaServiceKey(EtaHostServices.EVENTS)
     val SETTINGS: EtaServiceKey<EtaPluginSettingsCatalog> = etaServiceKey(EtaHostServices.SETTINGS)
     val SIDECARS: EtaServiceKey<EtaSidecarCatalog> = etaServiceKey(EtaHostServices.SIDECAR)
+    val PLUGIN_SERVICES: EtaServiceKey<EtaPluginServiceBus> = etaServiceKey("plugin.services")
 }

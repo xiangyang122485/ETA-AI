@@ -35,6 +35,7 @@ ALLOWED_CAPABILITIES = {
     "agent_hooks", "skills", "prompt", "prompt_override", "ui", "mcp", "model",
     "network", "secrets", "context", "scheduler", "event", "background_events",
     "execution_environment", "terminal", "storage", "files", "device", "ui_automation", "image_generation", "multimodal_generation",
+    "services",
 }
 
 
@@ -302,6 +303,40 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             errors.append(f"skills[{index}] 必须包含非空 instructions")
         elif len(skill["instructions"].encode("utf-8")) > MAX_SKILL_BYTES:
             errors.append(f"skills[{index}].instructions 超过 64 KiB")
+
+    service_providers = root.get("serviceProviders", [])
+    if not isinstance(service_providers, list):
+        errors.append("serviceProviders 必须为数组")
+        service_providers = []
+    elif len(service_providers) > 8:
+        errors.append("serviceProviders 最多 8 个")
+    if service_providers and "services" not in cap_set:
+        errors.append("serviceProviders 需要同时声明 capability：services")
+    service_provider_ids = set()
+    for index, provider in enumerate(service_providers):
+        if not isinstance(provider, dict):
+            errors.append(f"serviceProviders[{index}] 必须为对象")
+            continue
+        unknown_keys = set(provider) - {"id", "script", "methods"}
+        if unknown_keys:
+            errors.append(f"serviceProviders[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
+        service_id = provider.get("id")
+        if not isinstance(service_id, str) or not PROVIDER_ID_RE.fullmatch(service_id):
+            errors.append(f"serviceProviders[{index}].id 不合法")
+        elif service_id in service_provider_ids:
+            errors.append(f"serviceProviders[{index}].id 重复：{service_id}")
+        else:
+            service_provider_ids.add(service_id)
+        script_path = provider.get("script")
+        if not isinstance(script_path, str) or not SCRIPT_RE.fullmatch(script_path):
+            errors.append(f"serviceProviders[{index}].script 路径不合法")
+        elif script_path not in files:
+            errors.append(f"serviceProviders[{index}].script 指向不存在的脚本：{script_path}")
+        methods = provider.get("methods")
+        if (not isinstance(methods, list) or not 1 <= len(methods) <= 16 or
+                any(not isinstance(method, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", method) for method in methods) or
+                len(set(methods)) != len(methods)):
+            errors.append(f"serviceProviders[{index}].methods 必须为 1–16 个不重复的合法方法名")
 
     capability_payloads = (
         ("agent_hooks", ("hooks", "toolReviews")),

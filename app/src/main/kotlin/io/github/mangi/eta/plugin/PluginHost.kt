@@ -8,6 +8,7 @@ import io.github.mangi.eta.kernel.EtaMiddlewareOutcome
 import io.github.mangi.eta.kernel.EtaMiddlewareRequest
 import io.github.mangi.eta.kernel.EtaMiddlewareValidationException
 import io.github.mangi.eta.kernel.EtaPluginAssemblyValidator
+import io.github.mangi.eta.kernel.EtaPluginServiceDescriptor
 import io.github.mangi.eta.kernel.EtaServiceConflictException
 import io.github.mangi.eta.kernel.EtaServiceRegistry
 import java.io.File
@@ -50,6 +51,10 @@ internal object PluginCrashGuard {
  * 2. 安全模式跳过全部插件，宿主回落到内置默认实现，行为与没有插件时完全一致。
  * 3. 未就绪的运行时（V8/PROCESS/WEB 在加载器落地前）明确拒绝启用，不静默降级。
  */
+private const val MAX_EXTERNAL_SERVICE_CALL_DEPTH = 4
+
+private data class ExternalServiceTarget(val providerId: String, val generation: Long, val script: String)
+
 class PluginHost internal constructor(
     private val store: PluginStateStore,
     private val grantedCapabilities: Set<String> = emptySet(),
@@ -398,6 +403,7 @@ class PluginHost internal constructor(
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.SECRETS,
             PluginCapability.SIDECAR_PLUGIN,
+            PluginCapability.SERVICES,
         )
         require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
             (PluginCapability.TERMINAL !in manifest.capabilities ||
@@ -427,6 +433,9 @@ class PluginHost internal constructor(
         require(PluginCapability.STORAGE !in manifest.capabilities ||
             packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_SET_INVALID" }
+        require(packageDefinition.serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities) {
+            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+        }
         require((PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
             (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
             (PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities) == packageDefinition.executionEnvironments.isNotEmpty() &&
@@ -474,7 +483,8 @@ class PluginHost internal constructor(
                 packageDefinition.workflows.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() ||
                 packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
                 packageDefinition.webRoutes.isNotEmpty() ||
-                packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty(),
+                packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty() ||
+                packageDefinition.serviceProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() ||
@@ -1445,6 +1455,93 @@ class PluginHost internal constructor(
         if (entry.state == PluginState.ENABLED && denied.isNotEmpty()) disable(id)
         mutableSurfaceRevision.value += 1L
     }
+
+    /**
+     * 列出当前已启用且获授 services 能力的插件所提供的外部 JSON 服务。
+     * 调用方自身也必须已启用并获授 services。
+     */
+    @Synchronized
+    internal fun listExternalPluginServices(requesterOwnerId: String): List<EtaPluginServiceDescriptor> {
+        val requester = entries[requesterOwnerId] ?: return emptyList()
+        if (requester.state != PluginState.ENABLED || PluginCapability.SERVICES !in effectiveGrants(requesterOwnerId)) {
+            return emptyList()
+        }
+        val result = mutableListOf<EtaPluginServiceDescriptor>()
+        entries.values.forEach { entry ->
+            val definition = entry.externalDefinition ?: return@forEach
+            if (entry.state != PluginState.ENABLED || PluginCapability.SERVICES !in effectiveGrants(entry.ownerId)) {
+                return@forEach
+            }
+            definition.serviceProviders.forEach { provider ->
+                result += EtaPluginServiceDescriptor(provider.id, entry.ownerId, provider.methods)
+            }
+        }
+        return result
+    }
+
+    /**
+     * 调用另一个外部插件声明的 JSON 服务。
+     * 服务脚本与提供方普通脚本共用隔离 V8、每次执行配额与宿主调用配额；递归调用有独立深度上限。
+     */
+    internal fun callExternalPluginService(
+        requesterOwnerId: String,
+        serviceId: String,
+        method: String,
+        argumentsJson: String,
+    ): String {
+        val target = synchronized(this) {
+            val requester = entries[requesterOwnerId]
+                ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $requesterOwnerId is not registered")
+            if (requester.state != PluginState.ENABLED) {
+                throw PluginException("PLUGIN_DISABLED", "plugin $requesterOwnerId is not enabled")
+            }
+            requireRuntimeCapability(requesterOwnerId, PluginCapability.SERVICES)
+            val matches = entries.values.mapNotNull { entry ->
+                val definition = entry.externalDefinition ?: return@mapNotNull null
+                val provider = definition.serviceProviders.firstOrNull { it.id == serviceId }
+                    ?: return@mapNotNull null
+                if (entry.state != PluginState.ENABLED) return@mapNotNull null
+                if (PluginCapability.SERVICES !in effectiveGrants(entry.ownerId)) return@mapNotNull null
+                if (method !in provider.methods) {
+                    throw PluginException("PLUGIN_SERVICE_METHOD_UNKNOWN", "service $serviceId does not declare method $method")
+                }
+                ExternalServiceTarget(entry.ownerId, entry.activationGeneration, provider.script)
+            }
+            when {
+                matches.isEmpty() -> throw PluginException("PLUGIN_SERVICE_UNAVAILABLE", "service $serviceId is not available")
+                matches.size > 1 -> throw PluginException("PLUGIN_SERVICE_CONFLICT", "service $serviceId has multiple providers")
+                else -> matches.single()
+            }
+        }
+        val depth = externalServiceCallDepth.get()
+        if (depth >= MAX_EXTERNAL_SERVICE_CALL_DEPTH) {
+            throw PluginException("PLUGIN_SERVICE_CALL_DEPTH", "external plugin service call depth exceeded")
+        }
+        val args = runCatching { JSONObject(argumentsJson) }.getOrElse {
+            throw PluginException("PLUGIN_SERVICE_ARGS_INVALID", "service arguments must be a JSON object")
+        }
+        val payload = JSONObject()
+            .put("caller", requesterOwnerId)
+            .put("service", serviceId)
+            .put("method", method)
+            .put("args", args)
+            .toString()
+        externalServiceCallDepth.set(depth + 1)
+        try {
+            return executePluginScript(
+                ownerId = target.providerId,
+                generation = target.generation,
+                script = target.script,
+                argumentsJson = payload,
+                includeSecrets = false,
+                isCancelled = { false },
+            )
+        } finally {
+            externalServiceCallDepth.set(depth)
+        }
+    }
+
+    private val externalServiceCallDepth: ThreadLocal<Int> = ThreadLocal.withInitial { 0 }
 
     private fun effectiveGrants(id: String): Set<String> {
         val entry = entries[id] ?: return emptySet()

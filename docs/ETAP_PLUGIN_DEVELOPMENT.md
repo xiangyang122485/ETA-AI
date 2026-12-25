@@ -67,8 +67,34 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 V8 `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
 | 多模态生成结果桥 | `agent_tools` + `multimodal_generation` + `network` | 工具返回 `media_request` | 支持 image/video/audio 的 HTTPS 下载、落盘与聊天原生卡片展示；旧 `image_generation` + `image_request` 继续兼容 |
 | 多模态服务商 | `multimodal_generation` + `network` | `multimodalProviders` + `providers/*.js` | 注册 image/video/audio 生成服务商，设置页可与内置服务商并列选择；内置服务商也通过同一扩展点贡献 |
+| 插件间服务 | `services` | `serviceProviders` | 外部 V8 插件声明 JSON 服务供其他插件经 `services.list` / `services.call` 消费；调用方与提供方都必须获授 `services` |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
+
+## 插件间服务契约（serviceProviders）
+
+外部插件可以在 `manifest.json` 顶层声明 `serviceProviders`，把能力暴露给其他插件，而不必改写宿主 Kotlin 代码：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["services"]
+  },
+  "serviceProviders": [
+    {
+      "id": "demo.greeter",
+      "script": "tools/greeter.js",
+      "methods": ["hello"]
+    }
+  ]
+}
+```
+
+- 每个服务声明 `id`、`methods`（1–16 个不重复方法名）与 `script`（`tools/`、`hooks/` 或 `events/` 下的 `.js`）；单包最多 8 个服务。声明 `serviceProviders` 时必须同时声明 `services` capability，并在插件页显式授予。
+- 服务脚本接收 `{ caller, service, method, args }`，返回可 JSON 序列化的结果；在隔离 V8 中运行，沿用 30 秒单次预算、128 MB 堆、2 MB 结果与 32 次宿主调用上限。嵌套服务调用深度上限为 4。
+- 任何已启用且获授 `services` 的插件可用 `hostCall("services.list", "{}")` 查看当前可用服务，再用 `hostCall("services.call", JSON.stringify({ service, method, args }))` 调用；宿主返回信封中的 `result` 即提供方返回值。
+- 服务 ID 全局唯一；同一时间出现多个已启用提供方时，调用会 fail-closed 返回冲突错误，而不是随机挑选。停用提供方或撤销其 `services` 授权后服务立即不可用。
+- `services` 也是通用宿主 RPC 能力的门槛；外部包只有声明并获授它，才能调用 `host.info`、`skills.*`、`storage.*` 等宿主方法。参见 `samples/plugins/eta-service-demo/`。
 
 ## 多模态生成工具结果契约
 
