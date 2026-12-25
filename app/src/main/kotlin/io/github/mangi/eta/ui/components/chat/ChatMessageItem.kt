@@ -116,6 +116,7 @@ import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.components.SpeechReadAloudButton
+import io.github.mangi.eta.ui.components.StatusError
 import kotlinx.coroutines.delay
 import java.io.File
 import top.yukonga.miuix.kmp.basic.Icon
@@ -248,39 +249,7 @@ internal fun ChatMessageItem(
                 modifier = modifier,
             )
         } else {
-            AgentMessageBlock(
-                message = AgentMessageUi(
-                    id = message.id,
-                    content = buildString {
-                        append(
-                            stringResource(
-                                when (message.code) {
-                                    SystemNoticeCode.Stopped -> R.string.system_notice_stopped
-                                    SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
-                                    SystemNoticeCode.ContextCompaction -> R.string.context_compaction
-                                    SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
-                                    SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
-                                    SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
-                                    SystemNoticeCode.Resumed -> R.string.system_notice_resumed
-                                },
-                            ),
-                        )
-                        message.detail?.takeIf(String::isNotBlank)?.let { detail ->
-                            append("\n\n")
-                            append(detail)
-                        }
-                    },
-                    renderMarkdown = false,
-                ),
-                assistantOverlay = false,
-                retainedStreamingState = null,
-                showCopyAction = showCopyAction,
-                showMessageActions = showMessageActions,
-                messageActionsEnabled = messageActionsEnabled,
-                onDelete = { onDeleteMessage(message.id) },
-                onRegenerate = { onRegenerateMessage(message.id) },
-                modifier = modifier,
-            )
+            SystemNoticeRow(message = message, modifier = modifier)
         }
         is ThinkingMessageUi -> ThinkingRow(
             message = message,
@@ -860,6 +829,64 @@ private fun MessageTooltipAction(
  * 压缩不是一轮对话结果，而是上下文维护事件；用居中胶囊标记与助手正文区分，
  * 进行中通过图标脉冲反馈，结束后保留压缩前后的 token 信息。
  */
+/**
+ * 轻量系统提示：以居中的弱化文字出现，不再借用助手正文容器，避免“系统状态”和模型回答
+ * 混在一起，也减少长会话里的视觉噪音。
+ */
+@Composable
+private fun SystemNoticeRow(
+    message: SystemNoticeMessageUi,
+    modifier: Modifier = Modifier,
+) {
+    val title = stringResource(
+        when (message.code) {
+            SystemNoticeCode.Stopped -> R.string.system_notice_stopped
+            SystemNoticeCode.EmptyResult -> R.string.system_notice_empty_result
+            SystemNoticeCode.ContextCompaction -> R.string.context_compaction
+            SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
+            SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
+            SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
+            SystemNoticeCode.Resumed -> R.string.system_notice_resumed
+        },
+    )
+    val isError = message.code == SystemNoticeCode.RuntimeFailed
+    val detail = message.detail?.trim()?.takeIf { it.isNotBlank() }
+    val titleColor = if (isError) StatusError.copy(alpha = 0.92f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        SelectionContainer {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Medium),
+                    color = titleColor,
+                    textAlign = TextAlign.Center,
+                )
+                if (detail != null) {
+                    Text(
+                        text = detail,
+                        style = MiuixTheme.textStyles.footnote2.copy(lineHeight = 18.sp),
+                        color = if (isError) {
+                            StatusError.copy(alpha = 0.78f)
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f)
+                        },
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ContextCompactionMarker(
     message: SystemNoticeMessageUi,
