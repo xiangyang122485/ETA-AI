@@ -33,7 +33,9 @@ import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.kernel.EtaSidecarConfig
 import io.github.mangi.eta.kernel.EtaSidecarManager
 import io.github.mangi.eta.kernel.EtaSidecarMode
+import io.github.mangi.eta.plugin.SidecarPluginConfigRepository
 import io.github.mangi.eta.plugin.SidecarSettingsRepository
+import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.EtaRadioButtonPreference
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SecureTextField
@@ -52,6 +54,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 /** 可选 Node 侧车辅内核的设置、Linux 托管与探活页。 */
 @Composable
@@ -80,6 +83,10 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     var pluginsReloading by remember { mutableStateOf(false) }
     var pluginMessage by remember { mutableStateOf<String?>(null) }
     var pluginsError by remember { mutableStateOf<String?>(null) }
+    var configEditing by remember { mutableStateOf<SidecarPluginPanel.PluginSummary?>(null) }
+    var configText by remember { mutableStateOf("") }
+    var configError by remember { mutableStateOf<SidecarPluginConfigRepository.ConfigError?>(null) }
+    var configSaving by remember { mutableStateOf(false) }
 
     val endpointField = rememberDraftTextFieldState(endpoint) { endpoint = it }
     val tokenField = rememberDraftTextFieldState(token) { token = it }
@@ -256,6 +263,48 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
             }
             pluginsLoading = false
             pluginsReloading = false
+        }
+    }
+
+    fun openConfigEditor(plugin: SidecarPluginPanel.PluginSummary) {
+        val ownerId = plugin.ownerId ?: return
+        configError = null
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                SidecarPluginConfigRepository.overrideFor(context.applicationContext, ownerId, plugin.id)
+            }.orEmpty()
+            configText = saved
+            configEditing = plugin
+        }
+    }
+
+    fun saveConfigEditor() {
+        val plugin = configEditing ?: return
+        val ownerId = plugin.ownerId ?: return
+        if (configSaving) return
+        configSaving = true
+        configError = null
+        scope.launch {
+            val issue = withContext(Dispatchers.IO) {
+                val saveIssue = SidecarPluginConfigRepository.saveOverride(
+                    context.applicationContext,
+                    ownerId,
+                    plugin.id,
+                    configText,
+                )
+                if (saveIssue == null) {
+                    SidecarSettingsRepository.redeployBuiltin(context.applicationContext)
+                }
+                saveIssue
+            }
+            configSaving = false
+            if (issue != null) {
+                configError = issue
+            } else {
+                configEditing = null
+                pluginMessage = context.getString(R.string.eta_sidecar_plugin_config_saved)
+                refreshPluginList(reload = false)
+            }
         }
     }
 
@@ -524,7 +573,14 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
-                        plugins.forEach { plugin -> SidecarPluginRow(plugin) }
+                        plugins.forEach { plugin ->
+                            SidecarPluginRow(
+                                plugin = plugin,
+                                onEditConfig = if (plugin.ownerId != null) {
+                                    { openConfigEditor(plugin) }
+                                } else null,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -570,10 +626,61 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    val editingPlugin = configEditing
+    if (editingPlugin != null) {
+        WindowDialog(
+            show = true,
+            title = stringResource(R.string.eta_sidecar_plugin_config_dialog_title),
+            summary = stringResource(R.string.eta_sidecar_plugin_config_dialog_summary),
+            onDismissRequest = { if (!configSaving) configEditing = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${editingPlugin.name} · ${editingPlugin.id}",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                TextField(
+                    value = configText,
+                    onValueChange = { if (!configSaving) configText = it.take(12000) },
+                    minLines = 4,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val issue = configError
+                if (issue != null) {
+                    Text(
+                        text = stringResource(
+                            when (issue) {
+                                SidecarPluginConfigRepository.ConfigError.INVALID_ID -> R.string.eta_sidecar_plugin_config_error_invalid_id
+                                SidecarPluginConfigRepository.ConfigError.INVALID_JSON -> R.string.eta_sidecar_plugin_config_error_invalid_json
+                                SidecarPluginConfigRepository.ConfigError.NOT_OBJECT -> R.string.eta_sidecar_plugin_config_error_not_object
+                                SidecarPluginConfigRepository.ConfigError.TOO_LARGE -> R.string.eta_sidecar_plugin_config_error_too_large
+                            },
+                        ),
+                        fontSize = 12.sp,
+                        color = StatusError,
+                    )
+                }
+                DialogActions(
+                    confirmText = stringResource(
+                        if (configSaving) R.string.eta_sidecar_action_saving else R.string.action_confirm,
+                    ),
+                    confirmEnabled = !configSaving,
+                    onCancel = { if (!configSaving) configEditing = null },
+                    onConfirm = { saveConfigEditor() },
+                )
+            }
+        }
+    }
 }
 
 @Composable
-private fun SidecarPluginRow(plugin: SidecarPluginPanel.PluginSummary) {
+private fun SidecarPluginRow(
+    plugin: SidecarPluginPanel.PluginSummary,
+    onEditConfig: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -623,6 +730,13 @@ private fun SidecarPluginRow(plugin: SidecarPluginPanel.PluginSummary) {
                 text = stringResource(R.string.eta_sidecar_plugin_config_keys, plugin.configKeys.joinToString(", ")),
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        if (onEditConfig != null) {
+            TextButton(
+                text = stringResource(R.string.eta_sidecar_plugin_config_edit),
+                onClick = onEditConfig,
+                modifier = Modifier.padding(top = 2.dp),
             )
         }
         Text(

@@ -12,6 +12,7 @@ import io.github.mangi.eta.plugin.EtaSidecarPluginDeployer
 import io.github.mangi.eta.plugin.EtapPackageLoader
 import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginHost
+import io.github.mangi.eta.plugin.SidecarPluginConfigRepository
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -276,7 +277,12 @@ internal object EtaLinuxSidecarHost {
                         compat = plugin.compat,
                         entry = plugin.entry,
                         files = plugin.files,
-                        config = plugin.config,
+                        config = SidecarPluginConfigRepository.effectiveConfig(
+                            app,
+                            status.ownerId,
+                            plugin.id,
+                            plugin.config,
+                        ),
                     )
                 }
             }

@@ -62,4 +62,13 @@
     <string name="eta_sidecar_plugin_error">错误：%1$s</string>
     <string name="eta_sidecar_plugin_prompts">提示段：%1$s</string>
     <string name="eta_sidecar_plugin_config_keys">配置项：%1$s</string>
+
+    <string name="eta_sidecar_plugin_config_edit">编辑配置</string>
+    <string name="eta_sidecar_plugin_config_dialog_title">插件配置覆盖</string>
+    <string name="eta_sidecar_plugin_config_dialog_summary">输入 JSON 对象（最大 8 KiB）。内置模式下会覆盖包内配置并重启侧车；留空并确认可恢复包内默认配置。外部回环侧车不会被修改。</string>
+    <string name="eta_sidecar_plugin_config_saved">配置已保存，正在重启侧车…</string>
+    <string name="eta_sidecar_plugin_config_error_invalid_id">插件标识无效。</string>
+    <string name="eta_sidecar_plugin_config_error_invalid_json">配置不是合法 JSON。</string>
+    <string name="eta_sidecar_plugin_config_error_not_object">配置必须是 JSON 对象。</string>
+    <string name="eta_sidecar_plugin_config_error_too_large">配置超过 8 KiB。</string>
 </resources>
