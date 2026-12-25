@@ -143,6 +143,8 @@ internal data class EtapSidecarPluginDefinition(
     val requires: List<String> = emptyList(),
     val timeoutMs: Int = 3000,
     val compat: String = "eta",
+    val entry: String = "index.mjs",
+    val files: Map<String, String> = emptyMap(),
 )
 
 internal data class LoadedEtapPackage(
@@ -503,6 +505,9 @@ internal object EtapPackageLoader {
     const val MAX_SIDECAR_PLUGINS = 8
     const val MAX_SIDECAR_SERVICES = 8
     const val MAX_SIDECAR_SCRIPT_BYTES = 256 * 1024
+    const val MAX_SIDECAR_BUNDLE_FILES = 24
+    const val MAX_SIDECAR_BUNDLE_BYTES = 1024 * 1024
+    const val MAX_SIDECAR_TOTAL_BYTES = 2 * 1024 * 1024
     const val MAX_SIDECAR_TOOLS = 8
     const val MAX_SIDECAR_TIMEOUT_MS = 15000
     const val MAX_EXECUTION_BACKENDS = 8
@@ -515,7 +520,9 @@ internal object EtapPackageLoader {
 
     private const val MANIFEST_ENTRY = "manifest.json"
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
-    private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9._-]{1,80}\\.mjs$")
+    private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
+    private val SIDECAR_DIRECTORY_PATH = Regex("^sidecar/([a-zA-Z0-9][a-zA-Z0-9._-]{0,59}/)*$")
+    private val SIDECAR_RELATIVE_ENTRY = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
     private val SIDECAR_PLUGIN_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_TOOL_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
     private val SIDECAR_TOOL_AGENT_NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
@@ -539,7 +546,8 @@ internal object EtapPackageLoader {
                 require(seenNames.add(entry.name)) { "ETAP_ENTRY_INVALID" }
                 require(seenNames.size <= MAX_ENTRIES) { "ETAP_TOO_MANY_ENTRIES" }
                 if (entry.isDirectory) {
-                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" || entry.name == "sidecar/" ||
+                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" ||
+                        SIDECAR_DIRECTORY_PATH.matches(entry.name) ||
                         entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/"
                     ) { "ETAP_ENTRY_PATH_INVALID" }
                     continue
@@ -1186,6 +1194,8 @@ internal object EtapPackageLoader {
                 (PluginCapability.SIDECAR_PLUGIN in manifest.capabilities || sidecarPluginsJson.length() == 0)
             ) { "ETAP_SIDECAR_PLUGIN_COUNT_INVALID" }
             val sidecarPluginIds = mutableSetOf<String>()
+            val sidecarBundleFolders = mutableSetOf<String>()
+            var sidecarTotalBytes = 0
             val sidecarPlugins = (0 until sidecarPluginsJson.length()).map { index ->
                 val item = sidecarPluginsJson.getJSONObject(index)
                 requireKeys(item, setOf("id", "entry", "provides", "requires", "timeoutMs", "compat"), setOf("id", "entry"))
@@ -1194,12 +1204,51 @@ internal object EtapPackageLoader {
                     "ETAP_SIDECAR_PLUGIN_ID_INVALID"
                 }
                 val scriptPath = item.getString("entry")
-                require(SIDECAR_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                require(SIDECAR_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath)) {
                     "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID"
                 }
-                val scriptEntry = entries[scriptPath] ?: error("ETAP_SIDECAR_PLUGIN_ENTRY_MISSING")
-                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SIDECAR_SCRIPT_BYTES, expanded))
-                    .also { require(it.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" } }
+                val relativePath = scriptPath.removePrefix("sidecar/")
+                val bundleFiles: Map<String, String>
+                val entryRelative: String
+                val script: String
+                if (relativePath.contains('/')) {
+                    val folder = relativePath.substringBefore('/')
+                    require(sidecarBundleFolders.add(folder)) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" }
+                    val prefix = "sidecar/$folder/"
+                    val modulePaths = entries.keys.filter { it.startsWith(prefix) }.sorted()
+                    require(modulePaths.size in 1..MAX_SIDECAR_BUNDLE_FILES && scriptPath in modulePaths) {
+                        "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID"
+                    }
+                    entryRelative = scriptPath.removePrefix(prefix)
+                    var bundleBytes = 0
+                    val modules = LinkedHashMap<String, String>()
+                    modulePaths.forEach { modulePath ->
+                        val relative = modulePath.removePrefix(prefix)
+                        require(SIDECAR_RELATIVE_ENTRY.matches(relative) && usedEntries.add(modulePath)) {
+                            "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID"
+                        }
+                        val bytes = readBounded(zip.getInputStream(entries.getValue(modulePath)), MAX_SIDECAR_SCRIPT_BYTES, expanded)
+                        bundleBytes += bytes.size
+                        sidecarTotalBytes += bytes.size
+                        require(bundleBytes <= MAX_SIDECAR_BUNDLE_BYTES && sidecarTotalBytes <= MAX_SIDECAR_TOTAL_BYTES) {
+                            "ETAP_SIDECAR_PLUGIN_BUNDLE_TOO_LARGE"
+                        }
+                        val source = decodeUtf8(bytes)
+                        require(source.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID" }
+                        modules[relative] = source
+                    }
+                    bundleFiles = modules
+                    script = modules.getValue(entryRelative)
+                } else {
+                    require(usedEntries.add(scriptPath)) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" }
+                    val scriptEntry = entries[scriptPath] ?: error("ETAP_SIDECAR_PLUGIN_ENTRY_MISSING")
+                    val bytes = readBounded(zip.getInputStream(scriptEntry), MAX_SIDECAR_SCRIPT_BYTES, expanded)
+                    sidecarTotalBytes += bytes.size
+                    require(sidecarTotalBytes <= MAX_SIDECAR_TOTAL_BYTES) { "ETAP_SIDECAR_PLUGIN_BUNDLE_TOO_LARGE" }
+                    script = decodeUtf8(bytes).also { require(it.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" } }
+                    bundleFiles = emptyMap()
+                    entryRelative = "index.mjs"
+                }
                 fun serviceList(key: String): List<String> {
                     require(!item.has(key) || item.optJSONArray(key) != null) {
                         "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID"
@@ -1230,6 +1279,8 @@ internal object EtapPackageLoader {
                     requires = serviceList("requires"),
                     timeoutMs = timeoutMs,
                     compat = compat,
+                    entry = entryRelative,
+                    files = bundleFiles,
                 )
             }
             require((PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == sidecarPlugins.isNotEmpty()) {
@@ -2326,8 +2377,17 @@ internal object EtapPackageLoader {
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         val sidecarPluginIdsForValidation = mutableSetOf<String>()
         packageDefinition.sidecarPlugins.forEach { plugin ->
+            val pluginFiles = plugin.files.ifEmpty { mapOf("index.mjs" to plugin.script) }
             require(SIDECAR_PLUGIN_ID.matches(plugin.id) && sidecarPluginIdsForValidation.add(plugin.id) &&
                 plugin.script.isNotBlank() && plugin.script.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_SCRIPT_BYTES &&
+                SIDECAR_RELATIVE_ENTRY.matches(plugin.entry) && plugin.entry in pluginFiles &&
+                pluginFiles.size <= MAX_SIDECAR_BUNDLE_FILES &&
+                pluginFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <= MAX_SIDECAR_BUNDLE_BYTES &&
+                pluginFiles.all { (path, source) ->
+                    SIDECAR_RELATIVE_ENTRY.matches(path) && source.isNotBlank() &&
+                        source.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_SCRIPT_BYTES
+                } &&
+                plugin.script == pluginFiles[plugin.entry] &&
                 plugin.provides.size <= MAX_SIDECAR_SERVICES && plugin.requires.size <= MAX_SIDECAR_SERVICES &&
                 plugin.provides.distinct().size == plugin.provides.size &&
                 plugin.requires.distinct().size == plugin.requires.size &&

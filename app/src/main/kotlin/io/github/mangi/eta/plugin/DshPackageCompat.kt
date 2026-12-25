@@ -12,8 +12,8 @@ import org.json.JSONObject
 /**
  * DSH 风格插件包的兼容导入：把声明式的 Skills 与 Prompts 迁移为 Eta 原生 ETAP 包。
  *
- * DSH 的 Node/Cordis 执行代码不能进入 QuickJS 沙箱，转换时不会执行或复制这些脚本；
- * 工具依赖由包内说明或兼容层告知用户，避免让模型误以为原 Node 工具已在手机端可用。
+ * DSH 的 Node/Cordis 执行代码不能进入 QuickJS 沙箱；转换时只做源码打包，不执行脚本，
+ * 并把可独立部署的 ESM 入口及其相对模块交给可选辅内核，静态识别到的工具声明生成 sidecarTools。
  */
 internal object DshPackageCompat {
     private const val MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -32,6 +32,7 @@ internal object DshPackageCompat {
         val promptCount: Int = 0,
         val unsupportedToolHints: List<String> = emptyList(),
         val sidecarEmbedded: Boolean = false,
+        val generatedToolCount: Int = 0,
     )
 
     fun convertIfNeeded(bytes: ByteArray): Conversion {
@@ -113,25 +114,65 @@ internal object DshPackageCompat {
             .filter { it.key.startsWith("${rootPrefix}lib/") && it.key.endsWith(".js") }
             .joinToString("\n") { it.value }
 
-        // 单入口 Cordis/DSH 模块可由辅内核的兼容适配层加载；只打包入口源码，不解析依赖树。
+        // 入口及其同包的相对 ESM 模块一起打包给辅内核；不解析 npm 依赖树，也不执行源码。
         val mainCandidate = packageJson.optString("main").trim().trimStart('.', '/')
         val entryCandidates = listOf(mainCandidate, "lib/index.js", "lib/index.mjs", "index.js", "index.mjs")
             .filter { it.isNotEmpty() && !it.contains("..") }
             .distinct()
-        val cordisEntry = entryCandidates.firstNotNullOfOrNull { relative ->
-            val source = entries["${rootPrefix}$relative"] ?: return@firstNotNullOfOrNull null
+        val cordisEntryRelative = entryCandidates.firstOrNull { relative ->
+            val source = entries["${rootPrefix}$relative"] ?: return@firstOrNull false
             val bytesInEntry = source.toByteArray(Charsets.UTF_8).size
-            if (bytesInEntry !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) return@firstNotNullOfOrNull null
-            if (!Regex("\\bexport\\s+(async\\s+)?(function|const|let|var)\\b|\\bexport\\s*\\{").containsMatchIn(source)) {
-                return@firstNotNullOfOrNull null
-            }
-            source
+            if (bytesInEntry !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) return@firstOrNull false
+            Regex("\\bexport\\s+(async\\s+)?(function|const|let|var)\\b|\\bexport\\s*\\{").containsMatchIn(source)
         }
+        val moduleFiles = LinkedHashMap<String, String>()
+        if (cordisEntryRelative != null) {
+            val entrySource = entries.getValue("${rootPrefix}$cordisEntryRelative")
+            moduleFiles[cordisEntryRelative] = entrySource
+            var totalBytes = entrySource.toByteArray(Charsets.UTF_8).size
+            val candidates = entries.keys
+                .filter { path ->
+                    if (!path.startsWith(rootPrefix)) return@filter false
+                    val relative = path.removePrefix(rootPrefix)
+                    if (relative == cordisEntryRelative) return@filter false
+                    if (relative.contains("/node_modules/") || relative.startsWith("node_modules/")) return@filter false
+                    if (relative.startsWith("skills/") || relative.startsWith("prompts/") || relative.startsWith("prompt/") || relative.startsWith("context/")) return@filter false
+                    relative.endsWith(".js") || relative.endsWith(".mjs")
+                }
+                .sorted()
+            for (path in candidates) {
+                if (moduleFiles.size >= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES) break
+                val source = entries[path] ?: continue
+                val bytes = source.toByteArray(Charsets.UTF_8).size
+                if (bytes !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) continue
+                if (totalBytes + bytes > EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES) continue
+                moduleFiles[path.removePrefix(rootPrefix)] = source
+                totalBytes += bytes
+            }
+        }
+        val cordisEntry = cordisEntryRelative
         val cordisPluginId = "dsh.${baseId.take(40)}.cordis"
+        val extractedTools = if (cordisEntry != null) DshToolExtractor.extract(moduleFiles.values) else emptyList()
+        val generatedTools = JSONArray()
+        extractedTools.forEach { extracted ->
+            generatedTools.put(
+                JSONObject()
+                    .put("name", extracted.agentName)
+                    .put("plugin", cordisPluginId)
+                    .put("tool", extracted.sourceName)
+                    .put("schema", extracted.schema)
+                    .put("risk", "HIGH_RISK"),
+            )
+        }
         val toolHints = Regex("tool[s]?\\.register\\s*\\(").findAll(scriptText).count().let { count ->
             if (count > 0) {
-                if (cordisEntry != null) listOf("原包含 $count 处 Node/Cordis 工具注册，已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后可运行")
-                else listOf("原包含 $count 处 Node/Cordis 工具注册，脚本未被执行或迁移")
+                if (cordisEntry != null) {
+                    if (generatedTools.length() > 0) {
+                        listOf("原包含 $count 处 Node/Cordis 工具注册，已打包为 Cordis 兼容侧车模块并自动桥接 ${generatedTools.length()} 个 Agent 工具；启用并授予侧车与工具能力后可运行")
+                    } else {
+                        listOf("原包含 $count 处 Node/Cordis 工具注册，已打包为 Cordis 兼容侧车模块；工具声明不是静态对象字面量，请在 sidecarTools 中手动声明代理")
+                    }
+                } else listOf("原包含 $count 处 Node/Cordis 工具注册，脚本未被执行或迁移")
             } else emptyList()
         }
 
@@ -142,6 +183,9 @@ internal object DshPackageCompat {
                 if (cordisEntry != null) {
                     appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 QuickJS 沙箱中执行。")
                     appendLine().appendLine("兼容入口只覆盖 apply(ctx)/inject/tools.register/systemPrompt.section 与 logger；依赖 npm 包或宿主专有服务的模块可能初始化失败。")
+                    if (generatedTools.length() > 0) {
+                        appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名可在 sidecarTools 中覆盖。")
+                    }
                 } else {
                     appendLine().appendLine("此插件由 DSH 声明式包转换而来；它只包含 Node/Cordis 执行逻辑，Eta 沙箱不会运行这些脚本。")
                 }
@@ -160,6 +204,7 @@ internal object DshPackageCompat {
         if (skills.length() > 0) capabilities.put(PluginCapability.SKILLS)
         if (prompts.length() > 0) capabilities.put(PluginCapability.PROMPT)
         if (cordisEntry != null) capabilities.put(PluginCapability.SIDECAR_PLUGIN)
+        if (generatedTools.length() > 0) capabilities.put(PluginCapability.AGENT_TOOLS)
         val manifest = JSONObject()
             .put("id", manifestId)
             .put("name", packageName.take(120))
@@ -179,11 +224,12 @@ internal object DshPackageCompat {
                 JSONArray().put(
                     JSONObject()
                         .put("id", cordisPluginId)
-                        .put("entry", "sidecar/module.mjs")
+                        .put("entry", "sidecar/module/$cordisEntry")
                         .put("compat", "cordis")
                         .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS),
                 ),
             )
+            if (generatedTools.length() > 0) etap.put("sidecarTools", generatedTools)
         }
 
         val archive = ByteArrayOutputStream().use { output ->
@@ -192,9 +238,11 @@ internal object DshPackageCompat {
                 zip.write(etap.toString().toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
                 if (cordisEntry != null) {
-                    zip.putNextEntry(ZipEntry("sidecar/module.mjs"))
-                    zip.write(cordisEntry.toByteArray(Charsets.UTF_8))
-                    zip.closeEntry()
+                    moduleFiles.forEach { (relative, source) ->
+                        zip.putNextEntry(ZipEntry("sidecar/module/$relative"))
+                        zip.write(source.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
                 }
             }
             output.toByteArray()
@@ -207,6 +255,7 @@ internal object DshPackageCompat {
             promptCount = prompts.length(),
             unsupportedToolHints = toolHints,
             sidecarEmbedded = cordisEntry != null,
+            generatedToolCount = generatedTools.length(),
         )
     }
 

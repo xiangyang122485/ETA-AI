@@ -20,7 +20,7 @@ MAX_SKILLS = 16
 MAX_JSON_DEPTH = 32
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
-SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[a-zA-Z0-9._-]{1,80}\.mjs$")
+SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\.(mjs|js)$")
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
     "sidecar", "sidecar_plugin",
@@ -58,7 +58,7 @@ def package_files(directory: Path) -> dict[str, bytes]:
         if (relative.startswith("skills/") and relative.endswith(".md")) or relative == "README.md":
             continue
         if relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative) and not SIDECAR_SCRIPT_RE.fullmatch(relative):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS、sidecar/*.mjs；skills/*.md 作为源码说明忽略）")
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS、sidecar 下的 .mjs/.js 模块；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -156,11 +156,26 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             sidecar_ids.add(plugin_id)
         entry = item.get("entry")
         if not isinstance(entry, str) or not SIDECAR_SCRIPT_RE.fullmatch(entry):
-            errors.append(f"sidecarPlugins[{index}].entry 必须匹配 sidecar/*.mjs")
+            errors.append(f"sidecarPlugins[{index}].entry 必须匹配 sidecar/<模块目录>/<入口>.mjs|js 或 sidecar/<入口>.mjs")
         elif entry not in files:
-            errors.append(f"sidecarPlugins[{index}].entry 文件不存在：{entry}")
-        elif len(files[entry]) > 256 * 1024:
-            errors.append(f"sidecarPlugins[{index}] 脚本超过 256 KiB")
+            errors.append(f"sidecarPlugins[{index}].entry 不存在：{entry}")
+        else:
+            relative_entry = entry[len("sidecar/"):]
+            if "/" in relative_entry:
+                folder = relative_entry.split("/", 1)[0]
+                prefix = f"sidecar/{folder}/"
+                module_paths = [path for path in files if path.startswith(prefix)]
+                total_bytes = sum(len(files[path]) for path in module_paths)
+                if len(module_paths) > 24:
+                    errors.append(f"sidecarPlugins[{index}] 模块数量超过 24 个")
+                if total_bytes > 1024 * 1024:
+                    errors.append(f"sidecarPlugins[{index}] 模块总大小超过 1 MiB")
+                for module_path in module_paths:
+                    if len(files[module_path]) > 256 * 1024:
+                        errors.append(f"sidecarPlugins[{index}] 模块超过 256 KiB：{module_path}")
+                        break
+            elif len(files[entry]) > 256 * 1024:
+                errors.append(f"sidecarPlugins[{index}] 脚本超过 256 KiB")
         for key in ("provides", "requires"):
             services = item.get(key, [])
             if not isinstance(services, list) or len(services) > 8 or any(not isinstance(s, str) or not SERVICE_RE.fullmatch(s) for s in services):

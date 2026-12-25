@@ -75,6 +75,11 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     var installPercent by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var plugins by remember { mutableStateOf<List<SidecarPluginPanel.PluginSummary>>(emptyList()) }
+    var pluginsLoading by remember { mutableStateOf(false) }
+    var pluginsReloading by remember { mutableStateOf(false) }
+    var pluginMessage by remember { mutableStateOf<String?>(null) }
+    var pluginsError by remember { mutableStateOf<String?>(null) }
 
     val endpointField = rememberDraftTextFieldState(endpoint) { endpoint = it }
     val tokenField = rememberDraftTextFieldState(token) { token = it }
@@ -231,6 +236,38 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
         installStage,
         installPercent?.let { "$it%" },
     ).joinToString(" · ")
+
+    fun refreshPluginList(reload: Boolean = false) {
+        if (pluginsLoading) return
+        scope.launch {
+            pluginsLoading = true
+            pluginsReloading = reload
+            pluginsError = null
+            if (reload) pluginMessage = null
+            val method = if (reload) "plugins.reload" else "plugins.list"
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { EtaSidecarManager.call(SidecarPluginPanel.OWNER_ID, method, "{}") }
+            }
+            outcome.onSuccess { raw ->
+                plugins = SidecarPluginPanel.parse(raw)
+                if (reload) pluginMessage = context.getString(R.string.eta_sidecar_plugins_reloaded)
+            }.onFailure { failure ->
+                pluginsError = failure.message?.take(200) ?: failure.javaClass.simpleName
+            }
+            pluginsLoading = false
+            pluginsReloading = false
+        }
+    }
+
+    LaunchedEffect(status.available, status.version) {
+        if (status.available) {
+            refreshPluginList(reload = false)
+        } else {
+            plugins = emptyList()
+            pluginsError = null
+            pluginMessage = null
+        }
+    }
 
     ScaffoldPage(
         title = stringResource(R.string.eta_sidecar_settings_title),
@@ -448,6 +485,68 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+        item(key = "eta_sidecar_plugins") {
+            SmallTitle(text = stringResource(R.string.eta_sidecar_plugins_section))
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!status.available) {
+                        Text(
+                            text = stringResource(R.string.eta_sidecar_plugins_unavailable),
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        if (pluginsLoading) {
+                            Text(
+                                text = stringResource(
+                                    if (pluginsReloading) R.string.eta_sidecar_plugins_reloading
+                                    else R.string.eta_sidecar_plugins_loading,
+                                ),
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                        if (!pluginMessage.isNullOrBlank()) {
+                            Text(pluginMessage.orEmpty(), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+                        }
+                        if (!pluginsError.isNullOrBlank()) {
+                            Text(pluginsError.orEmpty(), fontSize = 13.sp, color = StatusError)
+                        }
+                        if (!pluginsLoading && plugins.isEmpty() && pluginsError.isNullOrBlank()) {
+                            Text(
+                                text = stringResource(R.string.eta_sidecar_plugins_empty),
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        plugins.forEach { plugin -> SidecarPluginRow(plugin) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            TextButton(
+                                text = stringResource(R.string.eta_sidecar_plugins_refresh),
+                                onClick = { refreshPluginList(reload = false) },
+                                enabled = !pluginsLoading && !busy && !installing,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                text = stringResource(R.string.eta_sidecar_plugins_reload),
+                                onClick = { refreshPluginList(reload = true) },
+                                enabled = !pluginsLoading && !busy && !installing,
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item(key = "eta_sidecar_actions") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp),
@@ -469,6 +568,72 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SidecarPluginRow(plugin: SidecarPluginPanel.PluginSummary) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = plugin.name,
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "${plugin.id} · v${plugin.version} · ${plugin.compat}",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            Text(
+                text = stringResource(
+                    if (plugin.loaded) R.string.eta_sidecar_plugin_loaded else R.string.eta_sidecar_plugin_failed,
+                ),
+                fontSize = 12.sp,
+                color = if (plugin.loaded) MiuixTheme.colorScheme.primary else StatusError,
+            )
+        }
+        val exposed = plugin.tools.ifEmpty { plugin.methods }
+        if (exposed.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.eta_sidecar_plugin_tools, exposed.joinToString(", ")),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Text(
+            text = stringResource(
+                R.string.eta_sidecar_plugin_stats,
+                plugin.calls,
+                plugin.failures,
+                plugin.timeouts,
+                plugin.lastDurationMs.toInt(),
+            ),
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        if (!plugin.error.isNullOrBlank()) {
+            Text(
+                text = stringResource(R.string.eta_sidecar_plugin_error, plugin.error.orEmpty()),
+                fontSize = 12.sp,
+                color = StatusError,
+            )
+        } else if (!plugin.lastError.isNullOrBlank()) {
+            Text(
+                text = stringResource(R.string.eta_sidecar_plugin_error, plugin.lastError.orEmpty()),
+                fontSize = 12.sp,
+                color = StatusError,
+            )
         }
     }
 }
