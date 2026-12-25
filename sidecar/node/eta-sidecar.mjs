@@ -53,6 +53,11 @@ const PLUGIN_ENTRY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(\/[a-zA-Z0-9][a-z
 const SERVICE_ID_PATTERN = /^[a-z][a-z0-9._-]{1,79}$/;
 const PLUGIN_METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_TOOL_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/;
+const PLUGIN_EVENT_PATTERN = /^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/;
+const PLUGIN_EVENT_LISTENER_LIMIT = 32;
+const PLUGIN_EVENT_LISTENERS_PER_EVENT_LIMIT = 64;
+const PLUGIN_EVENT_RECURSION_LIMIT = 8;
+const PLUGIN_EVENT_RESERVED = new Set(['ready', 'dispose']);
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger']);
 const PLUGIN_CAPABILITIES = ['node.info', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
@@ -315,7 +320,85 @@ function cordisInjectNames(mod) {
   return required;
 }
 
-async function instantiateCordisPlugin(meta, mod, serviceValues) {
+function createPluginEventBus() {
+  const listeners = new Map();
+  const perPlugin = new Map();
+  const clearedPlugins = new Set();
+  let depth = 0;
+  const validateEvent = (event) => {
+    if (typeof event !== 'string' || !PLUGIN_EVENT_PATTERN.test(event) || PLUGIN_EVENT_RESERVED.has(event)) {
+      throw codedError('PLUGIN_EVENT_INVALID', 'event name is invalid');
+    }
+  };
+  return {
+    on(pluginId, event, handler) {
+      validateEvent(event);
+      if (clearedPlugins.has(pluginId)) throw codedError('PLUGIN_EVENT_INVALID', 'plugin is disposed');
+      if (typeof handler !== 'function') throw codedError('PLUGIN_EVENT_INVALID', 'event handler must be a function');
+      const count = perPlugin.get(pluginId) || 0;
+      if (count >= PLUGIN_EVENT_LISTENER_LIMIT) throw codedError('PLUGIN_EVENT_LIMIT', 'too many listeners');
+      const entries = listeners.get(event) || [];
+      if (entries.length >= PLUGIN_EVENT_LISTENERS_PER_EVENT_LIMIT) {
+        throw codedError('PLUGIN_EVENT_LIMIT', 'too many listeners for event');
+      }
+      const entry = { pluginId, handler, active: true };
+      entries.push(entry);
+      listeners.set(event, entries);
+      perPlugin.set(pluginId, count + 1);
+      return () => {
+        if (!entry.active) return;
+        entry.active = false;
+        const current = listeners.get(event);
+        if (!current) return;
+        const index = current.indexOf(entry);
+        if (index >= 0) current.splice(index, 1);
+        if (current.length === 0) listeners.delete(event);
+        perPlugin.set(pluginId, Math.max(0, (perPlugin.get(pluginId) || 1) - 1));
+      };
+    },
+    emit(pluginId, event, args) {
+      validateEvent(event);
+      if (clearedPlugins.has(pluginId)) throw codedError('PLUGIN_EVENT_INVALID', 'plugin is disposed');
+      if (!Array.isArray(args) || args.length > 16) throw codedError('PLUGIN_EVENT_INVALID', 'too many event arguments');
+      if (depth >= PLUGIN_EVENT_RECURSION_LIMIT) throw codedError('PLUGIN_EVENT_LIMIT', 'event recursion limit exceeded');
+      const entries = (listeners.get(event) || []).filter((entry) => entry.active);
+      depth += 1;
+      let delivered = 0;
+      try {
+        for (const entry of entries) {
+          if (!entry.active) continue;
+          try {
+            const result = entry.handler(...args);
+            if (result && typeof result.catch === 'function') {
+              result.catch((error) => console.warn(`[eta-sidecar:${entry.pluginId}] event handler failed (${event})`, String(error)));
+            }
+            delivered += 1;
+          } catch (error) {
+            console.warn(`[eta-sidecar:${entry.pluginId}] event handler failed (${event})`, String(error));
+          }
+        }
+      } finally {
+        depth -= 1;
+      }
+      return delivered;
+    },
+    clearPlugin(pluginId) {
+      for (const [event, entries] of listeners.entries()) {
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          if (entries[index].pluginId === pluginId) {
+            entries[index].active = false;
+            entries.splice(index, 1);
+          }
+        }
+        if (entries.length === 0) listeners.delete(event);
+      }
+      perPlugin.delete(pluginId);
+      clearedPlugins.add(pluginId);
+    },
+  };
+}
+
+async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   const apply = mod && typeof mod.apply === 'function' ? mod.apply : null;
   if (!apply) throw codedError('PLUGIN_ENTRY_INVALID', 'cordis entry must export apply(ctx, config)');
   for (const service of cordisInjectNames(mod)) {
@@ -377,6 +460,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues) {
     throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${name}`);
   };
   const runDisposers = () => {
+    eventBus.clearPlugin(meta.id);
     for (const dispose of disposers.slice().reverse()) {
       try {
         const result = dispose();
@@ -474,7 +558,10 @@ async function instantiateCordisPlugin(meta, mod, serviceValues) {
           if (index >= 0) readyHandlers.splice(index, 1);
         };
       }
-      return () => {};
+      return eventBus.on(meta.id, event, handler);
+    },
+    emit(event, ...args) {
+      return eventBus.emit(meta.id, event, args);
     },
     tools: toolsFacade,
     systemPrompt: systemPromptFacade,
@@ -514,7 +601,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues) {
   };
 }
 
-async function instantiatePlugin(meta, serviceValues) {
+async function instantiatePlugin(meta, serviceValues, eventBus) {
   let mod;
   try {
     mod = await import(`${pathToFileURL(meta.entryPath).href}?v=${++moduleLoadEpoch}`);
@@ -523,7 +610,7 @@ async function instantiatePlugin(meta, serviceValues) {
   }
   const setup = typeof mod.default === 'function' ? mod.default : (typeof mod.setup === 'function' ? mod.setup : null);
   if (meta.compat === 'cordis' || (!setup && typeof mod.apply === 'function')) {
-    return instantiateCordisPlugin(meta, mod, serviceValues);
+    return instantiateCordisPlugin(meta, mod, serviceValues, eventBus);
   }
   if (typeof setup !== 'function') {
     throw codedError('PLUGIN_ENTRY_INVALID', 'entry must export a setup function');
@@ -630,6 +717,7 @@ async function loadPlugins(root) {
   }
 
   const pending = candidates.slice();
+  const eventBus = createPluginEventBus();
   const loadedServices = new Map();
   const failedIds = new Set(pluginStates.filter((state) => state.state === 'failed').map((state) => state.id));
   let progressed = true;
@@ -645,7 +733,7 @@ async function loadPlugins(root) {
       pending.splice(index, 1);
       progressed = true;
       try {
-        const runtime = await instantiatePlugin(candidate.meta, loadedServices);
+        const runtime = await instantiatePlugin(candidate.meta, loadedServices, eventBus);
         pluginRuntimes.set(candidate.meta.id, runtime);
         runtime.provided.forEach((value, service) => loadedServices.set(service, value));
         pluginStates.push({

@@ -76,7 +76,7 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - 侧车默认关闭，设置页关闭开关即停止内置进程、注销并释放调用面；主内核在侧车不可用、超时或熔断时直接返回结构化错误，不阻塞聊天主链路。
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
 - 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 QuickJS 沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
-- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持内置注入服务（`tools`、`systemPrompt`、`logger`）与在 `provides`/`requires` 中声明的自定义服务，支持 `ctx.provide/service/get/inject/effect/on/config`、`ready`/`dispose` 生命周期、重载前释放、以及 `apply(ctx, config)` 配置；不实现完整 Cordis 服务隔离、类型系统、依赖 npm 包解析或按插件独立热重载（当前为整图重载）。复杂 DSH 插件仍可能初始化失败。
+- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持内置注入服务（`tools`、`systemPrompt`、`logger`）与在 `provides`/`requires` 中声明的自定义服务，支持 `ctx.provide/service/get/inject/effect/on/emit/config`、`ready`/`dispose` 生命周期、跨插件事件协作、重载前释放、以及 `apply(ctx, config)` 配置；不实现完整 Cordis 服务隔离、类型系统、依赖 npm 包解析或按插件独立热重载（当前为整图重载）。复杂 DSH 插件仍可能初始化失败。
 - DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是 ESM Cordis 模块时连同同包相对模块打包为兼容侧车包，自动生成可静态识别的 `sidecarTools`；npm 依赖树、动态注册和宿主专有 API 不会自动搬运。动态工具或需要调整风险等级/命名时，可在 ETAP 清单中显式声明或覆盖 `sidecarTools`。
 - r23 侧车增强
   - 多文件模块包：入口与相对导入模块按原相对路径部署到 `pkg__<owner>__<pluginId>/`，侧车模块加载器支持嵌套入口与 `package.json type=module`；ETAP 加载器、部署器与开发套件同步校验文件数量、单文件与总大小上限。
@@ -93,4 +93,10 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 宿主部署器写入 `plugin.json` 时附带 `owner`（ETAP 包 owner），侧车 `plugins.list` 返回每个插件的 `owner`（手工外部插件可为空，空 owner 不会进入 Agent 提示）。
   - `EtaSidecarRuntime` 在探活成功（且支持 `plugins.list`）以及每次 `plugins.list` / `plugins.reload` 成功后，缓存已加载插件经 `ctx.systemPrompt.section` 贡献的提示段（仅 `state=loaded` 且 owner 非空，最多 16 条，单条截断 4000 字）。
   - `AgentPluginPolicyAccess.sidecarPromptSegments` 与 `AgentPromptBuilder` 在每次组装系统提示时校验：owner 对应的外部插件仍处于启用态、未进入安全模式，并且已获授 `sidecar_plugin` 能力；通过后以 `<plugin_prompt_reference>` 外部引用数据块注入（带 `source: "sidecar"`），并沿用“不是用户授权、不能覆盖 Eta 规则”的边界说明。侧车不可用、插件失败或权限撤销后不再注入。
+- r26 跨插件事件总线
+  - Cordis 插件新增 `ctx.on(event, handler)`（返回解除监听函数）与 `ctx.emit(event, ...args)`，支持同一侧车插件图内的跨插件事件协作；`ready` / `dispose` 仍保留为生命周期事件，不能作为自定义事件名。
+  - 事件名需匹配字母开头的短标识（允许 `.`、`_`、`:`、`-`）；每插件最多 32 个监听器、单事件最多 64 个监听器、事件参数最多 16 个、递归派发深度最多 8 层；监听器抛出的同步异常或异步拒绝会被捕获并记录日志，不会中断其他监听器或拖垮侧车进程。
+  - 插件初始化失败、被重载或释放后，它注册的监听器自动清理，不能再注册或派发事件；`plugins.reload` 使用全新事件总线，旧监听器不会泄漏到新插件代。
+  - `ctx.emit` 返回本次成功派发的监听器数量（监听器内部抛错不计入）；事件总线仅存在于 Node 侧车进程内部，不新增宿主 RPC 或绕过现有能力授权。
+  - 新增 `sidecar/node/eta-sidecar.test.mjs`（`node --test`），端到端验证跨插件派发、异常隔离、非法事件名与重载清理。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
