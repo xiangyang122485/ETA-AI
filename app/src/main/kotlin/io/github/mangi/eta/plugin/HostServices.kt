@@ -13,6 +13,9 @@ import io.github.mangi.eta.kernel.EtaSkillContent
 import io.github.mangi.eta.kernel.EtaSkillSummary
 import io.github.mangi.eta.kernel.EtaSidecarCatalog
 import io.github.mangi.eta.kernel.EtaSidecarDescriptor
+import io.github.mangi.eta.kernel.EtaSidecarException
+import io.github.mangi.eta.kernel.EtaSidecarHealth
+import io.github.mangi.eta.kernel.EtaSidecarManager
 import java.io.File
 
 internal class AndroidHostInfoService(context: Context) : EtaHostInfoService {
@@ -63,10 +66,31 @@ internal class AndroidPluginSettingsCatalog : EtaPluginSettingsCatalog {
     }
 }
 
-/** 暴露已装配的辅内核摘要，不泄露 endpoint 与 token。 */
+/** 暴露已装配的辅内核，并作为插件访问侧车的受控入口；不泄露 endpoint 与 token。 */
 internal class AndroidSidecarCatalog : EtaSidecarCatalog {
     override fun list(): List<EtaSidecarDescriptor> = EtaCoreKernel.sidecars.list().map { kernel ->
         EtaSidecarDescriptor(kernel.id, kernel.displayName, kernel.kind)
+    }
+
+    override fun health(ownerId: String): EtaSidecarHealth {
+        requireSidecarGrant(ownerId)
+        return EtaSidecarManager.health()
+    }
+
+    override fun call(ownerId: String, method: String, paramsJson: String): String {
+        requireSidecarGrant(ownerId)
+        return EtaSidecarManager.call(ownerId, method, paramsJson)
+    }
+
+    private fun requireSidecarGrant(ownerId: String) {
+        val host = EtaKernel.pluginHost()
+            ?: throw EtaSidecarException("SIDECAR_UNAVAILABLE", "plugin host is not ready")
+        if (host.activationGeneration(ownerId) == null) {
+            throw EtaSidecarException("PLUGIN_DISABLED", "plugin $ownerId is not active")
+        }
+        if (PluginCapability.SIDECAR !in host.grantedCapabilities(ownerId)) {
+            throw EtaSidecarException("CAPABILITY_DENIED", "plugin $ownerId is not granted the sidecar capability")
+        }
     }
 }
 

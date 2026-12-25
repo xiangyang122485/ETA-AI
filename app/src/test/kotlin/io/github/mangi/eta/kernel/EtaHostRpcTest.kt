@@ -36,6 +36,20 @@ class EtaHostRpcTest {
         provide(EtaHostServiceKeys.EVENTS, EtaEventBus(historyLimit = 4))
         provide(EtaHostServiceKeys.SIDECARS, object : EtaSidecarCatalog {
             override fun list() = listOf(EtaSidecarDescriptor("node.sidecar", "Node 侧车", EtaSidecarKind.NODE))
+            override fun health(ownerId: String): EtaSidecarHealth {
+                if (ownerId == "plugin.broken") throw EtaSidecarException("CAPABILITY_DENIED", "sidecar capability not granted")
+                return EtaSidecarHealth(
+                    available = true,
+                    version = "v22.0.0",
+                    protocol = 1,
+                    capabilities = setOf("node.info", "sidecar.echo", "js.eval"),
+                )
+            }
+            override fun call(ownerId: String, method: String, paramsJson: String): String {
+                if (ownerId == "plugin.broken") throw EtaSidecarException("CAPABILITY_DENIED", "sidecar capability not granted")
+                if (method != "sidecar.echo") throw EtaSidecarException("SIDECAR_METHOD_UNKNOWN", "unknown method")
+                return paramsJson
+            }
         })
     }
 
@@ -132,6 +146,36 @@ class EtaHostRpcTest {
             assertTrue(sidecars.getBoolean("ok"))
             assertEquals("node.sidecar", sidecars.getJSONArray("result").getJSONObject(0).getString("id"))
             assertEquals("NODE", sidecars.getJSONArray("result").getJSONObject(0).getString("kind"))
+
+            val health = JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "sidecar.health", "{}"))
+            assertTrue(health.getBoolean("ok"))
+            assertTrue(health.getJSONObject("result").getBoolean("available"))
+            assertEquals("v22.0.0", health.getJSONObject("result").getString("version"))
+            assertEquals(3, health.getJSONObject("result").getJSONArray("capabilities").length())
+
+            val echo = JSONObject(
+                EtaHostRpc.dispatch(
+                    container,
+                    "plugin.one",
+                    "sidecar.call",
+                    """{"method":"sidecar.echo","params":{"value":7}}""",
+                ),
+            )
+            assertTrue(echo.getBoolean("ok"))
+            assertEquals(7, echo.getJSONObject("result").getInt("value"))
+
+            assertEquals(
+                "CAPABILITY_DENIED",
+                JSONObject(EtaHostRpc.dispatch(container, "plugin.broken", "sidecar.health", "{}")).errorCode(),
+            )
+            assertEquals(
+                "HOST_PAYLOAD_INVALID",
+                JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "sidecar.call", """{"method":"sidecar.echo","params":[1]}""")).errorCode(),
+            )
+            assertEquals(
+                "HOST_PAYLOAD_INVALID",
+                JSONObject(EtaHostRpc.dispatch(container, "plugin.one", "sidecar.call", """{"method":"../bad"}""")).errorCode(),
+            )
         } finally {
             root.deleteRecursively()
         }

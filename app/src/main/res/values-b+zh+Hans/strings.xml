@@ -3588,4 +3588,14 @@
     <string name="evolution_failure_title">失败经验</string>
     <string name="evolution_failure_empty_title">暂无失败经验</string>
     <string name="evolution_failure_empty_summary">真实工具调用失败后会在这里提炼为失败经验，并在后续对话中提示模型避免重犯。</string>
+  <string name="plugins_cancel_download">取消下载</string>
+  <string name="plugins_download_install">下载并安装</string>
+  <string name="plugins_download_update">下载并更新</string>
+  <string name="plugins_install_title">安装 %1$s %2$s？</string>
+  <string name="plugins_remove_package">移除插件包</string>
+  <string name="plugins_remove_unreadable_title">移除无法读取的插件包 %1$s？</string>
+  <string name="plugins_replace_action">替换并清除授权</string>
+  <string name="plugins_replace_title">替换 %1$s（%2$s）？</string>
+  <string name="plugins_replaced">已替换 %1$s；启用前请检查插件授权</string>
+  <string name="plugins_review_title">查看 %1$s %2$s</string>
 </resources>

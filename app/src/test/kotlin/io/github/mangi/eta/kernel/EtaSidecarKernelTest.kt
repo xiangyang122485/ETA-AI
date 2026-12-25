@@ -20,7 +20,7 @@ class EtaSidecarKernelTest {
                 capturedUrl = url
                 capturedHeaders = headers
                 capturedBody = body
-                EtaSidecarHttpResult(200, """{"ok":true,"result":{"version":"v22.0.0","protocol":1}}""")
+                EtaSidecarHttpResult(200, """{"ok":true,"result":{"version":"v22.0.0","protocol":1,"capabilities":["node.info","sidecar.echo","js.eval"]}}""")
             },
         )
         val health = kernel.health()
@@ -30,6 +30,7 @@ class EtaSidecarKernelTest {
         assertTrue(health.available)
         assertEquals("v22.0.0", health.version)
         assertEquals(1, health.protocol)
+        assertEquals(setOf("node.info", "sidecar.echo", "js.eval"), health.capabilities)
 
         val info = JSONObject(kernel.call("node.info", "{}"))
         assertEquals("v22.0.0", info.getString("version"))
@@ -57,6 +58,19 @@ class EtaSidecarKernelTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             EtaNodeSidecarKernel(endpoint = "https://127.0.0.1:17890")
+        }
+    }
+
+    @Test
+    fun `endpoint normalization only accepts loopback http with explicit port`() {
+        assertEquals("http://127.0.0.1:17890", EtaNodeSidecarKernel.normalizeEndpoint(" http://127.0.0.1:17890/ "))
+        assertEquals("http://localhost:17890", EtaNodeSidecarKernel.normalizeEndpoint("http://LOCALHOST:17890"))
+        assertEquals("http://[::1]:17890", EtaNodeSidecarKernel.normalizeEndpoint("http://[::1]:17890/"))
+        assertThrows(IllegalArgumentException::class.java) {
+            EtaNodeSidecarKernel.normalizeEndpoint("http://user:pass@127.0.0.1:17890")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            EtaNodeSidecarKernel.normalizeEndpoint("http://127.0.0.1")
         }
     }
 

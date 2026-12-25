@@ -1043,6 +1043,7 @@ internal object EtaKernel {
         if (booted) return null
         val appContext = context.applicationContext
         EtaHostServiceInstaller.install(appContext)
+        SidecarSettingsRepository.init(appContext)
         val stateStore = SharedPreferencesPluginStateStore(appContext)
         var selectedComposition = builtinComposition ?: runCatching {
             stateStore.builtinCompositionJson()?.let(PluginCompositionCodec::decode)
@@ -1084,6 +1085,7 @@ internal object EtaKernel {
                 PluginCapability.TTS,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
+                PluginCapability.SIDECAR,
             ),
             logger = { message -> AndroidAgentLogger.warn("plugin: $message") },
             builtInCapabilityGrants = BuiltinPlugins.trustedCapabilities,

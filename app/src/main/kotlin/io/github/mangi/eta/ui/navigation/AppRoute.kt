@@ -97,6 +97,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data class PluginSettingsTarget(val pluginId: String) : AppRoute
 
+    /** 可选辅内核（Node 侧车）配置与探活。 */
+    @Serializable
+    data object SidecarSettings : AppRoute
+
     /** 插件下载市场。 */
     @Serializable
     data object PluginMarket : AppRoute

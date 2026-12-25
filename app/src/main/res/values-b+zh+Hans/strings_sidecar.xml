@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="eta_sidecar_settings_title">辅内核</string>
+    <string name="eta_sidecar_settings_summary">配置可选的 Node 侧车</string>
+    <string name="eta_sidecar_enabled_title">启用 Node 侧车</string>
+    <string name="eta_sidecar_enabled_summary">可选功能，关闭后主内核照常运行。</string>
+    <string name="eta_sidecar_section_connection">连接</string>
+    <string name="eta_sidecar_endpoint_label">回环地址</string>
+    <string name="eta_sidecar_token_label">访问令牌</string>
+    <string name="eta_sidecar_token_hint">令牌仅以加密形式保存在应用私有存储，不会向插件显示。</string>
+    <string name="eta_sidecar_allow_eval_title">允许 js.eval</string>
+    <string name="eta_sidecar_allow_eval_summary">默认关闭，仅已获授侧车能力的插件可调用。</string>
+    <string name="eta_sidecar_section_status">状态</string>
+    <string name="eta_sidecar_status_disabled">未启用</string>
+    <string name="eta_sidecar_status_available">已连接</string>
+    <string name="eta_sidecar_status_unavailable">不可用</string>
+    <string name="eta_sidecar_status_circuit">已熔断，暂时降级</string>
+    <string name="eta_sidecar_status_detail">版本 %1$s · 协议 %2$d</string>
+    <string name="eta_sidecar_status_capabilities">能力：%1$s</string>
+    <string name="eta_sidecar_last_error">最近错误：%1$s</string>
+    <string name="eta_sidecar_action_save">保存并应用</string>
+    <string name="eta_sidecar_action_test">测试连接</string>
+    <string name="eta_sidecar_action_saving">保存中…</string>
+    <string name="eta_sidecar_saved">保存成功</string>
+    <string name="eta_sidecar_invalid_endpoint">地址必须是 http://127.0.0.1:端口、localhost 或 [::1]</string>
+    <string name="eta_sidecar_setup_hint">在 Termux 中运行：node eta-sidecar.mjs --port 17890 --token 你的令牌</string>
+</resources>

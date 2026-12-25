@@ -24,6 +24,8 @@ object PluginCapability {
     const val SERVICES = "services"
     const val SCHEDULER = "scheduler"
     const val EVENT = "event"
+    /** 可选辅内核调用能力；需单独授予，默认关闭。 */
+    const val SIDECAR = "sidecar"
 
     /**
      * 后台事件订阅能力。与 [SCHEDULER] 相互独立；外部 ETAP 事件回调还必须声明并获授 [EVENT]。
@@ -45,7 +47,7 @@ object PluginCapability {
     val all: Set<String> = setOf(
         NETWORK, FILES, TERMINAL, MCP, MODEL, UI_AUTOMATION, DEVICE, IMAGE_GENERATION, STORAGE, UI, PROMPT, PROMPT_OVERRIDE, SKILLS, SERVICES,
         AGENT_TOOLS, AGENT_HOOKS, AGENT_OBSERVER, AGENT_WORKFLOW, EXECUTION_ENVIRONMENT, SCHEDULER, EVENT, BACKGROUND_EVENTS, CONTEXT,
-        TTS, EXECUTION_BACKEND, SECRETS,
+        TTS, EXECUTION_BACKEND, SECRETS, SIDECAR,
     )
 }
 
