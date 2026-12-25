@@ -3596,6 +3596,7 @@
     <string name="audiogen_error_save_failed">Failed to save audio generation settings</string>
     <string name="audiogen_card_generating">Generating audio…</string>
     <string name="audiogen_card_generating_hint">The audio card will appear when generation finishes</string>
+  <string name="audiogen_card_elapsed">Elapsed %1$d s</string>
     <string name="audiogen_card_completed">Audio generation completed</string>
     <string name="audiogen_card_failed">Audio generation failed</string>
     <string name="audiogen_card_result_title">Generated audio</string>

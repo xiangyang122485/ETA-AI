@@ -2,6 +2,12 @@ package io.github.mangi.eta.ui.components.chat
 
 import android.media.MediaPlayer
 import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -32,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,10 +55,12 @@ import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.squircleBorder
@@ -68,12 +78,7 @@ internal fun GeneratedAudioMessageCard(
     val horizontalPad = if (assistantOverlay) 14.dp else 20.dp
     Box(modifier = modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 6.dp)) {
         when (message.status) {
-            ToolActivityStatusUi.Running -> AudioNoticeCard(
-                isError = false,
-                title = stringResource(R.string.audiogen_card_generating),
-                detail = payload?.prompt,
-                showProgress = true,
-            )
+            ToolActivityStatusUi.Running -> AudioGeneratingCard(message.id, payload)
             ToolActivityStatusUi.Success -> {
                 if (payload != null && payload.filePath.isNotBlank() && File(payload.filePath).isFile) {
                     GeneratedAudioResultCard(payload)
@@ -133,8 +138,9 @@ private fun GeneratedAudioResultCard(payload: GeneratedAudioActivityPayload) {
     }
 
     val subtitle = listOfNotNull(
-        payload.model.takeIf { it.isNotBlank() },
-        payload.voice.takeIf { it.isNotBlank() },
+        payload.model.trim().takeIf { it.isNotBlank() },
+        payload.voice.trim().takeIf { it.isNotBlank() },
+        formatAudioSpeed(payload.speed),
         payload.durationSeconds.takeIf { it > 0 }?.let { "${it}s" },
     ).joinToString(" · ")
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -370,6 +376,114 @@ private fun AudioCardAction(icon: androidx.compose.ui.graphics.vector.ImageVecto
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
     }
+}
+
+/** 生成中的音频卡片：与图片、视频占位保持一致的耗时、参数摘要与提示词反馈。 */
+@Composable
+private fun AudioGeneratingCard(
+    messageId: String,
+    payload: GeneratedAudioActivityPayload?,
+) {
+    var elapsedSeconds by remember(messageId) { mutableIntStateOf(0) }
+    LaunchedEffect(messageId) {
+        while (true) {
+            delay(1_000L)
+            elapsedSeconds += 1
+        }
+    }
+    val transition = rememberInfiniteTransition(label = "gen_audio_placeholder")
+    val pulse by transition.animateFloat(
+        initialValue = 0.42f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "gen_audio_pulse",
+    )
+    val meta = remember(payload) { audioGenerationMeta(payload) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .squircleSurface(color = MiuixTheme.colorScheme.surfaceContainerHigh, cornerRadius = 18.dp)
+            .squircleBorder(0.8.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.22f), 18.dp)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f))
+                    .alpha(pulse),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.audiogen_card_generating),
+                    style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.SemiBold),
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.audiogen_card_elapsed, elapsedSeconds),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        if (meta.isNotBlank()) {
+            Text(
+                text = meta,
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!payload?.prompt.isNullOrBlank()) {
+            Text(
+                text = payload?.prompt.orEmpty(),
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.audiogen_card_generating_hint),
+                style = MiuixTheme.textStyles.footnote2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+internal fun formatAudioSpeed(speed: Float): String? {
+    if (!speed.isFinite() || abs(speed - 1f) <= 0.01f) return null
+    return String.format(Locale.US, "%.1fx", speed)
+}
+
+internal fun audioGenerationMeta(payload: GeneratedAudioActivityPayload?): String {
+    if (payload == null) return ""
+    return listOfNotNull(
+        payload.voice.trim().takeIf { it.isNotBlank() },
+        formatAudioSpeed(payload.speed),
+        payload.model.trim().takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
 }
 
 @Composable
