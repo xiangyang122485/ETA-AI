@@ -47,9 +47,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class IsolatedQuickJsDeviceTest {
+class IsolatedV8DeviceTest {
     @Test
-    fun repositoryDemoKitToolRunsInIsolatedQuickJsAndStaleBindingsAreRejected() {
+    fun repositoryDemoKitToolRunsInIsolatedV8AndStaleBindingsAreRejected() {
         EtaKernel.shutdown()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val sample = context.assets.open(DEMO_KIT_ASSET).use { it.readBytes() }
@@ -82,7 +82,7 @@ class IsolatedQuickJsDeviceTest {
             val productionCatalog = AtomicReference<JSONArray?>()
             val calls = Executors.newSingleThreadExecutor()
             try {
-                val input = "  Eta kernel uses isolated QuickJS services  "
+                val input = "  Eta kernel uses isolated V8 services  "
                 val baseline = servicePids(context)
                 val execution = calls.submit<AgentModelClient.ToolResult?> {
                     executeProductionTool(host, binding, input, productionCatalog)
@@ -238,11 +238,11 @@ class IsolatedQuickJsDeviceTest {
     }
 
     @Test
-    fun lateQuickJsResultIsRejectedAtCommitAfterDisableAndReenable() {
-        withFixture(mapOf("quickjs_result" to etapResultScript)) { fixture ->
+    fun lateV8ResultIsRejectedAtCommitAfterDisableAndReenable() {
+        withFixture(mapOf("v8_result" to etapResultScript)) { fixture ->
             val host = fixture.host
             val id = fixture.packageId
-            val oldBinding = binding(fixture, "quickjs_result")
+            val oldBinding = binding(fixture, "v8_result")
             val oldToken = UUID.randomUUID().toString()
             val resultReady = CountDownLatch(1)
             val releaseCommit = CountDownLatch(1)
@@ -257,12 +257,12 @@ class IsolatedQuickJsDeviceTest {
             try {
                 val ready = resultReady.await(25, TimeUnit.SECONDS)
                 if (!ready && pending.isDone) pending.get()
-                assertTrue("the old-generation QuickJS result did not reach the commit barrier", ready)
+                assertTrue("the old-generation V8 result did not reach the commit barrier", ready)
                 assertFalse("the old result must still be pending", pending.isDone)
                 host.disable(id)
                 host.enable(id, manual = true)
 
-                val newBinding = binding(fixture, "quickjs_result")
+                val newBinding = binding(fixture, "v8_result")
                 assertEquals(oldBinding.ownerId, newBinding.ownerId)
                 assertEquals(oldBinding.modelName, newBinding.modelName)
                 assertTrue(newBinding.activationGeneration > oldBinding.activationGeneration)
@@ -293,16 +293,16 @@ class IsolatedQuickJsDeviceTest {
     fun heapLimitContainsOversizedAllocationToIsolatedService() {
         withFixture(
             mapOf(
-                "quickjs_heap_overflow" to
+                "v8_heap_overflow" to
                     "var start = Date.now(); while (Date.now() - start < 500) {} new Uint8Array(40 * 1024 * 1024).length",
-                "quickjs_clean_state" to cleanStateScript,
+                "v8_clean_state" to cleanStateScript,
             ),
         ) { fixture ->
             val hostPid = Process.myPid()
             val baseline = servicePids(fixture.context)
             val startedAt = SystemClock.elapsedRealtime()
             val call = fixture.calls.submit<AgentModelClient.ToolResult?> {
-                execute(fixture, "quickjs_heap_overflow")
+                execute(fixture, "v8_heap_overflow")
             }
             val isolated = awaitNewIsolatedService(fixture.context, baseline)
             assertIsolatedUid(fixture.context, isolated)
@@ -313,7 +313,7 @@ class IsolatedQuickJsDeviceTest {
             assertEquals(PluginHost.PluginState.CRASHED, fixture.host.status().single().state)
 
             fixture.host.enable(fixture.packageId, manual = true)
-            assertEquals("clean", JSONTokener(execute(fixture, "quickjs_clean_state").content).nextValue() as String)
+            assertEquals("clean", JSONTokener(execute(fixture, "v8_clean_state").content).nextValue() as String)
         }
     }
 
@@ -321,16 +321,16 @@ class IsolatedQuickJsDeviceTest {
     fun stackLimitContainsUnboundedRecursionToIsolatedService() {
         withFixture(
             mapOf(
-                "quickjs_stack_overflow" to
+                "v8_stack_overflow" to
                     "var start = Date.now(); while (Date.now() - start < 500) {} function recurse() { return recurse(); } recurse()",
-                "quickjs_clean_state" to cleanStateScript,
+                "v8_clean_state" to cleanStateScript,
             ),
         ) { fixture ->
             val hostPid = Process.myPid()
             val baseline = servicePids(fixture.context)
             val startedAt = SystemClock.elapsedRealtime()
             val call = fixture.calls.submit<AgentModelClient.ToolResult?> {
-                execute(fixture, "quickjs_stack_overflow")
+                execute(fixture, "v8_stack_overflow")
             }
             val isolated = awaitNewIsolatedService(fixture.context, baseline)
             assertIsolatedUid(fixture.context, isolated)
@@ -341,7 +341,7 @@ class IsolatedQuickJsDeviceTest {
             assertEquals(PluginHost.PluginState.CRASHED, fixture.host.status().single().state)
 
             fixture.host.enable(fixture.packageId, manual = true)
-            assertEquals("clean", JSONTokener(execute(fixture, "quickjs_clean_state").content).nextValue() as String)
+            assertEquals("clean", JSONTokener(execute(fixture, "v8_clean_state").content).nextValue() as String)
         }
     }
 
@@ -349,15 +349,15 @@ class IsolatedQuickJsDeviceTest {
     fun watchdogStopsInfiniteLoopAndReenabledPluginStartsWithoutOldState() {
         withFixture(
             mapOf(
-                "quickjs_hang" to "var leakedGlobal = 'dirty'; while (true) {}",
-                "quickjs_clean_state" to cleanStateScript,
+                "v8_hang" to "var leakedGlobal = 'dirty'; while (true) {}",
+                "v8_clean_state" to cleanStateScript,
             ),
         ) { fixture ->
             val hostPid = Process.myPid()
             val baseline = servicePids(fixture.context)
             val startedAt = SystemClock.elapsedRealtime()
             val call = fixture.calls.submit<AgentModelClient.ToolResult?> {
-                execute(fixture, "quickjs_hang")
+                execute(fixture, "v8_hang")
             }
             val isolated = awaitNewIsolatedService(fixture.context, baseline)
             assertIsolatedUid(fixture.context, isolated)
@@ -369,33 +369,33 @@ class IsolatedQuickJsDeviceTest {
             )
             assertTrue(
                 "the call must run until the configured watchdog deadline",
-                SystemClock.elapsedRealtime() - startedAt >= IsolatedQuickJsProtocol.EXECUTION_LIMIT_MS,
+                SystemClock.elapsedRealtime() - startedAt >= IsolatedV8Protocol.EXECUTION_LIMIT_MS,
             )
             assertEquals("the infinite loop must not terminate the host", hostPid, Process.myPid())
             assertEquals(PluginHost.PluginState.CRASHED, fixture.host.status().single().state)
             awaitServiceExit(fixture.context, isolated.pid)
 
             fixture.host.enable(fixture.packageId, manual = true)
-            assertEquals("clean", JSONTokener(execute(fixture, "quickjs_clean_state").content).nextValue() as String)
+            assertEquals("clean", JSONTokener(execute(fixture, "v8_clean_state").content).nextValue() as String)
         }
     }
 
     @Test
-    fun quickJsCannotReadHostPrivateFileOrReflectHostClasses() {
+    fun v8CannotReadHostPrivateFileOrReflectHostClasses() {
         withFixture(
             mapOf(
-                "quickjs_isolation_probe" to
+                "v8_isolation_probe" to
                     "JSON.stringify({javaType: typeof Java, packagesType: typeof Packages, androidType: typeof android, hostType: typeof host, contextType: typeof context, activityType: typeof activity, processType: typeof process, requireType: typeof require, denoType: typeof Deno, bunType: typeof Bun, stdType: typeof std, osType: typeof os, fileType: typeof File, readFileType: typeof readFile, writeFileType: typeof writeFile, javaReflectType: typeof Java !== 'undefined' && typeof Java.type === 'function' ? 'available' : 'unavailable', hostClassReflection: (typeof Java !== 'undefined' && typeof Java.type === 'function' ? (() => { try { Java.type('io.github.mangi.eta.plugin.PluginHost'); return 'available'; } catch (error) { return 'denied'; } })() : 'unavailable'), filePathRead: (typeof Java !== 'undefined' && typeof Java.type === 'function' ? (() => { try { const input = new (Java.type('java.io.FileInputStream'))(args.file); const value = input.read(); input.close(); return String.fromCharCode(value); } catch (error) { return 'denied'; } })() : 'unavailable'), filePathWrite: (typeof Java !== 'undefined' && typeof Java.type === 'function' ? (() => { try { const output = new (Java.type('java.io.FileOutputStream'))(args.file); output.write(65); output.close(); return 'written'; } catch (error) { return 'denied'; } })() : 'unavailable')})",
             ),
         ) { fixture ->
-            val sentinel = File(fixture.context.filesDir, "quickjs-device-${UUID.randomUUID()}.txt")
+            val sentinel = File(fixture.context.filesDir, "v8-device-${UUID.randomUUID()}.txt")
             val sentinelText = "host-private-${UUID.randomUUID()}"
             try {
                 sentinel.writeText(sentinelText, Charsets.UTF_8)
                 val probeJson = JSONTokener(
                     execute(
                         fixture,
-                        "quickjs_isolation_probe",
+                        "v8_isolation_probe",
                         JSONObject().put("file", sentinel.absolutePath).toString(),
                     ).content,
                 ).nextValue() as String
@@ -404,12 +404,12 @@ class IsolatedQuickJsDeviceTest {
                     "javaType", "packagesType", "androidType", "hostType", "contextType", "activityType", "processType",
                     "requireType", "denoType", "bunType", "stdType", "osType", "fileType", "readFileType", "writeFileType",
                 ).forEach { name ->
-                    assertEquals("QuickJS must not expose $name", "undefined", probe.getString(name))
+                    assertEquals("V8 must not expose $name", "undefined", probe.getString(name))
                 }
                 assertEquals("Java reflection must not be available", "unavailable", probe.getString("javaReflectType"))
-                assertNotEquals("QuickJS must not reflect a host class", "available", probe.getString("hostClassReflection"))
-                assertNotEquals("QuickJS must not read a host-private file", sentinelText[0].toString(), probe.getString("filePathRead"))
-                assertNotEquals("QuickJS must not write a host-private file", "written", probe.getString("filePathWrite"))
+                assertNotEquals("V8 must not reflect a host class", "available", probe.getString("hostClassReflection"))
+                assertNotEquals("V8 must not read a host-private file", sentinelText[0].toString(), probe.getString("filePathRead"))
+                assertNotEquals("V8 must not write a host-private file", "written", probe.getString("filePathWrite"))
                 assertEquals("the host-private file must remain unchanged", sentinelText, sentinel.readText(Charsets.UTF_8))
             } finally {
                 sentinel.delete()
@@ -421,11 +421,11 @@ class IsolatedQuickJsDeviceTest {
     fun externalCancellationKillsOnlyTheIsolatedExecutionAndAllowsCleanRetry() {
         withFixture(
             mapOf(
-                "quickjs_hang" to "while (true) {}",
-                "quickjs_clean_state" to cleanStateScript,
+                "v8_hang" to "while (true) {}",
+                "v8_clean_state" to cleanStateScript,
             ),
         ) { fixture ->
-            val hang = binding(fixture, "quickjs_hang")
+            val hang = binding(fixture, "v8_hang")
             val baseline = servicePids(fixture.context)
             val cancellationRequested = AtomicBoolean(false)
             val call = fixture.calls.submit<AgentModelClient.ToolResult?> {
@@ -445,7 +445,7 @@ class IsolatedQuickJsDeviceTest {
             awaitServiceExit(fixture.context, isolated.pid)
             assertEquals(PluginHost.PluginState.ENABLED, fixture.host.status().single().state)
 
-            assertEquals("clean", JSONTokener(execute(fixture, "quickjs_clean_state").content).nextValue() as String)
+            assertEquals("clean", JSONTokener(execute(fixture, "v8_clean_state").content).nextValue() as String)
             assertEquals(PluginHost.PluginState.ENABLED, fixture.host.status().single().state)
         }
     }
@@ -453,13 +453,13 @@ class IsolatedQuickJsDeviceTest {
     @Test
     fun isolatedServiceDeathReturnsServiceDiedAndNextRequestCanRetryCleanly() {
         withFixture(
-            mapOf("quickjs_clean_state" to cleanStateScript),
+            mapOf("v8_clean_state" to cleanStateScript),
         ) { fixture ->
             val hostPid = Process.myPid()
-            val binding = binding(fixture, "quickjs_clean_state")
+            val binding = binding(fixture, "v8_clean_state")
             val baseline = servicePids(fixture.context)
             val inFlight = fixture.calls.submit<String> {
-                IsolatedQuickJsRunner.evaluate(
+                IsolatedV8Runner.evaluate(
                     fixture.context,
                     fixture.packageId,
                     binding.activationGeneration,
@@ -491,9 +491,9 @@ class IsolatedQuickJsDeviceTest {
     @Test
     fun disableCancelsRunningScriptAndRejectsCallsFromOldBinding() {
         withFixture(
-            mapOf("quickjs_hang" to "while (true) {}"),
+            mapOf("v8_hang" to "while (true) {}"),
         ) { fixture ->
-            val binding = binding(fixture, "quickjs_hang")
+            val binding = binding(fixture, "v8_hang")
             val baseline = servicePids(fixture.context)
             val inFlight = fixture.calls.submit<AgentModelClient.ToolResult?> {
                 execute(fixture, binding, "{}")
@@ -515,9 +515,9 @@ class IsolatedQuickJsDeviceTest {
     @Test
     fun revokingCapabilityCancelsRunningScriptAndRejectsOldBinding() {
         withFixture(
-            mapOf("quickjs_hang" to "while (true) {}"),
+            mapOf("v8_hang" to "while (true) {}"),
         ) { fixture ->
-            val binding = binding(fixture, "quickjs_hang")
+            val binding = binding(fixture, "v8_hang")
             val baseline = servicePids(fixture.context)
             val inFlight = fixture.calls.submit<AgentModelClient.ToolResult?> {
                 execute(fixture, binding, "{}")
@@ -544,17 +544,17 @@ class IsolatedQuickJsDeviceTest {
     }
 
     @Test
-    fun oversizedQuickJsResultIsRejectedBeforeReturningToHost() {
+    fun oversizedV8ResultIsRejectedBeforeReturningToHost() {
         withFixture(
             mapOf(
-                "quickjs_oversized_result" to
+                "v8_oversized_result" to
                     "var start = Date.now(); while (Date.now() - start < 500) {} JSON.stringify('x'.repeat(600 * 1024))",
             ),
         ) { fixture ->
             val hostPid = Process.myPid()
             val baseline = servicePids(fixture.context)
             val call = fixture.calls.submit<AgentModelClient.ToolResult?> {
-                execute(fixture, "quickjs_oversized_result")
+                execute(fixture, "v8_oversized_result")
             }
             val isolated = awaitNewIsolatedService(fixture.context, baseline)
             assertIsolatedUid(fixture.context, isolated)
@@ -584,7 +584,7 @@ class IsolatedQuickJsDeviceTest {
                 try {
                     if (!calls.awaitTermination(5, TimeUnit.SECONDS)) {
                         calls.shutdownNow()
-                        check(calls.awaitTermination(5, TimeUnit.SECONDS)) { "QuickJS fixture worker did not exit" }
+                        check(calls.awaitTermination(5, TimeUnit.SECONDS)) { "V8 fixture worker did not exit" }
                     }
                 } finally {
                     if (!calls.isTerminated) calls.shutdownNow()
@@ -608,7 +608,7 @@ class IsolatedQuickJsDeviceTest {
 
     private fun createFixture(scripts: Map<String, String>, activate: Boolean): DeviceFixture {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val packageId = "device.test.quickjs.${UUID.randomUUID()}"
+        val packageId = "device.test.v8.${UUID.randomUUID()}"
         val packageFile = File(context.cacheDir, "$packageId.etap")
         val calls = Executors.newSingleThreadExecutor()
         val host = PluginHost(
@@ -616,7 +616,7 @@ class IsolatedQuickJsDeviceTest {
             grantedCapabilities = setOf(PluginCapability.AGENT_TOOLS),
             requireExplicitCapabilityGrants = true,
             isolatedScriptExecutor = { id, generation, script, arguments, cancelled ->
-                IsolatedQuickJsRunner.evaluate(context, id, generation, script, arguments, cancelled)
+                IsolatedV8Runner.evaluate(context, id, generation, script, arguments, cancelled)
             },
         )
         val fixture = DeviceFixture(context, packageId, packageFile, calls, host)
@@ -640,7 +640,7 @@ class IsolatedQuickJsDeviceTest {
 
     private fun assertEtapResult(token: String, result: AgentModelClient.ToolResult) {
         val payload = JSONObject(result.content)
-        assertTrue("expected successful QuickJS execution: $payload", payload.getBoolean("ok"))
+        assertTrue("expected successful V8 execution: $payload", payload.getBoolean("ok"))
         assertEquals(token.reversed(), payload.getString("reversed"))
     }
 
@@ -775,7 +775,7 @@ class IsolatedQuickJsDeviceTest {
     private fun assertBeforeWatchdog(startedAt: Long) {
         assertTrue(
             "resource exhaustion must be distinct from the 15-second execution watchdog",
-            SystemClock.elapsedRealtime() - startedAt < IsolatedQuickJsProtocol.EXECUTION_LIMIT_MS,
+            SystemClock.elapsedRealtime() - startedAt < IsolatedV8Protocol.EXECUTION_LIMIT_MS,
         )
     }
 
@@ -793,7 +793,7 @@ class IsolatedQuickJsDeviceTest {
             if (process != null) return process
             SystemClock.sleep(50L)
         }
-        throw AssertionError("a new isolated QuickJS service process did not start")
+        throw AssertionError("a new isolated V8 service process did not start")
     }
 
     private fun isolatedProcesses(context: Context): List<IsolatedProcess> {
@@ -830,7 +830,7 @@ class IsolatedQuickJsDeviceTest {
             if (isolatedProcesses(context).none { it.pid == pid }) return
             SystemClock.sleep(50L)
         }
-        throw AssertionError("isolated QuickJS process $pid did not exit")
+        throw AssertionError("isolated V8 process $pid did not exit")
     }
 
     private fun writePackage(file: File, id: String, scripts: Map<String, String>) {
@@ -839,7 +839,7 @@ class IsolatedQuickJsDeviceTest {
                 "manifest",
                 JSONObject()
                     .put("id", id)
-                    .put("name", "QuickJS device fixture")
+                    .put("name", "V8 device fixture")
                     .put("version", "1.0.0")
                     .put("runtime", "JS")
                     .put("defaultEnabled", false)

@@ -120,7 +120,7 @@ class EtapDemoPackageKernelLifecycleTest {
             assertFalse("revocation must invalidate the prior generation", host.isActive(pluginId, oldGeneration))
             assertNull("an old-generation Skill index must stop resolving", EtaKernel.pluginSkill(skillEntry, "after revoke", source = host))
             assertFalse(
-                "a late QuickJS call from the old generation must not register",
+                "a late V8 call from the old generation must not register",
                 IsolatedJsCalls.register(pluginId, oldGeneration, "revoked-demo-generation") {},
             )
 

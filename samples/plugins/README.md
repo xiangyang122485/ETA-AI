@@ -20,7 +20,7 @@
 
 ## 停用、卸载与内容钉扎
 
-在插件列表中关闭开关即停用。停用后 Skill 与 Agent Tool 贡献应从活动扩展点消失，当前代际的 QuickJS 调用和插件所拥有的资源会被撤销/关闭。此示例没有声明 Scheduler 能力，因此不会创建持久化任务。
+在插件列表中关闭开关即停用。停用后 Skill 与 Agent Tool 贡献应从活动扩展点消失，当前代际的 V8 调用和插件所拥有的资源会被撤销/关闭。此示例没有声明 Scheduler 能力，因此不会创建持久化任务。
 
 卸载插件后，安装包及其 `<id>.etap.sha256` sidecar pin 会被删除。相同 ID 的重复导入在卸载前应被拒绝；要导入新版本，先卸载旧包。已安装文件若在 app 私有目录内被替换，启动时 SHA-256 pin 校验应失败关闭并隔离为 `.etap.rejected`，之后可重新导入干净包。
 
@@ -28,4 +28,4 @@
 
 ## 验证范围
 
-`EtapDemoPackageLoaderTest` 验证仓库中的二进制包可被真实 `EtapPackageLoader` 加载，与可读源码一致，并声明了可配置的大小写预览开关。`EtapDemoPackageKernelLifecycleTest.real sample install activates skill then revoke rejects old generation and falls back` 使用真实示例档案走 `EtaKernel.installEtapPackage` 安装、缺少 UI grant 时拒绝启用、显式授权后执行静态 feature，并验证撤权后代际失效与执行 fail-closed。该 JVM 测试验证 Kernel 消费路径，不自动等同于 Android 真实屏幕点击验收。`EtapDemoPackageLifecycleTest` 验证 Skill 索引/读取、Agent Tool 扩展与宿主执行接线、停用撤销以及仓库 pin/重复导入边界；工具执行使用注入的测试 executor，不代表 QuickJS 已运行。真实 QuickJS 脚本执行需要 Android 隔离进程；仓库现有 `IsolatedQuickJsDeviceTest` 是该运行时的设备侧测试边界。本示例未在真机或模拟器上执行，不能据此宣称完整端到端验收已通过。
+`EtapDemoPackageLoaderTest` 验证仓库中的二进制包可被真实 `EtapPackageLoader` 加载，与可读源码一致，并声明了可配置的大小写预览开关。`EtapDemoPackageKernelLifecycleTest.real sample install activates skill then revoke rejects old generation and falls back` 使用真实示例档案走 `EtaKernel.installEtapPackage` 安装、缺少 UI grant 时拒绝启用、显式授权后执行静态 feature，并验证撤权后代际失效与执行 fail-closed。该 JVM 测试验证 Kernel 消费路径，不自动等同于 Android 真实屏幕点击验收。`EtapDemoPackageLifecycleTest` 验证 Skill 索引/读取、Agent Tool 扩展与宿主执行接线、停用撤销以及仓库 pin/重复导入边界；工具执行使用注入的测试 executor，不代表 V8 已运行。真实 V8 脚本执行需要 Android 隔离进程；仓库现有 `IsolatedV8DeviceTest` 是该运行时的设备侧测试边界。本示例未在真机或模拟器上执行，不能据此宣称完整端到端验收已通过。

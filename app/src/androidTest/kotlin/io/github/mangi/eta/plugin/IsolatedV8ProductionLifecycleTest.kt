@@ -26,12 +26,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class IsolatedQuickJsProductionLifecycleTest {
+class IsolatedV8ProductionLifecycleTest {
     @Test
     fun installedToolRevocationServiceDeathAndFreshGeneration() {
         EtaKernel.shutdown()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val id = "device.test.quickjs.${UUID.randomUUID()}"
+        val id = "device.test.v8.${UUID.randomUUID()}"
         val worker = Executors.newSingleThreadExecutor()
         val hostPid = Process.myPid()
         var installed = false
@@ -197,14 +197,14 @@ class IsolatedQuickJsProductionLifecycleTest {
     ).bufferedReader().use { it.readText() }
 
     private fun archive(id: String): ByteArrayInputStream {
-        val tool = "quickjs_lifecycle_probe"
+        val tool = "v8_lifecycle_probe"
         val schema = JSONObject().put("type", "function").put("function", JSONObject()
             .put("name", tool)
-            .put("description", "Isolated QuickJS lifecycle probe")
+            .put("description", "Isolated V8 lifecycle probe")
             .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())))
         val manifest = JSONObject().put("manifest", JSONObject()
             .put("id", id)
-            .put("name", "Isolated QuickJS lifecycle probe")
+            .put("name", "Isolated V8 lifecycle probe")
             .put("version", "1.0.0")
             .put("runtime", "JS")
             .put("defaultEnabled", false)
