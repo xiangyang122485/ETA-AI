@@ -4,7 +4,7 @@
 
 ## 先选对插件类型
 
-本文讲的是 **外部 ETAP 插件**：以 `.etap` ZIP 文件安装，由 Eta 的 JS 沙箱与宿主扩展点运行。它不是随 Eta 编译的 Kotlin 内置插件。`BUILTIN`、Compose/View 注入、任意 Android API、任意进程/Dex/Web runtime 都不是外部 ETAP 开发接口。
+本文讲的是 **外部 ETAP 插件**：以 `.etap` ZIP 文件安装。默认形态由 Eta 的 JS 沙箱与宿主扩展点运行；另有一条受限的 **可信 DEX 插件** 实验通道，只允许 `agent_tools` 能力与单个 `dex/*.dex` 载荷，详见下文「可信 DEX 插件」。它不是随 Eta 编译的 Kotlin 内置插件，也不开放 Compose/View 注入、任意 Android API、任意进程或 Web runtime。
 
 外部插件默认不启用；使用者必须在 Eta 中明确授予清单声明的能力，再手动启用。只申请完成任务所需的最小能力。撤销授权会影响运行时可见的贡献，但不要把本地 SHA-256 内容 pin 当作发布者身份认证。
 
@@ -28,7 +28,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 
 - `manifest.id`：稳定、唯一、反向域名风格 ID；限定小写字母、数字、点、下划线、连字符。
 - `manifest.version`：插件版本字符串。升级时递增版本，但当前本地重复导入需要先卸载旧包。
-- `runtime` 必须为 `JS`；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。
+- 普通脚本包 `runtime` 必须为 `JS`；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。可信 DEX 包使用 `runtime: "DEX"` 与 `entry: "dex/<name>.dex"`，规则见下节。
 - `capabilities` 是插件申请的能力，不是自动授予。工具的 `requiredCapabilities` 也必须包含在清单能力里。
 - 工具 schema 的 function 名称必须与工具 `name` 相同；必须声明唯一执行器：`script`、受限 `browserAction` 或受限 `fileOperation`。
 
@@ -64,8 +64,48 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
 | 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 QuickJS `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
+| 可信 DEX 插件 | `agent_tools` | `tools` + `dex/className` + `dex/*.dex` | 仅信任来源；宿主进程内 `DexClassLoader` 加载，只支持模型工具，无沙箱/能力强制隔离 |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
+
+## 可信 DEX 插件（实验）
+
+DEX 插件用于把已经信任的原生 Kotlin/Java 逻辑接成 Eta 工具，但它的隔离模型与 QuickJS 不同：**DEX 代码在 Eta 进程内运行，共享 Eta 的 Android 权限，宿主无法对其强制隔离能力**。因此当前只开放 `agent_tools` 单一能力、只有工具处理器一个入口，并且只应安装你信任来源的 `.etap` 包。
+
+包结构：
+
+```text
+manifest.json
+dex/plugin.dex
+```
+
+`manifest.json` 关键字段：
+
+- `manifest.runtime` 为 `DEX`，`manifest.entry` 必须指向包内的 `dex/<name>.dex`，例如 `dex/plugin.dex`。
+- `manifest.capabilities` 只能是 `["agent_tools"]`；`defaultEnabled=false`、`essential=false`、`maxCrashes=1`。
+- 根对象 `dex.className` 指向实现 `io.github.mangi.eta.plugin.dex.EtaDexPlugin` 的类，类名需为完整包名。
+- `tools` 声明名称、schema 与可选 `risk`（默认 `HIGH_RISK`），不能使用 `script`、`browserAction`、`fileOperation`、`requiredCapabilities` 或 `sidecarTools`；每个工具调用统一进入 `EtaDexPlugin.invoke(toolName, argumentsJson)`，最多 16 个工具。
+- 包内只允许 `manifest.json`、一个 `dex/*.dex`（≤ 3 MiB）与 `tools`/`dex` 声明，不接受设置、Skills、Hooks、UI 等其他载荷。
+
+原生插件实现 `EtaDexPlugin`：
+
+```kotlin
+class DexSamplePlugin : EtaDexPlugin {
+    private lateinit var context: EtaDexPluginContext
+
+    override fun onLoad(context: EtaDexPluginContext) {
+        this.context = context
+    }
+
+    override fun invoke(toolName: String, argumentsJson: String): String {
+        return "{\"ok\":true,\"tool\":\"$toolName\"}"
+    }
+
+    override fun onUnload() {}
+}
+```
+
+宿主启用时会把 dex 写入 `files/dex-plugins/<ownerId>/plugin.dex`，设为只读后用 `DexClassLoader` 加载，并通过每个插件独立的类加载器调用；不会把 `Activity`、`View` 或 `Context` 传给插件。加载失败、构造失败或 `onLoad` 抛错会走现有崩溃保护；停用/重载会调用 `onUnload`。这条通道仍是实验能力，能力声明用于审阅提示，不能替代用户对来源的信任判断。
 
 ## 安全与发布清单
 
@@ -81,9 +121,10 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 
 ## 常见问题
 
-- **ETAP 里能直接写 Kotlin 吗？** 不能。外部 ETAP 当前必须是 `runtime: "JS"`。
+- **ETAP 里能直接写 Kotlin/Java 吗？** 普通脚本包不能，必须 `runtime: "JS"`；需要可信原生逻辑时可使用上述实验性 `runtime: "DEX"` 包，但必须自担来源信任与进程内风险。
 - **为何 `validate` 通过，Eta 仍拒绝？** 校验工具只覆盖高频合同子集；loader 对 payload schema、字段白名单、ID、URL、容量及能力组合还有更细检查。以 Eta 错误码和 loader 实现为准。
 - **插件导入后为什么没出现工具？** 检查是否已明确授予 `agent_tools`、手动启用插件，并确认脚本/manifest 中名称完全一致。
+- **DEX 插件能调用网络/文件/设备能力吗？** 原生代码在主机进程内运行，技术上可以访问 Eta 已有 Android 权限；当前 manifest 能力面只接受 `agent_tools`，不提供细粒度强制执行，因此这条通道只面向可信插件，不要用来运行来路不明的包。
 - **我想新增 SDK API 或原生界面？** 这是宿主产品能力/架构提案，不是当前 ETAP 插件的可用能力；先确认外部合同与安全边界，再扩展 loader 和宿主运行时。
 
 ## 兼容 DSH 风格插件包

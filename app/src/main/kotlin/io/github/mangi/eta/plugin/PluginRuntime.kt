@@ -18,7 +18,7 @@ enum class PluginRuntime(val ready: Boolean, val description: String) {
     PROCESS(false, "独立进程（MCP/自定义协议）"),
 
     /** 原生 dex 类加载，只读加载且仅限可信来源；不做动态 App 化。 */
-    DEX(false, "原生 dex（只读加载，仅信任来源）"),
+    DEX(true, "原生 dex（只读加载，仅信任来源）"),
 
     /** WebView 界面插件：只负责界面，能力仍经宿主桥。 */
     WEB(false, "WebView 界面插件"),

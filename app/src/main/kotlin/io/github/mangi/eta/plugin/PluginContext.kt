@@ -65,5 +65,8 @@ interface PluginContext {
 
     fun terminalRootfsDirectory(profileId: String): File
 
+    /** 宿主私有数据根目录；需要落盘原生载荷的运行时通过它申请隔离目录。 */
+    fun hostFilesDir(): File? = null
+
     fun log(message: String)
 }

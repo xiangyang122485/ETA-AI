@@ -17,9 +17,13 @@ MAX_SCRIPT_BYTES = 128 * 1024
 MAX_SKILL_BYTES = 64 * 1024
 MAX_TOOLS = 16
 MAX_SKILLS = 16
+MAX_DEX_BYTES = 3 * 1024 * 1024
 MAX_JSON_DEPTH = 32
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
+DEX_ENTRY_RE = re.compile(r"^dex/[a-zA-Z0-9._-]{1,80}\.dex$")
+DEX_CLASS_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+$")
+TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\.(mjs|js)$")
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
@@ -57,8 +61,9 @@ def package_files(directory: Path) -> dict[str, bytes]:
             fail(f"不允许隐藏文件或缓存目录：{relative}")
         if (relative.startswith("skills/") and relative.endswith(".md")) or relative == "README.md":
             continue
-        if relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative) and not SIDECAR_SCRIPT_RE.fullmatch(relative):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS、sidecar 下的 .mjs/.js 模块；skills/*.md 作为源码说明忽略）")
+        if (relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative)
+                and not SIDECAR_SCRIPT_RE.fullmatch(relative) and not DEX_ENTRY_RE.fullmatch(relative)):
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS、sidecar 下的 .mjs/.js 模块、dex/*.dex；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -69,6 +74,61 @@ def json_depth(value: object) -> int:
     if isinstance(value, list):
         return 1 + max((json_depth(item) for item in value), default=0)
     return 0
+
+
+def validate_dex(root: dict, manifest: dict, files: dict[str, bytes], errors: list[str]) -> None:
+    if set(root) - {"manifest", "dex", "tools"}:
+        errors.append("DEX 包根节点只允许 manifest、dex、tools")
+    capabilities = manifest.get("capabilities", [])
+    if capabilities != ["agent_tools"]:
+        errors.append('DEX 包当前只允许 capabilities=["agent_tools"]')
+    entry = manifest.get("entry")
+    if not isinstance(entry, str) or not DEX_ENTRY_RE.fullmatch(entry):
+        errors.append("DEX 包必须声明 dex/<name>.dex 形式的 manifest.entry")
+        entry = None
+    dex_descriptor = root.get("dex")
+    if not isinstance(dex_descriptor, dict) or set(dex_descriptor) != {"className"}:
+        errors.append("DEX 包必须提供仅含 className 的 dex 对象")
+        className = None
+    else:
+        className = dex_descriptor.get("className")
+        if not isinstance(className, str) or not DEX_CLASS_RE.fullmatch(className):
+            errors.append("dex.className 必须是完整 Java/Kotlin 类名")
+    expected = {"manifest.json"} | ({entry} if entry else set())
+    if set(files) != expected:
+        errors.append("DEX 包只能包含 manifest.json 与 manifest.entry 指向的一个 dex 文件")
+    if entry and entry in files:
+        payload = files[entry]
+        if len(payload) > MAX_DEX_BYTES:
+            errors.append("dex 文件超过 3 MiB")
+        if len(payload) < 112 or payload[:4] != b"dex\n" or not all(48 <= payload[i] <= 57 for i in range(4, 7)) or payload[7] != 0:
+            errors.append("dex 文件头无效（需要标准 dex\\n0xx 文件）")
+    tools = root.get("tools")
+    if not isinstance(tools, list) or not (1 <= len(tools) <= MAX_TOOLS):
+        errors.append(f"DEX 包必须声明 1–{MAX_TOOLS} 个 tools")
+        return
+    names: set[str] = set()
+    for index, tool in enumerate(tools):
+        if not isinstance(tool, dict):
+            errors.append(f"tools[{index}] 必须为对象")
+            continue
+        if set(tool) - {"name", "schema", "risk"} or not {"name", "schema"} <= set(tool):
+            errors.append(f"tools[{index}] 只允许 name、schema、可选 risk")
+        name = tool.get("name")
+        if not isinstance(name, str) or not TOOL_NAME_RE.fullmatch(name) or len(name) > 40:
+            errors.append(f"tools[{index}].name 必须匹配 ^[a-z][a-z0-9_]*$ 且不超过 40 字符")
+        elif name in names:
+            errors.append(f"tools[{index}].name 重复：{name}")
+        else:
+            names.add(name)
+        if tool.get("risk", "HIGH_RISK") not in ("READ_ONLY", "ACTION", "HIGH_RISK"):
+            errors.append(f"tools[{index}].risk 无效")
+        schema = tool.get("schema")
+        function = schema.get("function") if isinstance(schema, dict) else None
+        parameters = function.get("parameters") if isinstance(function, dict) else None
+        if not (isinstance(schema, dict) and schema.get("type") == "function" and isinstance(function, dict)
+                and function.get("name") == name and isinstance(parameters, dict) and parameters.get("type") == "object"):
+            errors.append(f"tools[{index}].schema 必须是名称匹配的 function/object schema")
 
 
 def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
@@ -96,16 +156,20 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         errors.append("manifest.name 不能为空")
     if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
         errors.append("manifest.version 不能为空")
-    if manifest.get("runtime") != "JS":
-        errors.append('外部 ETAP 当前只接受 runtime="JS"')
+    runtime = manifest.get("runtime")
+    if runtime not in ("JS", "DEX"):
+        errors.append('外部 ETAP 只接受 runtime="JS" 或实验性的 runtime="DEX"')
     if manifest.get("defaultEnabled", False) is not False:
         errors.append("外部插件必须 defaultEnabled=false，需由用户手动启用")
     if manifest.get("essential", False) is not False:
         errors.append("外部插件必须 essential=false")
-    if manifest.get("entry") not in (None, ""):
-        errors.append("外部 ETAP 不接受 manifest.entry")
     if manifest.get("maxCrashes", 1) != 1:
         errors.append("外部 ETAP 当前要求 maxCrashes=1")
+    if runtime == "DEX":
+        validate_dex(root, manifest, files, errors)
+        return root, errors
+    if manifest.get("entry") not in (None, ""):
+        errors.append("外部 ETAP 不接受 manifest.entry")
 
     capabilities = manifest.get("capabilities", [])
     if not isinstance(capabilities, list) or not capabilities or not all(isinstance(item, str) for item in capabilities):
