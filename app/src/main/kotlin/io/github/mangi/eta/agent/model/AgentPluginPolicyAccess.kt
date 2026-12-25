@@ -110,19 +110,7 @@ internal object AgentPluginPolicyAccess {
     internal fun isCurrentAgentToolBinding(
         binding: EtaKernel.AgentToolBinding,
         host: PluginHost? = EtaKernel.pluginHost(),
-    ): Boolean {
-        val activeHost = host ?: return false
-        return synchronized(activeHost) {
-            !activeHost.safeModeActive &&
-                io.github.mangi.eta.plugin.PluginCapability.AGENT_TOOLS in activeHost.grantedCapabilities(binding.ownerId) &&
-                activeHost.isActiveContribution(
-                    binding.ownerId,
-                    binding.activationGeneration,
-                    ExtensionPoints.AGENT_TOOLS,
-                    binding.contribution,
-                )
-        }
-    }
+    ): Boolean = EtaKernel.isCurrentAgentToolBinding(binding, host)
 
     internal class CompactionSettings internal constructor(
         private val pluginValues: List<Int>,

@@ -28,6 +28,7 @@ import io.github.mangi.eta.agent.voice.tts.EtapTtsScriptProviderFactory
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaMiddlewareChain
+import io.github.mangi.eta.kernel.EtaSidecarManager
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.McpServerSetting
@@ -130,7 +131,11 @@ internal object EtaKernel {
         val activationGeneration: Long,
         val modelName: String,
         val contribution: AgentToolContribution,
-    )
+        val sidecarPluginId: String? = null,
+        val sidecarToolName: String? = null,
+    ) {
+        val isDynamicSidecarTool: Boolean get() = sidecarPluginId != null && sidecarToolName != null
+    }
 
     data class PluginMcpServerBinding(
         internal val host: PluginHost,
@@ -660,11 +665,65 @@ internal object EtaKernel {
         source: PluginHost? = host,
     ): AgentWorkflowDecision? = source?.agentWorkflowDecision(payloadJson, isCancelled, workflowId)
 
-    fun agentToolBindings(source: PluginHost? = host): List<AgentToolBinding> =
-        agentToolsWithOwner(source).mapNotNull { (ownerId, contribution) ->
-            val generation = source?.activationGeneration(ownerId) ?: return@mapNotNull null
+    fun agentToolBindings(source: PluginHost? = host): List<AgentToolBinding> {
+        val activeHost = source ?: return emptyList()
+        val staticBindings = agentToolsWithOwner(activeHost).mapNotNull { (ownerId, contribution) ->
+            val generation = activeHost.activationGeneration(ownerId) ?: return@mapNotNull null
             AgentToolBinding(ownerId, generation, pluginToolName(ownerId, contribution.name), contribution)
         }
+        if (activeHost.safeModeActive) return staticBindings
+        val staticSidecarTargets = staticBindings.mapNotNull { binding ->
+            val pluginId = binding.contribution.sidecarPluginId ?: return@mapNotNull null
+            val toolName = binding.contribution.sidecarToolName ?: return@mapNotNull null
+            Triple(binding.ownerId, pluginId, toolName)
+        }.toHashSet()
+        val usedModelNames = staticBindings.mapTo(HashSet()) { it.modelName }
+        val usedLocalNames = staticBindings.mapTo(HashSet()) { it.contribution.name }
+        val statuses = activeHost.status().associateBy { it.ownerId }
+        val dynamicBindings = EtaSidecarManager.runtimeTools().mapNotNull { tool ->
+            val status = statuses[tool.ownerId] ?: return@mapNotNull null
+            if (!status.external || status.state != PluginHost.PluginState.ENABLED) return@mapNotNull null
+            val generation = activeHost.activationGeneration(tool.ownerId) ?: return@mapNotNull null
+            val grants = activeHost.grantedCapabilities(tool.ownerId)
+            if (PluginCapability.AGENT_TOOLS !in grants || PluginCapability.SIDECAR_PLUGIN !in grants) return@mapNotNull null
+            if (Triple(tool.ownerId, tool.pluginId, tool.name) in staticSidecarTargets) return@mapNotNull null
+            val localName = sidecarDynamicLocalName(tool.pluginId, tool.name)
+            if (!usedLocalNames.add(localName)) return@mapNotNull null
+            val modelName = pluginToolName(tool.ownerId, localName)
+            if (!usedModelNames.add(modelName)) return@mapNotNull null
+            val parameters = runCatching { JSONObject(tool.parametersJson) }.getOrNull() ?: return@mapNotNull null
+            val function = JSONObject()
+                .put("name", modelName)
+                .put("description", tool.description.ifBlank { "Sidecar plugin tool: ${tool.name}" }.take(2_000))
+                .put("parameters", parameters)
+            val schema = JSONObject().put("type", "function").put("function", function)
+            val contribution = AgentToolContribution(
+                name = localName,
+                schema = schema,
+                risk = PluginToolRisk.HIGH_RISK,
+                requiredCapabilities = emptySet(),
+                isolatedScript = EtapPackageLoader.buildSidecarToolScript(tool.pluginId, tool.name),
+            )
+            AgentToolBinding(
+                ownerId = tool.ownerId,
+                activationGeneration = generation,
+                modelName = modelName,
+                contribution = contribution,
+                sidecarPluginId = tool.pluginId,
+                sidecarToolName = tool.name,
+            )
+        }
+        return staticBindings + dynamicBindings
+    }
+
+    private fun sidecarDynamicLocalName(pluginId: String, toolName: String): String {
+        val pluginPart = pluginId.substringAfterLast('.').ifBlank { pluginId }
+        val raw = "${pluginPart}_$toolName".lowercase()
+            .replace(Regex("[^a-z0-9_]+"), "_")
+            .trim('_')
+        val prefixed = if (raw.firstOrNull()?.isLetter() == true) raw else "s_$raw"
+        return prefixed.take(40).trim('_').ifBlank { "sidecar_tool" }
+    }
 
     internal fun isCurrentAgentToolBinding(
         binding: AgentToolBinding,
@@ -672,8 +731,20 @@ internal object EtaKernel {
     ): Boolean {
         val activeHost = source ?: return false
         return synchronized(activeHost) {
-            !activeHost.safeModeActive &&
-                PluginCapability.AGENT_TOOLS in activeHost.grantedCapabilities(binding.ownerId) &&
+            if (activeHost.safeModeActive) return false
+            if (binding.isDynamicSidecarTool) {
+                val pluginId = binding.sidecarPluginId ?: return false
+                val toolName = binding.sidecarToolName ?: return false
+                val status = activeHost.status().firstOrNull { it.ownerId == binding.ownerId } ?: return false
+                if (!status.external || status.state != PluginHost.PluginState.ENABLED) return false
+                if (activeHost.activationGeneration(binding.ownerId) != binding.activationGeneration) return false
+                val grants = activeHost.grantedCapabilities(binding.ownerId)
+                if (PluginCapability.AGENT_TOOLS !in grants || PluginCapability.SIDECAR_PLUGIN !in grants) return false
+                return EtaSidecarManager.runtimeTools().any {
+                    it.ownerId == binding.ownerId && it.pluginId == pluginId && it.name == toolName
+                }
+            }
+            PluginCapability.AGENT_TOOLS in activeHost.grantedCapabilities(binding.ownerId) &&
                 activeHost.isActiveContribution(
                     binding.ownerId,
                     binding.activationGeneration,

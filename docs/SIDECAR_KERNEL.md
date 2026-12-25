@@ -112,4 +112,9 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 写入采用同目录临时文件 + rename 原子替换，文件权限 `0600`；损坏或超限的旧文件会重命名为 `.corrupt-<时间戳>` 并在日志告警后以空存储启动，不会阻止插件加载。
   - 存储不新增宿主 RPC，也不属于安全沙箱：侧车插件本身仍拥有 Node 进程的文件与网络权限，`ctx.storage` 提供的是每插件隔离、限额与方便持久化的标准入口。
   - `eta-sidecar.test.mjs` 新增用例验证跨插件隔离、原生/Cordis 两类入口、大小限额、非法键与 `plugins.reload` 后持久化。
+- r29 侧车动态工具自动桥接
+  - 侧车 `plugins.list` 会返回每个已加载插件经 `ctx.tools.register` 注册的工具（名称、描述、JSON Schema）；Node 侧车与 `EtaSidecarRuntime` 会缓存这些运行时工具（最多 64 条，单工具参数 JSON ≤ 32 KiB，工具名需匹配 `^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$`），并在探活、`plugins.list`、`plugins.reload` 成功时刷新；插件配置变化、插件失败或侧车重载后旧快照立即失效。
+  - 主内核在生成 Agent 工具绑定时，除静态 `sidecarTools` 外，还会把已加载且带 `owner` 的运行时工具自动追加为动态侧车工具；无需在 ETAP 清单预先写 `sidecarTools` 即可暴露动态注册的工具。动态绑定要求所属外部插件处于启用态、非安全模式，并同时获授 `agent_tools` 与 `sidecar_plugin`；插件停用、撤权、代际变化或重载后工具消失都会让旧绑定立即失效，每次调用仍按当前绑定重新鉴权。
+  - 若清单已用静态 `sidecarTools` 代理同一插件的同一工具，自动跳过动态重复项，静态声明继续负责自定义名称、描述与风险等级；动态工具默认按 `HIGH_RISK` 处理、不跳过审批，且不声明额外能力，执行复用现有 QuickJS 隔离桥与 `sidecar.invokePluginTool` 的插件侧方法名校验。动态工具名按插件与方法名清洗生成（小写字母、数字、下划线，长度受限），冲突时跳过该工具。
+  - 该桥接只覆盖 `plugins.list` 快照中声明 owner 的已加载插件；手工外部插件（无 owner）不会进入 Agent 工具表；工具数量、名称与参数大小上限用于控制上下文与 RPC 开销。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

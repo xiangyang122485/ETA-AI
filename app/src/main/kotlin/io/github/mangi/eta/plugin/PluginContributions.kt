@@ -437,11 +437,15 @@ data class AgentToolContribution(
     val isolatedScript: String? = null,
     val browserAction: String? = null,
     val fileOperation: String? = null,
+    val sidecarPluginId: String? = null,
+    val sidecarToolName: String? = null,
     val handler: ((argumentsJson: String) -> String)? = null,
 ) {
     init {
         require(TOOL_NAME_PATTERN.matches(name)) { "invalid plugin tool name: $name" }
         require(name.length <= 40) { "plugin tool name is too long: $name" }
+        require((sidecarPluginId == null) == (sidecarToolName == null)) { "sidecar tool metadata must be paired" }
+        require(sidecarPluginId == null || isolatedScript != null) { "sidecar tool requires an isolated bridge script" }
         require(listOf(isolatedScript != null, handler != null, browserAction != null, fileOperation != null).count { it } == 1) {
             "tool must have exactly one execution target"
         }
