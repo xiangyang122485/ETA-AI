@@ -3,6 +3,7 @@ package io.github.mangi.eta.kernel
 import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
  * 主内核的宿主服务 RPC 调度器。
@@ -21,6 +22,7 @@ object EtaHostRpc {
     const val MAX_CALLS_PER_EXECUTION = 32
 
     private val METHOD_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val SIDECAR_METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
 
     fun dispatch(
         services: EtaServiceContainer,
@@ -105,6 +107,33 @@ object EtaHostRpc {
                 success(JSONArray(result))
             }
 
+            "sidecar.health" -> sidecarEnvelope {
+                val health = services.get(EtaHostServiceKeys.SIDECARS).health(ownerId)
+                success(
+                    JSONObject()
+                        .put("available", health.available)
+                        .put("version", health.version ?: JSONObject.NULL)
+                        .put("protocol", health.protocol ?: JSONObject.NULL)
+                        .put("capabilities", JSONArray(health.capabilities.sorted()))
+                        .put("detail", health.detail ?: JSONObject.NULL),
+                )
+            }
+
+            "sidecar.call" -> sidecarEnvelope {
+                val callMethod = payload.optString("method").trim()
+                if (!SIDECAR_METHOD_PATTERN.matches(callMethod)) {
+                    return@sidecarEnvelope failure("HOST_PAYLOAD_INVALID", "sidecar method is invalid")
+                }
+                val params = when {
+                    !payload.has("params") || payload.isNull("params") -> JSONObject()
+                    payload.optJSONObject("params") != null -> payload.getJSONObject("params")
+                    else -> return@sidecarEnvelope failure("HOST_PAYLOAD_INVALID", "sidecar params must be a JSON object")
+                }
+                val raw = services.get(EtaHostServiceKeys.SIDECARS).call(ownerId, callMethod, params.toString())
+                val parsed = runCatching { JSONTokener(raw).nextValue() }.getOrDefault(raw)
+                success(parsed)
+            }
+
             "events.recent" -> {
                 val limit = payload.optInt("limit", 16).coerceIn(1, 64)
                 val events = services.get(EtaHostServiceKeys.EVENTS).recent(limit).map { record ->
@@ -153,6 +182,12 @@ object EtaHostRpc {
 
             else -> failure("HOST_METHOD_UNKNOWN", "unknown host method: $method")
         }
+    }
+
+    private inline fun sidecarEnvelope(block: () -> String): String = try {
+        block()
+    } catch (error: EtaSidecarException) {
+        failure(error.code, error.message?.take(240) ?: error.code)
     }
 
     private fun JSONObject.requirePath(): String {

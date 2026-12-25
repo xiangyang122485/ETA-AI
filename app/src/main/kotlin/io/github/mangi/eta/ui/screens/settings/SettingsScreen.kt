@@ -663,6 +663,12 @@ private fun SettingsPageContent(
                     startAction = { SettingsIcon(Icons.Rounded.Extension) },
                     onClick = { onNavigate(AppRoute.PluginSettings) },
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.eta_sidecar_settings_title),
+                    summary = stringResource(R.string.eta_sidecar_settings_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Extension) },
+                    onClick = { onNavigate(AppRoute.SidecarSettings) },
+                )
                 pluginSettingsEntries.forEach { entry ->
                     ArrowPreference(
                         title = entry.title,

@@ -67,7 +67,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 
 ## 安全与发布清单
 
-- 只声明当前插件实际使用的 capability；解释为什么需要每项权限。
+- 只声明当前插件实际使用的 capability；解释为什么需要每项权限。需要调用可选 Node 侧车时声明并获授 `sidecar`，通过宿主 RPC `sidecar.health` / `sidecar.call` 访问，默认仅 `node.info`、`sidecar.echo` 可用，`js.eval` 还需用户在“设置 → 扩展 → 辅内核”中显式开启。
 - 工具 schema 使用 `additionalProperties: false`，输入只做必要处理；拒绝默认执行写入/网络/设备操作。
 - 所有外部输入都视为不可信；不得将凭据写入 manifest、脚本、Skill 正文、日志或发布仓库。
 - 不提交真实 API key、访问令牌、私钥、设备地址、个人数据或本机路径。

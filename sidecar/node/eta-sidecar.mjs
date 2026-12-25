@@ -115,7 +115,7 @@ const server = http.createServer((req, res) => {
       if (method === 'node.info') {
         send(res, 200, {
           ok: true,
-          result: { version: process.version, protocol: 1, platform: process.platform, arch: process.arch },
+          result: { version: process.version, protocol: 1, platform: process.platform, arch: process.arch, capabilities: ['node.info', 'sidecar.echo', 'js.eval'] },
         });
       } else if (method === 'sidecar.echo') {
         send(res, 200, { ok: true, result: params });

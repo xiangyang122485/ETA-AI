@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="eta_sidecar_settings_title">Sidecar kernel</string>
+    <string name="eta_sidecar_settings_summary">Configure the optional Node sidecar</string>
+    <string name="eta_sidecar_enabled_title">Enable Node sidecar</string>
+    <string name="eta_sidecar_enabled_summary">Optional. The main kernel works normally when it is off.</string>
+    <string name="eta_sidecar_section_connection">Connection</string>
+    <string name="eta_sidecar_endpoint_label">Loopback endpoint</string>
+    <string name="eta_sidecar_token_label">Access token</string>
+    <string name="eta_sidecar_token_hint">The token is stored encrypted in app-private storage and never shown to plugins.</string>
+    <string name="eta_sidecar_allow_eval_title">Allow js.eval</string>
+    <string name="eta_sidecar_allow_eval_summary">Off by default. Only plugins granted the sidecar capability can call it.</string>
+    <string name="eta_sidecar_section_status">Status</string>
+    <string name="eta_sidecar_status_disabled">Not enabled</string>
+    <string name="eta_sidecar_status_available">Connected</string>
+    <string name="eta_sidecar_status_unavailable">Unavailable</string>
+    <string name="eta_sidecar_status_circuit">Circuit open · temporarily degraded</string>
+    <string name="eta_sidecar_status_detail">Version %1$s · protocol %2$d</string>
+    <string name="eta_sidecar_status_capabilities">Capabilities: %1$s</string>
+    <string name="eta_sidecar_last_error">Last error: %1$s</string>
+    <string name="eta_sidecar_action_save">Save and apply</string>
+    <string name="eta_sidecar_action_test">Test connection</string>
+    <string name="eta_sidecar_action_saving">Saving…</string>
+    <string name="eta_sidecar_saved">Sidecar settings saved</string>
+    <string name="eta_sidecar_invalid_endpoint">Endpoint must be http://127.0.0.1:port, localhost or [::1]</string>
+    <string name="eta_sidecar_setup_hint">Start in Termux: node eta-sidecar.mjs --port 17890 --token &lt;token&gt;</string>
+</resources>

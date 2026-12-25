@@ -1,0 +1,251 @@
+package io.github.mangi.eta.kernel
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class EtaSidecarConfig(
+    val enabled: Boolean = false,
+    val endpoint: String = DEFAULT_ENDPOINT,
+    val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+    /** 默认关闭；只有显式开启且插件获授 SIDECAR 能力时才允许调用 js.eval。 */
+    val allowScriptEval: Boolean = false,
+) {
+    init {
+        require(timeoutMs in MIN_TIMEOUT_MS..MAX_TIMEOUT_MS) { "invalid sidecar timeout" }
+    }
+
+    companion object {
+        const val DEFAULT_ENDPOINT = "http://127.0.0.1:17890"
+        const val DEFAULT_TIMEOUT_MS = 5000
+        const val MIN_TIMEOUT_MS = 500
+        const val MAX_TIMEOUT_MS = 15000
+    }
+}
+
+data class EtaSidecarStatus(
+    val enabled: Boolean = false,
+    val configured: Boolean = false,
+    val available: Boolean = false,
+    val version: String? = null,
+    val protocol: Int? = null,
+    val capabilities: Set<String> = emptySet(),
+    val lastError: String? = null,
+    val circuitOpen: Boolean = false,
+)
+
+/**
+ * 可选辅内核的运行时控制面：负责注册/撤销、健康探测、调用配额和熔断。
+ * 主内核始终是唯一权威；辅内核不可用时调用失败关闭，不影响主流程。
+ */
+class EtaSidecarRuntime(
+    private val registry: EtaSidecarRegistry = EtaCoreKernel.sidecars,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val lock = Any()
+    private var config = EtaSidecarConfig()
+    private var kernel: EtaSidecarKernel? = null
+    private var consecutiveFailures = 0
+    private var circuitOpenUntil = 0L
+    private val rateWindows = HashMap<String, ArrayDeque<Long>>()
+    private val _status = MutableStateFlow(EtaSidecarStatus())
+    val status: StateFlow<EtaSidecarStatus> = _status.asStateFlow()
+
+    /** 应用配置；返回 false 表示配置无效或注册失败，此时不会留下半注册状态。 */
+    fun configure(
+        config: EtaSidecarConfig,
+        token: String?,
+        factory: ((EtaSidecarConfig, String?) -> EtaSidecarKernel)? = null,
+    ): Boolean = synchronized(lock) {
+        deregisterLocked()
+        this.config = config
+        consecutiveFailures = 0
+        circuitOpenUntil = 0L
+        rateWindows.clear()
+        if (!config.enabled) {
+            _status.value = EtaSidecarStatus(enabled = false)
+            return true
+        }
+        val provider = factory ?: { nextConfig, nextToken ->
+            EtaNodeSidecarKernel(
+                id = KERNEL_ID,
+                endpoint = nextConfig.endpoint,
+                token = nextToken,
+                timeoutMs = nextConfig.timeoutMs,
+            )
+        }
+        val created = try {
+            provider(config, token?.takeIf(String::isNotBlank))
+        } catch (failure: Throwable) {
+            _status.value = EtaSidecarStatus(
+                enabled = true,
+                configured = false,
+                lastError = if (failure is IllegalArgumentException) "SIDECAR_ENDPOINT_INVALID" else "SIDECAR_CONFIG_INVALID",
+            )
+            return false
+        }
+        if (!registry.register(created)) {
+            _status.value = EtaSidecarStatus(
+                enabled = true,
+                configured = false,
+                lastError = "SIDECAR_REGISTRATION_FAILED",
+            )
+            return false
+        }
+        kernel = created
+        _status.value = EtaSidecarStatus(enabled = true, configured = true)
+        true
+    }
+
+    /** 当前注册的辅内核（供宿主 RPC 在探活/调用前确认存在）。 */
+    fun activeKernel(): EtaSidecarKernel? = synchronized(lock) { kernel }
+
+    fun currentConfig(): EtaSidecarConfig = synchronized(lock) { config }
+
+    /** 同步探活；UI 与 RPC 调用方必须在工作线程执行。 */
+    fun health(): EtaSidecarHealth {
+        val active: EtaSidecarKernel?
+        val enabled: Boolean
+        synchronized(lock) {
+            active = kernel
+            enabled = config.enabled
+        }
+        if (active == null) {
+            return EtaSidecarHealth(false, detail = if (enabled) "SIDECAR_CONFIG_INVALID" else "SIDECAR_DISABLED")
+        }
+        val health = runCatching { active.health() }.getOrElse {
+            EtaSidecarHealth(false, detail = "SIDECAR_UNAVAILABLE")
+        }
+        synchronized(lock) {
+            if (kernel !== active) return health
+            if (health.available) {
+                consecutiveFailures = 0
+                circuitOpenUntil = 0L
+            } else {
+                recordFailureLocked()
+            }
+            _status.value = statusFromHealthLocked(health)
+        }
+        return health
+    }
+
+    fun setInitialHealth(health: EtaSidecarHealth) {
+        synchronized(lock) {
+            if (kernel != null) {
+                _status.value = statusFromHealthLocked(health)
+            }
+        }
+    }
+
+    /** 受控调用；仅允许白名单内方法，并做每 owner 滑动窗口限流与连续失败熔断。 */
+    fun call(ownerId: String, method: String, paramsJson: String): String {
+        val now = clock()
+        val active: EtaSidecarKernel
+        synchronized(lock) {
+            active = kernel ?: throw EtaSidecarException(
+                if (config.enabled) "SIDECAR_CONFIG_INVALID" else "SIDECAR_DISABLED",
+                "node sidecar is not active",
+            )
+            if (circuitOpenUntil > now) {
+                throw EtaSidecarException("SIDECAR_CIRCUIT_OPEN", "sidecar is temporarily unavailable after repeated failures")
+            }
+            if (circuitOpenUntil != 0L && circuitOpenUntil <= now) {
+                circuitOpenUntil = 0L
+                consecutiveFailures = 0
+            }
+            if (!methodAllowedLocked(method)) {
+                throw EtaSidecarException("SIDECAR_METHOD_NOT_ALLOWED", "sidecar method is not allowed: $method")
+            }
+            if (!allowRateLocked(ownerId, now)) {
+                throw EtaSidecarException("SIDECAR_RATE_LIMITED", "sidecar call quota exceeded; retry later")
+            }
+        }
+        return try {
+            val result = active.call(method, paramsJson)
+            synchronized(lock) {
+                consecutiveFailures = 0
+                circuitOpenUntil = 0L
+                _status.value = _status.value.copy(circuitOpen = false, lastError = null)
+            }
+            result
+        } catch (failure: Throwable) {
+            val error = if (failure is EtaSidecarException) failure else {
+                EtaSidecarException("SIDECAR_CALL_FAILED", failure.message?.take(160) ?: "sidecar call failed")
+            }
+            synchronized(lock) {
+                recordFailureLocked()
+                _status.value = _status.value.copy(
+                    available = false,
+                    circuitOpen = circuitOpenUntil > clock(),
+                    lastError = error.code,
+                )
+            }
+            throw error
+        }
+    }
+
+    private fun methodAllowedLocked(method: String): Boolean {
+        if (method == "js.eval") return config.allowScriptEval
+        return method in PUBLIC_METHODS
+    }
+
+    private fun allowRateLocked(ownerId: String, now: Long): Boolean {
+        val window = rateWindows.getOrPut(ownerId) { ArrayDeque() }
+        while (window.isNotEmpty() && now - window.first() >= RATE_LIMIT_WINDOW_MS) window.removeFirst()
+        if (window.size >= RATE_LIMIT_MAX) return false
+        window.addLast(now)
+        return true
+    }
+
+    private fun recordFailureLocked() {
+        consecutiveFailures += 1
+        if (consecutiveFailures >= FAILURE_THRESHOLD) {
+            circuitOpenUntil = clock() + CIRCUIT_COOLDOWN_MS
+        }
+    }
+
+    private fun statusFromHealthLocked(health: EtaSidecarHealth): EtaSidecarStatus = EtaSidecarStatus(
+        enabled = true,
+        configured = true,
+        available = health.available,
+        version = health.version,
+        protocol = health.protocol,
+        capabilities = health.capabilities,
+        lastError = health.detail.takeIf { !health.available },
+        circuitOpen = circuitOpenUntil > clock(),
+    )
+
+    private fun deregisterLocked() {
+        val previous = kernel
+        if (previous != null && registry.get(previous.id) === previous) {
+            registry.unregister(previous.id)
+        }
+        kernel = null
+    }
+
+    companion object {
+        const val KERNEL_ID = "node.sidecar"
+        const val FAILURE_THRESHOLD = 3
+        const val CIRCUIT_COOLDOWN_MS = 30_000L
+        const val RATE_LIMIT_WINDOW_MS = 60_000L
+        const val RATE_LIMIT_MAX = 60
+        val PUBLIC_METHODS = setOf("node.info", "sidecar.echo")
+    }
+}
+
+/** 进程级辅内核管理器；配置存储与 UI 通过它注册、探活和调用。 */
+object EtaSidecarManager {
+    internal val runtime: EtaSidecarRuntime = EtaSidecarRuntime()
+
+    val status: StateFlow<EtaSidecarStatus> = runtime.status
+
+    fun configure(
+        config: EtaSidecarConfig,
+        token: String?,
+        factory: ((EtaSidecarConfig, String?) -> EtaSidecarKernel)? = null,
+    ): Boolean = runtime.configure(config, token, factory)
+
+    fun health(): EtaSidecarHealth = runtime.health()
+
+    fun call(ownerId: String, method: String, paramsJson: String): String = runtime.call(ownerId, method, paramsJson)
+}

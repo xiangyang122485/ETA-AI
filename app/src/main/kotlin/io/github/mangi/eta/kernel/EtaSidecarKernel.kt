@@ -18,6 +18,7 @@ data class EtaSidecarHealth(
     val available: Boolean,
     val version: String? = null,
     val protocol: Int? = null,
+    val capabilities: Set<String> = emptySet(),
     val detail: String? = null,
 )
 
@@ -35,6 +36,8 @@ interface EtaSidecarKernel {
 /** 插件可通过宿主 RPC 查询当前已装配的辅内核，不暴露 endpoint/token。 */
 interface EtaSidecarCatalog {
     fun list(): List<EtaSidecarDescriptor>
+    fun health(ownerId: String): EtaSidecarHealth
+    fun call(ownerId: String, method: String, paramsJson: String): String
 }
 
 class EtaSidecarRegistry {
@@ -114,10 +117,14 @@ class EtaNodeSidecarKernel(
 
     override fun health(): EtaSidecarHealth = try {
         val result = JSONObject(call("node.info", "{}"))
+        val capabilities = result.optJSONArray("capabilities")?.let { array ->
+            (0 until array.length()).mapNotNull { index -> array.optString(index).takeIf(String::isNotBlank) }.toSet()
+        }.orEmpty()
         EtaSidecarHealth(
             available = true,
             version = result.optString("version").takeIf(String::isNotBlank),
             protocol = result.optInt("protocol", -1).takeIf { it > 0 },
+            capabilities = capabilities,
         )
     } catch (failure: Throwable) {
         EtaSidecarHealth(false, detail = (failure as? EtaSidecarException)?.code ?: "SIDECAR_UNAVAILABLE")
@@ -160,22 +167,23 @@ class EtaNodeSidecarKernel(
             ?: "null"
     }
 
-    private fun normalizeEndpoint(raw: String): String {
-        val uri = runCatching { URI(raw.trim()) }.getOrNull()
-            ?: throw IllegalArgumentException("sidecar endpoint is invalid")
-        require(uri.scheme.equals("http", ignoreCase = true)) { "sidecar endpoint must use http" }
-        val host = uri.host?.lowercase()
-        require(host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]") {
-            "sidecar endpoint must bind to loopback"
-        }
-        require(uri.port in 1..65535 && uri.userInfo == null) { "sidecar endpoint must include an explicit port" }
-        val path = uri.rawPath.orEmpty().trimEnd('/')
-        val authority = if (host == "::1" || host == "[::1]") "[::1]" else host
-        return "http://$authority:${uri.port}$path"
-    }
-
     companion object {
         const val MAX_REQUEST_BYTES = 256 * 1024
         private val METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
+
+        /** 校验并规范化侧车地址；只允许本机回环 HTTP + 显式端口。 */
+        fun normalizeEndpoint(raw: String): String {
+            val uri = runCatching { URI(raw.trim()) }.getOrNull()
+                ?: throw IllegalArgumentException("sidecar endpoint is invalid")
+            require(uri.scheme.equals("http", ignoreCase = true)) { "sidecar endpoint must use http" }
+            val host = uri.host?.lowercase()
+            require(host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]") {
+                "sidecar endpoint must bind to loopback"
+            }
+            require(uri.port in 1..65535 && uri.userInfo == null) { "sidecar endpoint must include an explicit port" }
+            val path = uri.rawPath.orEmpty().trimEnd('/')
+            val authority = if (host == "::1" || host == "[::1]") "[::1]" else host
+            return "http://$authority:${uri.port}$path"
+        }
     }
 }

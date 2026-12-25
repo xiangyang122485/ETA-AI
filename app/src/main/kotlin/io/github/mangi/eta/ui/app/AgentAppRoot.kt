@@ -71,6 +71,7 @@ import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.DeveloperOptionsScreen
+import io.github.mangi.eta.ui.screens.settings.SidecarSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.DeveloperPromptScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.ConversationFlowSettingsScreen
@@ -1174,6 +1175,9 @@ fun AgentAppRoot(
                             onOpenMarket = { pushRoute(AppRoute.PluginMarket) },
                             initialSettingsTarget = route.pluginId,
                         )
+                    }
+                    entry<AppRoute.SidecarSettings>(swipeDismiss = activeSwipeDismiss) {
+                        SidecarSettingsScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.PluginMarket>(swipeDismiss = activeSwipeDismiss) {
                         PluginMarketScreen(
