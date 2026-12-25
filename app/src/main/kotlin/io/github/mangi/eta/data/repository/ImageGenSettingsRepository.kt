@@ -143,7 +143,7 @@ internal object ImageGenSettingsRepository {
         val settings = settingsOverride ?: runCatching { settings() }.getOrDefault(ImageGenSettings())
         val credentials = credentialsOverride ?: runCatching { credentials(context) }.getOrDefault(ImageGenCredentials())
         val allProviders = runCatching { ProviderRepository.allProviders() }.getOrDefault(emptyList())
-        resolveRuntimeConfigPure(settings, credentials, allProviders)
+        resolveRuntimeConfigPure(settings, credentials, allProviders).copy(providerId = settings.providerId.trim())
     }
 
     /**

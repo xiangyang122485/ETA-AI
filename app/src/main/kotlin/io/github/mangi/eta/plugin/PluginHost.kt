@@ -49,7 +49,7 @@ internal object PluginCrashGuard {
  * 2. 安全模式跳过全部插件，宿主回落到内置默认实现，行为与没有插件时完全一致。
  * 3. 未就绪的运行时（JS/PROCESS/DEX/WEB 在加载器落地前）明确拒绝启用，不静默降级。
  */
-class PluginHost(
+class PluginHost internal constructor(
     private val store: PluginStateStore,
     private val grantedCapabilities: Set<String> = emptySet(),
     private val logger: (String) -> Unit = {},
@@ -60,6 +60,7 @@ class PluginHost(
     private val pluginTaskSchedulerFactory: ((String, Long, () -> Set<String>, () -> Boolean) -> PluginTaskScheduler)? = null,
     private val pluginBackgroundEventsFactory: ((String, Long, () -> Set<String>, () -> Boolean) -> PluginBackgroundEvents)? = null,
     private val ttsContributionFactory: ((String, String, Long, String) -> PluginTtsProviderContribution)? = null,
+    private val multimodalProviderContributionFactory: ((String, Long, EtapMultimodalProviderDefinition) -> List<MultimodalProviderContribution>)? = null,
     private val executionBackendBroker: EtapExecutionBackendBroker = EtapExecutionBackendBroker(),
     private val executionBackendExecutorFactory: ((String, Long, EtapExecutionBackendDeclaration) -> EtapExecutionBackendExecutor)? = null,
     private val runtimeResolutionContextProvider: (() -> PluginRuntimeResolutionContext)? = null,
@@ -1228,6 +1229,34 @@ class PluginHost(
         return executor(ownerId, generation, script, enrichedArguments, isCancelled)
     }
 
+    internal fun executeEtapMultimodalProviderScript(
+        ownerId: String,
+        generation: Long,
+        script: String,
+        argumentsJson: String,
+        isCancelled: () -> Boolean,
+    ): String {
+        synchronized(this) {
+            val entry = entries[ownerId] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
+            val grants = effectiveGrants(ownerId)
+            if (PluginCapability.MULTIMODAL_GENERATION !in entry.manifest.capabilities ||
+                PluginCapability.NETWORK !in entry.manifest.capabilities ||
+                PluginCapability.MULTIMODAL_GENERATION !in grants ||
+                PluginCapability.NETWORK !in grants
+            ) {
+                throw PluginException("CAPABILITY_DENIED", "plugin $ownerId is not granted multimodal provider access")
+            }
+        }
+        return executePluginScript(
+            ownerId = ownerId,
+            generation = generation,
+            script = script,
+            argumentsJson = argumentsJson,
+            includeSecrets = true,
+            isCancelled = isCancelled,
+        )
+    }
+
     internal fun executeSkillProviderList(
         ownerId: String,
         generation: Long,
@@ -2295,7 +2324,7 @@ class PluginHost(
         private val defaultConfigJson: String = "{}",
         override val ownerId: String = manifest.id,
         override val implementationId: String = manifest.id,
-    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapExecutionBackendRegistrar {
+    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
         override fun register(definition: EtapExecutionBackendDefinition) {
             synchronized(this@PluginHost) {
                 requireCurrentContext()
@@ -2335,6 +2364,41 @@ class PluginHost(
                 val contribution = factory(definition.id, ownerId, activationGeneration, definition.script)
                 validateContribution(ExtensionPoints.TTS_PROVIDERS, contribution)
                 contributions.getOrPut(ExtensionPoints.TTS_PROVIDERS) { mutableListOf() }.add(ownerId to contribution)
+            }
+        }
+
+        override fun register(definition: EtapMultimodalProviderDefinition) {
+            synchronized(this@PluginHost) {
+                requireCurrentContext()
+                if (PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
+                    PluginCapability.NETWORK !in manifest.capabilities
+                ) {
+                    throw PluginException("CAPABILITY_NOT_DECLARED", "plugin ${manifest.id} did not declare multimodal generation provider capabilities")
+                }
+                val grants = effectiveGrants(ownerId)
+                if (PluginCapability.MULTIMODAL_GENERATION !in grants || PluginCapability.NETWORK !in grants) return
+                val factory = multimodalProviderContributionFactory
+                    ?: throw PluginException("MULTIMODAL_PROVIDER_UNAVAILABLE", "multimodal provider host factory is unavailable")
+                val existingIds = contributions[ExtensionPoints.MULTIMODAL_PROVIDERS]
+                    .orEmpty()
+                    .filter { it.first == ownerId }
+                    .map { (it.second as MultimodalProviderContribution).id }
+                    .toSet()
+                if (definition.id in existingIds) {
+                    throw PluginException("MULTIMODAL_PROVIDER_DUPLICATE", "multimodal provider ${definition.id} is already registered")
+                }
+                val created = factory(ownerId, activationGeneration, definition)
+                if (created.isEmpty() || created.size != definition.kinds.size ||
+                    created.map { it.kind }.toSet() != definition.kinds ||
+                    created.any { it.id != definition.id }
+                ) {
+                    throw PluginException("MULTIMODAL_PROVIDER_INVALID", "multimodal provider factory returned an invalid contribution set")
+                }
+                val list = contributions.getOrPut(ExtensionPoints.MULTIMODAL_PROVIDERS) { mutableListOf() }
+                created.forEach { contribution ->
+                    validateContribution(ExtensionPoints.MULTIMODAL_PROVIDERS, contribution)
+                    list.add(ownerId to contribution)
+                }
             }
         }
 

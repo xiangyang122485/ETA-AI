@@ -36,6 +36,8 @@ internal data class VideoGenProviderConfig(
 internal data class VideoGenSettings(
     val enabled: Boolean = false,
     val backend: VideoGenBackend = VideoGenBackend.GEMINI_VEO,
+    /** 非空时由对应插件服务商接管；为空表示使用内置 `backend` 通道。 */
+    val providerId: String = "",
     val defaultAspectRatio: ImageGenAspectRatio = ImageGenAspectRatio.RATIO_16_9,
     val defaultDurationSeconds: Int = 8,
     val defaultResolution: String = "720p",

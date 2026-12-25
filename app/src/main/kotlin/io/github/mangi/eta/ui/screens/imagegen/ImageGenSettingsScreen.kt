@@ -92,6 +92,20 @@ internal fun ImageGenSettingsScreen(
     val backend = settings.backend
     var apiKeyVisible by remember(backend) { mutableStateOf(false) }
     val backendList = ImageGenBackend.entries
+    val pluginProviders = store.providerOptions
+    val usingPluginProvider = settings.providerId.isNotBlank()
+    val selectedPluginProvider = pluginProviders.firstOrNull { it.key == settings.providerId }
+    val channelLabels = backendList.map { it.displayName() } + pluginProviders.map { option ->
+        stringResource(R.string.multimodal_provider_plugin_label, option.label)
+    }
+    val selectedChannelIndex = if (usingPluginProvider) {
+        pluginProviders.indexOfFirst { it.key == settings.providerId }
+            .takeIf { it >= 0 }
+            ?.let { backendList.size + it }
+            ?: backendList.indexOf(backend).coerceAtLeast(0)
+    } else {
+        backendList.indexOf(backend).coerceAtLeast(0)
+    }
     val ratioList = ImageGenAspectRatio.entries
     val presets = ImageGenModelPresets.forBackend(backend)
     val linkedOptions = store.linkedProviders[backend].orEmpty()
@@ -273,44 +287,64 @@ internal fun ImageGenSettingsScreen(
             ) {
                 GlassDropdownPreference(
                     title = stringResource(R.string.imagegen_provider_channel),
-                    items = backendList.map { it.displayName() },
-                    selectedIndex = backendList.indexOf(backend).coerceAtLeast(0),
+                    items = channelLabels,
+                    selectedIndex = selectedChannelIndex,
                     onSelectedIndexChange = { idx ->
-                        val nextBackend = backendList[idx]
-                        val nextModel = when (nextBackend) {
-                            ImageGenBackend.GEMINI -> settings.gemini.model
-                            ImageGenBackend.OPENAI_COMPATIBLE -> settings.openAi.model
-                            ImageGenBackend.XAI -> settings.xai.model
-                            ImageGenBackend.DOUBAO -> settings.doubao.model
-                            ImageGenBackend.QWEN -> settings.qwen.model
-                            ImageGenBackend.SILICONFLOW -> settings.siliconFlow.model
+                        if (idx >= backendList.size) {
+                            pluginProviders.getOrNull(idx - backendList.size)?.let { option ->
+                                store.edit(settings.copy(providerId = option.key))
+                            }
+                        } else {
+                            val nextBackend = backendList[idx]
+                            val nextModel = when (nextBackend) {
+                                ImageGenBackend.GEMINI -> settings.gemini.model
+                                ImageGenBackend.OPENAI_COMPATIBLE -> settings.openAi.model
+                                ImageGenBackend.XAI -> settings.xai.model
+                                ImageGenBackend.DOUBAO -> settings.doubao.model
+                                ImageGenBackend.QWEN -> settings.qwen.model
+                                ImageGenBackend.SILICONFLOW -> settings.siliconFlow.model
+                            }
+                            val nextCap = ImageGenModelCapability.resolve(nextBackend, nextModel)
+                            store.edit(
+                                settings.copy(
+                                    backend = nextBackend,
+                                    providerId = "",
+                                    defaultResolution = nextCap.clampResolution(settings.defaultResolution),
+                                ),
+                            )
                         }
-                        val nextCap = ImageGenModelCapability.resolve(nextBackend, nextModel)
-                        store.edit(
-                            settings.copy(
-                                backend = nextBackend,
-                                defaultResolution = nextCap.clampResolution(settings.defaultResolution),
-                            ),
-                        )
                     },
                     backdrop = currentGlassOverlayBackdrop(),
                 )
-                GlassDropdownPreference(
-                    title = stringResource(R.string.imagegen_credential_source),
-                    items = linkChoiceLabels,
-                    selectedIndex = selectedLinkIndex,
-                    onSelectedIndexChange = onSelectLink,
-                    backdrop = currentGlassOverlayBackdrop(),
-                )
-                GlassDropdownPreference(
-                    title = stringResource(R.string.imagegen_model_presets),
-                    items = presetLabels,
-                    selectedIndex = selectedPresetIndex,
-                    onSelectedIndexChange = onSelectPreset,
-                    backdrop = currentGlassOverlayBackdrop(),
-                )
+                if (usingPluginProvider) {
+                    val message = selectedPluginProvider?.let { option ->
+                        val summary = option.summary.ifBlank { stringResource(R.string.multimodal_provider_plugin_summary_fallback) }
+                        summary + "\n" + stringResource(R.string.multimodal_provider_plugin_hint, option.label)
+                    } ?: stringResource(R.string.multimodal_provider_unavailable)
+                    Text(
+                        text = message,
+                        fontSize = 13.sp,
+                        color = if (selectedPluginProvider == null) StatusError else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                } else {
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.imagegen_credential_source),
+                        items = linkChoiceLabels,
+                        selectedIndex = selectedLinkIndex,
+                        onSelectedIndexChange = onSelectLink,
+                        backdrop = currentGlassOverlayBackdrop(),
+                    )
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.imagegen_model_presets),
+                        items = presetLabels,
+                        selectedIndex = selectedPresetIndex,
+                        onSelectedIndexChange = onSelectPreset,
+                        backdrop = currentGlassOverlayBackdrop(),
+                    )
+                }
             }
-            if (usingLinkedProvider) {
+            if (!usingPluginProvider && usingLinkedProvider) {
                 Text(
                     text = stringResource(R.string.imagegen_linked_provider_footer, resolvedLink.name),
                     fontSize = 12.sp,
@@ -320,7 +354,7 @@ internal fun ImageGenSettingsScreen(
                         .padding(bottom = 12.dp),
                 )
             }
-            capability.deprecationNotice?.let { notice ->
+            if (!usingPluginProvider) capability.deprecationNotice?.let { notice ->
                 Text(
                     text = notice,
                     fontSize = 12.sp,
@@ -332,7 +366,7 @@ internal fun ImageGenSettingsScreen(
             }
         }
 
-        item(key = "connection_section") {
+        if (!usingPluginProvider) item(key = "connection_section") {
             SmallTitle(text = stringResource(R.string.imagegen_section_connection))
             Card(
                 modifier = Modifier
@@ -350,7 +384,7 @@ internal fun ImageGenSettingsScreen(
                         state = modelField,
                         lineLimits = TextFieldLineLimits.SingleLine,
                         label = stringResource(
-                            if (backend == ImageGenBackend.DOUBAO) {
+                            if (!usingPluginProvider && backend == ImageGenBackend.DOUBAO) {
                                 R.string.imagegen_field_model_or_endpoint_id
                             } else {
                                 R.string.imagegen_field_model_id
@@ -502,7 +536,7 @@ internal fun ImageGenSettingsScreen(
                     },
                     backdrop = currentGlassOverlayBackdrop(),
                 )
-                if (supportedResolutions.size > 1) {
+                if (!usingPluginProvider && supportedResolutions.size > 1) {
                     GlassDropdownPreference(
                         title = stringResource(
                             if (capability.resolutionIsQualityTier) {
@@ -529,7 +563,7 @@ internal fun ImageGenSettingsScreen(
                         },
                     )
                 }
-                if (backend == ImageGenBackend.QWEN) {
+                if (!usingPluginProvider && backend == ImageGenBackend.QWEN) {
                     SwitchPreference(
                         title = stringResource(R.string.imagegen_qwen_prompt_extend_title),
                         summary = stringResource(R.string.imagegen_qwen_prompt_extend_summary),

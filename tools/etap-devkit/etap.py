@@ -21,6 +21,8 @@ MAX_DEX_BYTES = 3 * 1024 * 1024
 MAX_JSON_DEPTH = 32
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
+PROVIDER_SCRIPT_RE = re.compile(r"^providers/[a-zA-Z0-9._-]{1,80}\.js$")
+PROVIDER_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 DEX_ENTRY_RE = re.compile(r"^dex/[a-zA-Z0-9._-]{1,80}\.dex$")
 DEX_CLASS_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -62,8 +64,9 @@ def package_files(directory: Path) -> dict[str, bytes]:
         if (relative.startswith("skills/") and relative.endswith(".md")) or relative == "README.md":
             continue
         if (relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative)
+                and not PROVIDER_SCRIPT_RE.fullmatch(relative)
                 and not SIDECAR_SCRIPT_RE.fullmatch(relative) and not DEX_ENTRY_RE.fullmatch(relative)):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events 下的 JS、sidecar 下的 .mjs/.js 模块、dex/*.dex；skills/*.md 作为源码说明忽略）")
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js 模块、dex/*.dex；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -333,7 +336,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if not isinstance(schema, dict) or schema.get("type") != "function" or not isinstance(function, dict) or function.get("name") != name or not isinstance(parameters, dict) or parameters.get("type") != "object":
             errors.append(f"tools[{index}].schema 必须是名称匹配的 function/object schema")
         required = tool.get("requiredCapabilities", [])
-        if not isinstance(required, list) or not set(required).issubset({"files", "terminal", "network", "device", "ui_automation", "image_generation"}):
+        if not isinstance(required, list) or not set(required).issubset({"files", "terminal", "network", "device", "ui_automation", "image_generation", "multimodal_generation"}):
             errors.append(f"tools[{index}].requiredCapabilities 含不支持的能力")
         elif not cap_set.issuperset(required):
             errors.append(f"tools[{index}].requiredCapabilities 必须已在 manifest.capabilities 声明")
@@ -380,6 +383,46 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             errors.append(f"capability {capability} 与 scheduler.events 必须同时存在或同时缺省")
     if isinstance(scheduler, dict) and scheduler.get("tasks") and "background_events" not in cap_set:
         errors.append("scheduler.tasks 要求 background_events capability")
+
+    multimodal_providers = root.get("multimodalProviders", [])
+    if not isinstance(multimodal_providers, list):
+        errors.append("multimodalProviders 必须为数组")
+        multimodal_providers = []
+    if len(multimodal_providers) > 8:
+        errors.append("multimodalProviders 最多 8 个")
+    if multimodal_providers and not {"multimodal_generation", "network"}.issubset(cap_set):
+        errors.append("存在 multimodalProviders 时必须声明 multimodal_generation 与 network")
+    provider_ids: set[str] = set()
+    for index, provider in enumerate(multimodal_providers):
+        if not isinstance(provider, dict):
+            errors.append(f"multimodalProviders[{index}] 必须为对象")
+            continue
+        unknown_keys = set(provider) - {"providerId", "kinds", "label", "summary", "script"}
+        if unknown_keys:
+            errors.append(f"multimodalProviders[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
+        provider_id = provider.get("providerId")
+        if not isinstance(provider_id, str) or not PROVIDER_ID_RE.fullmatch(provider_id):
+            errors.append(f"multimodalProviders[{index}].providerId 必须为 2–64 位小写字母、数字、点、下划线或连字符且以字母开头")
+        elif provider_id in provider_ids:
+            errors.append(f"multimodalProviders[{index}].providerId 重复：{provider_id}")
+        else:
+            provider_ids.add(provider_id)
+        kinds = provider.get("kinds")
+        if not isinstance(kinds, list) or not 1 <= len(kinds) <= 3 or not all(isinstance(kind, str) and kind in {"image", "video", "audio"} for kind in kinds) or len(set(kinds)) != len(kinds):
+            errors.append(f"multimodalProviders[{index}].kinds 必须为 image/video/audio 的非空不重复数组")
+        label = provider.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > 64 or any(ord(char) < 32 for char in label):
+            errors.append(f"multimodalProviders[{index}].label 必须为 1–64 字符的显示名称")
+        summary = provider.get("summary", "")
+        if not isinstance(summary, str) or len(summary) > 240 or any(ord(char) < 32 for char in summary):
+            errors.append(f"multimodalProviders[{index}].summary 必须为不超过 240 字符的字符串")
+        script = provider.get("script")
+        if not isinstance(script, str) or not PROVIDER_SCRIPT_RE.fullmatch(script):
+            errors.append(f"multimodalProviders[{index}].script 必须匹配 providers/<名称>.js")
+        elif script not in files:
+            errors.append(f"multimodalProviders[{index}].script 不存在：{script}")
+        elif not files[script] or len(files[script]) > MAX_SCRIPT_BYTES:
+            errors.append(f"multimodalProviders[{index}].script 不能为空且不得超过 128 KiB")
 
     if "tools" in root and "agent_tools" not in cap_set and tools:
         errors.append("存在 tools payload 但未声明 agent_tools")

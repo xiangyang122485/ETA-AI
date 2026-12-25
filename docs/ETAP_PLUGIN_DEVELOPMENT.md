@@ -66,6 +66,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 QuickJS `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
 | 可信 DEX 插件 | `agent_tools` | `tools` + `dex/className` + `dex/*.dex` | 仅信任来源；宿主进程内 `DexClassLoader` 加载，只支持模型工具，无沙箱/能力强制隔离 |
 | 多模态生成结果桥 | `agent_tools` + `multimodal_generation` + `network` | 工具返回 `media_request` | 支持 image/video/audio 的 HTTPS 下载、落盘与聊天原生卡片展示；旧 `image_generation` + `image_request` 继续兼容 |
+| 多模态服务商 | `multimodal_generation` + `network` | `multimodalProviders` + `providers/*.js` | 注册 image/video/audio 生成服务商，设置页可与内置服务商并列选择；内置服务商也通过同一扩展点贡献 |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
 
@@ -93,6 +94,36 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 宿主会校验响应 `Content-Type` 前缀（`image/`、`video/`、`audio/`）并限制大小（图片 20 MiB、视频 200 MiB、音频 50 MiB），下载后保存到受管目录并把结构化展示负载写入 `command`，聊天流会按媒体类型渲染原生图片、视频或音频卡片。
 - 旧插件可继续使用 `image_generation` 能力和 `image_request` 字段，宿主会按图片请求兼容处理；新插件建议统一使用 `media_request`。
 - 生成请求只是结果下载与展示桥，真正的生成 API 调用、密钥管理和参数逻辑仍由插件自己完成，并要遵守自己的能力声明与用户授权。
+
+## 多模态生成服务商扩展（multimodalProviders）
+
+除了用工具和结果桥展示媒体，插件还可以注册自己的图片、视频或音频生成服务商，直接出现在「设置 → 多模态生成」的服务商列表中：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["multimodal_generation", "network"]
+  },
+  "multimodalProviders": [
+    {
+      "providerId": "my.media",
+      "kinds": ["image", "video", "audio"],
+      "label": "我的媒体服务",
+      "summary": "由插件提供的多模态生成通道",
+      "script": "providers/my.media.js"
+    }
+  ]
+}
+```
+
+- 每个插件最多 8 个服务商、最多 3 种媒体类型；`providerId` 需匹配 `^[a-z][a-z0-9._-]{1,63}$` 且在包内唯一；`label` 1–64 字符，`summary` 可选且不超过 240 字符。
+- 脚本路径必须是 `providers/<名称>.js`（≤ 128 KiB）。宿主调用脚本时传入的 `args` 包含：`providerId`、`kind`（`image` / `video` / `audio`）、`prompt`、`aspectRatio`、`resolution`、`count`、`durationSeconds`、`voice`、`speed`；若插件声明了 `settings`，宿主还会附带非敏感配置（获授 `secrets` 时含 secret 字段），插件可在自己的设置页配置参数。
+- 脚本返回 JSON。成功：`{"ok": true, "url": "https://...", "model": "可选", "duration_seconds": 8, "revised_prompt": "可选"}`；失败：`{"ok": false, "code": "MY_ERROR", "message": "可读原因"}`。
+- `url` 必须是 HTTPS 且不超过 4096 字符，由宿主统一下载：不跟随重定向、严格校验 `Content-Type` 前缀、限制大小（图片 20 MiB、视频 200 MiB、音频 50 MiB）并写入受管目录，脚本本身拿不到任意网络请求能力。因此该脚本通道当前适合返回可直接下载的媒体地址（例如提示词直出的公开 GET 接口）；需要 POST 提交、异步任务轮询或自定义鉴权头的服务请等待后续宿主 HTTP broker，或先用原生受信任 Provider 通道。
+- 脚本服务商暂不支持参考图；图片编辑请求请选用内置服务商，避免静默丢弃参考图。
+- 用户选择插件服务商后，设置会保存在对应多模态配置中；插件被停用、卸载或所选服务商不存在时，执行会返回明确错误卡片并提示重新选择，不会退回错误的第三方服务。
+- 内置的图片（Gemini / OpenAI 兼容 / xAI / 豆包 / 千问 / 硅基流动）、视频（Veo / OpenAI 兼容 / 豆包 / 可灵 / 通义万相）与音频（OpenAI 兼容 / Gemini / 硅基流动）服务商现在由内置插件 `core.multimodal_providers` 通过同一扩展点注册，内置与第三方 Provider 共享统一请求、结果与错误处理。内置 Provider 可使用原生客户端的高级能力（参考图、自定义 Header、轮询和取消），并受同一份设置与授权控制。
+- 服务商插件必须同时获授 `multimodal_generation` 与 `network`；未授权时不会注册任何 Provider。
 
 ## 可信 DEX 插件（实验）
 

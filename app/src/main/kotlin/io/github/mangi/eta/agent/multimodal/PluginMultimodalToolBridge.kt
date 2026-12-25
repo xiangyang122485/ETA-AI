@@ -5,7 +5,6 @@ import io.github.mangi.eta.agent.audiogen.GeneratedAudioActivityPayload
 import io.github.mangi.eta.agent.audiogen.GeneratedAudioStore
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
-import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -14,8 +13,6 @@ import io.github.mangi.eta.agent.videogen.GeneratedVideoStore
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.PluginCapability
 import java.io.File
-import java.io.IOException
-import okhttp3.Request
 import org.json.JSONObject
 
 /**
@@ -26,11 +23,6 @@ import org.json.JSONObject
  * 旧的 `image_request` 继续兼容为图片请求。
  */
 internal object PluginMultimodalToolBridge {
-    private const val MAX_ATTEMPTS = 3
-    private const val MAX_IMAGE_BYTES = 20L * 1024L * 1024L
-    private const val MAX_VIDEO_BYTES = 200L * 1024L * 1024L
-    private const val MAX_AUDIO_BYTES = 50L * 1024L * 1024L
-
     fun adapt(
         result: AgentModelClient.ToolResult,
         binding: EtaKernel.AgentToolBinding,
@@ -60,7 +52,7 @@ internal object PluginMultimodalToolBridge {
     ): AgentModelClient.ToolResult {
         var tempFile: File? = null
         return try {
-            val downloaded = download(request, context.applicationContext, runController)
+            val downloaded = PluginMediaDownloader.download(request.kind, request.url, context.applicationContext, runController)
             tempFile = downloaded.file
             when (request.kind) {
                 PluginMediaKind.IMAGE -> publishImage(root, request, downloaded, context.applicationContext, sessionKey)
@@ -197,66 +189,6 @@ internal object PluginMultimodalToolBridge {
         return AgentModelClient.ToolResult(content = content.toString(), command = payload.encode())
     }
 
-    private fun download(
-        request: PluginMediaRequest,
-        context: Context,
-        runController: AgentRunController,
-    ): DownloadedMedia {
-        val limit = when (request.kind) {
-            PluginMediaKind.IMAGE -> MAX_IMAGE_BYTES
-            PluginMediaKind.VIDEO -> MAX_VIDEO_BYTES
-            PluginMediaKind.AUDIO -> MAX_AUDIO_BYTES
-        }
-        val client = AgentHttpClient.toolClient.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-        var lastFailure: Throwable? = null
-        repeat(MAX_ATTEMPTS) { attempt ->
-            runController.throwIfCancelled()
-            var tempFile: File? = null
-            try {
-                val call = client.newCall(Request.Builder().url(request.url).get().build())
-                call.execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("媒体服务返回 HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("媒体服务没有返回内容")
-                    val length = body.contentLength()
-                    if (length > limit) throw IOException("媒体内容超过 ${limit / (1024 * 1024)} MiB 限制")
-                    val mimeType = body.contentType()?.toString()?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-                    if (!mimeType.startsWith(request.kind.mimePrefix)) {
-                        throw IOException("响应不是 ${request.kind.mimePrefix}* 媒体内容")
-                    }
-                    val targetFile = File.createTempFile("eta_plugin_media_", ".part", context.cacheDir)
-                    tempFile = targetFile
-                    var total = 0L
-                    body.byteStream().use { input ->
-                        targetFile.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                runController.throwIfCancelled()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                if (total > limit) throw IOException("媒体内容超过 ${limit / (1024 * 1024)} MiB 限制")
-                                output.write(buffer, 0, count)
-                            }
-                        }
-                    }
-                    if (total <= 0L) throw IOException("媒体内容为空")
-                    return DownloadedMedia(targetFile, mimeType)
-                }
-            } catch (cancelled: AgentRunCancelledException) {
-                runCatching { tempFile?.delete() }
-                throw cancelled
-            } catch (failure: Throwable) {
-                runCatching { tempFile?.delete() }
-                lastFailure = failure
-                if (attempt + 1 < MAX_ATTEMPTS) Thread.sleep(750L)
-            }
-        }
-        throw IOException(lastFailure?.message ?: "媒体下载失败")
-    }
-
     private fun errorPayload(request: PluginMediaRequest, message: String): String? = when (request.kind) {
         PluginMediaKind.IMAGE -> GeneratedImageActivityPayload(
             prompt = request.prompt,
@@ -295,5 +227,4 @@ internal object PluginMultimodalToolBridge {
             command = payload,
         )
 
-    private data class DownloadedMedia(val file: File, val mimeType: String)
 }

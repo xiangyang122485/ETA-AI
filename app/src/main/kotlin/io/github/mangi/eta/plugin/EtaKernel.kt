@@ -499,8 +499,10 @@ internal object EtaKernel {
     internal fun builtinComposition(): PluginCompositionSpec {
         val context = applicationContext ?: return BuiltinPlugins.defaultComposition
         val store = SharedPreferencesPluginStateStore(context)
-        return runCatching { store.builtinCompositionJson()?.let(PluginCompositionCodec::decode) }
-            .getOrNull() ?: BuiltinPlugins.defaultComposition
+        return runCatching {
+            store.builtinCompositionJson()?.let(PluginCompositionCodec::decode)
+                ?.let(BuiltinPlugins::withNewDefaults)
+        }.getOrNull() ?: BuiltinPlugins.defaultComposition
     }
 
     internal fun saveBuiltinComposition(json: String) {
@@ -1119,6 +1121,7 @@ internal object EtaKernel {
         val stateStore = SharedPreferencesPluginStateStore(appContext)
         var selectedComposition = builtinComposition ?: runCatching {
             stateStore.builtinCompositionJson()?.let(PluginCompositionCodec::decode)
+                ?.let(BuiltinPlugins::withNewDefaults)
         }.onFailure { failure ->
             AndroidAgentLogger.error("plugin kernel: persisted builtin composition rejected; using default composition", failure)
         }.getOrNull() ?: BuiltinPlugins.defaultComposition
@@ -1193,6 +1196,24 @@ internal object EtaKernel {
                     generation = generation,
                     script = script,
                     executor = EtapTtsScriptProviderFactory.isolatedExecutor(appContext),
+                )
+            },
+            multimodalProviderContributionFactory = { ownerId, generation, definition ->
+                io.github.mangi.eta.agent.multimodal.EtapMultimodalProviderFactory.contributions(
+                    ownerId = ownerId,
+                    definition = definition,
+                    context = appContext,
+                    execute = { script, argumentsJson, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("MULTIMODAL_PROVIDER_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapMultimodalProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = script,
+                            argumentsJson = argumentsJson,
+                            isCancelled = cancelled,
+                        )
+                    },
                 )
             },
             executionBackendExecutorFactory = ::executionBackendExecutor,

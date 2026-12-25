@@ -35,6 +35,8 @@ internal data class AudioGenProviderConfig(
 internal data class AudioGenSettings(
     val enabled: Boolean = false,
     val backend: AudioGenBackend = AudioGenBackend.OPENAI_COMPATIBLE,
+    /** 非空时由对应插件服务商接管；为空表示使用内置 `backend` 通道。 */
+    val providerId: String = "",
     val defaultVoice: String = "alloy",
     val defaultSpeed: Float = 1.0f,
     val openAi: AudioGenProviderConfig = AudioGenProviderConfig(

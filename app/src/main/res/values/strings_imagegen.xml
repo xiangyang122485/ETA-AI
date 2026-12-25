@@ -231,4 +231,9 @@
     <string name="imagegen_http_error_summary">%1$s request failed (HTTP %2$d): %3$s</string>
     <string name="imagegen_http_error_summary_with_code">%1$s request failed (HTTP %2$d / %3$s): %4$s</string>
     <string name="imagegen_deprecation_gpt_image_1">OpenAI has retired gpt-image-1. Switch to gpt-image-2.6-flare, gpt-image-2.5-flare, or gpt-image-1.5 instead.</string>
+    <string name="multimodal_provider_plugin_label">Plugin · %1$s</string>
+    <string name="multimodal_provider_plugin_hint">Provided by plugin “%1$s”. Configure its parameters in Settings → Plugins.</string>
+    <string name="multimodal_provider_plugin_summary_fallback">Third-party plugin provider</string>
+    <string name="multimodal_provider_unavailable">The selected plugin provider is unavailable. Choose another provider.</string>
+    <string name="multimodal_provider_error_disabled">AI image generation is disabled. Enable it first.</string>
 </resources>

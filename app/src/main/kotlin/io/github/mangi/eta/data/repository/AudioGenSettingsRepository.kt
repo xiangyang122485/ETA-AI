@@ -31,6 +31,7 @@ internal class AudioGenCredentialsUnavailable : IllegalStateException(
 internal data class AudioGenRuntimeConfig(
     val enabled: Boolean,
     val backend: AudioGenBackend,
+    val providerId: String = "",
     val model: String,
     val baseUrl: String,
     val apiKey: String,
@@ -91,7 +92,7 @@ internal object AudioGenSettingsRepository {
         val settings = settingsOverride ?: runCatching { settings() }.getOrDefault(AudioGenSettings())
         val credentials = credentialsOverride ?: runCatching { credentials(context) }.getOrDefault(AudioGenCredentials())
         val providers = runCatching { ProviderRepository.allProviders() }.getOrDefault(emptyList())
-        resolveRuntimeConfigPure(settings, credentials, providers)
+        resolveRuntimeConfigPure(settings, credentials, providers).copy(providerId = settings.providerId.trim())
     }
 
     internal fun resolveRuntimeConfigPure(

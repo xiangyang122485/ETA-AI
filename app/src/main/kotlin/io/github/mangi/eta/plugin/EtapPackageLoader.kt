@@ -181,6 +181,7 @@ internal data class LoadedEtapPackage(
     val observers: List<EtapObserverDefinition> = emptyList(),
     val browserSessionProviders: List<EtapBrowserSessionProviderDefinition> = emptyList(),
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
+    val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
     val dexEntry: String? = null,
@@ -305,6 +306,11 @@ internal data class LoadedEtapPackage(
             ttsProviders.forEach { definition ->
                 val registrar = context as? EtapTtsProviderRegistrar
                     ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP TTS host registrar is unavailable")
+                registrar.register(definition)
+            }
+            multimodalProviders.forEach { definition ->
+                val registrar = context as? EtapMultimodalProviderRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP multimodal provider host registrar is unavailable")
                 registrar.register(definition)
             }
             executionBackends.forEach { definition ->
@@ -533,6 +539,7 @@ internal object EtapPackageLoader {
     const val MAX_TOOLS = 16
     const val MAX_HOOKS = 32
     const val MAX_PROVIDER_ADAPTERS = 8
+    const val MAX_MULTIMODAL_PROVIDERS = 8
     const val MAX_SKILLS = 16
     const val MAX_SKILL_PROVIDERS = 4
     const val MAX_WEB_ROUTES = 16
@@ -568,6 +575,7 @@ internal object EtapPackageLoader {
 
     private const val MANIFEST_ENTRY = "manifest.json"
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
+    private val MULTIMODAL_PROVIDER_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val DEX_ENTRY_PATH = Regex("^dex/[a-zA-Z0-9._-]{1,80}\\.dex$")
     private val DEX_CLASS_NAME = Regex("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+$")
     private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
@@ -596,13 +604,13 @@ internal object EtapPackageLoader {
                 require(seenNames.add(entry.name)) { "ETAP_ENTRY_INVALID" }
                 require(seenNames.size <= MAX_ENTRIES) { "ETAP_TOO_MANY_ENTRIES" }
                 if (entry.isDirectory) {
-                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" ||
+                    require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" || entry.name == "providers/" ||
                         SIDECAR_DIRECTORY_PATH.matches(entry.name) ||
                         entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/"
                     ) { "ETAP_ENTRY_PATH_INVALID" }
                     continue
                 }
-                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || SIDECAR_SCRIPT_PATH.matches(entry.name) ||
+                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || MULTIMODAL_PROVIDER_SCRIPT_PATH.matches(entry.name) || SIDECAR_SCRIPT_PATH.matches(entry.name) ||
                     THEME_ASSET_PATH.matches(entry.name) || DEX_ENTRY_PATH.matches(entry.name)) {
                     "ETAP_ENTRY_PATH_INVALID"
                 }
@@ -955,6 +963,53 @@ internal object EtapPackageLoader {
                 }
             }
             require((PluginCapability.TTS in manifest.capabilities) == ttsProviders.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val multimodalProvidersJson = packageJson.optJSONArray("multimodalProviders")
+            require(!packageJson.has("multimodalProviders") || multimodalProvidersJson != null) {
+                "ETAP_MULTIMODAL_PROVIDERS_INVALID"
+            }
+            require((multimodalProvidersJson?.length() ?: 0) <= MAX_MULTIMODAL_PROVIDERS) {
+                "ETAP_MULTIMODAL_PROVIDER_COUNT_INVALID"
+            }
+            val multimodalProviderIds = mutableSetOf<String>()
+            val multimodalProviders = (0 until (multimodalProvidersJson?.length() ?: 0)).map { providerIndex ->
+                val provider = multimodalProvidersJson!!.opt(providerIndex) as? JSONObject
+                    ?: error("ETAP_MULTIMODAL_PROVIDER_INVALID")
+                requireKeys(provider, setOf("providerId", "kinds", "label", "summary", "script"), setOf("providerId", "kinds", "label", "script"))
+                require(provider.opt("providerId") is String && provider.opt("kinds") is org.json.JSONArray &&
+                    provider.opt("label") is String && provider.opt("script") is String &&
+                    (!provider.has("summary") || provider.opt("summary") is String)
+                ) { "ETAP_MULTIMODAL_PROVIDER_INVALID" }
+                val id = provider.getString("providerId")
+                require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id) && multimodalProviderIds.add(id)) {
+                    "ETAP_MULTIMODAL_PROVIDER_ID_INVALID"
+                }
+                val kindsJson = provider.getJSONArray("kinds")
+                require(kindsJson.length() in 1..3) { "ETAP_MULTIMODAL_PROVIDER_KINDS_INVALID" }
+                val kinds = (0 until kindsJson.length()).map { kindIndex ->
+                    val wire = (kindsJson.opt(kindIndex) as? String) ?: error("ETAP_MULTIMODAL_PROVIDER_KINDS_INVALID")
+                    MultimodalProviderKind.fromWire(wire) ?: error("ETAP_MULTIMODAL_PROVIDER_KINDS_INVALID")
+                }
+                require(kinds.distinct().size == kinds.size) { "ETAP_MULTIMODAL_PROVIDER_KINDS_INVALID" }
+                val label = provider.getString("label")
+                val summary = provider.optString("summary")
+                require(label.isNotBlank() && label.length <= 64 && label.none(Char::isISOControl)) {
+                    "ETAP_MULTIMODAL_PROVIDER_INVALID"
+                }
+                require(summary.length <= 240 && summary.none(Char::isISOControl)) {
+                    "ETAP_MULTIMODAL_PROVIDER_INVALID"
+                }
+                val scriptPath = provider.getString("script")
+                require(MULTIMODAL_PROVIDER_SCRIPT_PATH.matches(scriptPath) &&
+                    usedScripts.add(scriptPath) && usedEntries.add(scriptPath)
+                ) { "ETAP_MULTIMODAL_PROVIDER_SCRIPT_INVALID" }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_MULTIMODAL_PROVIDER_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), MAX_SCRIPT_BYTES, expanded))
+                    .also { require(it.isNotBlank() && it.length <= MAX_SCRIPT_BYTES) { "ETAP_MULTIMODAL_PROVIDER_SCRIPT_INVALID" } }
+                EtapMultimodalProviderDefinition(id, kinds.toSet(), label, summary, script)
+            }
+            require(multimodalProviders.isEmpty() || PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             require(!packageJson.has("executionBackends") || packageJson.opt("executionBackends") is org.json.JSONArray) {
@@ -2037,6 +2092,7 @@ internal object EtapPackageLoader {
                 observers = observers,
                 browserSessionProviders = browserSessionProviders,
                 ttsProviders = ttsProviders,
+                multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
             )
@@ -2251,6 +2307,19 @@ internal object EtapPackageLoader {
             require(PAYLOAD_ID.matches(provider.id) && provider.script.isNotBlank() &&
                 provider.script.length <= MAX_SCRIPT_BYTES
             ) { "ETAP_TTS_PROVIDER_INVALID" }
+        }
+        require(packageDefinition.multimodalProviders.size <= MAX_MULTIMODAL_PROVIDERS) {
+            "ETAP_MULTIMODAL_PROVIDER_COUNT_INVALID"
+        }
+        packageDefinition.multimodalProviders.forEach { provider ->
+            require(PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities &&
+                PluginCapability.NETWORK in manifest.capabilities
+            ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
+            require(PAYLOAD_ID.matches(provider.id) && provider.kinds.isNotEmpty() &&
+                provider.label.isNotBlank() && provider.label.length <= 64 && provider.label.none(Char::isISOControl) &&
+                provider.summary.length <= 240 && provider.summary.none(Char::isISOControl) &&
+                provider.script.isNotBlank() && provider.script.length <= MAX_SCRIPT_BYTES
+            ) { "ETAP_MULTIMODAL_PROVIDER_INVALID" }
         }
         require(packageDefinition.executionBackends.size <= MAX_EXECUTION_BACKENDS &&
             (PluginCapability.EXECUTION_BACKEND in manifest.capabilities) == packageDefinition.executionBackends.isNotEmpty()
@@ -2964,6 +3033,7 @@ internal object EtapPackageLoader {
                 packageDefinition.toolReviews.isEmpty() && packageDefinition.providerAdapters.isEmpty() &&
                 packageDefinition.executionEnvironments.isEmpty() && packageDefinition.observers.isEmpty() &&
                 packageDefinition.browserSessionProviders.isEmpty() && packageDefinition.ttsProviders.isEmpty() &&
+                packageDefinition.multimodalProviders.isEmpty() &&
                 packageDefinition.executionBackends.isEmpty() && packageDefinition.settingsSchema == null
         ) { "ETAP_DEX_PAYLOAD_INVALID" }
     }
