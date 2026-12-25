@@ -362,7 +362,9 @@ class PluginHost(
     private fun externalRegistrationPlan(packageDefinition: LoadedEtapPackage): PluginRegistrationPlan {
         EtapPackageLoader.validateLoadedPackage(packageDefinition)
         val manifest = packageDefinition.manifest
-        require(!manifest.defaultEnabled && manifest.runtime == PluginRuntime.JS && manifest.maxCrashes == 1) {
+        require(!manifest.defaultEnabled && manifest.runtime in setOf(PluginRuntime.JS, PluginRuntime.DEX) &&
+            manifest.maxCrashes == 1
+        ) {
             "ETAP_PACKAGE_POLICY_INVALID"
         }
         val packageCapabilities = setOf(
@@ -423,7 +425,7 @@ class PluginHost(
             (PluginCapability.STORAGE in manifest.capabilities) ==
                 packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
-        require(!manifest.essential && manifest.entry == null) {
+        require(!manifest.essential && manifest.entry == packageDefinition.dexEntry) {
             "ETAP_MANIFEST_POLICY_INVALID"
         }
         require((PluginCapability.SKILLS in manifest.capabilities) ==
@@ -464,7 +466,8 @@ class PluginHost(
                 packageDefinition.workflows.isNotEmpty() || packageDefinition.toolReviews.isNotEmpty() ||
                 packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
                 packageDefinition.webRoutes.isNotEmpty() ||
-                packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty(),
+                packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty() ||
+                packageDefinition.dexClassName != null,
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() ||
@@ -2729,6 +2732,8 @@ class PluginHost(
             requireCurrentContext()
             logger("[${manifest.id}] $message")
         }
+
+        override fun hostFilesDir(): File? = this@PluginHost.pluginFilesDir
     }
 
     companion object {

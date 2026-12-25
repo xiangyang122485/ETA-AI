@@ -13,6 +13,7 @@ import io.github.mangi.eta.kernel.EtaUiSlotContribution
 import io.github.mangi.eta.kernel.EtaUiSlotValidationException
 import io.github.mangi.eta.kernel.EtaUiSlotValidator
 import io.github.mangi.eta.kernel.EtaUiSlots
+import io.github.mangi.eta.plugin.dex.DexPluginRuntime
 import io.github.mangi.eta.kernel.EtaUiTextStyle
 import io.github.mangi.eta.kernel.EtaUiTone
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -33,6 +34,7 @@ internal data class EtapToolDefinition(
     val fileOperation: String? = null,
     val sidecarPluginId: String? = null,
     val sidecarToolName: String? = null,
+    val dex: Boolean = false,
 )
 
 internal data class EtapStaticFeatureDefinition(
@@ -181,10 +183,38 @@ internal data class LoadedEtapPackage(
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
+    val dexEntry: String? = null,
+    val dexClassName: String? = null,
+    val dexBytes: ByteArray? = null,
 ) {
     fun asPlugin(): EtaPlugin = object : EtaPlugin {
+        private var dexRuntime: DexPluginRuntime? = null
+
         override fun enable(context: PluginContext) {
+            val className = dexClassName
+            if (className != null) {
+                val filesDir = context.hostFilesDir()
+                    ?: throw PluginException("DEX_PLUGIN_STORAGE_UNAVAILABLE", "host storage is unavailable for dex plugin")
+                val runtime = DexPluginRuntime(
+                    pluginId = context.ownerId,
+                    className = className,
+                    dexBytes = requireNotNull(dexBytes) { "DEX_PLUGIN_PAYLOAD_MISSING" },
+                    pluginDataDir = PluginStoragePaths.dexPluginDir(filesDir, context.ownerId),
+                    logger = context::log,
+                )
+                runtime.load()
+                dexRuntime = runtime
+            }
+            try {
             (tools + sidecarTools).forEach { tool ->
+                val handler = if (tool.dex) {
+                    { argumentsJson: String ->
+                        (dexRuntime ?: throw PluginException("DEX_PLUGIN_NOT_LOADED", "dex plugin ${context.ownerId} is not loaded"))
+                            .invoke(tool.name, argumentsJson)
+                    }
+                } else {
+                    null
+                }
                 context.contribute(
                     ExtensionPoints.AGENT_TOOLS,
                     AgentToolContribution(
@@ -197,6 +227,7 @@ internal data class LoadedEtapPackage(
                         fileOperation = tool.fileOperation,
                         sidecarPluginId = tool.sidecarPluginId,
                         sidecarToolName = tool.sidecarToolName,
+                        handler = handler,
                     ),
                 )
             }
@@ -421,6 +452,16 @@ internal data class LoadedEtapPackage(
                     )
                 }
             }
+            } catch (failure: Throwable) {
+                dexRuntime?.close()
+                dexRuntime = null
+                throw failure
+            }
+        }
+
+        override fun disable(context: PluginContext) {
+            dexRuntime?.close()
+            dexRuntime = null
         }
     }
 }
@@ -484,6 +525,7 @@ private class EtapBrowserProviderSession(
 internal object EtapPackageLoader {
     const val MAX_ARCHIVE_BYTES = 4 * 1024 * 1024L
     const val MAX_EXPANDED_BYTES = 4 * 1024 * 1024
+    const val MAX_DEX_BYTES = 3 * 1024 * 1024
     const val MAX_MANIFEST_BYTES = 128 * 1024
     const val MAX_SCRIPT_BYTES = 128 * 1024
     const val MAX_SKILL_INSTRUCTIONS_BYTES = 64 * 1024
@@ -526,6 +568,8 @@ internal object EtapPackageLoader {
 
     private const val MANIFEST_ENTRY = "manifest.json"
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
+    private val DEX_ENTRY_PATH = Regex("^dex/[a-zA-Z0-9._-]{1,80}\\.dex$")
+    private val DEX_CLASS_NAME = Regex("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+$")
     private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
     private val SIDECAR_DIRECTORY_PATH = Regex("^sidecar/([a-zA-Z0-9][a-zA-Z0-9._-]{0,59}/)*$")
     private val SIDECAR_RELATIVE_ENTRY = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
@@ -558,7 +602,8 @@ internal object EtapPackageLoader {
                     ) { "ETAP_ENTRY_PATH_INVALID" }
                     continue
                 }
-                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || SIDECAR_SCRIPT_PATH.matches(entry.name) || THEME_ASSET_PATH.matches(entry.name)) {
+                require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || SIDECAR_SCRIPT_PATH.matches(entry.name) ||
+                    THEME_ASSET_PATH.matches(entry.name) || DEX_ENTRY_PATH.matches(entry.name)) {
                     "ETAP_ENTRY_PATH_INVALID"
                 }
                 entries[entry.name] = entry
@@ -588,6 +633,10 @@ internal object EtapPackageLoader {
             rejectUnsupportedTrustMetadata(packageJson)
             rejectUnsupportedTrustMetadata(manifestJson)
             val manifest = PluginManifest.fromJson(manifestJson)
+            if (manifest.runtime == PluginRuntime.DEX) {
+                require(!packageJson.has("settings")) { "ETAP_DEX_SETTINGS_UNSUPPORTED" }
+                return loadDexPackage(zip, entries, expanded, packageJson, manifest)
+            }
             require(packageJson.opt("settings") == null || packageJson.opt("settings") is JSONObject) {
                 "ETAP_SETTINGS_FIELDS_INVALID"
             }
@@ -2127,6 +2176,11 @@ internal object EtapPackageLoader {
 
     internal fun validateLoadedPackage(packageDefinition: LoadedEtapPackage) {
         val manifest = packageDefinition.manifest
+        if (manifest.runtime == PluginRuntime.DEX) {
+            validateDexPackage(packageDefinition)
+            return
+        }
+        require(manifest.runtime == PluginRuntime.JS) { "ETAP_RUNTIME_UNSUPPORTED" }
         val packageCapabilities = setOf(
             PluginCapability.TTS,
             PluginCapability.EXECUTION_BACKEND,
@@ -2787,6 +2841,129 @@ internal object EtapPackageLoader {
   }
   return parsed.result;
 })()"""
+    }
+
+    private fun loadDexPackage(
+        zip: ZipFile,
+        entries: Map<String, java.util.zip.ZipEntry>,
+        expanded: IntArray,
+        packageJson: JSONObject,
+        manifest: PluginManifest,
+    ): LoadedEtapPackage {
+        require(manifest.capabilities == setOf(PluginCapability.AGENT_TOOLS)) {
+            "ETAP_DEX_CAPABILITY_SET_INVALID"
+        }
+        require(!manifest.defaultEnabled && manifest.maxCrashes == 1 && !manifest.essential) {
+            "ETAP_DEX_MANIFEST_POLICY_INVALID"
+        }
+        val entryPath = manifest.entry ?: error("ETAP_DEX_ENTRY_REQUIRED")
+        require(DEX_ENTRY_PATH.matches(entryPath)) { "ETAP_DEX_ENTRY_INVALID" }
+        require(entries.keys == setOf(MANIFEST_ENTRY, entryPath)) { "ETAP_DEX_PAYLOAD_INVALID" }
+        val allowedRootKeys = setOf("manifest", "dex", "tools")
+        require(packageJson.keys().asSequence().all { it in allowedRootKeys }) { "ETAP_DEX_PAYLOAD_INVALID" }
+        val dexJson = packageJson.optJSONObject("dex") ?: error("ETAP_DEX_DESCRIPTOR_REQUIRED")
+        requireKeys(dexJson, setOf("className"), setOf("className"))
+        val className = dexJson.getString("className")
+        require(DEX_CLASS_NAME.matches(className)) { "ETAP_DEX_CLASS_INVALID" }
+        val toolsJson = packageJson.optJSONArray("tools") ?: error("ETAP_DEX_TOOLS_REQUIRED")
+        require(toolsJson.length() in 1..MAX_TOOLS) { "ETAP_TOOL_COUNT_INVALID" }
+        val toolNames = mutableSetOf<String>()
+        val tools = (0 until toolsJson.length()).map { index ->
+            val descriptor = toolsJson.getJSONObject(index)
+            requireKeys(descriptor, setOf("name", "schema", "risk"), setOf("name", "schema"))
+            val name = descriptor.getString("name")
+            require(toolNames.add(name)) { "ETAP_TOOL_DUPLICATE" }
+            val risk = runCatching {
+                PluginToolRisk.valueOf(descriptor.optString("risk", PluginToolRisk.HIGH_RISK.name))
+            }.getOrElse { error("ETAP_TOOL_RISK_INVALID") }
+            val schema = descriptor.getJSONObject("schema")
+            val function = schema.optJSONObject("function")
+            val parameters = function?.optJSONObject("parameters")
+            require(schema.optString("type") == "function" && function?.optString("name") == name &&
+                parameters?.optString("type") == "object"
+            ) { "ETAP_TOOL_SCHEMA_INVALID" }
+            runCatching {
+                AgentToolContribution(
+                    name = name,
+                    schema = schema,
+                    risk = risk,
+                    requiredCapabilities = emptySet(),
+                    handler = { "" },
+                )
+            }.getOrElse { error("ETAP_TOOL_SCHEMA_INVALID") }
+            EtapToolDefinition(
+                name = name,
+                schema = schema,
+                script = null,
+                risk = risk,
+                dex = true,
+            )
+        }
+        val dexBytes = readBounded(zip.getInputStream(entries.getValue(entryPath)), MAX_DEX_BYTES, expanded)
+        require(isDexPayload(dexBytes)) { "ETAP_DEX_BYTES_INVALID" }
+        return LoadedEtapPackage(
+            manifest = manifest,
+            tools = tools,
+            dexEntry = entryPath,
+            dexClassName = className,
+            dexBytes = dexBytes,
+        )
+    }
+
+    private fun validateDexPackage(packageDefinition: LoadedEtapPackage) {
+        val manifest = packageDefinition.manifest
+        require(!manifest.defaultEnabled && manifest.maxCrashes == 1 && !manifest.essential) {
+            "ETAP_DEX_MANIFEST_POLICY_INVALID"
+        }
+        require(manifest.capabilities == setOf(PluginCapability.AGENT_TOOLS)) {
+            "ETAP_DEX_CAPABILITY_SET_INVALID"
+        }
+        val entryPath = manifest.entry
+        require(entryPath != null && DEX_ENTRY_PATH.matches(entryPath) && entryPath == packageDefinition.dexEntry) {
+            "ETAP_DEX_ENTRY_INVALID"
+        }
+        val className = packageDefinition.dexClassName
+        require(className != null && DEX_CLASS_NAME.matches(className)) { "ETAP_DEX_CLASS_INVALID" }
+        val dexBytes = packageDefinition.dexBytes
+        require(dexBytes != null && dexBytes.size <= MAX_DEX_BYTES && isDexPayload(dexBytes)) {
+            "ETAP_DEX_BYTES_INVALID"
+        }
+        require(packageDefinition.tools.size in 1..MAX_TOOLS) { "ETAP_TOOL_COUNT_INVALID" }
+        val names = mutableSetOf<String>()
+        packageDefinition.tools.forEach { tool ->
+            require(tool.dex && tool.script == null && tool.browserAction == null && tool.fileOperation == null &&
+                tool.sidecarPluginId == null && tool.sidecarToolName == null && tool.requiredCapabilities.isEmpty() &&
+                names.add(tool.name)
+            ) { "ETAP_DEX_TOOL_INVALID" }
+            runCatching {
+                AgentToolContribution(tool.name, tool.schema, tool.risk, emptySet(), handler = { "" })
+            }.getOrElse { error("ETAP_TOOL_SCHEMA_INVALID") }
+        }
+        require(
+            packageDefinition.skills.isEmpty() && packageDefinition.skillProviders.isEmpty() &&
+                packageDefinition.webRoutes.isEmpty() && packageDefinition.sidecarPlugins.isEmpty() &&
+                packageDefinition.sidecarTools.isEmpty() && packageDefinition.promptSegments.isEmpty() &&
+                packageDefinition.promptPresets.isEmpty() && packageDefinition.uiPages.isEmpty() &&
+                packageDefinition.browserUi.isEmpty() && packageDefinition.themes.isEmpty() &&
+                packageDefinition.startupAnimations.isEmpty() && packageDefinition.features.isEmpty() &&
+                packageDefinition.chatSlots.isEmpty() && packageDefinition.middleware.isEmpty() &&
+                packageDefinition.mcpServers.isEmpty() && packageDefinition.contextSources.isEmpty() &&
+                packageDefinition.schedulerTasks.isEmpty() && packageDefinition.backgroundEvents.isEmpty() &&
+                packageDefinition.hooks.isEmpty() && packageDefinition.workflows.isEmpty() &&
+                packageDefinition.toolReviews.isEmpty() && packageDefinition.providerAdapters.isEmpty() &&
+                packageDefinition.executionEnvironments.isEmpty() && packageDefinition.observers.isEmpty() &&
+                packageDefinition.browserSessionProviders.isEmpty() && packageDefinition.ttsProviders.isEmpty() &&
+                packageDefinition.executionBackends.isEmpty() && packageDefinition.settingsSchema == null
+        ) { "ETAP_DEX_PAYLOAD_INVALID" }
+    }
+
+    private fun isDexPayload(bytes: ByteArray): Boolean {
+        if (bytes.size < 112 || bytes[7] != 0.toByte()) return false
+        val header = "dex\n"
+        for (index in header.indices) {
+            if (bytes[index] != header[index].code.toByte()) return false
+        }
+        return (4..6).all { bytes[it] in '0'.code.toByte()..'9'.code.toByte() }
     }
 
     private fun readBounded(
