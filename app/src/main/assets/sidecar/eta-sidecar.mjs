@@ -18,6 +18,7 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(argValue('--port', '17890'));
 const tokenFile = argValue('--token-file', '');
 const pluginsDir = path.resolve(argValue('--plugins', path.join(scriptDir, 'plugins')));
+const dataDir = path.resolve(argValue('--data-dir', path.join(path.dirname(pluginsDir), 'plugin-data')));
 let token = argValue('--token', process.env.ETA_SIDECAR_TOKEN || '');
 if (!token && tokenFile) {
   try {
@@ -58,6 +59,9 @@ const PLUGIN_EVENT_LISTENER_LIMIT = 32;
 const PLUGIN_EVENT_LISTENERS_PER_EVENT_LIMIT = 64;
 const PLUGIN_EVENT_RECURSION_LIMIT = 8;
 const PLUGIN_EVENT_RESERVED = new Set(['ready', 'dispose']);
+const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const PLUGIN_STORAGE_KEY_LIMIT = 128;
+const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger']);
 const PLUGIN_CAPABILITIES = ['node.info', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
@@ -320,6 +324,99 @@ function cordisInjectNames(mod) {
   return required;
 }
 
+function createPluginStorage(pluginId) {
+  const file = path.join(dataDir, `${pluginId}.json`);
+  const validateKey = (key) => {
+    if (typeof key !== 'string' || !PLUGIN_STORAGE_KEY_PATTERN.test(key)) {
+      throw codedError('PLUGIN_STORAGE_INVALID', 'storage key is invalid');
+    }
+  };
+  const normalizeValue = (value) => {
+    let text;
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      throw codedError('PLUGIN_STORAGE_INVALID', 'storage value is not JSON serializable');
+    }
+    if (text === undefined) throw codedError('PLUGIN_STORAGE_INVALID', 'storage value is not JSON serializable');
+    return JSON.parse(text);
+  };
+  const readFile = () => {
+    let stat;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      return {};
+    }
+    try {
+      if (!stat.isFile() || stat.size < 2 || stat.size > PLUGIN_STORAGE_BYTES_LIMIT) throw new Error('size');
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('shape');
+      return parsed;
+    } catch (error) {
+      console.warn(`[eta-sidecar:${pluginId}] storage file is invalid, starting empty:`, String(error));
+      try { fs.renameSync(file, `${file}.corrupt-${Date.now()}`); } catch {}
+      return {};
+    }
+  };
+  const writeText = (text) => {
+    if (Buffer.byteLength(text, 'utf8') > PLUGIN_STORAGE_BYTES_LIMIT) {
+      throw codedError('PLUGIN_STORAGE_LIMIT', 'storage is too large');
+    }
+    const temp = `${file}.${process.pid}.tmp`;
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(temp, text, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(temp, file);
+    } catch {
+      try { fs.rmSync(temp, { force: true }); } catch {}
+      throw codedError('PLUGIN_STORAGE_UNAVAILABLE', 'storage is not writable');
+    }
+  };
+  let data = readFile();
+  return {
+    get(key, fallback = null) {
+      validateKey(key);
+      if (!Object.prototype.hasOwnProperty.call(data, key)) {
+        return fallback === undefined ? null : normalizeValue(fallback);
+      }
+      return normalizeValue(data[key]);
+    },
+    set(key, value) {
+      validateKey(key);
+      const normalized = normalizeValue(value);
+      if (!Object.prototype.hasOwnProperty.call(data, key) && Object.keys(data).length >= PLUGIN_STORAGE_KEY_LIMIT) {
+        throw codedError('PLUGIN_STORAGE_LIMIT', 'too many storage keys');
+      }
+      const next = { ...data, [key]: normalized };
+      writeText(JSON.stringify(next));
+      data = next;
+      return true;
+    },
+    delete(key) {
+      validateKey(key);
+      if (!Object.prototype.hasOwnProperty.call(data, key)) return false;
+      const next = { ...data };
+      delete next[key];
+      writeText(JSON.stringify(next));
+      data = next;
+      return true;
+    },
+    has(key) {
+      validateKey(key);
+      return Object.prototype.hasOwnProperty.call(data, key);
+    },
+    keys() {
+      return Object.keys(data).sort();
+    },
+    clear() {
+      writeText('{}');
+      data = {};
+      return true;
+    },
+  };
+}
+
 function createPluginEventBus() {
   const listeners = new Map();
   const perPlugin = new Map();
@@ -565,6 +662,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     },
     tools: toolsFacade,
     systemPrompt: systemPromptFacade,
+    storage: createPluginStorage(meta.id),
   };
   try {
     await withTimeout(Promise.resolve().then(() => apply(ctx, config)).then(async () => {
@@ -618,9 +716,11 @@ async function instantiatePlugin(meta, serviceValues, eventBus) {
   const methods = new Map();
   const provided = new Map();
   const config = JSON.parse(JSON.stringify(meta.config || {}));
+  const storage = createPluginStorage(meta.id);
   const ctx = Object.freeze({
     pluginId: meta.id,
     config,
+    storage,
     registerMethod(name, handler) {
       if (typeof name !== 'string' || !PLUGIN_METHOD_PATTERN.test(name)) {
         throw codedError('PLUGIN_METHOD_INVALID', 'invalid method name');

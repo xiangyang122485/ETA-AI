@@ -195,7 +195,7 @@ internal object DshPackageCompat {
                 if (description.isNotEmpty()) appendLine().appendLine(description)
                 if (cordisEntry != null) {
                     appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 QuickJS 沙箱中执行。")
-                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit 事件与在 provides/requires 中声明的自定义服务；依赖 npm 包或未声明宿主服务的模块可能初始化失败。")
+                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit 事件/storage 持久化与在 provides/requires 中声明的自定义服务；依赖 npm 包或未声明宿主服务的模块可能初始化失败。")
                     if (generatedTools.length() > 0) {
                         appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名与风险等级可在 sidecarTools 中覆盖。")
                     }

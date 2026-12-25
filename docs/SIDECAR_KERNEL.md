@@ -105,4 +105,11 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 内置模式下，`EtaLinuxSidecarHost` 部署插件清单时用覆盖值替换 `sidecarPlugins[].config`；插件清单摘要变化会触发 `ensureStarted` 停旧进程并重启 Node 侧车，重启后新 `config` 传入 `apply(ctx, config)` / `setup(ctx, config)` 与 `ctx.config`，插件列表随后刷新。
   - 设置页只显示并编辑覆盖值，不回显包内默认配置中可能含有的密钥；覆盖值本身与部署后的 `plugin.json` 一样属于本机应用私有数据，不额外加密。
   - 外部回环模式不修改用户自行维护的侧车目录；界面说明会提示该模式需自行同步 `plugin.json`，保存的覆盖值会在切回内置模式或下次内置部署时生效。
+- r28 插件持久化存储
+  - Cordis `apply(ctx)` 与原生 `setup(ctx)` 均新增 `ctx.storage` 键值存储：`get(key, fallback)`、`set(key, value)`、`delete(key)`、`has(key)`、`keys()`、`clear()`；值按 JSON 深拷贝读写，外部修改引用不会污染已存数据。
+  - 每个插件独立保存为 `${dataDir}/${pluginId}.json`；`--data-dir` 未指定时默认取 `plugins` 目录的兄弟目录 `plugin-data`，内置模式由 `EtaLinuxSidecarHost` 明确传入 `/opt/eta-sidecar/plugin-data`，重载与重启侧车后数据仍保留。
+  - 边界：键名 `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`，单插件最多 128 个键，单插件存储文件最大 256 KiB；非法键或不可 JSON 序列化的值返回 `PLUGIN_STORAGE_INVALID`，超限返回 `PLUGIN_STORAGE_LIMIT`，写入失败返回 `PLUGIN_STORAGE_UNAVAILABLE`。
+  - 写入采用同目录临时文件 + rename 原子替换，文件权限 `0600`；损坏或超限的旧文件会重命名为 `.corrupt-<时间戳>` 并在日志告警后以空存储启动，不会阻止插件加载。
+  - 存储不新增宿主 RPC，也不属于安全沙箱：侧车插件本身仍拥有 Node 进程的文件与网络权限，`ctx.storage` 提供的是每插件隔离、限额与方便持久化的标准入口。
+  - `eta-sidecar.test.mjs` 新增用例验证跨插件隔离、原生/Cordis 两类入口、大小限额、非法键与 `plugins.reload` 后持久化。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

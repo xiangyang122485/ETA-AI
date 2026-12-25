@@ -147,7 +147,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 | 动态 Skill Provider（脚本枚举与按需读取） | 已落地 |
 | 插件 Web 路由（`/plugins/<owner>/<path>`、方法/体积/响应头约束） | 已落地 |
 | 插件设置 Locale、设置字段高级类型（number/url） | 已落地 |
-| Cordis/Node 可选辅内核 | 侧车配置页、加密令牌、探活、受控 RPC、能力授权、限流与熔断已落地；默认由 Eta Linux 托管 Node 进程并可按需安装 Node 运行时；侧车侧单文件插件图（服务依赖排序、方法注册、`plugins.list/invoke/invokeTool`）、Cordis/DSH 风格 `apply(ctx)` 兼容层、ETAP `sidecarPlugins` 部署与 `sidecarTools` Agent 工具桥接已落地；ESM DSH 插件可连同相对模块转换为多文件侧车包并自动生成 `sidecarTools`/`promptSegments`，Cordis 兼容层支持自定义服务注入、配置、跨插件事件总线与生命周期释放，设置页可查看插件状态/工具/提示段/调用统计、重载插件并编辑插件配置覆盖（内置模式下自动重建侧车）；运行时提示段在所属包启用且获授 `sidecar_plugin` 时以外部引用数据注入 Agent 系统提示；npm 依赖树与完整 Cordis 容器隔离尚未兼容 |
+| Cordis/Node 可选辅内核 | 侧车配置页、加密令牌、探活、受控 RPC、能力授权、限流与熔断已落地；默认由 Eta Linux 托管 Node 进程并可按需安装 Node 运行时；侧车侧单文件插件图（服务依赖排序、方法注册、`plugins.list/invoke/invokeTool`）、Cordis/DSH 风格 `apply(ctx)` 兼容层、ETAP `sidecarPlugins` 部署与 `sidecarTools` Agent 工具桥接已落地；ESM DSH 插件可连同相对模块转换为多文件侧车包并自动生成 `sidecarTools`/`promptSegments`，Cordis 兼容层支持自定义服务注入、配置、跨插件事件总线、每插件持久化存储与生命周期释放，设置页可查看插件状态/工具/提示段/调用统计、重载插件并编辑插件配置覆盖（内置模式下自动重建侧车）；运行时提示段在所属包启用且获授 `sidecar_plugin` 时以外部引用数据注入 Agent 系统提示；npm 依赖树与完整 Cordis 容器隔离尚未兼容 |
 
 ## 性能原则
 

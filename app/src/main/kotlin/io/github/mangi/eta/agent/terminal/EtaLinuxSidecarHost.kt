@@ -46,6 +46,7 @@ internal object EtaLinuxSidecarHost {
     private const val GUEST_SCRIPT = "$HOST_DIR/eta-sidecar.mjs"
     private const val GUEST_TOKEN_FILE = "$HOST_DIR/token"
     private const val GUEST_PLUGINS_DIR = "$HOST_DIR/plugins"
+    private const val GUEST_DATA_DIR = "$HOST_DIR/plugin-data"
     private const val SAMPLE_MANIFEST_ASSET = "sidecar/plugins/eta.sample.text/plugin.json"
     private const val SAMPLE_SCRIPT_ASSET = "sidecar/plugins/eta.sample.text/index.mjs"
     private const val GUEST_CWD = "/workspace"
@@ -114,7 +115,7 @@ internal object EtaLinuxSidecarHost {
             prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
         }
 
-        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE --plugins $GUEST_PLUGINS_DIR"
+        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE --plugins $GUEST_PLUGINS_DIR --data-dir $GUEST_DATA_DIR"
         val identity = if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
             ExecutionIdentity.USER
         } else {
