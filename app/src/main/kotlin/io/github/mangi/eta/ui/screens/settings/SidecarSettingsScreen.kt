@@ -611,6 +611,20 @@ private fun SidecarPluginRow(plugin: SidecarPluginPanel.PluginSummary) {
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
+        if (plugin.promptSections.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.eta_sidecar_plugin_prompts, plugin.promptSections.joinToString(", ")),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        if (plugin.configKeys.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.eta_sidecar_plugin_config_keys, plugin.configKeys.joinToString(", ")),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
         Text(
             text = stringResource(
                 R.string.eta_sidecar_plugin_stats,

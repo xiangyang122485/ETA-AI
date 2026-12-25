@@ -60,4 +60,6 @@
     <string name="eta_sidecar_plugin_tools">Tools: %1$s</string>
     <string name="eta_sidecar_plugin_stats">Calls %1$d · failures %2$d · timeouts %3$d · last %4$dms</string>
     <string name="eta_sidecar_plugin_error">Error: %1$s</string>
+    <string name="eta_sidecar_plugin_prompts">Prompt sections: %1$s</string>
+    <string name="eta_sidecar_plugin_config_keys">Config keys: %1$s</string>
 </resources>

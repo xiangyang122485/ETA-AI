@@ -30,6 +30,7 @@ internal object EtaSidecarPluginDeployer {
         val compat: String = "eta",
         val entry: String = "index.mjs",
         val files: Map<String, String> = emptyMap(),
+        val config: String = "{}",
     ) {
         val modules: Map<String, String>
             get() = files.ifEmpty { mapOf("index.mjs" to script) }
@@ -79,16 +80,20 @@ internal object EtaSidecarPluginDeployer {
         return sha.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
-    private fun manifestJson(bundle: Bundle): String = JSONObject()
-        .put("id", bundle.pluginId)
-        .put("name", bundle.name.trim().take(120).ifBlank { bundle.pluginId })
-        .put("version", bundle.version.trim().take(64).ifBlank { "1.0.0" })
-        .put("entry", bundle.entry)
-        .put("provides", JSONArray(bundle.provides))
-        .put("requires", JSONArray(bundle.requires))
-        .put("compat", bundle.compat)
-        .put("timeoutMs", bundle.timeoutMs.coerceIn(100, EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS))
-        .toString()
+    private fun manifestJson(bundle: Bundle): String {
+        val config = runCatching { JSONObject(bundle.config.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
+        return JSONObject()
+            .put("id", bundle.pluginId)
+            .put("name", bundle.name.trim().take(120).ifBlank { bundle.pluginId })
+            .put("version", bundle.version.trim().take(64).ifBlank { "1.0.0" })
+            .put("entry", bundle.entry)
+            .put("provides", JSONArray(bundle.provides))
+            .put("requires", JSONArray(bundle.requires))
+            .put("compat", bundle.compat)
+            .put("config", config)
+            .put("timeoutMs", bundle.timeoutMs.coerceIn(100, EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS))
+            .toString()
+    }
 
     private fun Bundle.isValid(): Boolean {
         val moduleFiles = modules
@@ -105,6 +110,8 @@ internal object EtaSidecarPluginDeployer {
                     source.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES
             } &&
             script == moduleFiles[entry] &&
+            config.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_CONFIG_BYTES &&
+            runCatching { JSONObject(config.ifBlank { "{}" }) }.isSuccess &&
             provides.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
             requires.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
             provides.distinct().size == provides.size &&

@@ -145,6 +145,7 @@ internal data class EtapSidecarPluginDefinition(
     val compat: String = "eta",
     val entry: String = "index.mjs",
     val files: Map<String, String> = emptyMap(),
+    val config: String = "{}",
 )
 
 internal data class LoadedEtapPackage(
@@ -508,6 +509,7 @@ internal object EtapPackageLoader {
     const val MAX_SIDECAR_BUNDLE_FILES = 24
     const val MAX_SIDECAR_BUNDLE_BYTES = 1024 * 1024
     const val MAX_SIDECAR_TOTAL_BYTES = 2 * 1024 * 1024
+    const val MAX_SIDECAR_CONFIG_BYTES = 8 * 1024
     const val MAX_SIDECAR_TOOLS = 8
     const val MAX_SIDECAR_TIMEOUT_MS = 15000
     const val MAX_EXECUTION_BACKENDS = 8
@@ -1198,7 +1200,7 @@ internal object EtapPackageLoader {
             var sidecarTotalBytes = 0
             val sidecarPlugins = (0 until sidecarPluginsJson.length()).map { index ->
                 val item = sidecarPluginsJson.getJSONObject(index)
-                requireKeys(item, setOf("id", "entry", "provides", "requires", "timeoutMs", "compat"), setOf("id", "entry"))
+                requireKeys(item, setOf("id", "entry", "provides", "requires", "timeoutMs", "compat", "config"), setOf("id", "entry"))
                 val id = item.getString("id")
                 require(SIDECAR_PLUGIN_ID.matches(id) && sidecarPluginIds.add(id)) {
                     "ETAP_SIDECAR_PLUGIN_ID_INVALID"
@@ -1272,6 +1274,15 @@ internal object EtapPackageLoader {
                     item.getString("compat")
                 } else "eta"
                 require(compat in setOf("eta", "cordis")) { "ETAP_SIDECAR_PLUGIN_COMPAT_INVALID" }
+                val config = if (item.has("config")) {
+                    val configObject = item.optJSONObject("config")
+                        ?: throw IllegalArgumentException("ETAP_SIDECAR_PLUGIN_CONFIG_INVALID")
+                    val canonical = configObject.toString()
+                    require(canonical.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_CONFIG_BYTES) {
+                        "ETAP_SIDECAR_PLUGIN_CONFIG_INVALID"
+                    }
+                    canonical
+                } else "{}"
                 EtapSidecarPluginDefinition(
                     id = id,
                     script = script,
@@ -1281,6 +1292,7 @@ internal object EtapPackageLoader {
                     compat = compat,
                     entry = entryRelative,
                     files = bundleFiles,
+                    config = config,
                 )
             }
             require((PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == sidecarPlugins.isNotEmpty()) {
@@ -2388,6 +2400,8 @@ internal object EtapPackageLoader {
                         source.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_SCRIPT_BYTES
                 } &&
                 plugin.script == pluginFiles[plugin.entry] &&
+                plugin.config.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_CONFIG_BYTES &&
+                runCatching { JSONObject(plugin.config) }.isSuccess &&
                 plugin.provides.size <= MAX_SIDECAR_SERVICES && plugin.requires.size <= MAX_SIDECAR_SERVICES &&
                 plugin.provides.distinct().size == plugin.provides.size &&
                 plugin.requires.distinct().size == plugin.requires.size &&

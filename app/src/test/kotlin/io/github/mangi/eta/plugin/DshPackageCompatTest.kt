@@ -32,7 +32,10 @@ class DshPackageCompatTest {
     @Test
     fun `single entry cordis plugin is embedded as compatible sidecar module`() {
         val script = "export const name = 'demo';\n" +
-            "export function apply(ctx) { ctx.tools.register({ name: 'demo_tool', execute() { return {}; } }); }"
+            "export function apply(ctx) {\n" +
+            "  ctx.tools.register({ name: 'demo_tool', annotations: { readOnlyHint: true }, execute() { return {}; } });\n" +
+            "  ctx.systemPrompt.section({ name: 'style', order: 10, text: 'Keep answers short.' });\n" +
+            "}"
         val source = zip(
             "package/package.json" to """{"name":"demo-dsh-plugin","version":"1.0.0","main":"lib/index.js","dsh":{"bundle":{}}}""",
             "package/lib/index.js" to script,
@@ -63,6 +66,12 @@ class DshPackageCompatTest {
         assertEquals("demo_tool", bridgedTool.getString("name"))
         assertEquals("demo_tool", bridgedTool.getString("tool"))
         assertEquals("dsh.demo-dsh-plugin.cordis", bridgedTool.getString("plugin"))
+        assertEquals("READ_ONLY", bridgedTool.getString("risk"))
+        assertTrue(manifest.getJSONArray("capabilities").toString().contains(PluginCapability.PROMPT))
+        assertEquals(1, conversion.generatedPromptCount)
+        val promptSegment = etap.getJSONArray("promptSegments").getJSONObject(0)
+        assertEquals("Keep answers short.", promptSegment.getString("text"))
+        assertEquals(110, promptSegment.getInt("priority"))
         // 转换后的 ETAP 必须通过加载器，侧车插件脚本和权限能力一起生效。
         val file = java.io.File.createTempFile("dsh-compat-", ".etap")
         try {
@@ -72,6 +81,8 @@ class DshPackageCompatTest {
             assertEquals("lib/index.js", loaded.sidecarPlugins.single().entry)
             assertTrue(loaded.sidecarPlugins.single().script.contains("apply(ctx)"))
             assertEquals("demo_tool", loaded.sidecarTools.single().name)
+            assertEquals(PluginToolRisk.READ_ONLY, loaded.sidecarTools.single().risk)
+            assertEquals("Keep answers short.", loaded.promptSegments.single().text)
         } finally {
             file.delete()
         }
@@ -86,6 +97,7 @@ class DshPackageCompatTest {
             "  ctx.tools.register({\n" +
             "    name: 'multi.hello',\n" +
             "    description: 'Say hello to a target',\n" +
+            "    risk: 'action',\n" +
             "    parameters: { target: { type: 'string', required: true, description: 'Who to greet' }, style: { type: 'string', enum: ['plain', 'loud'] } },\n" +
             "    async execute(args) { return { message: args.target }; },\n" +
             "  });\n" +
@@ -115,7 +127,7 @@ class DshPackageCompatTest {
         val tool = etap.getJSONArray("sidecarTools").getJSONObject(0)
         assertEquals("multi_hello", tool.getString("name"))
         assertEquals("multi.hello", tool.getString("tool"))
-        assertEquals("HIGH_RISK", tool.getString("risk"))
+        assertEquals("ACTION", tool.getString("risk"))
         val function = tool.getJSONObject("schema").getJSONObject("function")
         assertEquals("multi_hello", function.getString("name"))
         val parameters = function.getJSONObject("parameters")
@@ -132,6 +144,7 @@ class DshPackageCompatTest {
             assertEquals(setOf("lib/index.js", "lib/tools.js"), loadedPlugin.files.keys)
             assertEquals("multi_hello", loaded.sidecarTools.single().name)
             assertTrue(loaded.sidecarTools.single().script.orEmpty().contains("multi.hello"))
+            assertEquals(PluginToolRisk.ACTION, loaded.sidecarTools.single().risk)
         } finally {
             file.delete()
         }
@@ -139,7 +152,7 @@ class DshPackageCompatTest {
 
     @Test
     fun `sidecar plugin panel parses states tools and call statistics`() {
-        val raw = """{"plugins":[{"id":"demo.multi","name":"Multi Demo","version":"1.2.3","state":"loaded","error":null,"compat":"cordis","tools":["multi_echo"],"methods":[],"stats":{"calls":4,"failures":1,"timeouts":0,"lastDurationMs":12,"lastError":"PLUGIN_EXECUTION_FAILED"}},{"id":"demo.bad","name":"Bad","version":"1.0.0","state":"failed","error":"PLUGIN_SYNTAX","compat":"eta","tools":[],"methods":[]}],"count":2}"""
+        val raw = """{"plugins":[{"id":"demo.multi","name":"Multi Demo","version":"1.2.3","state":"loaded","error":null,"compat":"cordis","tools":["multi_echo"],"methods":[],"promptSections":[{"name":"guide","order":0,"text":"x"}],"configKeys":["prefix"],"stats":{"calls":4,"failures":1,"timeouts":0,"lastDurationMs":12,"lastError":"PLUGIN_EXECUTION_FAILED"}},{"id":"demo.bad","name":"Bad","version":"1.0.0","state":"failed","error":"PLUGIN_SYNTAX","compat":"eta","tools":[],"methods":[]}],"count":2}"""
         val parsed = io.github.mangi.eta.ui.screens.settings.SidecarPluginPanel.parse(raw)
         assertEquals(2, parsed.size)
         assertTrue(parsed[0].loaded)
@@ -147,6 +160,9 @@ class DshPackageCompatTest {
         assertEquals(4, parsed[0].calls)
         assertEquals(1, parsed[0].failures)
         assertEquals("PLUGIN_EXECUTION_FAILED", parsed[0].lastError)
+        assertEquals(listOf("guide"), parsed[0].promptSections)
+        assertEquals(listOf("prefix"), parsed[0].configKeys)
+        assertTrue(parsed[1].promptSections.isEmpty())
         assertFalse(parsed[1].loaded)
         assertEquals("PLUGIN_SYNTAX", parsed[1].error)
     }

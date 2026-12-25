@@ -33,6 +33,7 @@ internal object DshPackageCompat {
         val unsupportedToolHints: List<String> = emptyList(),
         val sidecarEmbedded: Boolean = false,
         val generatedToolCount: Int = 0,
+        val generatedPromptCount: Int = 0,
     )
 
     fun convertIfNeeded(bytes: ByteArray): Conversion {
@@ -161,8 +162,20 @@ internal object DshPackageCompat {
                     .put("plugin", cordisPluginId)
                     .put("tool", extracted.sourceName)
                     .put("schema", extracted.schema)
-                    .put("risk", "HIGH_RISK"),
+                    .put("risk", extracted.risk),
             )
+        }
+        val extractedPrompts = if (cordisEntry != null) DshToolExtractor.extractPromptSections(moduleFiles.values) else emptyList()
+        var generatedPromptCount = 0
+        for (section in extractedPrompts) {
+            if (prompts.length() >= MAX_PROMPTS) break
+            prompts.put(
+                JSONObject()
+                    .put("id", "${idRoot}.p${promptIndex++}".take(MAX_ID_LENGTH))
+                    .put("text", section.text)
+                    .put("priority", (100 + section.order).coerceIn(0, 10_000)),
+            )
+            generatedPromptCount += 1
         }
         val toolHints = Regex("tool[s]?\\.register\\s*\\(").findAll(scriptText).count().let { count ->
             if (count > 0) {
@@ -182,9 +195,12 @@ internal object DshPackageCompat {
                 if (description.isNotEmpty()) appendLine().appendLine(description)
                 if (cordisEntry != null) {
                     appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 QuickJS 沙箱中执行。")
-                    appendLine().appendLine("兼容入口只覆盖 apply(ctx)/inject/tools.register/systemPrompt.section 与 logger；依赖 npm 包或宿主专有服务的模块可能初始化失败。")
+                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on 与在 provides/requires 中声明的自定义服务；依赖 npm 包或未声明宿主服务的模块可能初始化失败。")
                     if (generatedTools.length() > 0) {
-                        appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名可在 sidecarTools 中覆盖。")
+                        appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名与风险等级可在 sidecarTools 中覆盖。")
+                    }
+                    if (generatedPromptCount > 0) {
+                        appendLine().appendLine("已从 systemPrompt.section 静态提取 $generatedPromptCount 条系统提示段。")
                     }
                 } else {
                     appendLine().appendLine("此插件由 DSH 声明式包转换而来；它只包含 Node/Cordis 执行逻辑，Eta 沙箱不会运行这些脚本。")
@@ -256,6 +272,7 @@ internal object DshPackageCompat {
             unsupportedToolHints = toolHints,
             sidecarEmbedded = cordisEntry != null,
             generatedToolCount = generatedTools.length(),
+            generatedPromptCount = generatedPromptCount,
         )
     }
 

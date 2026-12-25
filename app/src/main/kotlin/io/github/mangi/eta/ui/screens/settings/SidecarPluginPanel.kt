@@ -16,6 +16,8 @@ internal object SidecarPluginPanel {
         val compat: String,
         val tools: List<String>,
         val methods: List<String>,
+        val promptSections: List<String>,
+        val configKeys: List<String>,
         val calls: Int,
         val failures: Int,
         val timeouts: Int,
@@ -44,12 +46,25 @@ internal object SidecarPluginPanel {
                 compat = item.optString("compat").trim().ifEmpty { "eta" },
                 tools = stringList(item.optJSONArray("tools")),
                 methods = stringList(item.optJSONArray("methods")),
+                promptSections = promptSectionNames(item.optJSONArray("promptSections")),
+                configKeys = stringList(item.optJSONArray("configKeys")),
                 calls = stats?.optInt("calls", 0) ?: 0,
                 failures = stats?.optInt("failures", 0) ?: 0,
                 timeouts = stats?.optInt("timeouts", 0) ?: 0,
                 lastDurationMs = stats?.optLong("lastDurationMs", 0L) ?: 0L,
                 lastError = stats?.optString("lastError").orEmpty().takeIf { it.isNotBlank() && it != "null" },
             )
+        }
+        return result
+    }
+
+    private fun promptSectionNames(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val result = ArrayList<String>(array.length())
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val name = item.optString("name").trim().ifEmpty { "section" }
+            result += name
         }
         return result
     }

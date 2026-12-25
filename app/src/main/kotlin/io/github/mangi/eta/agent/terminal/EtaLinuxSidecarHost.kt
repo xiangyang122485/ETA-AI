@@ -276,6 +276,7 @@ internal object EtaLinuxSidecarHost {
                         compat = plugin.compat,
                         entry = plugin.entry,
                         files = plugin.files,
+                        config = plugin.config,
                     )
                 }
             }

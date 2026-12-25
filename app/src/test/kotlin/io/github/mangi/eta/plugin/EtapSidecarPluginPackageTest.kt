@@ -53,6 +53,7 @@ class EtapSidecarPluginPackageTest {
             .put("entry", "sidecar/echo.mjs")
             .put("provides", JSONArray(listOf("acme.text")))
             .put("requires", JSONArray(listOf("eta.base")))
+            .put("config", JSONObject().put("prefix", "P:").put("retries", 2))
             .put("timeoutMs", 1200)
         val loaded = EtapPackageLoader.load(
             packageWith(JSONArray().put(declaration), "export default function setup(ctx) {}"),
@@ -63,6 +64,7 @@ class EtapSidecarPluginPackageTest {
         assertEquals(listOf("acme.text"), plugin.provides)
         assertEquals(listOf("eta.base"), plugin.requires)
         assertEquals(1200, plugin.timeoutMs)
+        assertEquals("P:", JSONObject(plugin.config).getString("prefix"))
         assertTrue(plugin.script.contains("setup(ctx)"))
     }
 
@@ -203,6 +205,7 @@ class EtapSidecarPluginPackageTest {
             provides = listOf("acme.text"),
             requires = listOf("eta.sample.text"),
             timeoutMs = 1500,
+            config = """{"prefix":"P:"}""",
         )
         val invalid = bundle.copy(ownerId = "Bad Owner", pluginId = "bad.plugin")
         val files = EtaSidecarPluginDeployer.desiredFiles(
@@ -228,6 +231,7 @@ class EtapSidecarPluginPackageTest {
         })
         assertEquals(1500, manifest.getInt("timeoutMs"))
         assertEquals("eta", manifest.getString("compat"))
+        assertEquals("P:", manifest.getJSONObject("config").getString("prefix"))
         val digest = EtaSidecarPluginDeployer.digest(files)
         assertEquals(digest, EtaSidecarPluginDeployer.digest(files.toSortedMap()))
         val changed = files.toMutableMap()
@@ -297,6 +301,34 @@ class EtapSidecarPluginPackageTest {
         val rejectsTraversal = bundle.copy(entry = "../escape.js", files = mapOf("../escape.js" to "x"))
         val rejected = EtaSidecarPluginDeployer.desiredFiles(listOf(rejectsTraversal), "{}", "export default function setup() {}")
         assertFalse(rejected.keys.any { it.contains("escape.js") })
+    }
+
+    @Test
+    fun `sidecar plugin config must be a bounded json object`() {
+        val badDeclaration = JSONObject()
+            .put("id", "acme.echo")
+            .put("entry", "sidecar/echo.mjs")
+            .put("config", JSONArray(listOf("not", "an", "object")))
+        val failure = runCatching {
+            EtapPackageLoader.load(
+                packageWith(JSONArray().put(badDeclaration), "export default function setup() {}"),
+            )
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertTrue(failure!!.message.orEmpty().contains("ETAP_SIDECAR_PLUGIN_CONFIG_INVALID"))
+        val oversized = JSONObject()
+        oversized.put("big", "x".repeat(EtapPackageLoader.MAX_SIDECAR_CONFIG_BYTES))
+        val tooLarge = JSONObject()
+            .put("id", "acme.echo")
+            .put("entry", "sidecar/echo.mjs")
+            .put("config", oversized)
+        val oversizedFailure = runCatching {
+            EtapPackageLoader.load(
+                packageWith(JSONArray().put(tooLarge), "export default function setup() {}"),
+            )
+        }.exceptionOrNull()
+        assertTrue(oversizedFailure is IllegalArgumentException)
+        assertTrue(oversizedFailure!!.message.orEmpty().contains("ETAP_SIDECAR_PLUGIN_CONFIG_INVALID"))
     }
 
     @Test
