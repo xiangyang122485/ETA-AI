@@ -1,11 +1,13 @@
 package io.github.mangi.eta.ui.components.chat
 
+import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,12 +24,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +67,7 @@ import androidx.compose.ui.zIndex
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.media.RemoteMediaCache
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.abs
 import org.json.JSONArray
@@ -70,6 +77,9 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.VolumeOff
+import top.yukonga.miuix.kmp.icon.glass.VolumeUp
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // ── 协议解析 ────────────────────────────────────────────────────────────
@@ -744,11 +754,13 @@ internal fun RichVideoCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            VideoActionPill(
-                icon = Icons.Rounded.PlayArrow,
-                label = stringResource(if (inlinePlaying) R.string.rich_media_video_replay_inline else R.string.rich_media_video_play_inline),
-                onClick = { inlinePlaying = true },
-            )
+            if (!inlinePlaying) {
+                VideoActionPill(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = stringResource(R.string.rich_media_video_play_inline),
+                    onClick = { inlinePlaying = true },
+                )
+            }
             VideoActionPill(
                 icon = Icons.Rounded.Fullscreen,
                 label = stringResource(R.string.rich_media_video_fullscreen),
@@ -897,30 +909,107 @@ internal fun RichVideoPlayer(
 ) {
     val context = LocalContext.current
     var failed by remember(source) { mutableStateOf(false) }
+    var videoView by remember(source) { mutableStateOf<VideoView?>(null) }
+    var player by remember(source) { mutableStateOf<MediaPlayer?>(null) }
+    var prepared by remember(source) { mutableStateOf(false) }
+    var playing by remember(source) { mutableStateOf(autoPlay) }
+    var completed by remember(source) { mutableStateOf(false) }
+    var durationMs by remember(source) { mutableIntStateOf(0) }
+    var positionMs by remember(source) { mutableIntStateOf(0) }
+    var muted by remember(source) { mutableStateOf(false) }
+    var controlsVisible by remember(source) { mutableStateOf(true) }
+    val autoPlayState = rememberUpdatedState(autoPlay)
+    val mutedState = rememberUpdatedState(muted)
+
+    fun togglePlayback() {
+        val view = videoView ?: return
+        if (failed || !prepared) return
+        if (view.isPlaying) {
+            view.pause()
+            playing = false
+            controlsVisible = true
+        } else {
+            if (completed || (durationMs > 0 && positionMs >= durationMs - 150)) {
+                view.seekTo(0)
+                positionMs = 0
+                completed = false
+            }
+            view.start()
+            playing = true
+            controlsVisible = true
+        }
+    }
+
+    LaunchedEffect(muted, player) {
+        val level = if (muted) 0f else 1f
+        runCatching { player?.setVolume(level, level) }
+    }
+    LaunchedEffect(videoView, source, prepared) {
+        val view = videoView ?: return@LaunchedEffect
+        if (!prepared) return@LaunchedEffect
+        while (true) {
+            if (view.tag == source) {
+                val duration = runCatching { view.duration }.getOrDefault(durationMs)
+                if (duration > 0 && duration != durationMs) durationMs = duration
+                if (!completed && view.isPlaying) {
+                    positionMs = runCatching { view.currentPosition }.getOrDefault(positionMs).coerceAtLeast(0)
+                }
+            }
+            delay(250L)
+        }
+    }
+    LaunchedEffect(controlsVisible, playing, prepared, completed) {
+        if (controlsVisible && playing && prepared && !completed) {
+            delay(3_000L)
+            controlsVisible = false
+        }
+    }
+
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         AndroidView(
             factory = { ctx ->
                 VideoView(ctx).apply {
                     tag = source
-                    setMediaController(MediaController(ctx).apply { setAnchorView(this@apply) })
                     setVideoURI(resolveVideoUri(source))
                     setOnPreparedListener { mp ->
-                        if (autoPlay) start()
+                        player = mp
+                        prepared = true
+                        completed = false
+                        durationMs = mp.duration.coerceAtLeast(0)
+                        val level = if (mutedState.value) 0f else 1f
+                        mp.setVolume(level, level)
+                        if (autoPlayState.value) {
+                            start()
+                            playing = true
+                        } else {
+                            playing = false
+                        }
                     }
                     setOnErrorListener { _, _, _ ->
                         failed = true
+                        prepared = false
+                        playing = false
                         true
                     }
-                    setOnCompletionListener { requestFocus() }
+                    setOnCompletionListener {
+                        playing = false
+                        completed = true
+                        positionMs = durationMs.coerceAtLeast(0)
+                        controlsVisible = true
+                    }
                     requestFocus()
                 }
             },
             update = { view ->
+                if (videoView !== view) videoView = view
                 if (view.tag != source) {
                     view.tag = source
                     failed = false
+                    prepared = false
+                    completed = false
+                    positionMs = 0
+                    durationMs = 0
                     view.setVideoURI(resolveVideoUri(source))
-                    if (autoPlay) view.start()
                 }
             },
             onRelease = { view -> runCatching { view.stopPlayback() } },
@@ -944,9 +1033,184 @@ internal fun RichVideoPlayer(
                     color = Color.White.copy(alpha = 0.8f),
                 )
             }
+        } else if (!prepared) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.42f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(size = 22.dp)
+            }
+        } else {
+            // 覆盖整块画面的点击层用于显隐控制条；控制按钮位于其上方并优先消费点击。
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { controlsVisible = !controlsVisible },
+            )
+            if (controlsVisible) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.18f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.66f),
+                                ),
+                            ),
+                        ),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { togglePlayback() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(
+                            if (playing) R.string.rich_media_video_pause else R.string.rich_media_video_play,
+                        ),
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable { togglePlayback() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(
+                                if (playing) R.string.rich_media_video_pause else R.string.rich_media_video_play,
+                            ),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Text(
+                        text = formatVideoPlaybackTime(positionMs, durationMs),
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                    val progress = if (durationMs > 0) {
+                        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .pointerInput(videoView, prepared, durationMs) {
+                                awaitEachGesture {
+                                    fun seekAt(x: Float) {
+                                        val view = videoView ?: return
+                                        if (!prepared || durationMs <= 0) return
+                                        val fraction = videoSeekFraction(x, size.width)
+                                        val target = videoSeekTargetMs(fraction, durationMs)
+                                        positionMs = target
+                                        completed = false
+                                        view.seekTo(target)
+                                    }
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    seekAt(down.position.x)
+                                    down.consume()
+                                    var active = true
+                                    while (active) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                        if (change != null && change.pressed) {
+                                            seekAt(change.position.x)
+                                            change.consume()
+                                        } else {
+                                            active = false
+                                        }
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(Color.White.copy(alpha = 0.32f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(Color.White),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                muted = !muted
+                                controlsVisible = true
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (muted) MiuixIcons.Glass.VolumeOff else MiuixIcons.Glass.VolumeUp,
+                            contentDescription = stringResource(
+                                if (muted) R.string.rich_media_video_unmute else R.string.rich_media_video_mute,
+                            ),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
+internal fun formatVideoPlaybackTime(positionMs: Int, durationMs: Int): String {
+    val safeDuration = durationMs.coerceAtLeast(0)
+    val safePosition = if (safeDuration > 0) {
+        positionMs.coerceIn(0, safeDuration)
+    } else {
+        positionMs.coerceAtLeast(0)
+    }
+    fun clock(ms: Int): String {
+        val totalSeconds = ms / 1000
+        return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+    }
+    return "${clock(safePosition)} / ${clock(safeDuration)}"
+}
+
+internal fun videoSeekFraction(positionX: Float, width: Int): Float =
+    if (width <= 0) 0f else (positionX / width.toFloat()).coerceIn(0f, 1f)
+
+internal fun videoSeekTargetMs(fraction: Float, durationMs: Int): Int =
+    (fraction.coerceIn(0f, 1f) * durationMs.coerceAtLeast(0)).toInt()
 
 private fun resolveVideoUri(source: String): Uri {
     val trimmed = source.trim()
