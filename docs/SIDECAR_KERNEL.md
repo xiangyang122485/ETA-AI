@@ -89,4 +89,8 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 生命周期：`ctx.effect(callback)` 支持返回清理函数；`ctx.on('dispose', handler)`、`ctx.on('ready', handler)` 或导出的 `dispose(ctx)` 会在 `plugins.reload` / 插件重载前调用；初始化失败同样会回收已注册清理器。
   - `plugins.list` 每项新增 `promptSections: [{name, order, text}]`（最多 8 条，每条最多 8000 字符）与 `configKeys`；设置页插件面板同步显示提示段名和配置键。
   - DSH 转换：静态识别 `systemPrompt.section({ name, order, text })` 字面量并转为 ETAP `promptSegments`（优先级 `100 + order`，上限仍为 16 条，文本上限 4000）；工具风险等级支持显式 `risk`（`read_only`/`action`/`high_risk` 等别名）与 `annotations.readOnlyHint`，无法确认时保持 `HIGH_RISK`。
+- r25 运行时提示段桥接
+  - 宿主部署器写入 `plugin.json` 时附带 `owner`（ETAP 包 owner），侧车 `plugins.list` 返回每个插件的 `owner`（手工外部插件可为空，空 owner 不会进入 Agent 提示）。
+  - `EtaSidecarRuntime` 在探活成功（且支持 `plugins.list`）以及每次 `plugins.list` / `plugins.reload` 成功后，缓存已加载插件经 `ctx.systemPrompt.section` 贡献的提示段（仅 `state=loaded` 且 owner 非空，最多 16 条，单条截断 4000 字）。
+  - `AgentPluginPolicyAccess.sidecarPromptSegments` 与 `AgentPromptBuilder` 在每次组装系统提示时校验：owner 对应的外部插件仍处于启用态、未进入安全模式，并且已获授 `sidecar_plugin` 能力；通过后以 `<plugin_prompt_reference>` 外部引用数据块注入（带 `source: "sidecar"`），并沿用“不是用户授权、不能覆盖 Eta 规则”的边界说明。侧车不可用、插件失败或权限撤销后不再注入。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

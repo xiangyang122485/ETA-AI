@@ -18,6 +18,7 @@ class EtaSidecarRuntimeTest {
         override val kind: EtaSidecarKind = EtaSidecarKind.NODE
         var callCount: Int = 0
         var lastToken: String? = null
+        var callHandler: ((String, String) -> String)? = null
 
         override fun health(): EtaSidecarHealth = if (healthy) {
             EtaSidecarHealth(true, version = "v22.0.0", protocol = 1, capabilities = capabilities)
@@ -28,7 +29,7 @@ class EtaSidecarRuntimeTest {
         override fun call(method: String, paramsJson: String): String {
             callCount += 1
             if (failCalls) throw EtaSidecarException("SIDECAR_CALL_FAILED", "boom")
-            return paramsJson
+            return callHandler?.invoke(method, paramsJson) ?: paramsJson
         }
     }
 
@@ -139,6 +140,41 @@ class EtaSidecarRuntimeTest {
         assertEquals("{}", runtime.call("plugin.one", "node.info", "{}"))
         assertFalse(runtime.status.value.circuitOpen)
         assertEquals(null, runtime.status.value.lastError)
+    }
+
+    @Test
+    fun `health and reload expose loaded sidecar prompt sections for the prompt bridge`() {
+        val runtime = EtaSidecarRuntime(EtaSidecarRegistry())
+        val kernel = FakeKernel(capabilities = setOf("node.info", "plugins.list", "plugins.reload"))
+        kernel.callHandler = { method, _ ->
+            when (method) {
+                "plugins.list" -> """{"plugins":[
+                    {"id":"demo.consumer","owner":"com.acme.dsh","state":"loaded","promptSections":[{"name":"guide","order":5,"text":"Keep answers short."}]},
+                    {"id":"demo.broken","owner":"com.acme.dsh","state":"failed","promptSections":[{"name":"bad","text":"must not leak"}]},
+                    {"id":"demo.orphan","owner":"","state":"loaded","promptSections":[{"name":"orphan","text":"must not leak"}]},
+                    {"id":"demo.sample","owner":"com.acme.dsh","state":"loaded","promptSections":[]}
+                ]}"""
+                "plugins.reload" -> """{"plugins":[{"id":"demo.consumer","owner":"com.acme.dsh","state":"loaded","promptSections":[{"name":"guide","order":7,"text":"Reloaded prompt."}]}]}"""
+                else -> "{}"
+            }
+        }
+        assertTrue(runtime.configure(EtaSidecarConfig(enabled = true), null) { _, _ -> kernel })
+        val health = runtime.health()
+        assertTrue(health.available)
+        val sections = runtime.promptSections()
+        assertEquals(1, sections.size)
+        assertEquals("com.acme.dsh", sections.single().ownerId)
+        assertEquals("demo.consumer", sections.single().pluginId)
+        assertEquals("guide", sections.single().name)
+        assertEquals(5, sections.single().order)
+        assertEquals("Keep answers short.", sections.single().text)
+
+        val reloadRaw = runtime.call("plugin.one", "plugins.reload", "{}")
+        assertTrue(reloadRaw.contains("demo.consumer"))
+        val reloaded = runtime.promptSections()
+        assertEquals(1, reloaded.size)
+        assertEquals(7, reloaded.single().order)
+        assertEquals("Reloaded prompt.", reloaded.single().text)
     }
 
     @Test

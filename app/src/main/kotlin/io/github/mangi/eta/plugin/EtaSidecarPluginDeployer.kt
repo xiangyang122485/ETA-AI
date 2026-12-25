@@ -84,6 +84,7 @@ internal object EtaSidecarPluginDeployer {
         val config = runCatching { JSONObject(bundle.config.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
         return JSONObject()
             .put("id", bundle.pluginId)
+            .put("owner", bundle.ownerId)
             .put("name", bundle.name.trim().take(120).ifBlank { bundle.pluginId })
             .put("version", bundle.version.trim().take(64).ifBlank { "1.0.0" })
             .put("entry", bundle.entry)

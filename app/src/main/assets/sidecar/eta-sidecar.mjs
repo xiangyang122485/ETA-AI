@@ -166,6 +166,7 @@ function snapshotStats(pluginId) {
 function listPlugins() {
   return pluginStates.map((state) => ({
     id: state.id,
+    owner: state.owner || null,
     name: state.name,
     version: state.version,
     state: state.state,
@@ -205,7 +206,7 @@ function readManifest(dir, directoryName) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw codedError('PLUGIN_MANIFEST_INVALID', 'manifest must be an object');
   }
-  const allowed = new Set(['id', 'name', 'version', 'description', 'entry', 'provides', 'requires', 'timeoutMs', 'compat', 'config']);
+  const allowed = new Set(['id', 'name', 'version', 'description', 'entry', 'provides', 'requires', 'timeoutMs', 'compat', 'config', 'owner']);
   if (Object.keys(raw).some((key) => !allowed.has(key))) {
     throw codedError('PLUGIN_MANIFEST_INVALID', 'manifest contains an unknown field');
   }
@@ -254,8 +255,16 @@ function readManifest(dir, directoryName) {
     }
     config = JSON.parse(configText);
   }
+  let owner = null;
+  if (raw.owner !== undefined) {
+    if (typeof raw.owner !== 'string' || !raw.owner.trim() || raw.owner.length > 160) {
+      throw codedError('PLUGIN_MANIFEST_INVALID', 'owner must be a short string');
+    }
+    owner = raw.owner.trim();
+  }
   return {
     id,
+    owner,
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 120) : id,
     version: typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim().slice(0, 64) : '0.0.0',
     description: typeof raw.description === 'string' ? raw.description.slice(0, 240) : '',
@@ -603,6 +612,7 @@ async function loadPlugins(root) {
     } catch (error) {
       pluginStates.push({
         id: meta ? meta.id : directoryName,
+        owner: meta ? meta.owner : null,
         name: meta ? meta.name : directoryName,
         version: meta ? meta.version : '0.0.0',
         state: 'failed',
@@ -640,6 +650,7 @@ async function loadPlugins(root) {
         runtime.provided.forEach((value, service) => loadedServices.set(service, value));
         pluginStates.push({
           id: candidate.meta.id,
+          owner: candidate.meta.owner,
           name: candidate.meta.name,
           version: candidate.meta.version,
           state: 'loaded',
@@ -658,6 +669,7 @@ async function loadPlugins(root) {
         failedIds.add(candidate.meta.id);
         pluginStates.push({
           id: candidate.meta.id,
+          owner: candidate.meta.owner,
           name: candidate.meta.name,
           version: candidate.meta.version,
           state: 'failed',
@@ -687,6 +699,7 @@ async function loadPlugins(root) {
         : 'PLUGIN_DEPENDENCY_CYCLE';
     pluginStates.push({
       id: candidate.meta.id,
+      owner: candidate.meta.owner,
       name: candidate.meta.name,
       version: candidate.meta.version,
       state: 'failed',

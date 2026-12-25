@@ -3,6 +3,7 @@ package io.github.mangi.eta.kernel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 enum class EtaSidecarMode(val wireName: String) {
     /** 在 Eta 自己的 Linux（Alpine/Debian）环境里由主内核托管 Node 进程。 */
@@ -37,6 +38,15 @@ data class EtaSidecarConfig(
     }
 }
 
+/** 侧车插件动态贡献的系统提示段；只有所属 ETAP 包仍启用并获授 sidecar_plugin 时才会进入 Agent 提示。 */
+data class EtaSidecarPromptSection(
+    val ownerId: String,
+    val pluginId: String,
+    val name: String,
+    val order: Int,
+    val text: String,
+)
+
 data class EtaSidecarStatus(
     val enabled: Boolean = false,
     val configured: Boolean = false,
@@ -61,6 +71,7 @@ class EtaSidecarRuntime(
     private var kernel: EtaSidecarKernel? = null
     private var consecutiveFailures = 0
     private var circuitOpenUntil = 0L
+    private var pluginPromptSections: List<EtaSidecarPromptSection> = emptyList()
     private val rateWindows = HashMap<String, ArrayDeque<Long>>()
     private val _status = MutableStateFlow(EtaSidecarStatus())
     val status: StateFlow<EtaSidecarStatus> = _status.asStateFlow()
@@ -75,6 +86,7 @@ class EtaSidecarRuntime(
         this.config = config
         consecutiveFailures = 0
         circuitOpenUntil = 0L
+        pluginPromptSections = emptyList()
         rateWindows.clear()
         if (!config.enabled) {
             _status.value = EtaSidecarStatus(enabled = false)
@@ -130,13 +142,18 @@ class EtaSidecarRuntime(
         val health = runCatching { active.health() }.getOrElse {
             EtaSidecarHealth(false, detail = "SIDECAR_UNAVAILABLE")
         }
+        val snapshot = if (health.available && "plugins.list" in health.capabilities) {
+            runCatching { active.call("plugins.list", "{}") }.getOrNull()
+        } else null
         synchronized(lock) {
             if (kernel !== active) return health
             if (health.available) {
                 consecutiveFailures = 0
                 circuitOpenUntil = 0L
+                if (snapshot != null) updatePromptSnapshotLocked(snapshot)
             } else {
                 recordFailureLocked()
+                pluginPromptSections = emptyList()
             }
             _status.value = statusFromHealthLocked(health)
         }
@@ -179,6 +196,9 @@ class EtaSidecarRuntime(
             synchronized(lock) {
                 consecutiveFailures = 0
                 circuitOpenUntil = 0L
+                if (method == "plugins.list" || method == "plugins.reload") {
+                    updatePromptSnapshotLocked(result)
+                }
                 _status.value = _status.value.copy(circuitOpen = false, lastError = null)
             }
             result
@@ -209,6 +229,43 @@ class EtaSidecarRuntime(
         if (window.size >= RATE_LIMIT_MAX) return false
         window.addLast(now)
         return true
+    }
+
+    /** 当前缓存的侧车插件提示段；由 health() 与 plugins.list/reload 的返回结果刷新。 */
+    fun promptSections(): List<EtaSidecarPromptSection> = synchronized(lock) { pluginPromptSections }
+
+    private fun updatePromptSnapshotLocked(raw: String) {
+        pluginPromptSections = runCatching { parsePromptSections(raw) }.getOrElse { emptyList() }
+    }
+
+    private fun parsePromptSections(raw: String): List<EtaSidecarPromptSection> {
+        val root = JSONObject(raw.trim())
+        val payload = root.optJSONObject("result") ?: root
+        val plugins = payload.optJSONArray("plugins") ?: return emptyList()
+        val sections = ArrayList<EtaSidecarPromptSection>()
+        for (index in 0 until plugins.length()) {
+            val plugin = plugins.optJSONObject(index) ?: continue
+            if (plugin.optString("state") != "loaded") continue
+            val ownerId = plugin.optString("owner").trim()
+            val pluginId = plugin.optString("id").trim()
+            if (ownerId.isEmpty() || pluginId.isEmpty()) continue
+            val promptArray = plugin.optJSONArray("promptSections") ?: continue
+            for (sectionIndex in 0 until promptArray.length()) {
+                val section = promptArray.optJSONObject(sectionIndex) ?: continue
+                val text = section.optString("text").trim().take(4_000)
+                if (text.isEmpty()) continue
+                sections += EtaSidecarPromptSection(
+                    ownerId = ownerId,
+                    pluginId = pluginId,
+                    name = section.optString("name").trim().ifEmpty { "section" },
+                    order = section.optInt("order", 0),
+                    text = text,
+                )
+            }
+        }
+        return sections
+            .sortedWith(compareBy<EtaSidecarPromptSection> { it.ownerId }.thenBy { it.pluginId }.thenBy { it.order })
+            .take(MAX_SIDECAR_PROMPT_SECTIONS)
     }
 
     private fun recordFailureLocked() {
@@ -243,6 +300,7 @@ class EtaSidecarRuntime(
         const val CIRCUIT_COOLDOWN_MS = 30_000L
         const val RATE_LIMIT_WINDOW_MS = 60_000L
         const val RATE_LIMIT_MAX = 60
+        const val MAX_SIDECAR_PROMPT_SECTIONS = 16
         val PUBLIC_METHODS = setOf("node.info", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload")
     }
 }
@@ -262,4 +320,6 @@ object EtaSidecarManager {
     fun health(): EtaSidecarHealth = runtime.health()
 
     fun call(ownerId: String, method: String, paramsJson: String): String = runtime.call(ownerId, method, paramsJson)
+
+    fun promptSections(): List<EtaSidecarPromptSection> = runtime.promptSections()
 }

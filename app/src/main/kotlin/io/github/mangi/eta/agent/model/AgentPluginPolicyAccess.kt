@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.ExtensionPoints
+import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginCrashGuard
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.plugin.PromptPresetContribution
@@ -21,6 +22,14 @@ internal object AgentPluginPolicyAccess {
     private const val PROMPT_IMPLEMENTATION = "core.prompt"
 
     internal class InvocationResult<R>(val value: R)
+
+    internal data class SidecarPromptBinding(
+        val ownerId: String,
+        val generation: Long,
+        val pluginId: String,
+        val name: String,
+        val text: String,
+    )
 
     internal class PolicySnapshot<T : Any> internal constructor(
         private val host: PluginHost?,
@@ -202,6 +211,33 @@ internal object AgentPluginPolicyAccess {
                     PromptSegmentBinding(ownerId, generation, segment, host)
                 }
                 .sortedBy { it.segment.priority }
+        }
+    }
+
+    fun sidecarPromptSegments(
+        source: PluginHost? = EtaKernel.pluginHost(),
+    ): List<SidecarPromptBinding> {
+        val host = source ?: return emptyList()
+        val sections = io.github.mangi.eta.kernel.EtaSidecarManager.promptSections()
+        if (sections.isEmpty()) return emptyList()
+        return synchronized(host) {
+            if (host.safeModeActive) return@synchronized emptyList()
+            val enabledOwners = host.status()
+                .filter { it.external && it.state == PluginHost.PluginState.ENABLED }
+                .map { it.ownerId }
+                .toSet()
+            sections.mapNotNull { section ->
+                if (section.ownerId !in enabledOwners) return@mapNotNull null
+                if (PluginCapability.SIDECAR_PLUGIN !in host.grantedCapabilities(section.ownerId)) return@mapNotNull null
+                val generation = host.activationGeneration(section.ownerId) ?: return@mapNotNull null
+                SidecarPromptBinding(
+                    ownerId = section.ownerId,
+                    generation = generation,
+                    pluginId = section.pluginId,
+                    name = section.name,
+                    text = section.text,
+                )
+            }
         }
     }
 
