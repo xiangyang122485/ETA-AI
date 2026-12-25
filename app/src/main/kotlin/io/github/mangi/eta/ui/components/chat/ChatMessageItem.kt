@@ -97,6 +97,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
+import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
@@ -275,13 +276,36 @@ internal fun ChatMessageItem(
                 assistantOverlay = assistantOverlay,
                 modifier = modifier,
             )
-            else -> ToolActivityInline(
-                message = message,
-                onOpenBrowser = onOpenBrowser,
-                showBrowserShortcut = showBrowserShortcut,
-                modifier = modifier,
-                compact = compact,
-            )
+            else -> {
+                val mediaKind = remember(message.command) {
+                    runCatching { JSONObject(message.command.orEmpty()).optString("mediaKind") }.getOrNull()
+                }
+                when (mediaKind) {
+                    "image" -> GeneratedImageMessageCard(
+                        message = message,
+                        assistantOverlay = assistantOverlay,
+                        onEditImage = onEditGeneratedImage,
+                        modifier = modifier,
+                    )
+                    "video" -> GeneratedVideoMessageCard(
+                        message = message,
+                        assistantOverlay = assistantOverlay,
+                        modifier = modifier,
+                    )
+                    "audio" -> GeneratedAudioMessageCard(
+                        message = message,
+                        assistantOverlay = assistantOverlay,
+                        modifier = modifier,
+                    )
+                    else -> ToolActivityInline(
+                        message = message,
+                        onOpenBrowser = onOpenBrowser,
+                        showBrowserShortcut = showBrowserShortcut,
+                        modifier = modifier,
+                        compact = compact,
+                    )
+                }
+            }
         }
         is ToolSummaryMessageUi -> ToolSummaryInline(message = message, modifier = modifier, compact = compact)
         is SuggestionChipsMessageUi -> SuggestionChipsRow(message = message, onSuggestionClick = onSuggestionClick, modifier = modifier)

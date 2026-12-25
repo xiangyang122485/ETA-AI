@@ -674,6 +674,7 @@ internal object EtapPackageLoader {
                 PluginCapability.DEVICE,
                 PluginCapability.UI_AUTOMATION,
                 PluginCapability.IMAGE_GENERATION,
+                PluginCapability.MULTIMODAL_GENERATION,
                 PluginCapability.SIDECAR_PLUGIN,
             )
             require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
@@ -691,8 +692,12 @@ internal object EtapPackageLoader {
             ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
             require(PluginCapability.NETWORK !in manifest.capabilities ||
                 PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
-                    PluginCapability.IMAGE_GENERATION in manifest.capabilities
+                    PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
+                    PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities
             ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
+            require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
+                PluginCapability.NETWORK in manifest.capabilities
+            ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
             require(!manifest.essential && manifest.entry == null) {
                 "ETAP_MANIFEST_POLICY_INVALID"
             }
@@ -2207,6 +2212,7 @@ internal object EtapPackageLoader {
             PluginCapability.DEVICE,
             PluginCapability.UI_AUTOMATION,
             PluginCapability.IMAGE_GENERATION,
+            PluginCapability.MULTIMODAL_GENERATION,
             PluginCapability.SIDECAR_PLUGIN,
         )
         val hasSecretSettings = packageDefinition.settingsSchema?.fields?.any(EtapSettingField::secret) == true
@@ -2229,8 +2235,12 @@ internal object EtapPackageLoader {
         }
         require(PluginCapability.NETWORK !in manifest.capabilities ||
             PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
-                PluginCapability.IMAGE_GENERATION in manifest.capabilities
+                PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
+                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
         require(packageDefinition.schedulerTasks.isEmpty() ||
             PluginCapability.BACKGROUND_EVENTS in manifest.capabilities
         ) { "ETAP_SCHEDULER_CAPABILITY_PAIR_INVALID" }
@@ -2533,7 +2543,8 @@ internal object EtapPackageLoader {
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
                 (PluginCapability.NETWORK in manifest.capabilities) ==
                     (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
-                        PluginCapability.IMAGE_GENERATION in manifest.capabilities) &&
+                        PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
+                        PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities) &&
                 (PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
                 (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
                 packageDefinition.providerAdapters.size <= MAX_PROVIDER_ADAPTERS &&

@@ -3301,6 +3301,8 @@
   <string name="plugins_capability_model">模型存取</string>
   <string name="plugins_capability_prompt_override">取代助手核心人格與行為提示</string>
   <string name="plugins_capability_network">網路存取</string>
+    <string name="plugins_capability_image_generation">AI 生圖</string>
+    <string name="plugins_capability_multimodal_generation">多模態生成（圖片、影片、音訊）</string>
   <string name="plugins_capability_execution_environment">Linux 執行環境</string>
   <string name="plugins_capability_terminal">終端機存取</string>
   <string name="plugins_capability_storage">外掛 Linux 根檔案系統儲存</string>

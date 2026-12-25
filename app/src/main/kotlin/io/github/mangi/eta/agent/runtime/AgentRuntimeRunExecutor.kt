@@ -41,7 +41,7 @@ import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
 import io.github.mangi.eta.agent.videogen.VideoGenToolExecutor
 import io.github.mangi.eta.data.repository.AudioGenSettingsRepository
 import io.github.mangi.eta.data.repository.VideoGenSettingsRepository
-import io.github.mangi.eta.agent.imagegen.PluginImageToolBridge
+import io.github.mangi.eta.agent.multimodal.PluginMultimodalToolBridge
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.agent.memory.ConversationMemoryPins
@@ -1039,7 +1039,7 @@ internal class AgentRuntimeRunExecutor(
                         JSONObject().put("ok", false).put("code", "PLUGIN_TOOL_UNAVAILABLE").toString(),
                     )
                     pluginBindingForCommit = binding
-                    PluginImageToolBridge.adapt(
+                    PluginMultimodalToolBridge.adapt(
                         result = pluginResult,
                         binding = binding,
                         context = appContext,

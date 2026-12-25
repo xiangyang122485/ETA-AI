@@ -10,6 +10,7 @@ import org.json.JSONObject
 @Serializable
 internal data class GeneratedAudioActivityPayload(
     val version: Int = VERSION,
+    val mediaKind: String = "audio",
     val prompt: String = "",
     val voice: String = "",
     val speed: Float = 1.0f,

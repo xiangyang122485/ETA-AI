@@ -10,6 +10,7 @@ import org.json.JSONObject
 @Serializable
 internal data class GeneratedVideoActivityPayload(
     val version: Int = VERSION,
+    val mediaKind: String = "video",
     val prompt: String = "",
     val aspectRatio: String = "16:9",
     val durationSeconds: Int = 8,

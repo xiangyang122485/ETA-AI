@@ -3323,6 +3323,8 @@
   <string name="plugins_capability_model">Model access</string>
   <string name="plugins_capability_prompt_override">Replace core assistant persona</string>
   <string name="plugins_capability_network">Network access</string>
+    <string name="plugins_capability_image_generation">Image generation results</string>
+    <string name="plugins_capability_multimodal_generation">Multimodal generation (image, video, audio)</string>
   <string name="plugins_capability_execution_environment">Linux execution environment</string>
   <string name="plugins_capability_terminal">Terminal access</string>
   <string name="plugins_capability_storage">Plugin rootfs storage</string>
