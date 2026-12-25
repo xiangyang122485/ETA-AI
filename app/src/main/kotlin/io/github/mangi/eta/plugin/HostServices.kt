@@ -7,6 +7,8 @@ import io.github.mangi.eta.kernel.EtaHostInfo
 import io.github.mangi.eta.kernel.EtaHostInfoService
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
 import io.github.mangi.eta.kernel.EtaPluginSettingsCatalog
+import io.github.mangi.eta.kernel.EtaPluginServiceBus
+import io.github.mangi.eta.kernel.EtaPluginServiceDescriptor
 import io.github.mangi.eta.kernel.EtaScopedStorageService
 import io.github.mangi.eta.kernel.EtaSkillCatalog
 import io.github.mangi.eta.kernel.EtaSkillContent
@@ -118,6 +120,18 @@ internal class AndroidSidecarCatalog : EtaSidecarCatalog {
 }
 
 /** 主内核宿主服务的首次装配；每个进程只注册一次。 */
+/** 把 [PluginHost] 的外部插件服务表包装成宿主服务总线。 */
+internal class AndroidPluginServiceBus : EtaPluginServiceBus {
+    override fun list(requesterOwnerId: String): List<EtaPluginServiceDescriptor> =
+        EtaKernel.pluginHost()?.listExternalPluginServices(requesterOwnerId).orEmpty()
+
+    override fun call(requesterOwnerId: String, serviceId: String, method: String, argumentsJson: String): String {
+        val host = EtaKernel.pluginHost()
+            ?: throw PluginException("KERNEL_UNAVAILABLE", "plugin host is not initialized")
+        return host.callExternalPluginService(requesterOwnerId, serviceId, method, argumentsJson)
+    }
+}
+
 internal object EtaHostServiceInstaller {
     fun install(context: Context) {
         val services = EtaCoreKernel.services
@@ -141,6 +155,9 @@ internal object EtaHostServiceInstaller {
         }
         if (!services.isRegistered(EtaHostServiceKeys.SIDECARS)) {
             services.provide(EtaHostServiceKeys.SIDECARS, AndroidSidecarCatalog())
+        }
+        if (!services.isRegistered(EtaHostServiceKeys.PLUGIN_SERVICES)) {
+            services.provide(EtaHostServiceKeys.PLUGIN_SERVICES, AndroidPluginServiceBus())
         }
     }
 }
