@@ -1,8 +1,13 @@
 package io.github.mangi.eta.ui.screens.evolution
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -173,32 +178,46 @@ internal fun AgentEvolutionScreen(
     detail?.let { suggestion ->
         val close = { detailId = null }
         val pending = suggestion.status == EvolutionSuggestionStatus.Pending
+        val detailScroll = rememberScrollState()
         EtaWindowDialog(
             show = true,
             title = suggestion.name,
-            summary = suggestionSummary(suggestion),
             onDismissRequest = close,
         ) {
-            if (pending) {
-                DialogActions(
-                    confirmText = stringResource(R.string.evolution_action_adopt),
-                    cancelText = stringResource(R.string.evolution_action_dismiss),
-                    onCancel = {
-                        close()
-                        onAction(AgentEvolutionAction.Dismiss(suggestion.id))
-                    },
-                    onConfirm = {
-                        close()
-                        onAction(AgentEvolutionAction.Adopt(suggestion.id))
-                    },
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = suggestionSummary(suggestion),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(detailScroll),
                 )
-            } else {
-                EtaTextButton(
-                    text = stringResource(R.string.action_close),
-                    onClick = close,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
+                if (pending) {
+                    DialogActions(
+                        confirmText = stringResource(R.string.evolution_action_adopt),
+                        cancelText = stringResource(R.string.evolution_action_dismiss),
+                        onCancel = {
+                            close()
+                            onAction(AgentEvolutionAction.Dismiss(suggestion.id))
+                        },
+                        onConfirm = {
+                            close()
+                            onAction(AgentEvolutionAction.Adopt(suggestion.id))
+                        },
+                    )
+                } else {
+                    EtaTextButton(
+                        text = stringResource(R.string.action_close),
+                        onClick = close,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
             }
         }
     }

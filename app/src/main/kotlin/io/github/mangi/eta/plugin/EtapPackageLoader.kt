@@ -7,6 +7,12 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.zip.ZipFile
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
+import io.github.mangi.eta.agent.terminal.RuntimeArtifact
+import io.github.mangi.eta.agent.terminal.RuntimeCatalog
+import io.github.mangi.eta.agent.terminal.RuntimeFamily
+import io.github.mangi.eta.agent.terminal.RuntimePayload
+import io.github.mangi.eta.agent.terminal.RuntimeVersion
+import io.github.mangi.eta.agent.terminal.linux.VerifiedArtifact
 import io.github.mangi.eta.kernel.EtaMiddlewareStage
 import io.github.mangi.eta.kernel.EtaUiNode
 import io.github.mangi.eta.kernel.EtaUiSlotContribution
@@ -185,6 +191,7 @@ internal data class LoadedEtapPackage(
     val observers: List<EtapObserverDefinition> = emptyList(),
     val browserSessionProviders: List<EtapBrowserSessionProviderDefinition> = emptyList(),
     val serviceProviders: List<EtapPluginServiceDefinition> = emptyList(),
+    val runtimeFamilies: List<RuntimeFamily> = emptyList(),
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
@@ -540,6 +547,12 @@ internal object EtapPackageLoader {
     const val MAX_SESSION_PAGES = 8
     const val MAX_SERVICE_PROVIDERS = 8
     const val MAX_SERVICE_METHODS = 16
+    const val MAX_RUNTIME_FAMILIES = 4
+    const val MAX_RUNTIME_VERSIONS = 8
+    const val MAX_RUNTIME_ARTIFACTS = 4
+    const val MAX_RUNTIME_COMMANDS = 16
+    const val MAX_RUNTIME_ARTIFACT_BYTES = 1536L * 1024L * 1024L
+    const val MAX_RUNTIME_INSTALL_BYTES = 6L * 1024L * 1024L * 1024L
     const val MAX_THEME_ASSET_BYTES = 2 * 1024 * 1024
     const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
     const val MAX_THEME_ASSET_DIMENSION = 2048
@@ -560,6 +573,12 @@ internal object EtapPackageLoader {
     private val BROWSER_PROVIDER_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val PLUGIN_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val PLUGIN_SERVICE_METHOD = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+    private val RUNTIME_FAMILY_ID = Regex("^[a-z][a-z0-9-]{1,23}$")
+    private val RUNTIME_VERSION = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]{0,40}$")
+    private val RUNTIME_ARTIFACT_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    private val RUNTIME_FILE_NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+    private val RUNTIME_SHA256 = Regex("^[0-9a-f]{64}$")
+    private val RUNTIME_COMMAND = Regex("^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,63}$")
     private val PACKAGE_NAME_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     private val BROWSER_ACTIONS = setOf("navigate", "get_readable", "get_text", "find_elements", "click", "type", "scroll", "screenshot", "get_page_info", "go_back", "go_forward", "reload", "wait_for_selector")
     private val BROWSER_READ_ACTIONS = setOf("get_readable", "get_text", "find_elements", "screenshot", "get_page_info", "wait_for_selector")
@@ -1103,6 +1122,128 @@ internal object EtapPackageLoader {
                 EtapPluginServiceDefinition(id, methods, script)
             }
             require(serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val runtimeFamiliesJson = packageJson.optJSONArray("runtimeFamilies") ?: org.json.JSONArray()
+            require(!packageJson.has("runtimeFamilies") || packageJson.optJSONArray("runtimeFamilies") != null) {
+                "ETAP_RUNTIME_FAMILIES_INVALID"
+            }
+            require(runtimeFamiliesJson.length() <= MAX_RUNTIME_FAMILIES) { "ETAP_RUNTIME_FAMILY_COUNT_INVALID" }
+            val runtimeFamilyIds = mutableSetOf<String>()
+            val runtimeFamilies = (0 until runtimeFamiliesJson.length()).map { familyIndex ->
+                val item = runtimeFamiliesJson.opt(familyIndex) as? JSONObject
+                    ?: error("ETAP_RUNTIME_FAMILY_INVALID")
+                requireKeys(item, setOf("id", "displayName", "versions"), setOf("id", "displayName", "versions"))
+                require(item.opt("id") is String && item.opt("displayName") is String && item.opt("versions") is org.json.JSONArray) {
+                    "ETAP_RUNTIME_FAMILY_INVALID"
+                }
+                val familyId = item.getString("id")
+                require(RUNTIME_FAMILY_ID.matches(familyId) && !RuntimeCatalog.isBuiltinFamily(familyId) &&
+                    runtimeFamilyIds.add(familyId)
+                ) { "ETAP_RUNTIME_FAMILY_ID_INVALID" }
+                val displayName = item.getString("displayName").trim()
+                require(displayName.isNotEmpty() && displayName.length <= 48) { "ETAP_RUNTIME_FAMILY_INVALID" }
+                val versionsJson = item.getJSONArray("versions")
+                require(versionsJson.length() in 1..MAX_RUNTIME_VERSIONS) { "ETAP_RUNTIME_VERSION_COUNT_INVALID" }
+                val versionIds = mutableSetOf<String>()
+                val versions = (0 until versionsJson.length()).map { versionIndex ->
+                    val versionItem = versionsJson.opt(versionIndex) as? JSONObject
+                        ?: error("ETAP_RUNTIME_VERSION_INVALID")
+                    requireKeys(
+                        versionItem,
+                        setOf("version", "artifacts", "stripComponents", "installBytes", "commands", "versionArgs", "versionExpect"),
+                        setOf("version", "artifacts", "stripComponents", "installBytes", "commands", "versionArgs", "versionExpect", "requiredCommands"),
+                    )
+                    require(versionItem.opt("version") is String && versionItem.opt("artifacts") is org.json.JSONArray &&
+                        versionItem.opt("stripComponents") is Int && versionItem.opt("installBytes") is Number &&
+                        versionItem.opt("commands") is org.json.JSONArray && versionItem.opt("versionArgs") is org.json.JSONArray &&
+                        versionItem.opt("versionExpect") is String
+                    ) { "ETAP_RUNTIME_VERSION_INVALID" }
+                    val versionId = versionItem.getString("version")
+                    require(RUNTIME_VERSION.matches(versionId) && versionIds.add(versionId)) { "ETAP_RUNTIME_VERSION_INVALID" }
+                    val stripComponents = versionItem.getInt("stripComponents")
+                    require(stripComponents in 0..1) { "ETAP_RUNTIME_VERSION_INVALID" }
+                    val installBytes = (versionItem.opt("installBytes") as Number).toLong()
+                    require(installBytes in 1..MAX_RUNTIME_INSTALL_BYTES) { "ETAP_RUNTIME_INSTALL_BYTES_INVALID" }
+                    val commandsJson = versionItem.getJSONArray("commands")
+                    require(commandsJson.length() in 1..MAX_RUNTIME_COMMANDS) { "ETAP_RUNTIME_COMMANDS_INVALID" }
+                    val commands = (0 until commandsJson.length()).map { commandIndex ->
+                        commandsJson.opt(commandIndex) as? String ?: error("ETAP_RUNTIME_COMMANDS_INVALID")
+                    }
+                    require(commands.distinct().size == commands.size && commands.all { RUNTIME_COMMAND.matches(it) }) {
+                        "ETAP_RUNTIME_COMMANDS_INVALID"
+                    }
+                    val versionArgsJson = versionItem.getJSONArray("versionArgs")
+                    require(versionArgsJson.length() in 1..MAX_RUNTIME_COMMANDS) { "ETAP_RUNTIME_VERSION_ARGS_INVALID" }
+                    val versionArgs = (0 until versionArgsJson.length()).map { argIndex ->
+                        versionArgsJson.opt(argIndex) as? String ?: error("ETAP_RUNTIME_VERSION_ARGS_INVALID")
+                    }
+                    require(versionArgs.all { it.isNotBlank() && it.length <= 128 } && versionArgs.first() in commands) {
+                        "ETAP_RUNTIME_VERSION_ARGS_INVALID"
+                    }
+                    val versionExpect = versionItem.getString("versionExpect").trim()
+                    require(versionExpect.isNotEmpty() && versionExpect.length <= 64) { "ETAP_RUNTIME_VERSION_EXPECT_INVALID" }
+                    val requiredCommands = versionItem.optJSONArray("requiredCommands")?.let { requiredJson ->
+                        require(requiredJson.length() <= MAX_RUNTIME_COMMANDS) { "ETAP_RUNTIME_REQUIRED_COMMANDS_INVALID" }
+                        (0 until requiredJson.length()).map { commandIndex ->
+                            requiredJson.opt(commandIndex) as? String ?: error("ETAP_RUNTIME_REQUIRED_COMMANDS_INVALID")
+                        }.also { list ->
+                            require(list.distinct().size == list.size && list.all { RUNTIME_COMMAND.matches(it) }) {
+                                "ETAP_RUNTIME_REQUIRED_COMMANDS_INVALID"
+                            }
+                        }
+                    }.orEmpty()
+                    val artifactsJson = versionItem.getJSONArray("artifacts")
+                    require(artifactsJson.length() in 1..MAX_RUNTIME_ARTIFACTS) { "ETAP_RUNTIME_ARTIFACT_COUNT_INVALID" }
+                    val artifactIds = mutableSetOf<String>()
+                    val fileNames = mutableSetOf<String>()
+                    val artifacts = (0 until artifactsJson.length()).map { artifactIndex ->
+                        val artifactItem = artifactsJson.opt(artifactIndex) as? JSONObject
+                            ?: error("ETAP_RUNTIME_ARTIFACT_INVALID")
+                        requireKeys(artifactItem, setOf("id", "fileName", "url", "sha256", "sizeBytes"), setOf("id", "fileName", "url", "sha256", "sizeBytes"))
+                        require(artifactItem.opt("id") is String && artifactItem.opt("fileName") is String && artifactItem.opt("url") is String &&
+                            artifactItem.opt("sha256") is String && artifactItem.opt("sizeBytes") is Number
+                        ) { "ETAP_RUNTIME_ARTIFACT_INVALID" }
+                        val artifactId = artifactItem.getString("id")
+                        val fileName = artifactItem.getString("fileName")
+                        val url = artifactItem.getString("url")
+                        val sha256 = artifactItem.getString("sha256")
+                        val sizeBytes = (artifactItem.opt("sizeBytes") as Number).toLong()
+                        require(RUNTIME_ARTIFACT_ID.matches(artifactId) && artifactIds.add(artifactId)) { "ETAP_RUNTIME_ARTIFACT_ID_INVALID" }
+                        require(RUNTIME_FILE_NAME.matches(fileName) && fileNames.add(fileName)) { "ETAP_RUNTIME_ARTIFACT_FILE_INVALID" }
+                        val parsedUrl = url.toHttpUrlOrNull()
+                        require(url.length <= 2048 && parsedUrl != null && parsedUrl.scheme == "https" && parsedUrl.host.isPublicRuntimeHost()) {
+                            "ETAP_RUNTIME_ARTIFACT_URL_INVALID"
+                        }
+                        require(RUNTIME_SHA256.matches(sha256)) { "ETAP_RUNTIME_ARTIFACT_SHA_INVALID" }
+                        require(sizeBytes in 1..MAX_RUNTIME_ARTIFACT_BYTES) { "ETAP_RUNTIME_ARTIFACT_SIZE_INVALID" }
+                        RuntimeArtifact(
+                            artifact = VerifiedArtifact(
+                                id = artifactId,
+                                version = versionId,
+                                fileName = fileName,
+                                url = url,
+                                sha256 = sha256,
+                                sizeBytes = sizeBytes,
+                            ),
+                            payload = RuntimePayload.Tar(stripComponents = stripComponents),
+                        )
+                    }
+                    require(installBytes >= artifacts.sumOf { it.artifact.sizeBytes }) { "ETAP_RUNTIME_INSTALL_BYTES_INVALID" }
+                    RuntimeVersion(
+                        family = familyId,
+                        version = versionId,
+                        artifacts = artifacts,
+                        installBytes = installBytes,
+                        commands = commands,
+                        versionArgs = versionArgs,
+                        versionExpect = versionExpect,
+                        requiredCommands = requiredCommands,
+                    )
+                }
+                RuntimeFamily(id = familyId, displayName = displayName, versions = versions)
+            }
+            require(runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             val workflowsJson = packageJson.optJSONArray("workflows") ?: org.json.JSONArray()
@@ -2101,6 +2242,7 @@ internal object EtapPackageLoader {
                 observers = observers,
                 browserSessionProviders = browserSessionProviders,
                 serviceProviders = serviceProviders,
+                runtimeFamilies = runtimeFamilies,
                 ttsProviders = ttsProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
@@ -2383,6 +2525,24 @@ internal object EtapPackageLoader {
         require(packageDefinition.browserSessionProviders.size <= 1 &&
             (PluginCapability.AGENT_TOOLS in manifest.capabilities || packageDefinition.browserSessionProviders.isEmpty())
         ) { "ETAP_BROWSER_SESSION_PROVIDER_CAPABILITY_INVALID" }
+        require(packageDefinition.runtimeFamilies.size <= MAX_RUNTIME_FAMILIES &&
+            (packageDefinition.runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities)
+        ) { "ETAP_RUNTIME_FAMILY_CAPABILITY_INVALID" }
+        val runtimeFamilyIdsForValidation = mutableSetOf<String>()
+        packageDefinition.runtimeFamilies.forEach { family ->
+            require(RUNTIME_FAMILY_ID.matches(family.id) && !RuntimeCatalog.isBuiltinFamily(family.id) &&
+                runtimeFamilyIdsForValidation.add(family.id) && family.displayName.isNotBlank() && family.displayName.length <= 48 &&
+                family.versions.size in 1..MAX_RUNTIME_VERSIONS
+            ) { "ETAP_RUNTIME_FAMILY_INVALID" }
+            val versionIds = mutableSetOf<String>()
+            family.versions.forEach { version ->
+                require(version.family == family.id && RUNTIME_VERSION.matches(version.version) && versionIds.add(version.version) &&
+                    version.artifacts.size in 1..MAX_RUNTIME_ARTIFACTS && version.commands.size in 1..MAX_RUNTIME_COMMANDS &&
+                    version.versionArgs.isNotEmpty() && version.versionArgs.first() in version.commands &&
+                    version.versionExpect.isNotBlank()
+                ) { "ETAP_RUNTIME_VERSION_INVALID" }
+            }
+        }
         require(packageDefinition.serviceProviders.size <= MAX_SERVICE_PROVIDERS &&
             (packageDefinition.serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities)
         ) { "ETAP_SERVICE_PROVIDER_CAPABILITY_INVALID" }
@@ -2960,3 +3120,13 @@ internal object EtapPackageLoader {
         }
     }
 }
+
+private fun String.isPublicRuntimeHost(): Boolean {
+    val host = lowercase()
+    return host.isNotEmpty() && host != "localhost" && !host.endsWith(".localhost") &&
+        host != "::1" && !host.startsWith("127.") && !host.startsWith("10.") &&
+        !host.startsWith("192.168.") && !host.startsWith("169.254.") &&
+        !RUNTIME_PRIVATE_172.containsMatchIn(host)
+}
+
+private val RUNTIME_PRIVATE_172 = Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.")

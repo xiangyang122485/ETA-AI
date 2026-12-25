@@ -108,15 +108,16 @@ internal fun RuntimeMarketScreen(
     val coroutineScope = rememberCoroutineScope()
     val requestExecutionNotifications = rememberExecutionNotificationRequest()
     val changeTick by RuntimeInstaller.changes.collectAsState()
-    var installed by remember(distribution, profileId, changeTick) {
+    val catalogRevision by RuntimeCatalog.revisions.collectAsState()
+    var installed by remember(distribution, profileId, changeTick, catalogRevision) {
         mutableStateOf(RuntimeCatalog.families.associate { it.id to installer.installedVersions(it.id) })
     }
-    var current by remember(distribution, changeTick) {
+    var current by remember(distribution, changeTick, catalogRevision) {
         mutableStateOf(RuntimeCatalog.families.associate { it.id to installer.currentVersion(it.id) })
     }
     // 环境是否就绪要读文件系统，放到 IO 线程做，组合阶段只读状态。
     var environmentReady by remember(distribution, profileId, changeTick) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(appContext, distribution, profileId, rootfs, changeTick) {
+    LaunchedEffect(appContext, distribution, profileId, rootfs, changeTick, catalogRevision) {
         environmentReady = withContext(Dispatchers.IO) {
             rootfs != null && LinuxEnvironmentPaths.rootfsReady(rootfs.absolutePath) &&
                 (profileBinding != null || File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).isFile)
@@ -283,7 +284,8 @@ internal fun RuntimeDetailScreen(
     onBack: () -> Unit,
 ) {
     val appContext = context.applicationContext
-    val family = RuntimeCatalog.family(familyId)
+    val catalogRevision by RuntimeCatalog.revisions.collectAsState()
+    val family = remember(familyId, catalogRevision) { RuntimeCatalog.family(familyId) }
     val distribution by remember(appContext) {
         LinuxEnvironmentSettingsRepository.selectedFlow(appContext)
     }.collectAsState(initial = LinuxEnvironmentSettingsRepository.current(appContext))
@@ -314,10 +316,10 @@ internal fun RuntimeDetailScreen(
         profileBinding?.rootfsBackendOrNull()
             ?: LinuxEnvironmentSettingsRepository.backend(appContext, distribution)
     }
-    var installed by remember(distribution, profileId, familyId, changeTick) {
+    var installed by remember(distribution, profileId, familyId, changeTick, catalogRevision) {
         mutableStateOf(installer.installedVersions(familyId))
     }
-    var current by remember(distribution, profileId, familyId, changeTick) { mutableStateOf(installer.currentVersion(familyId)) }
+    var current by remember(distribution, profileId, familyId, changeTick, catalogRevision) { mutableStateOf(installer.currentVersion(familyId)) }
     var busy by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf<RuntimeInstallProgress?>(null) }
     var message by remember { mutableStateOf<String?>(null) }

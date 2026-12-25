@@ -1,6 +1,7 @@
 package io.github.mangi.eta.plugin
 
 import io.github.mangi.eta.agent.multimodal.MultimodalHttpBroker
+import io.github.mangi.eta.agent.terminal.RuntimeCatalog
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostRpc
 import io.github.mangi.eta.kernel.EtaHostServices
@@ -404,6 +405,7 @@ class PluginHost internal constructor(
             PluginCapability.SECRETS,
             PluginCapability.SIDECAR_PLUGIN,
             PluginCapability.SERVICES,
+            PluginCapability.RUNTIME_FAMILIES,
         )
         require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
             (PluginCapability.TERMINAL !in manifest.capabilities ||
@@ -434,6 +436,9 @@ class PluginHost internal constructor(
             packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_SET_INVALID" }
         require(packageDefinition.serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities) {
+            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+        }
+        require(packageDefinition.runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities) {
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
         require((PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
@@ -484,7 +489,7 @@ class PluginHost internal constructor(
                 packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
                 packageDefinition.webRoutes.isNotEmpty() ||
                 packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty() ||
-                packageDefinition.serviceProviders.isNotEmpty(),
+                packageDefinition.serviceProviders.isNotEmpty() || packageDefinition.runtimeFamilies.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() ||
@@ -678,7 +683,12 @@ class PluginHost internal constructor(
         )
         entry.enablingGeneration = entry.activationGeneration
         try {
-            PluginCrashGuard.run(id) { entry.plugin.enable(context) }
+            PluginCrashGuard.run(id) {
+                entry.plugin.enable(context)
+                entry.externalDefinition?.runtimeFamilies?.takeIf { it.isNotEmpty() }?.let { families ->
+                    RuntimeCatalog.registerContributed(id, families)
+                }
+            }
             store.completeActivation(id)
         } catch (failure: Throwable) {
             entry.enablingGeneration = null
@@ -2398,6 +2408,7 @@ class PluginHost internal constructor(
             contributions.values.forEach { list -> list.removeAll { it.first == id } }
             mutableSurfaceRevision.value += 1L
         }
+        RuntimeCatalog.unregisterOwner(id)
     }
 
     private fun entryForImplementation(implementationId: String): Entry? =

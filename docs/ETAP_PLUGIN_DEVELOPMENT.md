@@ -68,8 +68,54 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 多模态生成结果桥 | `agent_tools` + `multimodal_generation` + `network` | 工具返回 `media_request` | 支持 image/video/audio 的 HTTPS 下载、落盘与聊天原生卡片展示；旧 `image_generation` + `image_request` 继续兼容 |
 | 多模态服务商 | `multimodal_generation` + `network` | `multimodalProviders` + `providers/*.js` | 注册 image/video/audio 生成服务商，设置页可与内置服务商并列选择；内置服务商也通过同一扩展点贡献 |
 | 插件间服务 | `services` | `serviceProviders` | 外部 V8 插件声明 JSON 服务供其他插件经 `services.list` / `services.call` 消费；调用方与提供方都必须获授 `services` |
+| 第三方运行时 | `runtime_families` | `runtimeFamilies` | 向 Linux 运行时市场贡献 aarch64 运行时 family；制品为 HTTPS + SHA-256 钉死的 tar 包，启用后出现在市场，停用即撤下 |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
+
+## 第三方运行时契约（runtimeFamilies）
+
+插件可以通过 `runtimeFamilies` 向 Eta Linux 运行时市场添加新的工具链 family（例如 Deno、Bun、Ruby 等），而不用改宿主代码：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["runtime_families"]
+  },
+  "runtimeFamilies": [
+    {
+      "id": "deno",
+      "displayName": "Deno",
+      "versions": [
+        {
+          "version": "2.5.0",
+          "stripComponents": 0,
+          "installBytes": 150000000,
+          "commands": ["deno"],
+          "versionArgs": ["deno", "--version"],
+          "versionExpect": "deno 2.5.0",
+          "artifacts": [
+            {
+              "id": "deno-2.5.0",
+              "fileName": "deno-aarch64-unknown-linux-gnu.tar.gz",
+              "url": "https://downloads.example.com/deno/deno-aarch64-unknown-linux-gnu.tar.gz",
+              "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "sizeBytes": 12345678
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- 声明 `runtimeFamilies` 时必须同时声明 `runtime_families` capability，并在插件页显式授予。启用插件后 family 立即出现在运行时市场与 `linux_environment` 的 runtime 枚举中；停用插件即撤下。
+- 单包最多 4 个 family，每个 family 最多 8 个版本；每个版本可含 1–4 个制品。`id` 不能与内置的 `python`、`node`、`jdk`、`go`、`rust`、`android`、`gradle` 冲突，也不能被其他已启用插件占用。
+- 制品只接受 HTTPS、公网主机、带小写 64 位 SHA-256 与精确字节数的 tar 压缩包（gzip/xz 由 guest tar 自动识别），`stripComponents` 仅允许 0 或 1；单制品上限 1.5 GiB，`installBytes` 上限 6 GiB 且不得小于制品总大小。
+- 外部运行时**不支持**宿主包装脚本（`wrappers`）、`buildProbe`、`environment` 或自定义环境变量；命令必须放在解包后版本目录的 `bin/<command>` 下。`versionArgs[0]` 必须属于 `commands`，安装器会在激活前运行它并核对 `versionExpect`，不符即回滚暂存目录。
+- 上面的地址、摘要与大小仅为格式示意，必须替换成实际发行包的 HTTPS 地址、SHA-256 与字节数。
+- 运行时安装仍需 Linux 环境就绪；制品下载、摘要校验、解包、自检与回滚沿用 `RuntimeInstaller`。插件停用或卸载不会自动删除已经安装的版本目录和 `/usr/local/bin` 命令链接；如不再需要，先在运行时市场卸载对应版本，再停用/卸载插件。
+- 该能力允许插件指定可执行的第三方二进制，属于高风险能力；只在信任插件作者与制品来源时授予。
 
 ## 插件间服务契约（serviceProviders）
 
