@@ -227,4 +227,9 @@
     <string name="imagegen_http_error_summary">%1$s請求失敗（HTTP %2$d）：%3$s</string>
     <string name="imagegen_http_error_summary_with_code">%1$s請求失敗（HTTP %2$d / %3$s）：%4$s</string>
     <string name="imagegen_deprecation_gpt_image_1">OpenAI 官方已下線 gpt-image-1，請改用 gpt-image-2.6-flare / gpt-image-2.5-flare 或 gpt-image-1.5</string>
+    <string name="multimodal_provider_plugin_label">外掛 · %1$s</string>
+    <string name="multimodal_provider_plugin_hint">由外掛「%1$s」提供，請在「設定 → 外掛」中設定此外掛的參數。</string>
+    <string name="multimodal_provider_plugin_summary_fallback">第三方外掛服務商</string>
+    <string name="multimodal_provider_unavailable">所選外掛服務商暫時無法使用，請重新選擇服務商</string>
+    <string name="multimodal_provider_error_disabled">AI 圖片生成尚未啟用，請先開啟</string>
 </resources>

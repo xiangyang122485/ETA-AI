@@ -2,6 +2,8 @@ package io.github.mangi.eta.agent.imagegen
 
 import android.content.Context
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderEngine
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderKeys
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -9,6 +11,10 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
 import io.github.mangi.eta.data.model.ImageGenResolution
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
+import io.github.mangi.eta.plugin.MultimodalProviderException
+import io.github.mangi.eta.plugin.MultimodalProviderKind
+import io.github.mangi.eta.plugin.MultimodalReferenceImage
+import io.github.mangi.eta.plugin.MultimodalProviderRequest
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -43,10 +49,11 @@ internal class ImageGenToolExecutor(
         val requestedCount = args.optInt("count", 1).coerceIn(1, 4)
 
         val config = runBlocking { ImageGenSettingsRepository.resolveRuntimeConfig(appContext) }
+        val usingPluginProvider = config.providerId.isNotBlank()
         if (!config.enabled) {
             return failure("IMAGE_GEN_DISABLED", "AI 生图功能尚未启用，请前往「设置 → AI 生图」开启")
         }
-        if (config.apiKey.isBlank()) {
+        if (!usingPluginProvider && config.apiKey.isBlank()) {
             return failure("IMAGE_GEN_MISSING_API_KEY", "AI 生图尚未配置 API Key，请前往「设置 → AI 生图」填写或关联已有服务商")
         }
 
@@ -55,12 +62,24 @@ internal class ImageGenToolExecutor(
             .takeIf { it.isNotEmpty() }
             ?.let(ImageGenResolution::fromWireValue)
             ?: config.effectiveDefaultResolution
-        val resolution = capability.clampResolution(rawResolution)
+        val resolution = if (usingPluginProvider) rawResolution else capability.clampResolution(rawResolution)
         val aspectRatio = if (requestedRatio == ImageGenAspectRatio.AUTO) config.defaultAspectRatio else requestedRatio
+        val providerKey = config.providerId.ifBlank { MultimodalProviderKeys.builtinImage(config.backend) }
+        val providerBackend = if (usingPluginProvider) {
+            "plugin:${MultimodalProviderKeys.parsePlugin(providerKey)?.first.orEmpty()}"
+        } else {
+            config.backend.wireValue
+        }
 
         val rawRefs = args.optJSONArray("reference_images")
         val refList = try {
-            resolveReferenceImages(rawRefs, capability)
+            if (usingPluginProvider && rawRefs != null && rawRefs.length() > 0) {
+                throw ImageGenException(
+                    "MULTIMODAL_PROVIDER_REFERENCES_UNSUPPORTED",
+                    "当前插件服务商暂不支持参考图，请切换到内置服务或关闭参考图后重试",
+                )
+            }
+            if (usingPluginProvider) emptyList() else resolveReferenceImages(rawRefs, capability)
         } catch (error: ImageGenException) {
             return failure(
                 code = error.code,
@@ -70,7 +89,7 @@ internal class ImageGenToolExecutor(
                     aspectRatio = aspectRatio.wireValue,
                     resolution = resolution.wireValue,
                     model = config.model,
-                    backend = config.backend.wireValue,
+                    backend = providerBackend,
                     requestedCount = requestedCount,
                     referenceCount = rawRefs?.length() ?: 0,
                     errorMessage = error.message,
@@ -80,27 +99,35 @@ internal class ImageGenToolExecutor(
 
         return try {
             runController.throwIfCancelled()
-            val generated = ImageGenClient.generate(
-                config = config,
-                request = ImageGenRequest(
+            val generated = MultimodalProviderEngine.invoke(
+                kind = MultimodalProviderKind.IMAGE,
+                providerKey = providerKey,
+                request = MultimodalProviderRequest(
+                    kind = MultimodalProviderKind.IMAGE,
                     prompt = prompt,
-                    aspectRatio = aspectRatio,
-                    resolution = resolution,
+                    aspectRatio = aspectRatio.wireValue,
+                    resolution = resolution.wireValue,
                     count = requestedCount,
-                    referenceImages = refList,
+                    referenceImages = refList.map { MultimodalReferenceImage(it.bytes, it.mimeType) },
+                    runController = runController,
                 ),
                 runController = runController,
             )
             runController.throwIfCancelled()
+            val effectiveModel = generated.firstNotNullOfOrNull { it.model.takeIf(String::isNotBlank) }
+                ?: config.model.ifBlank { if (usingPluginProvider) "plugin" else "" }
             val savedRecords = GeneratedImageStore.saveGeneratedImagesBatch(
                 context = appContext,
                 inputs = generated.map { output ->
+                    val bytes = output.bytes ?: output.tempFile?.readBytes()
+                    runCatching { output.tempFile?.delete() }
+                    if (bytes == null) throw ImageGenException("IMAGE_GEN_EMPTY_RESULT", "服务商没有返回图片内容")
                     GeneratedImageBatchInput(
-                        bytes = output.bytes,
+                        bytes = bytes,
                         mimeType = output.mimeType,
                         prompt = output.revisedPrompt ?: prompt,
-                        model = config.model,
-                        backend = config.backend.wireValue,
+                        model = output.model.ifBlank { effectiveModel },
+                        backend = providerBackend,
                     )
                 },
                 sessionKey = sessionKey,
@@ -110,8 +137,8 @@ internal class ImageGenToolExecutor(
                 prompt = prompt.take(600),
                 aspectRatio = aspectRatio.wireValue,
                 resolution = resolution.wireValue,
-                model = config.model,
-                backend = config.backend.wireValue,
+                model = effectiveModel,
+                backend = providerBackend,
                 requestedCount = requestedCount,
                 referenceCount = refList.size,
                 images = savedRecords.map { rec ->
@@ -137,14 +164,30 @@ internal class ImageGenToolExecutor(
             val resultJson = JSONObject()
                 .put("ok", true)
                 .put("count", savedRecords.size)
-                .put("model", config.model)
-                .put("backend", config.backend.wireValue)
+                .put("model", effectiveModel)
+                .put("backend", providerBackend)
                 .put("images", imagesJson)
                 .put("display_note", "图片已直接渲染在用户聊天界面中，无需输出 Markdown 图片链接或本地路径；如需继续改图请传 reference_images=[\"latest_generated_image\"] 或具体图片 id。")
                 .toString()
             AgentModelClient.ToolResult(
                 content = resultJson,
                 command = payload.encode(),
+            )
+        } catch (error: MultimodalProviderException) {
+            AndroidAgentLogger.warn("generate_image provider failed: code=${error.code}")
+            failure(
+                code = error.code,
+                message = error.message,
+                payload = GeneratedImageActivityPayload(
+                    prompt = prompt.take(600),
+                    aspectRatio = aspectRatio.wireValue,
+                    resolution = resolution.wireValue,
+                    model = config.model,
+                    backend = providerBackend,
+                    requestedCount = requestedCount,
+                    referenceCount = refList.size,
+                    errorMessage = error.message,
+                ),
             )
         } catch (error: ImageGenException) {
             AndroidAgentLogger.warn("generate_image failed: code=${error.code}, http=${error.httpCode}")
@@ -156,7 +199,7 @@ internal class ImageGenToolExecutor(
                     aspectRatio = aspectRatio.wireValue,
                     resolution = resolution.wireValue,
                     model = config.model,
-                    backend = config.backend.wireValue,
+                    backend = providerBackend,
                     requestedCount = requestedCount,
                     referenceCount = refList.size,
                     errorMessage = error.message,
@@ -174,7 +217,7 @@ internal class ImageGenToolExecutor(
                     aspectRatio = aspectRatio.wireValue,
                     resolution = resolution.wireValue,
                     model = config.model,
-                    backend = config.backend.wireValue,
+                    backend = providerBackend,
                     requestedCount = requestedCount,
                     referenceCount = refList.size,
                     errorMessage = msg,

@@ -65,6 +65,20 @@ internal fun AudioGenSettingsScreen(
     val backend = settings.backend
     var apiKeyVisible by remember(backend) { mutableStateOf(false) }
     val backendList = AudioGenBackend.entries
+    val pluginProviders = store.providerOptions
+    val usingPluginProvider = settings.providerId.isNotBlank()
+    val selectedPluginProvider = pluginProviders.firstOrNull { it.key == settings.providerId }
+    val channelLabels = backendList.map { it.displayName } + pluginProviders.map { option ->
+        stringResource(R.string.multimodal_provider_plugin_label, option.label)
+    }
+    val selectedChannelIndex = if (usingPluginProvider) {
+        pluginProviders.indexOfFirst { it.key == settings.providerId }
+            .takeIf { it >= 0 }
+            ?.let { backendList.size + it }
+            ?: backendList.indexOf(backend).coerceAtLeast(0)
+    } else {
+        backendList.indexOf(backend).coerceAtLeast(0)
+    }
     val currentConfig = settings.provider(backend)
     val presets = AudioGenModelPresets.forBackend(backend)
     val presetLabels = presets.map { "${it.id} · ${stringResource(it.noteRes)}" } +
@@ -118,19 +132,38 @@ internal fun AudioGenSettingsScreen(
             ) {
                 GlassDropdownPreference(
                     title = stringResource(R.string.audiogen_provider_channel),
-                    items = backendList.map { it.displayName },
-                    selectedIndex = backendList.indexOf(backend).coerceAtLeast(0),
+                    items = channelLabels,
+                    selectedIndex = selectedChannelIndex,
                     onSelectedIndexChange = { idx ->
-                        val nextBackend = backendList[idx]
-                        store.edit(
-                            settings.copy(
-                                backend = nextBackend,
-                                defaultVoice = audioGenVoiceOptions(nextBackend).first(),
-                            ),
-                        )
+                        if (idx >= backendList.size) {
+                            pluginProviders.getOrNull(idx - backendList.size)?.let { option ->
+                                store.edit(settings.copy(providerId = option.key))
+                            }
+                        } else {
+                            val nextBackend = backendList[idx]
+                            store.edit(
+                                settings.copy(
+                                    backend = nextBackend,
+                                    providerId = "",
+                                    defaultVoice = audioGenVoiceOptions(nextBackend).first(),
+                                ),
+                            )
+                        }
                     },
                     backdrop = currentGlassOverlayBackdrop(),
                 )
+                if (usingPluginProvider) {
+                    val message = selectedPluginProvider?.let { option ->
+                        val summary = option.summary.ifBlank { stringResource(R.string.multimodal_provider_plugin_summary_fallback) }
+                        summary + "\n" + stringResource(R.string.multimodal_provider_plugin_hint, option.label)
+                    } ?: stringResource(R.string.multimodal_provider_unavailable)
+                    Text(
+                        text = message,
+                        fontSize = 13.sp,
+                        color = if (selectedPluginProvider == null) StatusError else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                } else {
                 GlassDropdownPreference(
                     title = stringResource(R.string.audiogen_model_preset),
                     items = presetLabels,
@@ -183,6 +216,7 @@ internal fun AudioGenSettingsScreen(
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
+                }
                 }
             }
         }

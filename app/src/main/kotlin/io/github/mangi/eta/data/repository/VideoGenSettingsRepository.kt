@@ -38,6 +38,7 @@ internal class VideoGenCredentialsUnavailable : IllegalStateException(
 internal data class VideoGenRuntimeConfig(
     val enabled: Boolean,
     val backend: VideoGenBackend,
+    val providerId: String = "",
     val model: String,
     val baseUrl: String,
     val apiKey: String,
@@ -102,7 +103,7 @@ internal object VideoGenSettingsRepository {
         val settings = settingsOverride ?: runCatching { settings() }.getOrDefault(VideoGenSettings())
         val credentials = credentialsOverride ?: runCatching { credentials(context) }.getOrDefault(VideoGenCredentials())
         val allProviders = runCatching { ProviderRepository.allProviders() }.getOrDefault(emptyList())
-        resolveRuntimeConfigPure(settings, credentials, allProviders)
+        resolveRuntimeConfigPure(settings, credentials, allProviders).copy(providerId = settings.providerId.trim())
     }
 
     internal fun resolveRuntimeConfigPure(

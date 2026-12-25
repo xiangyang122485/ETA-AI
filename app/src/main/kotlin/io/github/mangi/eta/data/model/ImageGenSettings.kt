@@ -335,6 +335,8 @@ internal data class SiliconFlowImageConfig(
 internal data class ImageGenSettings(
     val enabled: Boolean = false,
     val backend: ImageGenBackend = ImageGenBackend.GEMINI,
+    /** 非空时由对应插件服务商接管；为空表示使用内置 `backend` 通道。 */
+    val providerId: String = "",
     val defaultAspectRatio: ImageGenAspectRatio = ImageGenAspectRatio.AUTO,
     val defaultResolution: ImageGenResolution = ImageGenResolution.R_1K,
     val gemini: GeminiImageConfig = GeminiImageConfig(),

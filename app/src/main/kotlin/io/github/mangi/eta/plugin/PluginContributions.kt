@@ -123,6 +123,16 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES),
         externalRequiredCapabilities = setOf(PluginCapability.TTS),
     )
+
+    /**
+     * 多模态服务商扩展点：图片、视频、音频生成服务商统一从这里注册。
+     * 内置服务商由可信内置插件贡献，第三方插件贡献需要 multimodal_generation + network。
+     */
+    internal val MULTIMODAL_PROVIDERS = ExtensionPoint<MultimodalProviderContribution>(
+        "media.multimodal_providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.MULTIMODAL_GENERATION),
+        externalRequiredCapabilities = setOf(PluginCapability.MULTIMODAL_GENERATION, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {

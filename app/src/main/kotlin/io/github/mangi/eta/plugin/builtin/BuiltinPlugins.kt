@@ -14,6 +14,7 @@ import io.github.mangi.eta.plugin.PluginRuntime
 import io.github.mangi.eta.plugin.PluginComposition
 import io.github.mangi.eta.plugin.PluginCompositionEntry
 import io.github.mangi.eta.plugin.PluginCompositionId
+import io.github.mangi.eta.plugin.PluginCompositionOperation
 import io.github.mangi.eta.plugin.PluginCompositionSpec
 
 /**
@@ -100,6 +101,7 @@ internal object BuiltinPlugins {
         CorePromptPlugin.manifest,
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
+        CoreMultimodalProvidersPlugin.manifest,
     ).associateBy { it.id }
 
     val defaultComposition = PluginCompositionSpec(
@@ -109,6 +111,7 @@ internal object BuiltinPlugins {
             CorePromptPlugin.manifest,
             CoreAndroidExecutionEnvironment.manifest,
             CoreLinuxExecutionEnvironment.manifest,
+            CoreMultimodalProvidersPlugin.manifest,
         ).map { manifest ->
             PluginCompositionEntry(PluginCompositionId(manifest.id), manifest.id, manifest)
         },
@@ -120,6 +123,24 @@ internal object BuiltinPlugins {
         CoreCompactionPlugin.manifest.id,
         CorePromptPlugin.manifest.id,
     )
+
+    /**
+     * 为旧版本保存的内置组合补入新增的内置插件（例如多模态服务商插件）。
+     * 已由 layer 显式 Remove 的实现不会补回；已有条目的 enabled/config 保持不变。
+     */
+    fun withNewDefaults(composition: PluginCompositionSpec): PluginCompositionSpec {
+        val present = composition.base.map { it.implementationId }.toSet()
+        val removedByLayer = composition.layers
+            .flatMap { it.operations }
+            .filterIsInstance<PluginCompositionOperation.Remove>()
+            .map { it.target }
+            .toSet()
+        val missing = defaultComposition.base.filter { entry ->
+            entry.implementationId !in present && entry.instanceId !in removedByLayer
+        }
+        if (missing.isEmpty()) return composition
+        return composition.copy(base = composition.base + missing)
+    }
 
     internal fun validateComposition(composition: PluginCompositionSpec): List<PluginCompositionEntry> {
         val resolved = PluginComposition.requireValid(composition, implementations)
@@ -148,6 +169,7 @@ internal object BuiltinPlugins {
                 CorePromptPlugin.manifest.id -> CorePromptPlugin
                 CoreAndroidExecutionEnvironment.manifest.id -> CoreAndroidExecutionEnvironment(applicationContext)
                 CoreLinuxExecutionEnvironment.manifest.id -> CoreLinuxExecutionEnvironment(applicationContext)
+                CoreMultimodalProvidersPlugin.ID -> CoreMultimodalProvidersPlugin(applicationContext)
                 else -> error("validated builtin implementation is missing")
             }
             host.register(entry, plugin)
@@ -168,6 +190,11 @@ internal object BuiltinPlugins {
             io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,
             io.github.mangi.eta.plugin.PluginCapability.TERMINAL,
             io.github.mangi.eta.plugin.PluginCapability.MCP,
+            io.github.mangi.eta.plugin.PluginCapability.NETWORK,
+        ),
+        CoreMultimodalProvidersPlugin.ID to setOf(
+            io.github.mangi.eta.plugin.PluginCapability.SERVICES,
+            io.github.mangi.eta.plugin.PluginCapability.MULTIMODAL_GENERATION,
             io.github.mangi.eta.plugin.PluginCapability.NETWORK,
         ),
     )

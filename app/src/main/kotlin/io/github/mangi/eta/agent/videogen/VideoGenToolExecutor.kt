@@ -2,6 +2,8 @@ package io.github.mangi.eta.agent.videogen
 
 import android.content.Context
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderEngine
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderKeys
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -9,6 +11,9 @@ import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.videoGenDurationOptions
 import io.github.mangi.eta.data.model.videoGenAspectRatioOptions
 import io.github.mangi.eta.data.repository.VideoGenSettingsRepository
+import io.github.mangi.eta.plugin.MultimodalProviderException
+import io.github.mangi.eta.plugin.MultimodalProviderKind
+import io.github.mangi.eta.plugin.MultimodalProviderRequest
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -29,20 +34,29 @@ internal class VideoGenToolExecutor(
             return failure("EMPTY_PROMPT", "缺少 prompt 提示词参数")
         }
         val config = runBlocking { VideoGenSettingsRepository.resolveRuntimeConfig(appContext) }
+        val usingPluginProvider = config.providerId.isNotBlank()
+        val providerKey = config.providerId.ifBlank { MultimodalProviderKeys.builtinVideo(config.backend) }
+        val providerBackend = if (usingPluginProvider) {
+            "plugin:${MultimodalProviderKeys.parsePlugin(providerKey)?.first.orEmpty()}"
+        } else {
+            config.backend.wireValue
+        }
         if (!config.enabled) {
             return failure(
                 "VIDEO_GEN_DISABLED",
                 "AI 视频生成尚未启用，请前往「设置 → AI 视频生成」开启",
                 prompt = prompt,
                 config = config,
+                backend = providerBackend,
             )
         }
-        if (config.apiKey.isBlank()) {
+        if (!usingPluginProvider && config.apiKey.isBlank()) {
             return failure(
                 "VIDEO_GEN_MISSING_API_KEY",
                 "AI 视频生成尚未配置 API Key，请前往「设置 → AI 视频生成」填写",
                 prompt = prompt,
                 config = config,
+                backend = providerBackend,
             )
         }
 
@@ -65,42 +79,49 @@ internal class VideoGenToolExecutor(
 
         return try {
             runController.throwIfCancelled()
-            val cacheDir = File(appContext.cacheDir, "video_gen_tmp")
-            val generated = VideoGenClient.generate(
-                config = config,
-                request = VideoGenRequest(
+            val generated = MultimodalProviderEngine.invoke(
+                kind = MultimodalProviderKind.VIDEO,
+                providerKey = providerKey,
+                request = MultimodalProviderRequest(
+                    kind = MultimodalProviderKind.VIDEO,
                     prompt = prompt,
                     aspectRatio = aspect,
-                    durationSeconds = duration,
                     resolution = resolution,
+                    durationSeconds = duration,
+                    runController = runController,
                 ),
-                cacheDir = cacheDir,
                 runController = runController,
-            )
+            ).first()
             runController.throwIfCancelled()
+            val tempFile = generated.tempFile ?: run {
+                val bytes = generated.bytes ?: throw VideoGenException("VIDEO_GEN_EMPTY_RESULT", "服务商没有返回视频内容")
+                File.createTempFile("eta_video_provider_", ".part", appContext.cacheDir).apply { writeBytes(bytes) }
+            }
             val saved = GeneratedVideoStore.saveGeneratedVideo(
                 context = appContext,
-                tempFile = generated.tempFile,
+                tempFile = tempFile,
                 mimeType = generated.mimeType,
-                durationSeconds = generated.durationSeconds,
+                durationSeconds = generated.durationSeconds.takeIf { it > 0 } ?: duration,
             )
+            val effectiveModel = generated.model.ifBlank { config.model.ifBlank { if (usingPluginProvider) "plugin" else "" } }
+            val effectiveDuration = generated.durationSeconds.takeIf { it > 0 } ?: duration
             val payload = GeneratedVideoActivityPayload(
                 prompt = prompt.take(600),
                 aspectRatio = aspect,
-                durationSeconds = generated.durationSeconds,
+                durationSeconds = effectiveDuration,
                 resolution = resolution,
-                model = config.model,
-                backend = config.backend.wireValue,
+                model = effectiveModel,
+                backend = providerBackend,
                 filePath = saved.filePath,
                 mimeType = saved.mimeType,
                 bytes = saved.bytes,
             )
             val resultJson = JSONObject()
                 .put("ok", true)
-                .put("model", config.model)
-                .put("backend", config.backend.wireValue)
+                .put("model", effectiveModel)
+                .put("backend", providerBackend)
                 .put("aspect_ratio", aspect)
-                .put("duration_seconds", generated.durationSeconds)
+                .put("duration_seconds", effectiveDuration)
                 .put("bytes", saved.bytes)
                 .put(
                     "display_note",
@@ -110,6 +131,19 @@ internal class VideoGenToolExecutor(
             AgentModelClient.ToolResult(content = resultJson, command = payload.encode())
         } catch (cancelled: AgentRunCancelledException) {
             throw cancelled
+        } catch (error: MultimodalProviderException) {
+            runController.throwIfCancelled()
+            AndroidAgentLogger.warn("generate_video provider failed: code=${error.code}")
+            failure(
+                code = error.code,
+                message = error.message,
+                prompt = prompt,
+                config = config,
+                aspect = aspect,
+                duration = duration,
+                resolution = resolution,
+                backend = providerBackend,
+            )
         } catch (error: VideoGenException) {
             runController.throwIfCancelled()
             AndroidAgentLogger.warn("generate_video failed: code=${error.code}, http=${error.httpCode}")
@@ -121,6 +155,7 @@ internal class VideoGenToolExecutor(
                 aspect = aspect,
                 duration = duration,
                 resolution = resolution,
+                backend = providerBackend,
             )
         } catch (throwable: Exception) {
             runController.throwIfCancelled()
@@ -134,6 +169,7 @@ internal class VideoGenToolExecutor(
                 aspect = aspect,
                 duration = duration,
                 resolution = resolution,
+                backend = providerBackend,
             )
         }
     }
@@ -146,6 +182,7 @@ internal class VideoGenToolExecutor(
         aspect: String = "16:9",
         duration: Int = 8,
         resolution: String = "720p",
+        backend: String? = null,
     ): AgentModelClient.ToolResult {
         val payload = if (config == null && prompt.isEmpty()) null else GeneratedVideoActivityPayload(
             prompt = prompt.take(600),
@@ -153,7 +190,7 @@ internal class VideoGenToolExecutor(
             durationSeconds = duration,
             resolution = resolution,
             model = config?.model.orEmpty(),
-            backend = config?.backend?.wireValue.orEmpty(),
+            backend = backend ?: config?.backend?.wireValue.orEmpty(),
             errorMessage = message,
         )
         return AgentModelClient.ToolResult(
