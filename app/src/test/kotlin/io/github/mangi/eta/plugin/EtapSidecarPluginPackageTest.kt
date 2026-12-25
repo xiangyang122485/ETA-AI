@@ -215,6 +215,7 @@ class EtapSidecarPluginPackageTest {
                 "eta.sample.text/plugin.json",
                 "eta.sample.text/index.mjs",
                 "pkg__com.acme.tools__acme.echo/plugin.json",
+                "pkg__com.acme.tools__acme.echo/package.json",
                 "pkg__com.acme.tools__acme.echo/index.mjs",
             ),
             files.keys,
@@ -232,6 +233,70 @@ class EtapSidecarPluginPackageTest {
         val changed = files.toMutableMap()
         changed["pkg__com.acme.tools__acme.echo/index.mjs"] = "export default function setup() { return 1; }"
         assertNotEquals(digest, EtaSidecarPluginDeployer.digest(changed))
+    }
+
+    @Test
+    fun `multi file sidecar bundle loads entry, helper modules and preserves relative layout`() {
+        val manifest = JSONObject()
+            .put("id", "test.sidecar.bundle")
+            .put("name", "Bundle")
+            .put("version", "1.0.0")
+            .put("runtime", "JS")
+            .put("defaultEnabled", false)
+            .put("maxCrashes", 1)
+            .put("capabilities", JSONArray(listOf(PluginCapability.SIDECAR_PLUGIN)))
+        val declaration = JSONObject()
+            .put("id", "acme.bundle")
+            .put("entry", "sidecar/acme/lib/index.js")
+            .put("compat", "cordis")
+        val root = JSONObject().put("manifest", manifest).put("sidecarPlugins", JSONArray().put(declaration))
+        val file = temporaryFolder.newFile("sidecar-bundle-${UUID.randomUUID()}.etap")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            fun put(path: String, text: String) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(text.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            put("manifest.json", root.toString())
+            put("sidecar/acme/lib/index.js", "import { helper } from './helper.js'; export function apply(ctx) { helper(ctx); }")
+            put("sidecar/acme/lib/helper.js", "export function helper(ctx) {}")
+        }
+        val loaded = EtapPackageLoader.load(file)
+        val plugin = loaded.sidecarPlugins.single()
+        assertEquals("lib/index.js", plugin.entry)
+        assertEquals(setOf("lib/index.js", "lib/helper.js"), plugin.files.keys)
+        assertTrue(plugin.script.contains("export function apply(ctx)"))
+        assertEquals(plugin.files.getValue("lib/index.js"), plugin.script)
+        assertTrue(plugin.files.getValue("lib/helper.js").contains("export function helper"))
+    }
+
+    @Test
+    fun `deployer writes nested module files and package type for multi file bundle`() {
+        val bundle = EtaSidecarPluginDeployer.Bundle(
+            ownerId = "com.acme.bundle",
+            pluginId = "acme.bundle",
+            name = "Acme Bundle",
+            version = "1.0.0",
+            script = "export function apply(ctx) {}",
+            compat = "cordis",
+            entry = "lib/index.js",
+            files = mapOf(
+                "lib/index.js" to "export function apply(ctx) {}",
+                "lib/helper.mjs" to "export const value = 1;",
+            ),
+        )
+        val files = EtaSidecarPluginDeployer.desiredFiles(listOf(bundle), "{}", "export default function setup() {}")
+        val folder = "pkg__com.acme.bundle__acme.bundle"
+        assertTrue("$folder/package.json" in files)
+        assertTrue("$folder/plugin.json" in files)
+        assertEquals("export function apply(ctx) {}", files["$folder/lib/index.js"])
+        assertEquals("export const value = 1;", files["$folder/lib/helper.mjs"])
+        val manifest = JSONObject(files.getValue("$folder/plugin.json"))
+        assertEquals("lib/index.js", manifest.getString("entry"))
+        assertEquals("cordis", manifest.getString("compat"))
+        val rejectsTraversal = bundle.copy(entry = "../escape.js", files = mapOf("../escape.js" to "x"))
+        val rejected = EtaSidecarPluginDeployer.desiredFiles(listOf(rejectsTraversal), "{}", "export default function setup() {}")
+        assertFalse(rejected.keys.any { it.contains("escape.js") })
     }
 
     @Test

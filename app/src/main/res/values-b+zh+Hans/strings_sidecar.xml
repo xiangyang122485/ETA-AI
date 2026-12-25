@@ -47,4 +47,17 @@
     <string name="eta_sidecar_linux_error_timeout">侧车启动超时，请重新检测或查看日志。</string>
     <string name="eta_sidecar_linux_install_failed">安装失败：%1$s</string>
     <string name="eta_sidecar_linux_busy">已有安装任务正在进行，请稍后再试。</string>
+    <string name="eta_sidecar_plugins_section">侧车插件</string>
+    <string name="eta_sidecar_plugins_unavailable">侧车连接后可查看已部署的插件。</string>
+    <string name="eta_sidecar_plugins_empty">尚未部署侧车插件。</string>
+    <string name="eta_sidecar_plugins_loading">正在读取插件…</string>
+    <string name="eta_sidecar_plugins_refresh">刷新列表</string>
+    <string name="eta_sidecar_plugins_reload">重载插件</string>
+    <string name="eta_sidecar_plugins_reloading">正在重载插件…</string>
+    <string name="eta_sidecar_plugins_reloaded">插件已重载</string>
+    <string name="eta_sidecar_plugin_loaded">已加载</string>
+    <string name="eta_sidecar_plugin_failed">加载失败</string>
+    <string name="eta_sidecar_plugin_tools">工具：%1$s</string>
+    <string name="eta_sidecar_plugin_stats">调用 %1$d · 失败 %2$d · 超时 %3$d · 最近耗时 %4$dms</string>
+    <string name="eta_sidecar_plugin_error">错误：%1$s</string>
 </resources>

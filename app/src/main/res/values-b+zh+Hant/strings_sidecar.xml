@@ -47,4 +47,17 @@
     <string name="eta_sidecar_linux_error_timeout">側車啟動逾時，請重新偵測或查看記錄。</string>
     <string name="eta_sidecar_linux_install_failed">安裝失敗：%1$s</string>
     <string name="eta_sidecar_linux_busy">已有安裝任務正在進行，請稍後再試。</string>
+    <string name="eta_sidecar_plugins_section">側車外掛</string>
+    <string name="eta_sidecar_plugins_unavailable">側車連線後可查看已部署的外掛。</string>
+    <string name="eta_sidecar_plugins_empty">尚未部署側車外掛。</string>
+    <string name="eta_sidecar_plugins_loading">正在讀取外掛…</string>
+    <string name="eta_sidecar_plugins_refresh">重新整理清單</string>
+    <string name="eta_sidecar_plugins_reload">重新載入外掛</string>
+    <string name="eta_sidecar_plugins_reloading">正在重新載入外掛…</string>
+    <string name="eta_sidecar_plugins_reloaded">外掛已重新載入</string>
+    <string name="eta_sidecar_plugin_loaded">已載入</string>
+    <string name="eta_sidecar_plugin_failed">載入失敗</string>
+    <string name="eta_sidecar_plugin_tools">工具：%1$s</string>
+    <string name="eta_sidecar_plugin_stats">呼叫 %1$d · 失敗 %2$d · 逾時 %3$d · 最近耗時 %4$dms</string>
+    <string name="eta_sidecar_plugin_error">錯誤：%1$s</string>
 </resources>

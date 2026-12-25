@@ -16,6 +16,7 @@ internal object EtaSidecarPluginDeployer {
 
     private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9._-]{1,79}$")
+    private val ENTRY_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
 
     data class Bundle(
         val ownerId: String,
@@ -27,7 +28,12 @@ internal object EtaSidecarPluginDeployer {
         val requires: List<String> = emptyList(),
         val timeoutMs: Int = 3000,
         val compat: String = "eta",
-    )
+        val entry: String = "index.mjs",
+        val files: Map<String, String> = emptyMap(),
+    ) {
+        val modules: Map<String, String>
+            get() = files.ifEmpty { mapOf("index.mjs" to script) }
+    }
 
     /** 返回相对 plugins 根目录的 `路径 -> 文本内容`；包含内置示例模块。 */
     fun desiredFiles(
@@ -51,7 +57,10 @@ internal object EtaSidecarPluginDeployer {
         accepted.forEach { bundle ->
             val folder = folderFor(bundle.ownerId, bundle.pluginId)
             files["$folder/plugin.json"] = manifestJson(bundle)
-            files["$folder/index.mjs"] = bundle.script
+            files["$folder/package.json"] = PACKAGE_JSON
+            bundle.modules.toSortedMap().forEach { (relative, source) ->
+                files["$folder/$relative"] = source
+            }
         }
         return files
     }
@@ -74,18 +83,28 @@ internal object EtaSidecarPluginDeployer {
         .put("id", bundle.pluginId)
         .put("name", bundle.name.trim().take(120).ifBlank { bundle.pluginId })
         .put("version", bundle.version.trim().take(64).ifBlank { "1.0.0" })
-        .put("entry", "index.mjs")
+        .put("entry", bundle.entry)
         .put("provides", JSONArray(bundle.provides))
         .put("requires", JSONArray(bundle.requires))
         .put("compat", bundle.compat)
         .put("timeoutMs", bundle.timeoutMs.coerceIn(100, EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS))
         .toString()
 
-    private fun Bundle.isValid(): Boolean =
-        ID_PATTERN.matches(ownerId) &&
+    private fun Bundle.isValid(): Boolean {
+        val moduleFiles = modules
+        return ID_PATTERN.matches(ownerId) &&
             ID_PATTERN.matches(pluginId) &&
             script.isNotBlank() &&
             script.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES &&
+            ENTRY_PATTERN.matches(entry) &&
+            entry in moduleFiles &&
+            moduleFiles.size <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES &&
+            moduleFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES &&
+            moduleFiles.all { (path, source) ->
+                ENTRY_PATTERN.matches(path) && source.isNotBlank() &&
+                    source.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES
+            } &&
+            script == moduleFiles[entry] &&
             provides.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
             requires.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
             provides.distinct().size == provides.size &&
@@ -94,4 +113,7 @@ internal object EtaSidecarPluginDeployer {
             requires.all(SERVICE_PATTERN::matches) &&
             timeoutMs in 100..EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS &&
             compat in setOf("eta", "cordis")
+    }
+
+    private const val PACKAGE_JSON = "{\"type\":\"module\"}"
 }

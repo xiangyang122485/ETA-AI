@@ -47,26 +47,108 @@ class DshPackageCompatTest {
                 entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
             }
         }
-        assertTrue(entries.keys.contains("sidecar/module.mjs"))
+        assertTrue(entries.keys.contains("sidecar/module/lib/index.js"))
         val etap = JSONObject(entries.getValue("manifest.json"))
         val manifest = etap.getJSONObject("manifest")
         assertEquals("dsh.demo-dsh-plugin", manifest.getString("id"))
         assertTrue(manifest.getJSONArray("capabilities").toString().contains(PluginCapability.SIDECAR_PLUGIN))
         val plugin = etap.getJSONArray("sidecarPlugins").getJSONObject(0)
         assertEquals("dsh.demo-dsh-plugin.cordis", plugin.getString("id"))
-        assertEquals("sidecar/module.mjs", plugin.getString("entry"))
+        assertEquals("sidecar/module/lib/index.js", plugin.getString("entry"))
         assertEquals("cordis", plugin.getString("compat"))
         assertEquals(EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS, plugin.getInt("timeoutMs"))
+        assertTrue(manifest.getJSONArray("capabilities").toString().contains(PluginCapability.AGENT_TOOLS))
+        assertEquals(1, conversion.generatedToolCount)
+        val bridgedTool = etap.getJSONArray("sidecarTools").getJSONObject(0)
+        assertEquals("demo_tool", bridgedTool.getString("name"))
+        assertEquals("demo_tool", bridgedTool.getString("tool"))
+        assertEquals("dsh.demo-dsh-plugin.cordis", bridgedTool.getString("plugin"))
         // 转换后的 ETAP 必须通过加载器，侧车插件脚本和权限能力一起生效。
         val file = java.io.File.createTempFile("dsh-compat-", ".etap")
         try {
             file.writeBytes(conversion.bytes)
             val loaded = EtapPackageLoader.load(file)
             assertEquals("cordis", loaded.sidecarPlugins.single().compat)
+            assertEquals("lib/index.js", loaded.sidecarPlugins.single().entry)
             assertTrue(loaded.sidecarPlugins.single().script.contains("apply(ctx)"))
+            assertEquals("demo_tool", loaded.sidecarTools.single().name)
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun `multi file dsh module packages relative imports and auto bridges tools`() {
+        val entry = "export { registerTools } from './tools.js';\n" +
+            "import { registerTools } from './tools.js';\n" +
+            "export function apply(ctx) { registerTools(ctx); }"
+        val tools = "export function registerTools(ctx) {\n" +
+            "  ctx.tools.register({\n" +
+            "    name: 'multi.hello',\n" +
+            "    description: 'Say hello to a target',\n" +
+            "    parameters: { target: { type: 'string', required: true, description: 'Who to greet' }, style: { type: 'string', enum: ['plain', 'loud'] } },\n" +
+            "    async execute(args) { return { message: args.target }; },\n" +
+            "  });\n" +
+            "}"
+        val source = zip(
+            "package/package.json" to """{"name":"multi-dsh","version":"2.1.0","main":"lib/index.js","dsh":{"bundle":{}}}""",
+            "package/lib/index.js" to entry,
+            "package/lib/tools.js" to tools,
+            "package/package-lock.json" to "{}",
+        )
+        val conversion = DshPackageCompat.convertIfNeeded(source)
+        assertTrue(conversion.converted)
+        assertTrue(conversion.sidecarEmbedded)
+        assertEquals(1, conversion.generatedToolCount)
+        val entries = LinkedHashMap<String, String>()
+        ZipInputStream(ByteArrayInputStream(conversion.bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+            }
+        }
+        assertTrue(entries.keys.contains("sidecar/module/lib/index.js"))
+        assertTrue(entries.keys.contains("sidecar/module/lib/tools.js"))
+        val etap = JSONObject(entries.getValue("manifest.json"))
+        val plugin = etap.getJSONArray("sidecarPlugins").getJSONObject(0)
+        assertEquals("sidecar/module/lib/index.js", plugin.getString("entry"))
+        val tool = etap.getJSONArray("sidecarTools").getJSONObject(0)
+        assertEquals("multi_hello", tool.getString("name"))
+        assertEquals("multi.hello", tool.getString("tool"))
+        assertEquals("HIGH_RISK", tool.getString("risk"))
+        val function = tool.getJSONObject("schema").getJSONObject("function")
+        assertEquals("multi_hello", function.getString("name"))
+        val parameters = function.getJSONObject("parameters")
+        assertEquals("object", parameters.getString("type"))
+        assertEquals("target", parameters.getJSONArray("required").getString(0))
+        assertEquals("string", parameters.getJSONObject("properties").getJSONObject("target").getString("type"))
+        assertEquals("loud", parameters.getJSONObject("properties").getJSONObject("style").getJSONArray("enum").getString(1))
+        val file = java.io.File.createTempFile("dsh-multi-", ".etap")
+        try {
+            file.writeBytes(conversion.bytes)
+            val loaded = EtapPackageLoader.load(file)
+            val loadedPlugin = loaded.sidecarPlugins.single()
+            assertEquals("lib/index.js", loadedPlugin.entry)
+            assertEquals(setOf("lib/index.js", "lib/tools.js"), loadedPlugin.files.keys)
+            assertEquals("multi_hello", loaded.sidecarTools.single().name)
+            assertTrue(loaded.sidecarTools.single().script.orEmpty().contains("multi.hello"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `sidecar plugin panel parses states tools and call statistics`() {
+        val raw = """{"plugins":[{"id":"demo.multi","name":"Multi Demo","version":"1.2.3","state":"loaded","error":null,"compat":"cordis","tools":["multi_echo"],"methods":[],"stats":{"calls":4,"failures":1,"timeouts":0,"lastDurationMs":12,"lastError":"PLUGIN_EXECUTION_FAILED"}},{"id":"demo.bad","name":"Bad","version":"1.0.0","state":"failed","error":"PLUGIN_SYNTAX","compat":"eta","tools":[],"methods":[]}],"count":2}"""
+        val parsed = io.github.mangi.eta.ui.screens.settings.SidecarPluginPanel.parse(raw)
+        assertEquals(2, parsed.size)
+        assertTrue(parsed[0].loaded)
+        assertEquals(listOf("multi_echo"), parsed[0].tools)
+        assertEquals(4, parsed[0].calls)
+        assertEquals(1, parsed[0].failures)
+        assertEquals("PLUGIN_EXECUTION_FAILED", parsed[0].lastError)
+        assertFalse(parsed[1].loaded)
+        assertEquals("PLUGIN_SYNTAX", parsed[1].error)
     }
 
     @Test
@@ -86,7 +168,7 @@ class DshPackageCompatTest {
                 entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
             }
         }
-        assertFalse(entries.keys.contains("sidecar/module.mjs"))
+        assertFalse(entries.keys.any { it.startsWith("sidecar/") })
         assertFalse(entries.getValue("manifest.json").contains("sidecarPlugins"))
     }
 }

@@ -13,7 +13,7 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - `kernel/EtaSidecarRuntime.kt` + `EtaSidecarManager`
   - 配置：`enabled`（默认关闭）、回环 `endpoint`、`timeoutMs`（500–15000，默认 15000）、`allowScriptEval`（默认关闭）。
   - 状态：`enabled/configured/available/version/protocol/capabilities/lastError/circuitOpen`。
-  - 白名单：默认只允许 `node.info`、`sidecar.echo`、`plugins.list`、`plugins.invoke`、`plugins.invokeTool`；`js.eval` 需显式开启 `allowScriptEval`。
+  - 白名单：默认只允许 `node.info`、`sidecar.echo`、`plugins.list`、`plugins.invoke`、`plugins.invokeTool`、`plugins.reload`；`js.eval` 需显式开启 `allowScriptEval`。
   - 限流：每个插件每分钟最多 60 次调用，超限返回 `SIDECAR_RATE_LIMITED`。
   - 熔断：连续 3 次调用或探活失败后打开 30 秒熔断，期间返回 `SIDECAR_CIRCUIT_OPEN`；成功调用或探活后清零。
   - 配置变更时先撤销旧注册再注册新实例；配置无效或注册失败时不留下半注册状态。
@@ -29,8 +29,8 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 设置保存时重新注册并异步调度“准备 rootfs → 启动/复用进程 → 探活”；关闭开关或切到外部模式即停止内置进程并注销侧车。
 - `sidecar/node/eta-sidecar.mjs`
   - Node 22 参考侧车：仅监听 `127.0.0.1`；`GET /health`；`POST /rpc` 需 token。
-  - 方法：`node.info`（返回 `version/protocol/platform/arch/capabilities/plugins`）、`sidecar.echo`、`js.eval`（`node:vm`，单次最长 5 秒，同步执行，返回结果与捕获日志）、`plugins.list`、`plugins.invoke`、`plugins.invokeTool`。
-  - 插件图：启动时从 `--plugins <dir>`（默认脚本旁的 `plugins/`）按目录名排序读取最多 32 个插件目录；每个目录含 `plugin.json` 与单入口 `.mjs` 模块，模块默认导出 `setup(ctx)`；侧车按 `provides` / `requires` 服务声明做依赖排序，检测缺依赖、循环依赖、重复服务、重复 ID、初始化失败与超时，单个插件失败只标记自身，不影响内建方法和其他插件。
+  - 方法：`node.info`（返回 `version/protocol/platform/arch/capabilities/plugins`）、`sidecar.echo`、`js.eval`（`node:vm`，单次最长 5 秒，同步执行，返回结果与捕获日志）、`plugins.list`、`plugins.invoke`、`plugins.invokeTool`、`plugins.reload`。
+  - 插件图：启动时从 `--plugins <dir>`（默认脚本旁的 `plugins/`）按目录名排序读取最多 32 个插件目录；每个目录含 `plugin.json`、可选 `package.json`（`{"type":"module"}`，用于相对导入的 `.js` 模块）与入口模块（支持相对路径，如 `lib/index.js`），模块默认导出 `setup(ctx)`；侧车按 `provides` / `requires` 服务声明做依赖排序，检测缺依赖、循环依赖、重复服务、重复 ID、初始化失败与超时，单个插件失败只标记自身，不影响内建方法和其他插件。
 - 宿主 RPC 与能力
   - `sidecar.list`：`[{id,displayName,kind}]`，只读。
   - `sidecar.health`：经 `AndroidSidecarCatalog` 校验插件已声明并获授 `sidecar` 能力且处于激活状态。
@@ -38,8 +38,8 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 授权失败错误码：`SIDECAR_UNAVAILABLE`（宿主未就绪）、`PLUGIN_DISABLED`（插件未激活）、`CAPABILITY_DENIED`（未声明/未获授 `sidecar`）。
   - `plugins.list` / `plugins.invoke` / `plugins.invokeTool` 已在侧车运行时白名单内；宿主 RPC `sidecar.call` 仍要求插件获授 `sidecar` 能力，受每 owner 60 次/分钟限流与 3 次失败熔断约束。
 - 侧车插件图与 ETAP 接入（r21）
-  - ETAP 清单新增可选 `sidecarPlugins`：`[{ id, entry, provides?, requires?, timeoutMs? }]`，必须声明并获授新能力 `sidecar_plugin`；`entry` 必须是包内 `sidecar/*.mjs`，单包最多 8 个模块、单脚本上限 256 KB、服务名最多各 8 个、`timeoutMs` 范围 `100..15000`（默认 3000），可选 `compat` 为 `eta`（默认）或 `cordis`。
-  - 内置宿主只在插件处于启用态且用户授予 `sidecar_plugin` 时，把模块部署到 Eta Linux rootfs 的 `/opt/eta-sidecar/plugins/pkg__<owner>__<pluginId>/`（`plugin.json` 由宿主生成，入口统一为 `index.mjs`）；未启用、未授权或清单无效的包不会写入 rootfs。
+  - ETAP 清单新增可选 `sidecarPlugins`：`[{ id, entry, provides?, requires?, timeoutMs? }]`，必须声明并获授新能力 `sidecar_plugin`；`entry` 必须是包内 `sidecar/<入口>.mjs`（单文件）或 `sidecar/<模块目录>/<入口>.mjs|js`（多文件包，可带同目录相对 ESM 导入）；单包最多 8 个模块、每个模块最多 24 个文件且总大小不超过 1 MiB、单文件上限 256 KB、整包侧车模块不超过 2 MiB、服务名最多各 8 个、`timeoutMs` 范围 `100..15000`（默认 3000），可选 `compat` 为 `eta`（默认）或 `cordis`。
+  - 内置宿主只在插件处于启用态且用户授予 `sidecar_plugin` 时，把模块部署到 Eta Linux rootfs 的 `/opt/eta-sidecar/plugins/pkg__<owner>__<pluginId>/`（`plugin.json` 与 `package.json` 由宿主生成，保留入口相对路径与多文件目录布局，并在重启时清理过期模块文件）；未启用、未授权或清单无效的包不会写入 rootfs。
   - 插件目录同时包含内置示例 `eta.sample.text`（演示 `ctx.provide` / `ctx.service` / `ctx.registerMethod`）；已启用包更新或撤销后，在“设置 → 扩展 → 辅内核”点“重新检测”或重新保存，宿主会比较插件目录摘要并在变化时重启侧车。
   - 侧车模块 API：`setup(ctx)` 中可调用 `ctx.registerMethod(name, handler)`（最多 16 个，handler 可返回 Promise，单次调用受该插件 `timeoutMs` 限制）、`ctx.provide(service, value)`（只能提供清单声明的服务，且必须提供）、`ctx.service(service)`（只能读取清单声明的 `requires` / `provides` 服务）、`ctx.log(...)`。方法结果必须可 JSON 序列化。
   - `plugins.invoke` 参数 `{plugin, method, params?}`；错误码包括 `PLUGIN_NOT_FOUND`、`PLUGIN_UNAVAILABLE`、`PLUGIN_METHOD_UNKNOWN`、`PLUGIN_TIMEOUT`、`PLUGIN_RESULT_INVALID`、`SIDECAR_PARAMS_INVALID`；列表状态包含 `loaded` / `failed` 及 `PLUGIN_SERVICE_MISSING`、`PLUGIN_DEPENDENCY_CYCLE`、`PLUGIN_DEPENDENCY_FAILED`、`PLUGIN_SERVICE_DUPLICATE`、`PLUGIN_SETUP_FAILED` 等原因。
@@ -77,5 +77,10 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
 - 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 QuickJS 沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
 - 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层只覆盖 `tools`、`systemPrompt`、`logger` 三个注入服务与 `ctx.tools.register` / `ctx.systemPrompt.section`，不实现完整 Cordis 服务容器、热重载或 npm 依赖解析。复杂 DSH 插件仍可能初始化失败。
-- DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是单文件 ESM Cordis 模块时一并打包为兼容侧车模块；多文件依赖、npm 依赖和宿主专有 API 不会自动搬运。要让转换后的侧车工具被 Agent 调用，ETAP 清单需显式声明 `sidecarTools` 或用插件市场模板生成。
-- 可扩展方向：多模块侧车包、依赖清单与自动解析、按能力路由、侧车插件市场、插件热重载；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
+- DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是 ESM Cordis 模块时连同同包相对模块打包为兼容侧车包，自动生成可静态识别的 `sidecarTools`；npm 依赖树、动态注册和宿主专有 API 不会自动搬运。动态工具或需要调整风险等级/命名时，可在 ETAP 清单中显式声明或覆盖 `sidecarTools`。
+- r23 侧车增强
+  - 多文件模块包：入口与相对导入模块按原相对路径部署到 `pkg__<owner>__<pluginId>/`，侧车模块加载器支持嵌套入口与 `package.json type=module`；ETAP 加载器、部署器与开发套件同步校验文件数量、单文件与总大小上限。
+  - 自动工具桥接：`DshPackageCompat` 打包入口及其同包 `.js/.mjs` 模块（最多 24 个、1 MiB），并静态识别 `tools.register` / `defineTool` / `registerTool` 的对象字面量，提取 `name/description/parameters` 生成 `sidecarTools`；参数支持扁平键值写法与 JSON Schema 写法，`required: true` 转为标准 `required` 数组，非合法 Agent 名的工具名会转换为 `^[a-z][a-z0-9_]{0,39}$`。工具名、动态注册或变量引用的参数仍需在 ETAP 清单里手写覆盖。
+  - 插件诊断：`plugins.list` 每项新增 `stats: {calls, failures, timeouts, totalDurationMs, lastDurationMs, lastError, lastCalledAt}`，记录方法调用与工具调用；`plugins.reload` 清空加载缓存后按当前目录重载插件图并返回最新列表，模块 import URL 使用递增版本避免 Node ESM 缓存。
+  - 设置页“辅内核”新增“侧车插件”面板：显示每个插件的名称/版本/兼容模式/加载状态、暴露的工具或方法、调用/失败/超时/最近耗时与错误原因，并提供“刷新列表”“重载插件”操作。
+- 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

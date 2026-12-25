@@ -49,13 +49,13 @@ const PLUGIN_ENTRY_LIMIT = 256 * 1024;
 const PLUGIN_METHOD_LIMIT = 16;
 const PLUGIN_SERVICE_LIMIT = 8;
 const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9._-]{1,63}$/;
-const PLUGIN_ENTRY_PATTERN = /^[a-zA-Z0-9._-]{1,80}\.(mjs|js)$/;
+const PLUGIN_ENTRY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\.(mjs|js)$/;
 const SERVICE_ID_PATTERN = /^[a-z][a-z0-9._-]{1,79}$/;
 const PLUGIN_METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_TOOL_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger']);
-const PLUGIN_CAPABILITIES = ['node.info', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool'];
+const PLUGIN_CAPABILITIES = ['node.info', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 function codedError(code, message) {
   return Object.assign(new Error(message), { code });
@@ -125,6 +125,43 @@ function stringList(value, limit, pattern) {
 
 const pluginStates = [];
 const pluginRuntimes = new Map();
+const pluginStats = new Map();
+let moduleLoadEpoch = 0;
+
+function statsFor(pluginId) {
+  let stats = pluginStats.get(pluginId);
+  if (!stats) {
+    stats = { calls: 0, failures: 0, timeouts: 0, totalDurationMs: 0, lastDurationMs: 0, lastError: null, lastCalledAt: null };
+    pluginStats.set(pluginId, stats);
+  }
+  return stats;
+}
+
+function beginPluginCall(pluginId) {
+  const stats = statsFor(pluginId);
+  stats.calls += 1;
+  stats.lastCalledAt = Date.now();
+  return Date.now();
+}
+
+function finishPluginCall(pluginId, startedAt, error) {
+  const stats = statsFor(pluginId);
+  const duration = Math.max(0, Date.now() - startedAt);
+  stats.totalDurationMs += duration;
+  stats.lastDurationMs = duration;
+  if (error) {
+    stats.failures += 1;
+    const code = error && error.code ? String(error.code) : 'PLUGIN_EXECUTION_FAILED';
+    if (code === 'PLUGIN_TIMEOUT') stats.timeouts += 1;
+    stats.lastError = code.slice(0, 80);
+  } else {
+    stats.lastError = null;
+  }
+}
+
+function snapshotStats(pluginId) {
+  return { ...statsFor(pluginId) };
+}
 
 function listPlugins() {
   return pluginStates.map((state) => ({
@@ -139,6 +176,7 @@ function listPlugins() {
     tools: (state.tools || []).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
     compat: state.compat || 'eta',
     timeoutMs: state.timeoutMs,
+    stats: snapshotStats(state.id),
   }));
 }
 
@@ -174,8 +212,8 @@ function readManifest(dir, directoryName) {
     throw codedError('PLUGIN_MANIFEST_INVALID', 'invalid plugin id');
   }
   const entry = raw.entry;
-  if (typeof entry !== 'string' || !PLUGIN_ENTRY_PATTERN.test(entry)) {
-    throw codedError('PLUGIN_ENTRY_INVALID', 'entry must be a single module file name');
+  if (typeof entry !== 'string' || entry.length > 160 || !PLUGIN_ENTRY_PATTERN.test(entry)) {
+    throw codedError('PLUGIN_ENTRY_INVALID', 'entry must be a relative module path');
   }
   const entryPath = path.resolve(dir, entry);
   if (!entryPath.startsWith(dir + path.sep)) {
@@ -315,7 +353,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues) {
 async function instantiatePlugin(meta, serviceValues) {
   let mod;
   try {
-    mod = await import(`${pathToFileURL(meta.entryPath).href}?v=${Date.now()}`);
+    mod = await import(`${pathToFileURL(meta.entryPath).href}?v=${++moduleLoadEpoch}`);
   } catch (error) {
     throw codedError('PLUGIN_IMPORT_FAILED', String(error && error.message ? error.message : error));
   }
@@ -522,15 +560,24 @@ async function invokePlugin(params) {
   }
   const handler = runtime.methods.get(method);
   if (!handler) throw codedError('PLUGIN_METHOD_UNKNOWN', `plugin method not found: ${method}`);
-  const result = await withTimeout(
-    Promise.resolve().then(() => handler(callParams, { pluginId, method })),
-    runtime.meta.timeoutMs,
-    'PLUGIN_TIMEOUT',
-  );
+  const startedAt = beginPluginCall(pluginId);
   try {
-    return JSON.parse(JSON.stringify(result === undefined ? null : result));
-  } catch {
-    throw codedError('PLUGIN_RESULT_INVALID', 'plugin result is not JSON serializable');
+    const result = await withTimeout(
+      Promise.resolve().then(() => handler(callParams, { pluginId, method })),
+      runtime.meta.timeoutMs,
+      'PLUGIN_TIMEOUT',
+    );
+    let serialized;
+    try {
+      serialized = JSON.parse(JSON.stringify(result === undefined ? null : result));
+    } catch {
+      throw codedError('PLUGIN_RESULT_INVALID', 'plugin result is not JSON serializable');
+    }
+    finishPluginCall(pluginId, startedAt, null);
+    return serialized;
+  } catch (error) {
+    finishPluginCall(pluginId, startedAt, error);
+    throw error;
   }
 }
 
@@ -555,24 +602,39 @@ async function invokePluginTool(params) {
   if (!tool) throw codedError('PLUGIN_TOOL_NOT_FOUND', `plugin tool not found: ${toolName}`);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.meta.timeoutMs);
+  const startedAt = beginPluginCall(pluginId);
   try {
     const result = await withTimeout(
       Promise.resolve().then(() => tool.execute(args, { signal: controller.signal, pluginId, tool: toolName })),
       runtime.meta.timeoutMs,
       'PLUGIN_TIMEOUT',
     );
+    let serialized;
     try {
-      return JSON.parse(JSON.stringify(result === undefined ? null : result));
+      serialized = JSON.parse(JSON.stringify(result === undefined ? null : result));
     } catch {
       throw codedError('PLUGIN_RESULT_INVALID', 'plugin tool result is not JSON serializable');
     }
+    finishPluginCall(pluginId, startedAt, null);
+    return serialized;
   } catch (error) {
-    if (error && error.code) throw error;
-    throw codedError('PLUGIN_EXECUTION_FAILED', String(error && error.message ? error.message : error));
+    const normalized = error && error.code
+      ? error
+      : codedError('PLUGIN_EXECUTION_FAILED', String(error && error.message ? error.message : error));
+    finishPluginCall(pluginId, startedAt, normalized);
+    throw normalized;
   } finally {
     clearTimeout(timer);
     controller.abort();
   }
+}
+
+async function reloadPlugins() {
+  pluginRuntimes.clear();
+  pluginStates.length = 0;
+  pluginStats.clear();
+  await loadPlugins(pluginsDir);
+  return { plugins: listPlugins(), count: pluginStates.length };
 }
 
 await loadPlugins(pluginsDir);
@@ -646,6 +708,8 @@ const server = http.createServer((req, res) => {
         send(res, 200, { ok: true, result: await invokePlugin(params) });
       } else if (method === 'plugins.invokeTool') {
         send(res, 200, { ok: true, result: await invokePluginTool(params) });
+      } else if (method === 'plugins.reload') {
+        send(res, 200, { ok: true, result: await reloadPlugins() });
       } else {
         fail(res, 'SIDECAR_METHOD_UNKNOWN', `unknown method: ${method}`);
       }

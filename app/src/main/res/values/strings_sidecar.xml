@@ -47,4 +47,17 @@
     <string name="eta_sidecar_linux_error_timeout">Sidecar startup timed out. Check again or inspect the logs.</string>
     <string name="eta_sidecar_linux_install_failed">Installation failed: %1$s</string>
     <string name="eta_sidecar_linux_busy">Another installation task is running. Try again later.</string>
+    <string name="eta_sidecar_plugins_section">Sidecar plugins</string>
+    <string name="eta_sidecar_plugins_unavailable">Connect the sidecar to inspect deployed plugins.</string>
+    <string name="eta_sidecar_plugins_empty">No sidecar plugins deployed yet.</string>
+    <string name="eta_sidecar_plugins_loading">Loading plugins…</string>
+    <string name="eta_sidecar_plugins_refresh">Refresh list</string>
+    <string name="eta_sidecar_plugins_reload">Reload plugins</string>
+    <string name="eta_sidecar_plugins_reloading">Reloading plugins…</string>
+    <string name="eta_sidecar_plugins_reloaded">Plugins reloaded</string>
+    <string name="eta_sidecar_plugin_loaded">Loaded</string>
+    <string name="eta_sidecar_plugin_failed">Failed</string>
+    <string name="eta_sidecar_plugin_tools">Tools: %1$s</string>
+    <string name="eta_sidecar_plugin_stats">Calls %1$d · failures %2$d · timeouts %3$d · last %4$dms</string>
+    <string name="eta_sidecar_plugin_error">Error: %1$s</string>
 </resources>

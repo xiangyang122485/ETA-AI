@@ -62,7 +62,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 执行环境/backend | 对应 `execution_environment`、`execution_backend` 等 | 对应 payload | 部分能力受宿主功能、profile 和用户授权限制；backend 不接受 command=true |
 | TTS | `tts` | `tts` | 外部注册路径；需目标版本与设备验证 |
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
-| 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件模块，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
+| 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 QuickJS `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
 
 完整字段合同、容量上限及校验顺序以 `app/src/main/kotlin/io/github/mangi/eta/plugin/EtapPackageLoader.kt`、`PluginManifest.kt`、`EtapPluginSettings.kt` 为准。样例在 `samples/plugins/`。不要把单元测试断言或静态 payload 解析当成真机端到端支持证明。
@@ -70,7 +70,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 ## 安全与发布清单
 
 - 只声明当前插件实际使用的 capability；解释为什么需要每项权限。需要调用可选 Node 侧车时声明并获授 `sidecar`，通过宿主 RPC `sidecar.health` / `sidecar.call` 访问，默认仅 `node.info`、`sidecar.echo`、`plugins.list`、`plugins.invoke`、`plugins.invokeTool` 可用，`js.eval` 还需用户在“设置 → 扩展 → 辅内核”中显式开启。
-- 需要把自己的 Node 模块交给侧车运行时，声明并获授 `sidecar_plugin`，在清单中提供 `sidecarPlugins: [{ id, entry, provides?, requires?, timeoutMs?, compat? }]`（`compat` 为 `eta` 或 `cordis`，`timeoutMs` 100..15000），入口放 `sidecar/<name>.mjs`：`eta` 默认导出 `setup(ctx)`，`cordis` 导出 `apply(ctx, config)` 并可使用 `ctx.inject` / `ctx.tools.register` / `ctx.systemPrompt.section`；该能力会在 Node 进程中执行代码，不等同于 QuickJS 沙箱，只授予可信插件。启用后在“设置 → 扩展 → 辅内核”点“重新检测”以部署并启动模块。
+- 需要把自己的 Node 模块交给侧车运行时，声明并获授 `sidecar_plugin`，在清单中提供 `sidecarPlugins: [{ id, entry, provides?, requires?, timeoutMs?, compat? }]`（`compat` 为 `eta` 或 `cordis`，`timeoutMs` 100..15000），入口可放 `sidecar/<name>.mjs`（单文件），或多文件包放 `sidecar/<目录>/lib/index.js` 并通过相对路径导入同包模块（`.js` 需在包内提供 `package.json` 声明 `type: module`；单包最多 24 个文件、单文件 256 KiB、总大小 1 MiB）：`eta` 默认导出 `setup(ctx)`，`cordis` 导出 `apply(ctx, config)` 并可使用 `ctx.inject` / `ctx.tools.register` / `ctx.systemPrompt.section`；该能力会在 Node 进程中执行代码，不等同于 QuickJS 沙箱，只授予可信插件。启用后在“设置 → 扩展 → 辅内核”点“重新检测”以部署并启动模块。
 - 需要把侧车模块里的工具交给 Agent 调用时，在同一清单声明 `sidecarTools: [{ name, plugin, tool, schema, risk? }]`，并同时具备并获授 `agent_tools`、`sidecar_plugin`；`plugin` 必须是本包 `sidecarPlugins` 声明的 id，`name` 必须匹配 `^[a-z][a-z0-9_]{0,39}$`，`schema` 与普通 ETAP 工具相同（`function.name` 等于 `name`、`parameters.type` 为 `object`）。工具执行经宿主专用通道 `sidecar.invokePluginTool`，不会因此放开通用 `services` 或 `sidecar` 能力。`tools` 与 `sidecarTools` 合计最多 16 个，其中 `sidecarTools` 最多 8 个。
 - 工具 schema 使用 `additionalProperties: false`，输入只做必要处理；拒绝默认执行写入/网络/设备操作。
 - 所有外部输入都视为不可信；不得将凭据写入 manifest、脚本、Skill 正文、日志或发布仓库。
@@ -92,7 +92,7 @@ Eta 的插件页支持直接选择 `.etap`、`.zip` 或 `.tgz` 包。若压缩�
 
 - 提取 `skills/*/SKILL.md`，保留 frontmatter 中的名称与简介，写入 ETAP 的 `skills` 载荷。
 - 提取 `prompts/*.md`、`prompt/*.md`、`context/*.md`，写入 `promptSegments`。
-- 如果入口是单文件 ESM Cordis 模块（`package.json` 的 `main` 或 `lib/index.js` / `index.js` 等，≤ 256 KB），转换器会把它打包为 `compat:"cordis"` 的 `sidecarPlugins` 模块并声明 `sidecar_plugin`；Skills/Prompts 照旧迁移。多文件、npm 依赖树或宿主专有 API 不会自动搬运，仍只作为兼容提示写进说明技能；转换后的侧车工具需在 ETAP 清单中显式声明 `sidecarTools` 才会暴露给 Agent。
+- 如果入口是 ESM Cordis 模块（`package.json` 的 `main` 或 `lib/index.js` / `index.js` 等，≤ 256 KB），转换器会把入口及同包 `.js/.mjs` 相对模块（最多 24 个文件、总大小 1 MiB，跳过 `node_modules/`、技能与提示词目录）打包为 `compat:"cordis"` 的 `sidecarPlugins` 多文件模块并声明 `sidecar_plugin`；同时静态识别 `tools.register` / `defineTool` / `registerTool` 的对象字面量声明，自动生成 `sidecarTools`（最多 8 个）并补充 `agent_tools` 能力。扁平参数对象会转成标准 JSON Schema，`required: true` 会转成 `required` 数组，工具名按 Agent 工具规范清洗。npm 依赖树、动态注册或以变量引用的工具声明不会自动解析，仍需在 ETAP 清单的 `sidecarTools` 中手动声明或覆盖。
 - 转换后的包 id 使用 `dsh.<package-name>` 前缀，默认禁用，安装后仍需在插件页审阅并手动启用。
 
 如果要把 Eta 手机能力反向提供给 DSH 宿主，可使用 `integrations/dsh-eta-bridge/` 生成的 `dsh-eta-bridge-1.0.0.tgz`。它通过 Eta 内置 MCP 服务（设置 → MCP 服务，默认端口 8790，需开启局域网访问与对应工具分级）调用 `eta_mcp_list`、`eta_generate_media` 和 `eta_mcp_call`。多模态生成对应 Eta 的「多模态生成」工具分级；未开启时返回 `TOOL_NOT_AVAILABLE`，不会绕过主机授权。

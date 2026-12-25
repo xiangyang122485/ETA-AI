@@ -218,6 +218,13 @@ internal object EtaLinuxSidecarHost {
         pluginsDir.listFiles()?.forEach { child ->
             if (child.name !in desiredTop) child.deleteRecursively()
         }
+        pluginsDir.listFiles()?.filter { it.isDirectory }?.forEach { top ->
+            top.walkTopDown().filter { it.isFile }.forEach { file ->
+                val relative = file.relativeTo(pluginsDir).path.replace(File.separatorChar, '/')
+                if (relative !in desired) file.delete()
+            }
+            top.walkBottomUp().filter { it != top && it.isDirectory && it.listFiles().isNullOrEmpty() }.forEach { it.delete() }
+        }
         val rootPath = pluginsDir.canonicalFile.toPath()
         for ((relative, content) in desired) {
             val target = File(pluginsDir, relative).canonicalFile
@@ -267,6 +274,8 @@ internal object EtaLinuxSidecarHost {
                         requires = plugin.requires,
                         timeoutMs = plugin.timeoutMs,
                         compat = plugin.compat,
+                        entry = plugin.entry,
+                        files = plugin.files,
                     )
                 }
             }
