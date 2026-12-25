@@ -111,3 +111,84 @@ test('cordis plugin event bus delivers, isolates failures and resets on reload',
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('plugin storage persists across reload, isolates plugins and enforces bounds', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-sidecar-storage-'));
+  const dataDir = path.join(root, 'plugin-data');
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  const token = 'storage-test-token';
+  writePlugin(pluginsDir, 'demo.store', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.tools.register({\n    name: 'put',\n    description: 'put value',\n    parameters: { type: 'object', properties: { key: { type: 'string' }, value: {} } },\n    execute: (args) => ctx.storage.set(args.key, args.value),\n  });\n  ctx.tools.register({\n    name: 'read',\n    description: 'read value',\n    parameters: { type: 'object', properties: { key: { type: 'string' } } },\n    execute: (args) => ctx.storage.get(args.key, 'NONE'),\n  });\n  ctx.tools.register({\n    name: 'keys',\n    description: 'list keys',\n    parameters: { type: 'object', properties: {} },\n    execute: () => ctx.storage.keys(),\n  });\n  ctx.tools.register({\n    name: 'bad-key',\n    description: 'read invalid key',\n    parameters: { type: 'object', properties: {} },\n    execute: () => ctx.storage.get('bad key'),\n  });\n}\n`,
+  });
+  writePlugin(pluginsDir, 'demo.isolated', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.tools.register({\n    name: 'read',\n    description: 'read value',\n    parameters: { type: 'object', properties: { key: { type: 'string' } } },\n    execute: (args) => ctx.storage.get(args.key, 'NONE'),\n  });\n  ctx.tools.register({\n    name: 'put',\n    description: 'put value',\n    parameters: { type: 'object', properties: { key: { type: 'string' }, value: {} } },\n    execute: (args) => ctx.storage.set(args.key, args.value),\n  });\n}\n`,
+  });
+  writePlugin(pluginsDir, 'demo.native', {
+    'index.mjs': `export default function setup(ctx) {\n  ctx.registerMethod('state', () => ctx.storage.get('shared', 'NONE'));\n  ctx.registerMethod('set', (args) => ctx.storage.set('shared', args.value));\n}\n`,
+  });
+  // native plugin needs compat eta manifest; rewrite its manifest
+  fs.writeFileSync(path.join(pluginsDir, 'demo.native', 'plugin.json'), JSON.stringify({
+    id: 'demo.native',
+    name: 'demo.native',
+    version: '1.0.0',
+    entry: 'index.mjs',
+    compat: 'eta',
+  }));
+  const port = await freePort();
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir, '--data-dir', dataDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const put = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'put', args: { key: 'shared', value: { count: 1 } } });
+    assert.equal(put.ok, true);
+    assert.equal(put.result, true);
+    const read = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'read', args: { key: 'shared' } });
+    assert.deepEqual(read.result, { count: 1 });
+    assert.equal(read.result.count, 1);
+
+    const isolatedRead = await rpc('plugins.invokeTool', { plugin: 'demo.isolated', tool: 'read', args: { key: 'shared' } });
+    assert.equal(isolatedRead.result, 'NONE');
+    await rpc('plugins.invokeTool', { plugin: 'demo.isolated', tool: 'put', args: { key: 'shared', value: 'other' } });
+    const readAgain = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'read', args: { key: 'shared' } });
+    assert.deepEqual(readAgain.result, { count: 1 });
+
+    const nativeState = await rpc('plugins.invoke', { plugin: 'demo.native', method: 'state', params: {} });
+    assert.equal(nativeState.result, 'NONE');
+    await rpc('plugins.invoke', { plugin: 'demo.native', method: 'set', params: { value: 'native' } });
+    const nativeStateAgain = await rpc('plugins.invoke', { plugin: 'demo.native', method: 'state', params: {} });
+    assert.equal(nativeStateAgain.result, 'native');
+
+    const badKey = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'bad-key', args: {} });
+    assert.equal(badKey.ok, false);
+    assert.equal(badKey.error.code, 'PLUGIN_STORAGE_INVALID');
+
+    const big1 = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'put', args: { key: 'big1', value: 'x'.repeat(200000) } });
+    assert.equal(big1.ok, true);
+    const big2 = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'put', args: { key: 'big2', value: 'y'.repeat(70000) } });
+    assert.equal(big2.ok, false);
+    assert.equal(big2.error.code, 'PLUGIN_STORAGE_LIMIT');
+    const keys = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'keys', args: {} });
+    assert.deepEqual(keys.result, ['big1', 'shared']);
+
+    const reloaded = await rpc('plugins.reload', {});
+    assert.equal(reloaded.ok, true);
+    const afterReload = await rpc('plugins.invokeTool', { plugin: 'demo.store', tool: 'read', args: { key: 'shared' } });
+    assert.deepEqual(afterReload.result, { count: 1 });
+    const nativeAfterReload = await rpc('plugins.invoke', { plugin: 'demo.native', method: 'state', params: {} });
+    assert.equal(nativeAfterReload.result, 'native');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
