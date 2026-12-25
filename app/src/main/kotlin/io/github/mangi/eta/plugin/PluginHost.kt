@@ -1,5 +1,6 @@
 package io.github.mangi.eta.plugin
 
+import io.github.mangi.eta.agent.multimodal.MultimodalHttpBroker
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostRpc
 import io.github.mangi.eta.kernel.EtaHostServices
@@ -65,6 +66,7 @@ class PluginHost internal constructor(
     private val executionBackendExecutorFactory: ((String, Long, EtapExecutionBackendDeclaration) -> EtapExecutionBackendExecutor)? = null,
     private val runtimeResolutionContextProvider: (() -> PluginRuntimeResolutionContext)? = null,
     private val secretStore: EtapPluginSecretStore = MemoryEtapPluginSecretStore(),
+    private val networkRequestBroker: ((String, () -> Boolean) -> String)? = null,
 ) {
     enum class PluginState { REGISTERED, ENABLED, DISABLED, CRASHED, UNAVAILABLE }
     enum class ExternalPackageUninstallResult { UNINSTALLED, NOT_INSTALLED }
@@ -1178,26 +1180,54 @@ class PluginHost internal constructor(
         generation: Long,
         method: String,
         payloadJson: String,
+        isCancelled: () -> Boolean = { false },
     ): String {
+        var useNetworkBroker = false
         synchronized(this) {
             val entry = entries[ownerId]
                 ?: return EtaHostRpc.failure("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
             if (entry.manifest.runtime != PluginRuntime.JS) {
                 return EtaHostRpc.failure("RUNTIME_MISMATCH", "plugin $ownerId is not a JS plugin")
             }
-            val servicesGranted = PluginCapability.SERVICES in entry.manifest.capabilities &&
-                PluginCapability.SERVICES in effectiveGrants(ownerId)
-            val sidecarToolBridge = method == "sidecar.invokePluginTool" &&
-                PluginCapability.SIDECAR_PLUGIN in entry.manifest.capabilities &&
-                PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId) &&
-                PluginCapability.AGENT_TOOLS in entry.manifest.capabilities &&
-                PluginCapability.AGENT_TOOLS in effectiveGrants(ownerId)
-            if (!servicesGranted && !sidecarToolBridge) {
-                return EtaHostRpc.failure("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SERVICES}")
+            if (method == MultimodalHttpBroker.METHOD_NAME) {
+                val capabilities = entry.manifest.capabilities
+                val grants = effectiveGrants(ownerId)
+                if (PluginCapability.MULTIMODAL_GENERATION !in capabilities ||
+                    PluginCapability.NETWORK !in capabilities ||
+                    PluginCapability.MULTIMODAL_GENERATION !in grants ||
+                    PluginCapability.NETWORK !in grants
+                ) {
+                    return EtaHostRpc.failure(
+                        "CAPABILITY_DENIED",
+                        "plugin $ownerId needs multimodal_generation and network grants for ${MultimodalHttpBroker.METHOD_NAME}",
+                    )
+                }
+                if (!isActive(ownerId, generation)) {
+                    return EtaHostRpc.failure("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
+                }
+                if (networkRequestBroker == null) {
+                    return EtaHostRpc.failure("NETWORK_BROKER_UNAVAILABLE", "宿主网络代理不可用")
+                }
+                useNetworkBroker = true
+            } else {
+                val servicesGranted = PluginCapability.SERVICES in entry.manifest.capabilities &&
+                    PluginCapability.SERVICES in effectiveGrants(ownerId)
+                val sidecarToolBridge = method == "sidecar.invokePluginTool" &&
+                    PluginCapability.SIDECAR_PLUGIN in entry.manifest.capabilities &&
+                    PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId) &&
+                    PluginCapability.AGENT_TOOLS in entry.manifest.capabilities &&
+                    PluginCapability.AGENT_TOOLS in effectiveGrants(ownerId)
+                if (!servicesGranted && !sidecarToolBridge) {
+                    return EtaHostRpc.failure("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SERVICES}")
+                }
+                if (!isActive(ownerId, generation)) {
+                    return EtaHostRpc.failure("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
+                }
             }
-            if (!isActive(ownerId, generation)) {
-                return EtaHostRpc.failure("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
-            }
+        }
+        if (useNetworkBroker) {
+            return networkRequestBroker?.invoke(payloadJson, isCancelled)
+                ?: EtaHostRpc.failure("NETWORK_BROKER_UNAVAILABLE", "宿主网络代理不可用")
         }
         return EtaHostRpc.dispatch(EtaCoreKernel.services, ownerId, method, payloadJson)
     }

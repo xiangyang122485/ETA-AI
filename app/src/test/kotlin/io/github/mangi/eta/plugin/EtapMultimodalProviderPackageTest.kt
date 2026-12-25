@@ -1,5 +1,6 @@
 package io.github.mangi.eta.plugin
 
+import io.github.mangi.eta.kernel.EtaHostRpc
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -53,10 +54,66 @@ class EtapMultimodalProviderPackageTest {
         assertRejected(archive(label = ""), "ETAP_MULTIMODAL_PROVIDER_INVALID")
     }
 
-    private fun host(): PluginHost = PluginHost(
+    @Test
+    fun multimodalHttpBrokerRequiresNetworkAndGenerationGrantsAndActiveGeneration() {
+        var calls = 0
+        var lastPayload = ""
+        val host = host(
+            broker = { payload, isCancelled ->
+                assertTrue(!isCancelled())
+                calls++
+                lastPayload = payload
+                EtaHostRpc.success(JSONObject().put("status", 200).put("contentType", "application/json").put("body", "{}"))
+            },
+        )
+        val definition = EtapPackageLoader.load(archive())
+        host.registerInstalledPackage(definition)
+        val owner = definition.manifest.id
+        val denied = JSONObject(host.handleIsolatedHostCall(owner, 1L, "http.request", "{}"))
+        assertEquals("CAPABILITY_DENIED", denied.getJSONObject("error").getString("code"))
+        assertEquals(0, calls)
+
+        host.grantCapabilities(owner, setOf(PluginCapability.MULTIMODAL_GENERATION, PluginCapability.NETWORK))
+        host.enable(owner, manual = true)
+        val generation = requireNotNull(host.activationGeneration(owner))
+        val ok = JSONObject(
+            host.handleIsolatedHostCall(owner, generation, "http.request", """{"url":"https://api.example.com"}""", { false }),
+        )
+        assertTrue(ok.getBoolean("ok"))
+        assertEquals(200, ok.getJSONObject("result").getInt("status"))
+        assertEquals(1, calls)
+        assertEquals("""{"url":"https://api.example.com"}""", lastPayload)
+
+        val stale = JSONObject(host.handleIsolatedHostCall(owner, generation + 1, "http.request", "{}", { false }))
+        assertEquals("PLUGIN_DISABLED", stale.getJSONObject("error").getString("code"))
+        assertEquals(1, calls)
+
+        val services = JSONObject(host.handleIsolatedHostCall(owner, generation, "host.info", "{}", { false }))
+        assertEquals("CAPABILITY_DENIED", services.getJSONObject("error").getString("code"))
+
+        val withoutBroker = host(broker = null)
+        withoutBroker.registerInstalledPackage(EtapPackageLoader.load(archive()))
+        withoutBroker.grantCapabilities(owner, setOf(PluginCapability.MULTIMODAL_GENERATION, PluginCapability.NETWORK))
+        withoutBroker.enable(owner, manual = true)
+        val unavailable = JSONObject(
+            withoutBroker.handleIsolatedHostCall(
+                owner,
+                requireNotNull(withoutBroker.activationGeneration(owner)),
+                "http.request",
+                "{}",
+                { false },
+            ),
+        )
+        assertEquals("NETWORK_BROKER_UNAVAILABLE", unavailable.getJSONObject("error").getString("code"))
+    }
+
+    private fun host(
+        broker: ((String, () -> Boolean) -> String)? = null,
+    ): PluginHost = PluginHost(
         store = MemoryPluginStateStore(),
         grantedCapabilities = setOf(PluginCapability.MULTIMODAL_GENERATION, PluginCapability.NETWORK),
         requireExplicitCapabilityGrants = true,
+        networkRequestBroker = broker,
         multimodalProviderContributionFactory = { ownerId, _, definition ->
             definition.kinds.map { kind ->
                 MultimodalProviderContribution(
