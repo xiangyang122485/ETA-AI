@@ -62,4 +62,13 @@
     <string name="eta_sidecar_plugin_error">Error: %1$s</string>
     <string name="eta_sidecar_plugin_prompts">Prompt sections: %1$s</string>
     <string name="eta_sidecar_plugin_config_keys">Config keys: %1$s</string>
+
+    <string name="eta_sidecar_plugin_config_edit">Edit config</string>
+    <string name="eta_sidecar_plugin_config_dialog_title">Plugin config override</string>
+    <string name="eta_sidecar_plugin_config_dialog_summary">Enter a JSON object (max 8 KiB). In builtin mode it replaces the package config and restarts the sidecar. Leave empty and confirm to restore the package default. External loopback sidecars are not modified.</string>
+    <string name="eta_sidecar_plugin_config_saved">Config saved, sidecar is restarting…</string>
+    <string name="eta_sidecar_plugin_config_error_invalid_id">Invalid plugin identifier.</string>
+    <string name="eta_sidecar_plugin_config_error_invalid_json">Config is not valid JSON.</string>
+    <string name="eta_sidecar_plugin_config_error_not_object">Config must be a JSON object.</string>
+    <string name="eta_sidecar_plugin_config_error_too_large">Config exceeds 8 KiB.</string>
 </resources>

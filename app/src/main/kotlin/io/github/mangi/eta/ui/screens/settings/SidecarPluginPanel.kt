@@ -9,6 +9,7 @@ internal object SidecarPluginPanel {
 
     data class PluginSummary(
         val id: String,
+        val ownerId: String?,
         val name: String,
         val version: String,
         val state: String,
@@ -39,6 +40,7 @@ internal object SidecarPluginPanel {
             val stats = item.optJSONObject("stats")
             result += PluginSummary(
                 id = id,
+                ownerId = item.optString("owner").trim().takeIf { it.isNotEmpty() && it != "null" },
                 name = item.optString("name").trim().ifEmpty { id },
                 version = item.optString("version").trim().ifEmpty { "1.0.0" },
                 state = item.optString("state").trim().ifEmpty { "unknown" },

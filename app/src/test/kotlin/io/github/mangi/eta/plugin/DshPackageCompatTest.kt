@@ -8,6 +8,7 @@ import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -152,9 +153,11 @@ class DshPackageCompatTest {
 
     @Test
     fun `sidecar plugin panel parses states tools and call statistics`() {
-        val raw = """{"plugins":[{"id":"demo.multi","name":"Multi Demo","version":"1.2.3","state":"loaded","error":null,"compat":"cordis","tools":["multi_echo"],"methods":[],"promptSections":[{"name":"guide","order":0,"text":"x"}],"configKeys":["prefix"],"stats":{"calls":4,"failures":1,"timeouts":0,"lastDurationMs":12,"lastError":"PLUGIN_EXECUTION_FAILED"}},{"id":"demo.bad","name":"Bad","version":"1.0.0","state":"failed","error":"PLUGIN_SYNTAX","compat":"eta","tools":[],"methods":[]}],"count":2}"""
+        val raw = """{"plugins":[{"id":"demo.multi","owner":"com.acme.multi","name":"Multi Demo","version":"1.2.3","state":"loaded","error":null,"compat":"cordis","tools":["multi_echo"],"methods":[],"promptSections":[{"name":"guide","order":0,"text":"x"}],"configKeys":["prefix"],"stats":{"calls":4,"failures":1,"timeouts":0,"lastDurationMs":12,"lastError":"PLUGIN_EXECUTION_FAILED"}},{"id":"demo.bad","name":"Bad","version":"1.0.0","state":"failed","error":"PLUGIN_SYNTAX","compat":"eta","tools":[],"methods":[]}],"count":2}"""
         val parsed = io.github.mangi.eta.ui.screens.settings.SidecarPluginPanel.parse(raw)
         assertEquals(2, parsed.size)
+        assertEquals("com.acme.multi", parsed[0].ownerId)
+        assertNull(parsed[1].ownerId)
         assertTrue(parsed[0].loaded)
         assertEquals(listOf("multi_echo"), parsed[0].tools)
         assertEquals(4, parsed[0].calls)

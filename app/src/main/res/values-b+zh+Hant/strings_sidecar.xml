@@ -62,4 +62,13 @@
     <string name="eta_sidecar_plugin_error">錯誤：%1$s</string>
     <string name="eta_sidecar_plugin_prompts">提示段：%1$s</string>
     <string name="eta_sidecar_plugin_config_keys">設定項：%1$s</string>
+
+    <string name="eta_sidecar_plugin_config_edit">編輯設定</string>
+    <string name="eta_sidecar_plugin_config_dialog_title">外掛設定覆蓋</string>
+    <string name="eta_sidecar_plugin_config_dialog_summary">輸入 JSON 物件（最大 8 KiB）。內建模式下會覆蓋套件內設定並重啟側車；留空並確認可恢復套件內預設設定。外部回環側車不會被修改。</string>
+    <string name="eta_sidecar_plugin_config_saved">設定已儲存，正在重啟側車…</string>
+    <string name="eta_sidecar_plugin_config_error_invalid_id">外掛識別碼無效。</string>
+    <string name="eta_sidecar_plugin_config_error_invalid_json">設定不是合法 JSON。</string>
+    <string name="eta_sidecar_plugin_config_error_not_object">設定必須是 JSON 物件。</string>
+    <string name="eta_sidecar_plugin_config_error_too_large">設定超過 8 KiB。</string>
 </resources>

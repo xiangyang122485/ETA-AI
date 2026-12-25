@@ -99,4 +99,10 @@ Eta 的主内核仍然是 Kotlin + QuickJS，负责插件运行时、声明式 U
   - 插件初始化失败、被重载或释放后，它注册的监听器自动清理，不能再注册或派发事件；`plugins.reload` 使用全新事件总线，旧监听器不会泄漏到新插件代。
   - `ctx.emit` 返回本次成功派发的监听器数量（监听器内部抛错不计入）；事件总线仅存在于 Node 侧车进程内部，不新增宿主 RPC 或绕过现有能力授权。
   - 新增 `sidecar/node/eta-sidecar.test.mjs`（`node --test`），端到端验证跨插件派发、异常隔离、非法事件名与重载清理。
+- r27 插件配置覆盖
+  - 设置页“侧车插件”面板对带 `owner` 的已部署 ETAP 侧车插件提供“编辑配置”入口，可在对话框内填写 JSON 对象覆盖包内默认 `config`（≤ 8 KiB）；留空保存即清除覆盖、恢复包内默认配置。
+  - 覆盖值由 `SidecarPluginConfigRepository` 按 `ownerId::pluginId` 存入应用私有 `SharedPreferences`（`eta_sidecar_plugin_config`）；非法标识、非 JSON 对象、非法 JSON 与超限内容会分别返回明确错误，不写入存储。
+  - 内置模式下，`EtaLinuxSidecarHost` 部署插件清单时用覆盖值替换 `sidecarPlugins[].config`；插件清单摘要变化会触发 `ensureStarted` 停旧进程并重启 Node 侧车，重启后新 `config` 传入 `apply(ctx, config)` / `setup(ctx, config)` 与 `ctx.config`，插件列表随后刷新。
+  - 设置页只显示并编辑覆盖值，不回显包内默认配置中可能含有的密钥；覆盖值本身与部署后的 `plugin.json` 一样属于本机应用私有数据，不额外加密。
+  - 外部回环模式不修改用户自行维护的侧车目录；界面说明会提示该模式需自行同步 `plugin.json`，保存的覆盖值会在切回内置模式或下次内置部署时生效。
 - 可扩展方向：按能力路由、侧车插件市场、依赖清单解析、完整 Cordis 服务容器；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

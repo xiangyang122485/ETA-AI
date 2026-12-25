@@ -108,6 +108,16 @@ internal object SidecarSettingsRepository {
         refreshHealthAsync()
     }
 
+    /**
+     * 同步重新部署内置侧车（配置覆盖变化时调用）：重新写入插件清单、比较摘要并按需重建进程。
+     * 外部回环模式只做一次探活，不改动用户自行维护的侧车目录。
+     */
+    fun redeployBuiltin(context: Context): EtaLinuxSidecarHostState {
+        init(context)
+        refreshHealthNow(context.applicationContext)
+        return _hostState.value
+    }
+
     fun token(context: Context): String =
         runCatching { McpSecretStore(context.applicationContext).bearerToken(TOKEN_ID) }.getOrNull().orEmpty()
 
