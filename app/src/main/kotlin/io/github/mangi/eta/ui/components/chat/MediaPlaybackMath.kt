@@ -20,3 +20,17 @@ internal fun seekFractionAt(positionX: Float, width: Int): Float =
 
 internal fun seekTargetMs(fraction: Float, durationMs: Int): Int =
     (fraction.coerceIn(0f, 1f) * durationMs.coerceAtLeast(0)).toInt()
+
+internal val VideoPlaybackSpeeds: List<Float> = listOf(1f, 1.5f, 2f)
+
+internal fun nextVideoPlaybackSpeed(current: Float): Float {
+    val index = VideoPlaybackSpeeds.indexOfFirst { kotlin.math.abs(it - current) < 0.01f }
+    return VideoPlaybackSpeeds[(index + 1) % VideoPlaybackSpeeds.size]
+}
+
+internal fun formatVideoPlaybackSpeed(speed: Float): String = when {
+    kotlin.math.abs(speed - 1f) < 0.01f -> "1x"
+    kotlin.math.abs(speed - 1.5f) < 0.01f -> "1.5x"
+    kotlin.math.abs(speed - 2f) < 0.01f -> "2x"
+    else -> if (kotlin.math.abs(speed - speed.toInt()) < 0.01f) "${speed.toInt()}x" else "${speed}x"
+}
