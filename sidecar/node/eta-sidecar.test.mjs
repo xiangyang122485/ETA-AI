@@ -1,0 +1,113 @@
+// 运行：node --test sidecar/node/eta-sidecar.test.mjs
+// 端到端验证侧车插件隔离事件总线：跨插件派发、异常隔离、重载清理与事件名校验。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const sidecarPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'eta-sidecar.mjs');
+
+function writePlugin(root, id, files) {
+  const dir = path.join(root, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({
+    id,
+    name: id,
+    version: '1.0.0',
+    entry: 'index.mjs',
+    compat: 'cordis',
+  }));
+  for (const [name, content] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, name), content);
+  }
+}
+
+async function freePort() {
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForListening(child) {
+  let output = '';
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`sidecar did not start: ${output}`)), 5000);
+    const onData = (chunk) => {
+      output += chunk.toString('utf8');
+      if (output.includes('[eta-sidecar] listening on')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`sidecar exited early (${code}): ${output}`));
+    });
+  });
+}
+
+test('cordis plugin event bus delivers, isolates failures and resets on reload', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-sidecar-test-'));
+  const token = 'event-bus-test-token';
+  writePlugin(root, 'demo.observer', {
+    'index.mjs': `export function apply(ctx) {\n  const events = [];\n  ctx.on('demo.ping', (value) => { events.push(value); });\n  ctx.tools.register({\n    name: 'read-events',\n    description: 'read received events',\n    parameters: { type: 'object', properties: {} },\n    execute: () => ({ events: events.slice(), count: events.length }),\n  });\n}\n`,
+  });
+  writePlugin(root, 'demo.thrower', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.on('demo.ping', () => { throw new Error('listener boom'); });\n  ctx.tools.register({\n    name: 'noop',\n    description: 'noop',\n    parameters: { type: 'object', properties: {} },\n    execute: () => true,\n  });\n}\n`,
+  });
+  writePlugin(root, 'demo.emitter', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.tools.register({\n    name: 'ping',\n    description: 'emit ping event',\n    parameters: { type: 'object', properties: { value: { type: 'string' } } },\n    execute: (args) => ({ delivered: ctx.emit('demo.ping', String(args.value || '')) }),\n  });\n  ctx.tools.register({\n    name: 'bad-event',\n    description: 'emit invalid event',\n    parameters: { type: 'object', properties: {} },\n    execute: () => ctx.emit('bad event', {}),\n  });\n}\n`,
+  });
+  const port = await freePort();
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', root], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const listed = await rpc('plugins.list', {});
+    assert.equal(listed.ok, true);
+    assert.equal(listed.result.plugins.filter((plugin) => plugin.state === 'loaded').length, 3);
+
+    const ping = await rpc('plugins.invokeTool', { plugin: 'demo.emitter', tool: 'ping', args: { value: 'first' } });
+    assert.equal(ping.ok, true);
+    assert.equal(ping.result.delivered, 1);
+
+    const read = await rpc('plugins.invokeTool', { plugin: 'demo.observer', tool: 'read-events', args: {} });
+    assert.deepEqual(read.result, { events: ['first'], count: 1 });
+
+    const bad = await rpc('plugins.invokeTool', { plugin: 'demo.emitter', tool: 'bad-event', args: {} });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error.code, 'PLUGIN_EVENT_INVALID');
+
+    const reloaded = await rpc('plugins.reload', {});
+    assert.equal(reloaded.ok, true);
+    assert.equal(reloaded.result.count, 3);
+    const pingAgain = await rpc('plugins.invokeTool', { plugin: 'demo.emitter', tool: 'ping', args: { value: 'second' } });
+    assert.equal(pingAgain.result.delivered, 1);
+    const readAgain = await rpc('plugins.invokeTool', { plugin: 'demo.observer', tool: 'read-events', args: {} });
+    assert.deepEqual(readAgain.result, { events: ['second'], count: 1 });
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
