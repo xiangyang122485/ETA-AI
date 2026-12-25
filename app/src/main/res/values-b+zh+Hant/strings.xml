@@ -3489,6 +3489,7 @@
     <string name="audiogen_error_save_failed">儲存音訊生成設定失敗</string>
     <string name="audiogen_card_generating">正在生成音訊…</string>
     <string name="audiogen_card_generating_hint">生成完成後將顯示音訊卡片</string>
+  <string name="audiogen_card_elapsed">已用時 %1$d 秒</string>
     <string name="audiogen_card_completed">音訊生成完成</string>
     <string name="audiogen_card_failed">音訊生成失敗</string>
     <string name="audiogen_card_result_title">生成的音訊</string>

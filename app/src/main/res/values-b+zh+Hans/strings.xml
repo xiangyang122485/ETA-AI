@@ -3564,6 +3564,7 @@
     <string name="audiogen_error_save_failed">保存音频生成设置失败</string>
     <string name="audiogen_card_generating">正在生成音频…</string>
     <string name="audiogen_card_generating_hint">生成完成后将显示音频卡片</string>
+  <string name="audiogen_card_elapsed">已用时 %1$d 秒</string>
     <string name="audiogen_card_completed">音频生成完成</string>
     <string name="audiogen_card_failed">音频生成失败</string>
     <string name="audiogen_card_result_title">生成的音频</string>
