@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.components.chat
 
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.widget.VideoView
 import androidx.compose.foundation.Image
@@ -918,8 +919,15 @@ internal fun RichVideoPlayer(
     var positionMs by remember(source) { mutableIntStateOf(0) }
     var muted by remember(source) { mutableStateOf(false) }
     var controlsVisible by remember(source) { mutableStateOf(true) }
+    var controlsEpoch by remember(source) { mutableIntStateOf(0) }
+    var playbackSpeed by remember(source) { mutableStateOf(1f) }
     val autoPlayState = rememberUpdatedState(autoPlay)
     val mutedState = rememberUpdatedState(muted)
+
+    fun touchControls() {
+        controlsVisible = true
+        controlsEpoch += 1
+    }
 
     fun togglePlayback() {
         val view = videoView ?: return
@@ -927,7 +935,7 @@ internal fun RichVideoPlayer(
         if (view.isPlaying) {
             view.pause()
             playing = false
-            controlsVisible = true
+            touchControls()
         } else {
             if (completed || (durationMs > 0 && positionMs >= durationMs - 150)) {
                 view.seekTo(0)
@@ -936,8 +944,24 @@ internal fun RichVideoPlayer(
             }
             view.start()
             playing = true
-            controlsVisible = true
+            touchControls()
         }
+    }
+
+    fun cyclePlaybackSpeed() {
+        val mp = player ?: return
+        val view = videoView ?: return
+        if (failed || !prepared) return
+        val next = nextVideoPlaybackSpeed(playbackSpeed)
+        val wasPlaying = runCatching { view.isPlaying }.getOrDefault(false)
+        val applied = runCatching {
+            mp.setPlaybackParams(PlaybackParams().setSpeed(next).setPitch(1f))
+        }.isSuccess
+        if (!applied) return
+        playbackSpeed = next
+        // MediaPlayer 在暂停态设置倍速可能自行开始播放，这里恢复原状态再显示控制条。
+        if (!wasPlaying) runCatching { view.pause() }
+        touchControls()
     }
 
     LaunchedEffect(muted, player) {
@@ -958,7 +982,7 @@ internal fun RichVideoPlayer(
             delay(250L)
         }
     }
-    LaunchedEffect(controlsVisible, playing, prepared, completed) {
+    LaunchedEffect(controlsVisible, controlsEpoch, playing, prepared, completed) {
         if (controlsVisible && playing && prepared && !completed) {
             delay(3_000L)
             controlsVisible = false
@@ -1051,7 +1075,9 @@ internal fun RichVideoPlayer(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { controlsVisible = !controlsVisible },
+                    ) {
+                        if (controlsVisible) controlsVisible = false else touchControls()
+                    },
             )
             if (controlsVisible) {
                 Box(
@@ -1169,11 +1195,26 @@ internal fun RichVideoPlayer(
                     }
                     Box(
                         modifier = Modifier
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { cyclePlaybackSpeed() }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = formatVideoPlaybackSpeed(playbackSpeed),
+                            style = MiuixTheme.textStyles.footnote2.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
                             .clickable {
                                 muted = !muted
-                                controlsVisible = true
+                                touchControls()
                             },
                         contentAlignment = Alignment.Center,
                     ) {

@@ -37,4 +37,20 @@ class MediaPlaybackMathTest {
         assertEquals(30_000, seekTargetMs(1.2f, 30_000))
         assertEquals(0, seekTargetMs(0.7f, 0))
     }
+
+    @Test
+    fun playbackSpeedCyclesThroughSupportedRates() {
+        assertEquals(1.5f, nextVideoPlaybackSpeed(1f))
+        assertEquals(2f, nextVideoPlaybackSpeed(1.5f))
+        assertEquals(1f, nextVideoPlaybackSpeed(2f))
+        assertEquals(1f, nextVideoPlaybackSpeed(0.75f))
+    }
+
+    @Test
+    fun formatsPlaybackSpeedForControlLabel() {
+        assertEquals("1x", formatVideoPlaybackSpeed(1f))
+        assertEquals("1.5x", formatVideoPlaybackSpeed(1.5001f))
+        assertEquals("2x", formatVideoPlaybackSpeed(2f))
+        assertEquals("3x", formatVideoPlaybackSpeed(3f))
+    }
 }
