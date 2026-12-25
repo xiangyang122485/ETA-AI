@@ -82,6 +82,29 @@ internal class AndroidSidecarCatalog : EtaSidecarCatalog {
         return EtaSidecarManager.call(ownerId, method, paramsJson)
     }
 
+    override fun invokePluginTool(ownerId: String, pluginId: String, tool: String, argsJson: String): String {
+        val host = EtaKernel.pluginHost()
+            ?: throw EtaSidecarException("SIDECAR_UNAVAILABLE", "plugin host is not ready")
+        if (host.activationGeneration(ownerId) == null) {
+            throw EtaSidecarException("PLUGIN_DISABLED", "plugin $ownerId is not active")
+        }
+        val grants = host.grantedCapabilities(ownerId)
+        if (PluginCapability.SIDECAR_PLUGIN !in grants || PluginCapability.AGENT_TOOLS !in grants) {
+            throw EtaSidecarException(
+                "CAPABILITY_DENIED",
+                "plugin $ownerId needs ${PluginCapability.SIDECAR_PLUGIN} and ${PluginCapability.AGENT_TOOLS}",
+            )
+        }
+        val args = runCatching { org.json.JSONObject(argsJson) }.getOrElse {
+            throw EtaSidecarException("SIDECAR_PARAMS_INVALID", "args must be a JSON object")
+        }
+        val params = org.json.JSONObject()
+            .put("plugin", pluginId)
+            .put("tool", tool)
+            .put("args", args)
+        return EtaSidecarManager.call(ownerId, "plugins.invokeTool", params.toString())
+    }
+
     private fun requireSidecarGrant(ownerId: String) {
         val host = EtaKernel.pluginHost()
             ?: throw EtaSidecarException("SIDECAR_UNAVAILABLE", "plugin host is not ready")

@@ -23,6 +23,7 @@ object EtaHostRpc {
 
     private val METHOD_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
+    private val SIDECAR_PLUGIN_ID_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
 
     fun dispatch(
         services: EtaServiceContainer,
@@ -117,6 +118,22 @@ object EtaHostRpc {
                         .put("capabilities", JSONArray(health.capabilities.sorted()))
                         .put("detail", health.detail ?: JSONObject.NULL),
                 )
+            }
+
+            "sidecar.invokePluginTool" -> sidecarEnvelope {
+                val targetPlugin = payload.optString("plugin").trim()
+                val targetTool = payload.optString("tool").trim()
+                if (!SIDECAR_PLUGIN_ID_PATTERN.matches(targetPlugin) || !SIDECAR_METHOD_PATTERN.matches(targetTool)) {
+                    return@sidecarEnvelope failure("HOST_PAYLOAD_INVALID", "sidecar plugin tool target is invalid")
+                }
+                val args = when {
+                    !payload.has("args") || payload.isNull("args") -> JSONObject()
+                    payload.optJSONObject("args") != null -> payload.getJSONObject("args")
+                    else -> return@sidecarEnvelope failure("HOST_PAYLOAD_INVALID", "sidecar plugin tool args must be a JSON object")
+                }
+                val raw = services.get(EtaHostServiceKeys.SIDECARS).invokePluginTool(ownerId, targetPlugin, targetTool, args.toString())
+                val parsed = runCatching { JSONTokener(raw).nextValue() }.getOrDefault(raw)
+                success(parsed)
             }
 
             "sidecar.call" -> sidecarEnvelope {

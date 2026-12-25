@@ -3334,6 +3334,7 @@
   <string name="plugins_capability_event">Event subscriptions</string>
   <string name="plugins_capability_ui">Declarative UI</string>
   <string name="plugins_capability_secrets">Plugin secrets</string>
+  <string name="plugins_capability_services">Host service RPC (hostCall)</string>
   <string name="plugins_capability_sidecar">Sidecar kernel calls</string>
   <string name="plugins_capability_sidecar_plugin">Sidecar plugin modules (runs Node code)</string>
   <string name="plugins_configure_settings">Configure settings</string>

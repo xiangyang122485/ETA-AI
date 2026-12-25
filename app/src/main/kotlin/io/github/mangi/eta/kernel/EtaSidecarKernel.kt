@@ -38,6 +38,10 @@ interface EtaSidecarCatalog {
     fun list(): List<EtaSidecarDescriptor>
     fun health(ownerId: String): EtaSidecarHealth
     fun call(ownerId: String, method: String, paramsJson: String): String
+
+    /** 已获授 sidecar_plugin 与 agent_tools 的插件通过工具桥接调用自身侧车模块的工具。 */
+    fun invokePluginTool(ownerId: String, pluginId: String, tool: String, argsJson: String): String =
+        throw EtaSidecarException("SIDECAR_METHOD_NOT_ALLOWED", "plugin tool bridge is unavailable")
 }
 
 class EtaSidecarRegistry {

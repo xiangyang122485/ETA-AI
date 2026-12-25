@@ -144,7 +144,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if not isinstance(item, dict):
             errors.append(f"sidecarPlugins[{index}] 必须为对象")
             continue
-        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs"}
+        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs", "compat"}
         if unknown_keys:
             errors.append(f"sidecarPlugins[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
         plugin_id = item.get("id")
@@ -169,8 +169,49 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 errors.append(f"sidecarPlugins[{index}].{key} 不得重复")
         if "timeoutMs" in item:
             timeout = item.get("timeoutMs")
-            if isinstance(timeout, bool) or not isinstance(timeout, int) or not 100 <= timeout <= 5000:
-                errors.append(f"sidecarPlugins[{index}].timeoutMs 必须为 100..5000 的整数")
+            if isinstance(timeout, bool) or not isinstance(timeout, int) or not 100 <= timeout <= 15000:
+                errors.append(f"sidecarPlugins[{index}].timeoutMs 必须为 100..15000 的整数")
+        if "compat" in item and item.get("compat") not in {"eta", "cordis"}:
+            errors.append(f"sidecarPlugins[{index}].compat 必须为 eta 或 cordis")
+    sidecar_tools = root.get("sidecarTools", [])
+    if not isinstance(sidecar_tools, list):
+        errors.append("sidecarTools 必须为数组")
+        sidecar_tools = []
+    if len(sidecar_tools) > 8:
+        errors.append("sidecarTools 最多 8 个")
+    if sidecar_tools:
+        missing_caps = {"agent_tools", "sidecar_plugin"} - cap_set
+        if missing_caps:
+            errors.append("sidecarTools 需要同时声明 capability：" + ", ".join(sorted(missing_caps)))
+    declared_tool_names = set()
+    raw_tools = root.get("tools", [])
+    if isinstance(raw_tools, list):
+        for tool in raw_tools:
+            if isinstance(tool, dict) and isinstance(tool.get("name"), str):
+                declared_tool_names.add(tool["name"])
+    for index, item in enumerate(sidecar_tools):
+        if not isinstance(item, dict):
+            errors.append(f"sidecarTools[{index}] 必须为对象")
+            continue
+        unknown_keys = set(item) - {"name", "plugin", "tool", "schema", "risk"}
+        if unknown_keys:
+            errors.append(f"sidecarTools[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
+        name = item.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", name):
+            errors.append(f"sidecarTools[{index}].name 不合法")
+        elif name in declared_tool_names:
+            errors.append(f"sidecarTools[{index}].name 与已有工具重复：{name}")
+        plugin_id = item.get("plugin")
+        if not isinstance(plugin_id, str) or plugin_id not in sidecar_ids:
+            errors.append(f"sidecarTools[{index}].plugin 必须指向本包 sidecarPlugins 中声明的插件")
+        tool_name = item.get("tool")
+        if not isinstance(tool_name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", tool_name):
+            errors.append(f"sidecarTools[{index}].tool 不合法")
+        if item.get("risk", "HIGH_RISK") not in {"READ_ONLY", "CONFIRM", "HIGH_RISK"}:
+            errors.append(f"sidecarTools[{index}].risk 必须为 READ_ONLY、CONFIRM 或 HIGH_RISK")
+        schema = item.get("schema")
+        if not isinstance(schema, dict) or schema.get("type") != "function" or not isinstance(schema.get("function"), dict) or schema["function"].get("name") != name or not isinstance(schema["function"].get("parameters"), dict) or schema["function"]["parameters"].get("type") != "object":
+            errors.append(f"sidecarTools[{index}].schema 必须是 function 对象且 function.name 与 name 一致、parameters.type=object")
     if "secrets" in cap_set:
         settings = root.get("settings")
         fields = settings.get("fields", []) if isinstance(settings, dict) else []
@@ -181,8 +222,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     if not isinstance(tools, list):
         errors.append("tools 必须为数组")
         tools = []
-    if len(tools) > MAX_TOOLS:
-        errors.append(f"tools 最多 {MAX_TOOLS} 个")
+    if len(tools) + len(sidecar_tools) > MAX_TOOLS:
+        errors.append(f"tools 与 sidecarTools 合计最多 {MAX_TOOLS} 个")
     for index, tool in enumerate(tools):
         if not isinstance(tool, dict):
             errors.append(f"tools[{index}] 必须为对象")

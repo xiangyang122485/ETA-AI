@@ -67,6 +67,102 @@ class EtapSidecarPluginPackageTest {
     }
 
     @Test
+    fun `cordis compatible sidecar preserves compat and extended timeout`() {
+        val declaration = JSONObject()
+            .put("id", "acme.cordis")
+            .put("entry", "sidecar/echo.mjs")
+            .put("compat", "cordis")
+            .put("timeoutMs", 15000)
+        val loaded = EtapPackageLoader.load(
+            packageWith(JSONArray().put(declaration), "export function apply(ctx) {}"),
+        )
+        val plugin = loaded.sidecarPlugins.single()
+        assertEquals("cordis", plugin.compat)
+        assertEquals(15000, plugin.timeoutMs)
+    }
+
+    @Test
+    fun `sidecar tool bridge builds host call proxy and requires capabilities`() {
+        val manifest = JSONObject()
+            .put("id", "test.sidecar.toolbridge")
+            .put("name", "Sidecar Tool Bridge")
+            .put("version", "1.0.0")
+            .put("runtime", "JS")
+            .put("defaultEnabled", false)
+            .put("maxCrashes", 1)
+            .put(
+                "capabilities",
+                JSONArray(listOf(PluginCapability.AGENT_TOOLS, PluginCapability.SIDECAR_PLUGIN)),
+            )
+        val sidecarPlugin = JSONObject().put("id", "acme.tools").put("entry", "sidecar/echo.mjs").put("compat", "cordis")
+        val schema = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject()
+                .put("name", "acme_echo")
+                .put("description", "Echo text through sidecar")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("text", JSONObject().put("type", "string")))))
+        val sidecarTool = JSONObject()
+            .put("name", "acme_echo")
+            .put("plugin", "acme.tools")
+            .put("tool", "cordis_echo")
+            .put("schema", schema)
+            .put("risk", "READ_ONLY")
+        val root = JSONObject().put("manifest", manifest)
+            .put("sidecarPlugins", JSONArray().put(sidecarPlugin))
+            .put("sidecarTools", JSONArray().put(sidecarTool))
+        val file = temporaryFolder.newFile("sidecar-bridge-${UUID.randomUUID()}.etap")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(root.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("sidecar/echo.mjs"))
+            zip.write("export function apply(ctx) {}".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        val loaded = EtapPackageLoader.load(file)
+        val tool = loaded.sidecarTools.single()
+        assertEquals("acme_echo", tool.name)
+        assertEquals(PluginToolRisk.READ_ONLY, tool.risk)
+        assertTrue(tool.script.orEmpty().contains("hostCall(\"sidecar.invokePluginTool\""))
+        assertTrue(tool.script.orEmpty().contains("args"))
+        assertTrue(tool.script.orEmpty().contains("acme.tools"))
+        assertEquals("acme_echo", JSONObject(tool.schema.toString()).getJSONObject("function").getString("name"))
+    }
+
+    @Test
+    fun `sidecar tool targeting external plugin is rejected`() {
+        val manifest = JSONObject()
+            .put("id", "test.sidecar.badtool")
+            .put("name", "Bad Tool")
+            .put("version", "1.0.0")
+            .put("runtime", "JS")
+            .put("defaultEnabled", false)
+            .put("maxCrashes", 1)
+            .put(
+                "capabilities",
+                JSONArray(listOf(PluginCapability.AGENT_TOOLS, PluginCapability.SIDECAR_PLUGIN)),
+            )
+        val schema = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject().put("name", "bad_tool").put("parameters", JSONObject().put("type", "object")))
+        val root = JSONObject().put("manifest", manifest)
+            .put("sidecarPlugins", JSONArray().put(JSONObject().put("id", "acme.tools").put("entry", "sidecar/echo.mjs")))
+            .put("sidecarTools", JSONArray().put(JSONObject().put("name", "bad_tool").put("plugin", "other.tools").put("tool", "x").put("schema", schema)))
+        val file = temporaryFolder.newFile("sidecar-badtool-${UUID.randomUUID()}.etap")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(root.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("sidecar/echo.mjs"))
+            zip.write("export default function setup() {}".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        val failure = runCatching { EtapPackageLoader.load(file) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertTrue(failure!!.message.orEmpty().contains("ETAP_SIDECAR_TOOL_TARGET_INVALID"))
+    }
+
+    @Test
     fun `sidecar plugin entry outside sidecar directory is rejected`() {
         val declaration = JSONObject()
             .put("id", "acme.echo")
@@ -130,6 +226,7 @@ class EtapSidecarPluginPackageTest {
             (0 until array.length()).map(array::getString)
         })
         assertEquals(1500, manifest.getInt("timeoutMs"))
+        assertEquals("eta", manifest.getString("compat"))
         val digest = EtaSidecarPluginDeployer.digest(files)
         assertEquals(digest, EtaSidecarPluginDeployer.digest(files.toSortedMap()))
         val changed = files.toMutableMap()

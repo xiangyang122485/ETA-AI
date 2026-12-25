@@ -200,7 +200,7 @@ internal object EtaKernel {
         if (conversion.converted) {
             AndroidAgentLogger.info(
                 "plugin: converted DSH-style package id=${conversion.pluginId} skills=${conversion.skillCount} " +
-                    "prompts=${conversion.promptCount} hints=${conversion.unsupportedToolHints.size}",
+                    "prompts=${conversion.promptCount} hints=${conversion.unsupportedToolHints.size} sidecar=${conversion.sidecarEmbedded}",
             )
         }
         val installed = repository.install(

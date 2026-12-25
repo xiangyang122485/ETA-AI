@@ -31,7 +31,7 @@ data class EtaSidecarConfig(
 
     companion object {
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:17890"
-        const val DEFAULT_TIMEOUT_MS = 5000
+        const val DEFAULT_TIMEOUT_MS = 15000
         const val MIN_TIMEOUT_MS = 500
         const val MAX_TIMEOUT_MS = 15000
     }
@@ -243,7 +243,7 @@ class EtaSidecarRuntime(
         const val CIRCUIT_COOLDOWN_MS = 30_000L
         const val RATE_LIMIT_WINDOW_MS = 60_000L
         const val RATE_LIMIT_MAX = 60
-        val PUBLIC_METHODS = setOf("node.info", "sidecar.echo", "plugins.list", "plugins.invoke")
+        val PUBLIC_METHODS = setOf("node.info", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool")
     }
 }
 

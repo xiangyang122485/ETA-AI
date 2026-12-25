@@ -109,6 +109,7 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     PluginCapability.DEVICE -> R.string.plugins_capability_device
     PluginCapability.UI_AUTOMATION -> R.string.plugins_capability_ui_automation
     PluginCapability.SECRETS -> R.string.plugins_capability_secrets
+    PluginCapability.SERVICES -> R.string.plugins_capability_services
     PluginCapability.SIDECAR -> R.string.plugins_capability_sidecar
     PluginCapability.SIDECAR_PLUGIN -> R.string.plugins_capability_sidecar_plugin
     else -> R.string.plugins_status_title
