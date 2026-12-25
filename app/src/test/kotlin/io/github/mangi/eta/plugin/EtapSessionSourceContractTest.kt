@@ -63,7 +63,7 @@ class EtapSessionSourceContractTest {
     @Test
     fun sessionSourceRejectsInvalidUtf8PageBeforeRegistration() {
         val file = temporaryFolder.newFile("${UUID.randomUUID()}.etap")
-        val payload = """{"manifest":{"id":"dev.session.invalidutf8","name":"Invalid UTF8","version":"1.0.0","runtime":"JS","defaultEnabled":false,"maxCrashes":1,"capabilities":["context"]},"context":{"version":1,"sessionSources":[{"sourceId":"orders","title":"Orders","pages":["\ud800"]}]}}"""
+        val payload = """{"manifest":{"id":"dev.session.invalidutf8","name":"Invalid UTF8","version":"1.0.0","runtime":"V8","defaultEnabled":false,"maxCrashes":1,"capabilities":["context"]},"context":{"version":1,"sessionSources":[{"sourceId":"orders","title":"Orders","pages":["\ud800"]}]}}"""
         ZipOutputStream(FileOutputStream(file)).use { zip ->
             zip.putNextEntry(ZipEntry("manifest.json"))
             zip.write(payload.toByteArray(Charsets.UTF_8))

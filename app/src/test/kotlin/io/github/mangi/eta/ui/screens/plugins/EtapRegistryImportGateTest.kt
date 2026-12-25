@@ -13,7 +13,7 @@ import org.junit.Test
 
 class EtapRegistryImportGateTest {
     private fun archive(id: String = "demo.plugin", version: String = "1.2.3"): ByteArray {
-        val manifest = """{"manifest":{"id":"$id","name":"Demo","version":"$version","runtime":"JS","defaultEnabled":false,"capabilities":["context"]},"context":{"version":1,"sources":[{"sourceId":"about","title":"About","text":"demo"}]}}"""
+        val manifest = """{"manifest":{"id":"$id","name":"Demo","version":"$version","runtime":"V8","defaultEnabled":false,"capabilities":["context"]},"context":{"version":1,"sources":[{"sourceId":"about","title":"About","text":"demo"}]}}"""
         return ByteArrayOutputStream().also { output ->
             ZipOutputStream(output).use { zip ->
                 zip.putNextEntry(ZipEntry("manifest.json"))

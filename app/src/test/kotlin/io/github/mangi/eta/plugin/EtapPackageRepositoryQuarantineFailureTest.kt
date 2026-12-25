@@ -17,7 +17,7 @@ class EtapPackageRepositoryQuarantineFailureTest {
     val temporaryFolder = TemporaryFolder()
 
     private fun archive(): ByteArray {
-        val manifest = """{"manifest":{"id":"quarantine.failure","name":"quarantine.failure","version":"1.0.0","runtime":"JS","defaultEnabled":false,"capabilities":["${PluginCapability.AGENT_TOOLS}"]},"tools":[{"name":"echo","schema":{"type":"function","function":{"name":"echo","description":"echo","parameters":{"type":"object","properties":{}}}},"script":"tools/echo.js","risk":"READ_ONLY"}]}"""
+        val manifest = """{"manifest":{"id":"quarantine.failure","name":"quarantine.failure","version":"1.0.0","runtime":"V8","defaultEnabled":false,"capabilities":["${PluginCapability.AGENT_TOOLS}"]},"tools":[{"name":"echo","schema":{"type":"function","function":{"name":"echo","description":"echo","parameters":{"type":"object","properties":{}}}},"script":"tools/echo.js","risk":"READ_ONLY"}]}"""
         return ByteArrayOutputStream().also { bytes ->
             ZipOutputStream(bytes).use { zip ->
                 zip.putNextEntry(ZipEntry("manifest.json"))
