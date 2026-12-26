@@ -136,6 +136,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "scheduled_tasks" ->
         Icons.Rounded.Alarm
     "task_plan" -> Icons.Rounded.AccountTree
+    "connector_recommend" -> Icons.Rounded.Extension
     "device_status", "capability_status", "set_device_state", "get_device_environment" ->
         Icons.Rounded.Smartphone
     "network_info", "wifi_credentials", "scan_wifi", "connect_wifi", "forget_wifi" -> Icons.Rounded.Wifi

@@ -105,6 +105,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.ui.app.AgentRunAutoResume
+import io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationInbox
 import io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationStore
 import io.github.mangi.eta.plugin.ContextSourceDescriptor
 import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
@@ -272,6 +273,7 @@ internal class AgentAppState(
         refreshConversationSummaries()
         observeRuntimeSelection()
         observeDefaultReasoningPreferences()
+        observeConnectorRecommendations()
         observeCharacterUpdates()
         // 冷启动只加载元数据；选中会话的内容在 IO 上异步补齐，避免构造期解码大 history。
         selectedConversationId
@@ -2024,6 +2026,18 @@ internal class AgentAppState(
         connectorRecommendationStore.accept(current.id)
         connectorSuggestion = null
         return current.id
+    }
+
+    /** 模型按能力缺口调用 connector_recommend 后，把推荐卡片落到当前会话；无会话或角色场景不打断。 */
+    private fun observeConnectorRecommendations() {
+        scope.launch(Dispatchers.Main.immediate) {
+            ConnectorRecommendationInbox.events.collect { event ->
+                val current = selectedConversationId
+                if (event.conversationId != null && current != null && event.conversationId != current) return@collect
+                if (homeState.messageEdit != null || homeState.roleplay != null) return@collect
+                connectorSuggestion = event.suggestion
+            }
+        }
     }
 
     private fun maybeRecommendConnector(rawText: String) {

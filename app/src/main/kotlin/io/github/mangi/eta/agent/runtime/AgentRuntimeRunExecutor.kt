@@ -529,6 +529,7 @@ internal class AgentRuntimeRunExecutor(
                 logger = AndroidAgentLogger,
                 browserRunId = request.runId,
                 sharedPlanStore = planLedger,
+                connectorConversationId = memoryConversationId,
                 browserSession = BrowserSessionRegistry.get(browserKey),
                 guiControl = guiRun,
                 beforeToolDispatch = handoverGate::beforeTool,

@@ -143,6 +143,8 @@ internal class AgentLocalTools(
     private val planConversationId: String? = null,
     /** 调用方已有计划账实例时直接共享（收尾自检要读到工具刚写下的同一份账）。 */
     private val sharedPlanStore: TaskPlanStore? = null,
+    /** 连接器推荐卡片要回到哪个会话；定时任务等无会话入口时为空。 */
+    private val connectorConversationId: String? = null,
     private val browserToolsEnabled: () -> Boolean = {
         Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS)
     },
@@ -686,6 +688,9 @@ internal class AgentLocalTools(
                 "evolution_status" -> textResult(evolutionTools.status(args))
                 "evolution_delete" -> textResult(evolutionTools.delete(args))
                 "task_plan" -> textResult(TaskPlanTool(planLedger).execute(args))
+                "connector_recommend" -> textResult(
+                    io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationTool(context, connectorConversationId).execute(args)
+                )
                 else -> if (effectiveName.startsWith(GuiFunctionStore.MACRO_TOOL_PREFIX)) {
                     textResult(runGuiMacro(effectiveName, args, guiGeneration))
                 } else {

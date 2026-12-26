@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.model.AgentMainScreenReturnToolCatalog
 import io.github.mangi.eta.agent.model.AgentEvolutionToolCatalog
 import io.github.mangi.eta.agent.model.AgentUserAssistanceToolCatalog
 import io.github.mangi.eta.agent.model.AgentPlanToolCatalog
+import io.github.mangi.eta.agent.model.AgentConnectorToolCatalog
 import io.github.mangi.eta.agent.model.AgentCloudDriveToolCatalog
 import io.github.mangi.eta.agent.model.AgentKnowledgeToolCatalog
 import io.github.mangi.eta.agent.model.AgentBrowserDevtoolsToolCatalog
@@ -68,6 +69,8 @@ internal object AgentToolCatalog {
             tools.put(AgentAskUserToolCatalog.schema())
             // 计划账与界面无关，核心目录常备：长任务续跑要靠它。
             tools.put(AgentPlanToolCatalog.schema())
+            // 连接器能力缺口推荐同样与界面无关，核心目录常备，避免模型只能认定当前工具做不到。
+            tools.put(AgentConnectorToolCatalog.schema())
             AgentDeviceToolCatalog.appendCapabilityStatus(tools)
             AgentToolSourceToolCatalog.appendTo(tools)
             AgentGuiFunctionToolCatalog.appendTo(tools)

@@ -12,7 +12,7 @@ internal object AgentPlanToolCatalog {
 
     fun schema(): JSONObject = AgentToolSchema.function(
         name = TOOL_NAME,
-        description = "Track up to 12 steps of a multi-step task so progress survives interruptions; " +
+        description = "Track the steps of a multi-step task so progress survives interruptions; " +
             "bookkeeping only, never a substitute for doing the work. Read it first after a resumed run. " +
             "update replaces the plan, read fetches it, clear removes it.",
         parameters = JSONObject()
@@ -31,8 +31,7 @@ internal object AgentPlanToolCatalog {
                         "items",
                         JSONObject()
                             .put("type", "array")
-                            .put("maxItems", 12)
-                            .put("description", "Full checklist for update, 1-12 steps.")
+                            .put("description", "Full checklist for update, one entry per step.")
                             .put(
                                 "items",
                                 JSONObject()
