@@ -8,6 +8,7 @@ import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -231,6 +232,80 @@ class DshPackageCompatTest {
             val manifest = JSONObject(deployed.getValue("$folder/plugin.json"))
             assertTrue(manifest.getBoolean("installDependencies"))
             assertTrue(manifest.getBoolean("allowInstallScripts"))
+        } finally {
+            file.delete()
+        }
+    }
+
+
+    @Test
+    fun `native node addon and wasm binaries survive dsh conversion and sidecar deployment`() {
+        val nativeBytes = byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 0, 0, 1, 2, 3)
+        val wasmBytes = byteArrayOf(0, 'a'.code.toByte(), 's'.code.toByte(), 'm'.code.toByte(), 1, 0, 0, 0, 9)
+        val source = ByteArrayOutputStream()
+        ZipOutputStream(source).use { zip ->
+            fun put(name: String, bytes: ByteArray) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            put("package/package.json", """{"name":"native-dsh","version":"1.0.0","main":"lib/index.js","dsh":{}}""".toByteArray(Charsets.UTF_8))
+            put("package/lib/index.js", "export function apply(ctx) {}".toByteArray(Charsets.UTF_8))
+            put("package/node_modules/@acme/native/package.json", """{"name":"@acme/native","version":"1.0.0","main":"index.js"}""".toByteArray(Charsets.UTF_8))
+            put("package/node_modules/@acme/native/index.js", "module.exports = { value: 1 };".toByteArray(Charsets.UTF_8))
+            put("package/node_modules/@acme/native/build/Release/addon.node", nativeBytes)
+            put("package/asset/util.wasm", wasmBytes)
+        }
+        val conversion = DshPackageCompat.convertIfNeeded(source.toByteArray())
+        assertTrue(conversion.converted)
+        assertTrue(conversion.sidecarEmbedded)
+        val textEntries = LinkedHashMap<String, String>()
+        val binaryEntries = LinkedHashMap<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(conversion.bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val data = zip.readBytes()
+                if (entry.name.endsWith(".node") || entry.name.endsWith(".wasm")) {
+                    binaryEntries[entry.name] = data
+                } else {
+                    textEntries[entry.name] = data.toString(Charsets.UTF_8)
+                }
+            }
+        }
+        assertTrue(textEntries.keys.contains("sidecar/module/node_modules/@acme/native/index.js"))
+        assertTrue(binaryEntries.getValue("sidecar/module/node_modules/@acme/native/build/Release/addon.node").contentEquals(nativeBytes))
+        assertTrue(binaryEntries.getValue("sidecar/module/asset/util.wasm").contentEquals(wasmBytes))
+        val file = java.io.File.createTempFile("dsh-native-", ".etap")
+        try {
+            file.writeBytes(conversion.bytes)
+            val loaded = EtapPackageLoader.load(file)
+            val plugin = loaded.sidecarPlugins.single()
+            assertTrue(plugin.files.keys.contains("lib/index.js"))
+            assertTrue(plugin.files.keys.none { it.endsWith(".node") || it.endsWith(".wasm") })
+            assertTrue(plugin.binaryFiles.getValue("node_modules/@acme/native/build/Release/addon.node").contentEquals(nativeBytes))
+            assertTrue(plugin.binaryFiles.getValue("asset/util.wasm").contentEquals(wasmBytes))
+            val bundles = listOf(
+                EtaSidecarPluginDeployer.Bundle(
+                    ownerId = "com.test.native",
+                    pluginId = plugin.id,
+                    name = "Native",
+                    version = "1.0.0",
+                    script = plugin.script,
+                    compat = plugin.compat,
+                    entry = plugin.entry,
+                    files = plugin.files,
+                    binaryFiles = plugin.binaryFiles,
+                ),
+            )
+            val textFiles = EtaSidecarPluginDeployer.desiredFiles(bundles, "{}", "export default function setup() {}")
+            val binaryFiles = EtaSidecarPluginDeployer.desiredBinaryFiles(bundles)
+            val folder = "pkg__com.test.native__${plugin.id}"
+            assertTrue(binaryFiles.getValue("$folder/node_modules/@acme/native/build/Release/addon.node").contentEquals(nativeBytes))
+            assertTrue(binaryFiles.getValue("$folder/asset/util.wasm").contentEquals(wasmBytes))
+            assertNotEquals(
+                EtaSidecarPluginDeployer.digest(textFiles),
+                EtaSidecarPluginDeployer.digest(textFiles, binaryFiles),
+            )
         } finally {
             file.delete()
         }

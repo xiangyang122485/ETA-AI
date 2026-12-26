@@ -18,6 +18,7 @@ internal object EtaSidecarPluginDeployer {
     private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val ENTRY_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
     private val FILE_PATTERN = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
+    private val BINARY_FILE_PATTERN = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(node|wasm)$")
 
     data class Bundle(
         val ownerId: String,
@@ -31,6 +32,7 @@ internal object EtaSidecarPluginDeployer {
         val compat: String = "eta",
         val entry: String = "index.mjs",
         val files: Map<String, String> = emptyMap(),
+        val binaryFiles: Map<String, ByteArray> = emptyMap(),
         val config: String = "{}",
         val installDependencies: Boolean = false,
         val allowInstallScripts: Boolean = false,
@@ -72,15 +74,39 @@ internal object EtaSidecarPluginDeployer {
         return files
     }
 
+    /** 返回相对 plugins 根目录的原生二进制文件（.node/.wasm），由宿主按字节写入 rootfs。 */
+    fun desiredBinaryFiles(bundles: List<Bundle>): Map<String, ByteArray> {
+        val files = sortedMapOf<String, ByteArray>()
+        val usedIds = mutableSetOf(SAMPLE_PLUGIN_ID)
+        bundles.asSequence()
+            .filter { it.isValid() && it.binaryFiles.isNotEmpty() }
+            .sortedWith(compareBy<Bundle> { it.ownerId }.thenBy { it.pluginId })
+            .filter { usedIds.add(it.pluginId) }
+            .take(MAX_DEPLOYED_PLUGINS)
+            .forEach { bundle ->
+                val folder = folderFor(bundle.ownerId, bundle.pluginId)
+                bundle.binaryFiles.toSortedMap().forEach { (relative, content) ->
+                    files["$folder/$relative"] = content
+                }
+            }
+        return files
+    }
+
     fun folderFor(ownerId: String, pluginId: String): String = "pkg__${ownerId}__${pluginId}"
 
     /** 稳定摘要：路径与内容都参与，用于检测插件集合变化后是否需要重启侧车进程。 */
-    fun digest(files: Map<String, String>): String {
+    fun digest(files: Map<String, String>, binaryFiles: Map<String, ByteArray> = emptyMap()): String {
         val sha = MessageDigest.getInstance("SHA-256")
         files.toSortedMap().forEach { (path, content) ->
             sha.update(path.toByteArray(Charsets.UTF_8))
             sha.update(0)
             sha.update(content.toByteArray(Charsets.UTF_8))
+            sha.update(0)
+        }
+        binaryFiles.toSortedMap().forEach { (path, content) ->
+            sha.update(path.toByteArray(Charsets.UTF_8))
+            sha.update(0)
+            sha.update(content)
             sha.update(0)
         }
         return sha.digest().joinToString("") { byte -> "%02x".format(byte) }
@@ -108,18 +134,24 @@ internal object EtaSidecarPluginDeployer {
 
     private fun Bundle.isValid(): Boolean {
         val moduleFiles = modules
+        val binaries = this.binaryFiles
         return ID_PATTERN.matches(ownerId) &&
             ID_PATTERN.matches(pluginId) &&
             script.isNotBlank() &&
             script.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES &&
             ENTRY_PATTERN.matches(entry) && isSafeRelativePath(entry) &&
             entry in moduleFiles &&
-            moduleFiles.size <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES &&
-            moduleFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES &&
+            moduleFiles.size + binaries.size <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES &&
+            (moduleFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } +
+                binaries.values.sumOf { it.size }) <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES &&
             moduleFiles.all { (path, source) ->
                 FILE_PATTERN.matches(path) && isSafeRelativePath(path) && source.isNotBlank() &&
                     source.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES &&
                     (!path.endsWith(".json") || runCatching { org.json.JSONTokener(source).nextValue() }.isSuccess)
+            } &&
+            binaries.all { (path, content) ->
+                BINARY_FILE_PATTERN.matches(path) && isSafeRelativePath(path) &&
+                    path !in moduleFiles && content.size in 1..EtapPackageLoader.MAX_SIDECAR_BINARY_BYTES
             } &&
             script == moduleFiles[entry] &&
             (!allowInstallScripts || installDependencies) &&

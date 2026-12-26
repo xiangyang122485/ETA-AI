@@ -16,7 +16,7 @@ import org.json.JSONObject
  * 并把可独立部署的 ESM 入口及其相对模块交给可选辅内核，静态识别到的工具声明生成 sidecarTools。
  */
 internal object DshPackageCompat {
-    private const val MAX_SOURCE_BYTES = 32 * 1024 * 1024
+    private const val MAX_SOURCE_BYTES = 48 * 1024 * 1024
     private const val MAX_ENTRIES = 4096
     private const val MAX_SKILL_BYTES = 64 * 1024
     private const val MAX_SKILLS = 16
@@ -38,7 +38,9 @@ internal object DshPackageCompat {
 
     fun convertIfNeeded(bytes: ByteArray): Conversion {
         if (bytes.size !in 1..MAX_SOURCE_BYTES) return Conversion(false, bytes)
-        val entries = readEntries(bytes) ?: return Conversion(false, bytes)
+        val sourceArchive = readEntries(bytes) ?: return Conversion(false, bytes)
+        val entries = sourceArchive.text
+        val binaryEntries = sourceArchive.binary
         val packagePath = entries.keys
             .filter { it == "package.json" || it.endsWith("/package.json") }
             .filterNot { it.contains("node_modules/") }
@@ -128,6 +130,7 @@ internal object DshPackageCompat {
             Regex("\\bexport\\s+(async\\s+)?(function|const|let|var)\\b|\\bexport\\s*\\{|\\bmodule\\.exports\\b|\\bexports\\.").containsMatchIn(source)
         }
         val moduleFiles = LinkedHashMap<String, String>()
+        val moduleBinaries = LinkedHashMap<String, ByteArray>()
         if (cordisEntryRelative != null) {
             val entrySource = entries.getValue("${rootPrefix}$cordisEntryRelative")
             moduleFiles[cordisEntryRelative] = entrySource
@@ -141,7 +144,7 @@ internal object DshPackageCompat {
                 }
             }
             val excludedDirectories = setOf("skills", "prompts", "prompt", "context", "test", "tests", "__tests__", "spec")
-            val candidates = entries.keys
+            val candidates = (entries.keys + binaryEntries.keys)
                 .filter { path ->
                     if (!path.startsWith(rootPrefix)) return@filter false
                     val relative = path.removePrefix(rootPrefix)
@@ -151,17 +154,27 @@ internal object DshPackageCompat {
                     val segments = relative.split('/')
                     val searchable = if (segments.firstOrNull() == "node_modules") segments.drop(1) else segments
                     if (searchable.any { it in excludedDirectories }) return@filter false
-                    val isRuntimeFile = relative.endsWith(".js") || relative.endsWith(".mjs") || relative.endsWith(".cjs") || relative.endsWith(".json")
-                    if (!isRuntimeFile) return@filter false
+                    val extension = relative.substringAfterLast('.', "").lowercase()
+                    if (extension !in setOf("js", "mjs", "cjs", "json", "node", "wasm")) return@filter false
                     val fileName = relative.substringAfterLast('/')
                     if (fileName == "package-lock.json" || fileName == "npm-shrinkwrap.json") return@filter false
                     true
                 }
+                .distinct()
                 .sortedWith(compareBy<String> { it.removePrefix(rootPrefix).startsWith("node_modules/") }.thenBy { it })
             for (path in candidates) {
-                if (moduleFiles.size >= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES) break
-                val source = entries[path] ?: continue
+                if (moduleFiles.size + moduleBinaries.size >= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES) break
                 val relative = path.removePrefix(rootPrefix)
+                val binary = binaryEntries[path]
+                if (binary != null) {
+                    val bytes = binary.size
+                    if (bytes !in 1..EtapPackageLoader.MAX_SIDECAR_BINARY_BYTES) continue
+                    if (totalBytes + bytes > EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES) continue
+                    moduleBinaries[relative] = binary
+                    totalBytes += bytes
+                    continue
+                }
+                val source = entries[path] ?: continue
                 val bytes = source.toByteArray(Charsets.UTF_8).size
                 if (bytes !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) continue
                 if (totalBytes + bytes > EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES) continue
@@ -215,7 +228,7 @@ internal object DshPackageCompat {
                 if (description.isNotEmpty()) appendLine().appendLine(description)
                 if (cordisEntry != null) {
                     appendLine().appendLine("此插件由 DSH 包转换而来；入口、package.json、同包模块与 node_modules 运行树已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 V8 标准插件沙箱中执行。")
-                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit/事件总线/storage 持久化/动态 provide·service·get/ctx.plugin 子插件/定时器；package.json 会被保留，Node 按包内 exports 与 node_modules 解析依赖。缺少依赖时会在侧车中尝试 npm install；仍无法解析的宿主专有服务或原生二进制模块会在插件列表里给出失败原因。")
+                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit/事件总线/storage 持久化/动态 provide·service·get/ctx.plugin 子插件/定时器；package.json 会被保留，Node 按包内 exports 与 node_modules 解析依赖。缺少依赖时会在侧车中尝试 npm install；`.node`/`.wasm` 原生二进制会原样打包并部署，但 `.node` 需匹配 rootfs 内 Node 的架构/ABI/libc；仍无法解析的宿主专有服务或 ABI 不匹配的原生模块会在插件列表里给出失败原因。")
                     if (generatedTools.length() > 0) {
                         appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名与风险等级可在 sidecarTools 中覆盖。")
                     }
@@ -288,6 +301,11 @@ internal object DshPackageCompat {
                         zip.write(source.toByteArray(Charsets.UTF_8))
                         zip.closeEntry()
                     }
+                    moduleBinaries.forEach { (relative, content) ->
+                        zip.putNextEntry(ZipEntry("sidecar/module/$relative"))
+                        zip.write(content)
+                        zip.closeEntry()
+                    }
                 }
             }
             output.toByteArray()
@@ -341,11 +359,16 @@ internal object DshPackageCompat {
         return result
     }
 
-    private fun readEntries(bytes: ByteArray): Map<String, String>? {
+    private data class ArchiveEntries(
+        val text: MutableMap<String, String>,
+        val binary: MutableMap<String, ByteArray>,
+    )
+
+    private fun readEntries(bytes: ByteArray): ArchiveEntries? {
         if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) {
             return runCatching { readTarGzEntries(bytes) }.getOrNull()
         }
-        val result = LinkedHashMap<String, String>()
+        val result = ArchiveEntries(LinkedHashMap(), LinkedHashMap())
         var total = 0
         var count = 0
         runCatching {
@@ -365,16 +388,16 @@ internal object DshPackageCompat {
                         if (total > MAX_SOURCE_BYTES) error("archive too large")
                         data.write(buffer, 0, read)
                     }
-                    putTextEntry(result, name, data.toByteArray())
+                    putEntry(result, name, data.toByteArray())
                 }
             }
         }.onFailure { return null }
         return result
     }
 
-    /** 支持 npm 风格 .tgz：GNU/ustar 头部 + PAX 路径扩展，只读取文本声明文件。 */
-    private fun readTarGzEntries(bytes: ByteArray): Map<String, String> {
-        val result = LinkedHashMap<String, String>()
+    /** 支持 npm 风格 .tgz：GNU/ustar 头部 + PAX 路径扩展，读取文本声明与 .node/.wasm 二进制。 */
+    private fun readTarGzEntries(bytes: ByteArray): ArchiveEntries {
+        val result = ArchiveEntries(LinkedHashMap(), LinkedHashMap())
         var total = 0
         var count = 0
         var pendingLongName: String? = null
@@ -429,7 +452,7 @@ internal object DshPackageCompat {
                 pendingLongName = null
                 pendingPaxPath = null
                 val name = normalizeEntryName(rawName) ?: continue
-                putTextEntry(result, name, data)
+                putEntry(result, name, data)
             }
         }
         return result
@@ -463,9 +486,14 @@ internal object DshPackageCompat {
         return name
     }
 
-    private fun putTextEntry(target: MutableMap<String, String>, name: String, text: ByteArray) {
-        if (text.any { it == 0.toByte() }) return
-        target[name] = text.toString(Charsets.UTF_8)
+    private fun putEntry(target: ArchiveEntries, name: String, content: ByteArray) {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        if (extension == "node" || extension == "wasm") {
+            if (content.isNotEmpty()) target.binary[name] = content
+            return
+        }
+        if (content.any { it == 0.toByte() }) return
+        target.text[name] = content.toString(Charsets.UTF_8)
     }
 
     private fun sanitizeBase(raw: String): String {
