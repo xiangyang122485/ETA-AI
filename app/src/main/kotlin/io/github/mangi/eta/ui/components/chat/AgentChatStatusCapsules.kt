@@ -10,7 +10,9 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -21,6 +23,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -164,7 +167,6 @@ internal fun AgentChatStatusCapsules(
         }
         AnimatedVisibility(
             visible = showPlan,
-            modifier = if (showPlan) Modifier.weight(1f) else Modifier,
             enter = capsuleEnter(),
             exit = capsuleExit(),
         ) {
@@ -176,7 +178,6 @@ internal fun AgentChatStatusCapsules(
                         isRunning = isRunning,
                         subagents = subagents,
                         onOpenSubagent = onOpenSubagent,
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -254,13 +255,15 @@ private fun PlanCapsule(
     }
     val progress by animateFloatAsState(
         targetValue = if (total > 0) done.toFloat() / total else 0f,
-        animationSpec = tween(220),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 300f),
         label = "planCapsuleProgress",
     )
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val maxLabelWidth = (screenWidthDp - 150).coerceIn(96, 236).dp
     val chevronRotation by animateFloatAsState(
         targetValue = if (open) 180f else 0f,
-        animationSpec = tween(200),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f),
         label = "planCapsuleChevron",
     )
     val detail = when (state) {
@@ -272,29 +275,29 @@ private fun PlanCapsule(
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .padding(horizontal = 12.dp),
+                .height(30.dp)
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Checklist,
                 contentDescription = null,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(16.dp),
                 tint = pillTint(open),
             )
+            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
             Text(
                 text = label,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.widthIn(max = maxLabelWidth),
                 style = capsuleTextStyle(),
                 color = pillTint(open),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
             Box(
                 modifier = Modifier
-                    .width(34.dp)
+                    .width(36.dp)
                     .height(4.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)),
@@ -307,11 +310,12 @@ private fun PlanCapsule(
                         .background(MiuixTheme.colorScheme.primary),
                 )
             }
+            androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(16.dp)
+                    .size(18.dp)
                     .rotate(chevronRotation),
                 tint = pillTint(open),
             )
@@ -320,6 +324,7 @@ private fun PlanCapsule(
     Box(
         modifier = modifier
             .glassPopupAnchor(anchor = anchor, cornerRadius = 16.dp)
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f))
             .clip(RoundedCornerShape(16.dp))
             .background(if (open) activePillBackground() else MiuixTheme.colorScheme.surfaceContainer)
             .clickable(
@@ -432,12 +437,18 @@ private fun PlanCapsule(
                         )
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)),
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 330.dp)
+                        .heightIn(max = 220.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     plan.items.forEach { item -> PlanRow(item) }
                 }
@@ -458,25 +469,25 @@ private fun PlanRow(item: PlanItem) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (doing) MiuixTheme.colorScheme.primary.copy(alpha = 0.07f) else Color.Transparent)
-            .padding(horizontal = 6.dp, vertical = 7.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(modifier = Modifier.padding(top = 2.dp)) {
+        Box(modifier = Modifier.padding(top = 1.dp)) {
             PlanStatusMark(item.status)
         }
         Text(
             text = item.title,
             modifier = Modifier.weight(1f),
             style = MiuixTheme.textStyles.body2.copy(
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
                 fontWeight = if (doing) FontWeight.Medium else FontWeight.Normal,
             ),
             color = color,
-            maxLines = 3,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -484,53 +495,62 @@ private fun PlanRow(item: PlanItem) {
 
 @Composable
 private fun PlanStatusMark(status: PlanStatus) {
-    val size = 20.dp
-    when (status) {
-        PlanStatus.DONE -> Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                modifier = Modifier.size(12.dp),
-                tint = MiuixTheme.colorScheme.primary,
-            )
-        }
-        PlanStatus.DOING -> Box(
-            modifier = Modifier
-                .size(size)
-                .border(2.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.55f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
+    AnimatedContent(
+        targetState = status,
+        transitionSpec = {
+            (fadeIn(tween(150)) + scaleIn(initialScale = 0.65f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f))) togetherWith
+                (fadeOut(tween(100)) + scaleOut(targetScale = 0.8f, animationSpec = tween(100)))
+        },
+        label = "planRowStatusMark",
+    ) { current ->
+        val size = 14.dp
+        when (current) {
+            PlanStatus.DONE -> Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(size)
                     .clip(CircleShape)
-                    .background(MiuixTheme.colorScheme.primary),
-            )
-        }
-        PlanStatus.BLOCKED -> Box(
-            modifier = Modifier
-                .size(size)
-                .border(2.dp, StatusError.copy(alpha = 0.45f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
+                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(9.dp),
+                    tint = MiuixTheme.colorScheme.primary,
+                )
+            }
+            PlanStatus.DOING -> Box(
                 modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(StatusError),
+                    .size(size)
+                    .border(1.8.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.65f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(MiuixTheme.colorScheme.primary),
+                )
+            }
+            PlanStatus.BLOCKED -> Box(
+                modifier = Modifier
+                    .size(size)
+                    .border(1.8.dp, StatusError.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(StatusError),
+                )
+            }
+            PlanStatus.PENDING -> Box(
+                modifier = Modifier
+                    .size(size)
+                    .border(1.5.dp, MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f), CircleShape),
             )
         }
-        PlanStatus.PENDING -> Box(
-            modifier = Modifier
-                .size(size)
-                .border(1.8.dp, MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.50f), CircleShape),
-        )
     }
 }
 
@@ -685,7 +705,7 @@ private fun CapsulePopup(
     visibleState.targetState = show
     if (!show && !visibleState.currentState) return
     val density = LocalDensity.current
-    val popupWidth = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(296, 420).dp
+    val popupWidth = (LocalConfiguration.current.screenWidthDp - 48).coerceIn(280, 340).dp
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         enter.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f))
@@ -727,8 +747,8 @@ private fun CapsulePopup(
                     .clip(panelShape)
                     .background(panelColor)
                     .border(1.dp, panelBorder, panelShape)
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
                 content = content,
             )
         }
@@ -747,8 +767,8 @@ private fun activePillBackground(): Color = MiuixTheme.colorScheme.primary.copy(
 
 @Composable
 private fun capsuleTextStyle(): TextStyle = MiuixTheme.textStyles.footnote1.copy(
-    fontSize = 12.sp,
-    lineHeight = 16.sp,
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
     fontWeight = FontWeight.Medium,
 )
 
