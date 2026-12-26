@@ -54,7 +54,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             imageInput = true,
             toolResultImages = false,
             strictTools = false,
-            parallelToolCalls = false
+            parallelToolCalls = true
         )
 
     override fun complete(
@@ -175,6 +175,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             .put("messages", wireMessages)
             .put("tools", wireTools)
             .put("tool_choice", "auto")
+            .put("parallel_tool_calls", true)
             .also { request ->
                 if (compat.supportsStreamUsageOptions) {
                     request.put("stream_options", JSONObject().put("include_usage", true))

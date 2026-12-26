@@ -188,7 +188,7 @@ internal object ToolCatalogSplit {
     fun enableSchema(): JSONObject = AgentToolSchema.function(
         name = TOOLS_ENABLE_NAME,
         description = "Enable capability groups that are not in this round's default catalog. " +
-            "Pass families or names; their tools become callable from the next round and stay enabled until this run ends. " +
+            "Pass families or names; their tools stay enabled until this run ends. Alternatively call a cold tool directly by its exact name in the same round to auto-enable and run it in place. " +
             "This only changes the catalog, never a tool's behavior. " +
             "When a call reports a tool as being in a cold family, call this instead of telling the user the capability is unavailable. " +
             "Cold families: $familyIndex.",

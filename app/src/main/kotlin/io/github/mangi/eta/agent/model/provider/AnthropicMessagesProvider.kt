@@ -34,7 +34,7 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
             imageInput = true,
             toolResultImages = true,
             strictTools = false,
-            parallelToolCalls = false
+            parallelToolCalls = true
         )
 
     override fun complete(

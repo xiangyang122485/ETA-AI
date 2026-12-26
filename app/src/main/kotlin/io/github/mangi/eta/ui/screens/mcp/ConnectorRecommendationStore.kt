@@ -6,10 +6,8 @@ import io.github.mangi.eta.ui.model.ConnectorSuggestionUi
 import java.util.concurrent.TimeUnit
 
 /**
- * 对话里的连接器推荐频率控制：既支持用户明确提到服务名/关键词时提示，
- * 也支持模型按能力缺口调用 connector_recommend 后展示。
- * 关键词触发保留 24 小时全局冷却；模型按能力缺口触发时可以接住当前卡片（同一连接器可刷新原因，
- * 不同连接器可直接替换），只按单条连接器 7 天冷却和忽略记录约束。
+ * 对话里的连接器推荐：关键词点名触发保留 24 小时全局冷却；
+ * 模型按能力缺口调用 connector_recommend(suggest) 不设冷却、不设忽略限制，每次都直接刷新固定卡片位。
  */
 internal class ConnectorRecommendationStore(context: Context) {
     private val appContext = context.applicationContext
@@ -45,9 +43,8 @@ internal class ConnectorRecommendationStore(context: Context) {
     }
 
     /**
-     * 模型按能力缺口推荐：校验该连接器还没连接、没被忽略，然后刷新或占用当前固定卡片位。
-     * 同一连接器刚展示过（例如用户点名触发过关键词卡片）时允许刷新原因，避免模型推荐被全局冷却吞掉；
-     * 不同连接器直接替换当前卡片。不能展示时 [ModelSuggestionResult.suggestion] 为空，按 [ModelSuggestionResult.code] 说明原因。
+     * 模型按能力缺口推荐：只校验连接器存在且尚未连接，不做冷却/忽略限制，
+     * 每次都直接刷新固定卡片位并覆盖为模型给的原因。
      */
     fun maybeRecommendFromModel(
         connectorId: String,
@@ -73,25 +70,7 @@ internal class ConnectorRecommendationStore(context: Context) {
             )
         }
         val id = entry.id
-        if (prefs.getBoolean(dismissedKey(id), false)) {
-            return ModelSuggestionResult(
-                code = "dismissed",
-                message = "用户之前忽略或已处理过 $displayName 的推荐，不要再推荐它。",
-                displayName = displayName,
-            )
-        }
-        val now = System.currentTimeMillis()
-        val lastForId = prefs.getLong(shownKey(id), 0L)
-        val lastId = prefs.getString(KEY_LAST_ID, "").orEmpty()
-        val refreshingActiveCard = lastId == id && lastForId > 0L && now - lastForId < ACTIVE_REFRESH_MS
-        if (!refreshingActiveCard && lastForId > 0L && now - lastForId < ID_COOLDOWN_MS) {
-            return ModelSuggestionResult(
-                code = "cooldown",
-                message = "最近已经推荐过 $displayName，暂时不重复弹提示。",
-                displayName = displayName,
-            )
-        }
-        markShown(id, now)
+        markShown(id, System.currentTimeMillis())
         val trimmedReason = reason.trim().take(MAX_REASON_CHARS)
         return ModelSuggestionResult(
             suggestion = ConnectorSuggestionUi(
@@ -132,7 +111,6 @@ internal class ConnectorRecommendationStore(context: Context) {
         const val MAX_REASON_CHARS = 120
         val GLOBAL_COOLDOWN_MS = TimeUnit.HOURS.toMillis(24)
         val ID_COOLDOWN_MS = TimeUnit.DAYS.toMillis(7)
-        val ACTIVE_REFRESH_MS = TimeUnit.MINUTES.toMillis(10)
     }
 }
 
