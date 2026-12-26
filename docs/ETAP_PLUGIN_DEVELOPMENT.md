@@ -70,6 +70,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 多模态生成结果桥 | `agent_tools` + `multimodal_generation` + `network` | 工具返回 `media_request` | 支持 image/video/audio 的 HTTPS 下载、落盘与聊天原生卡片展示；旧 `image_generation` + `image_request` 继续兼容 |
 | 多模态服务商 | `multimodal_generation` + `network` | `multimodalProviders` + `providers/*.js` | 注册 image/video/audio 生成服务商，设置页可与内置服务商并列选择；内置服务商也通过同一扩展点贡献 |
 | 网页搜索服务 | `web_search` + `network` | `webSearchProviders` + `providers/*.js` | 真正接管核心 `web_search`：设置页可选择插件搜索，插件失败/停用/卸载自动回退到已配置的内置搜索 |
+| 网页读取服务 | `web_fetch` + `network` | `webFetchProviders` + `providers/*.js` | 真正接管核心 `fetch_url`：设置页可选择插件读取，插件失败/停用/卸载自动回退到已配置的读取链路 |
 | 插件间服务 | `services` | `serviceProviders` | 外部 V8 插件声明 JSON 服务供其他插件经 `services.list` / `services.call` 消费；调用方与提供方都必须获授 `services` |
 | 第三方运行时 | `runtime_families` | `runtimeFamilies` | 向 Linux 运行时市场贡献 aarch64 运行时 family；制品为 HTTPS + SHA-256 钉死的 tar 包，启用后出现在市场，停用即撤下 |
 
@@ -233,7 +234,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 生成 API 调用通过宿主 HTTP broker 完成：脚本使用 `hostCall("http.request", JSON.stringify({...}))` 发起请求。成功返回宿主 RPC 信封，`result` 含 `status`（HTTP 状态码）、`contentType`、`body`（UTF-8 文本，最多 192 KiB）；HTTP 4xx/5xx 仍返回 `ok:true`，由脚本按 `status` 处理。网络失败或参数被拒绝时返回 `ok:false` 与 `error.code/message`。
 - broker 请求字段：`method`（`GET` / `POST` / `PUT` / `PATCH` / `DELETE`，默认 `GET`）、`url`、`headers`（对象，可选）、`body`（字符串或 JSON 对象/数组，可选）、`delayMs`（0–10000，进入请求前在宿主侧等待，用于异步任务轮询且可响应取消）。单次脚本执行最多 32 次 `hostCall`（含 `http.request`），每次请求有连接/读写超时（10s / 30s / 15s，总 45s）且不自动重试。
 - broker 安全边界：只允许 `https://` 且端口必须是 443，拒绝 URL 内嵌账号密码；目标主机的 DNS 解析结果必须全部是公网单播地址，阻断 `localhost`、`.local` / `.internal` / `.home.arpa`、私网、回环、链路本地、CGNAT、组播、文档保留地址及云元数据地址；不跟随重定向；`Host`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Upgrade`、`Proxy-*`、`TE`、`Trailer`、`Keep-Alive`、`Expect`、`Accept-Encoding` 等传输层请求头禁止脚本设置（压缩编码由宿主 OkHttp 透明处理）；请求头最多 24 个、单个值最多 2048 字节、总量最多 8 KiB；请求体最多 128 KiB，响应体最多 192 KiB。
-- broker 仅对同时声明并获授 `multimodal_generation` 或 `web_search` 与 `network` 的已激活 JS 插件开放；未授予、插件已停用或激活代际失效都会返回宿主 RPC 错误。获授 `secrets` 时脚本可通过 `args.settings` 使用密钥并自行放入 `Authorization` 请求头，但密钥只会发送给脚本指定的、通过上述校验的公网 HTTPS 地址。
+- broker 仅对同时声明并获授 `multimodal_generation`、`web_search` 或 `web_fetch` 与 `network` 的已激活 JS 插件开放；未授予、插件已停用或激活代际失效都会返回宿主 RPC 错误。获授 `secrets` 时脚本可通过 `args.settings` 使用密钥并自行放入 `Authorization` 请求头，但密钥只会发送给脚本指定的、通过上述校验的公网 HTTPS 地址。
 - 脚本返回结果中的 `url` 必须是 HTTPS 且不超过 4096 字符，由宿主统一下载：不跟随重定向、严格校验 `Content-Type` 前缀、限制大小（图片 20 MiB、视频 200 MiB、音频 50 MiB）并写入受管目录。脚本自身的网络访问只能经过上面的 `http.request` broker，不能直连网络或写出受管目录。
 - 脚本服务商暂不支持参考图；图片编辑请求请选用内置服务商，避免静默丢弃参考图。
 
@@ -307,6 +308,31 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 脚本返回：`{"ok": true, "results": [{"title": "...", "url": "https://...", "snippet": "...", "summary": "可选", "site_name": "可选", "date": "可选", "authority": 0-100, "rerank_score": 0.0}]}`；失败返回 `{"ok": false, "code": "MY_ERROR", "message": "可读原因"}`。宿主会再次校验 URL、数量、标题/摘要长度与总字符数。
 - 在「设置 → 联网与搜索 → 网页搜索」选择「插件搜索接管」后，核心 `web_search` 优先执行该插件，返回结果包含 `provider: "plugin:<owner>/<id>"`、`scope: "plugin"`。插件停用、卸载、崩溃、超时或返回失败时自动回退到上方搜索服务，并在结果里标注 `fallback_from` 与 `fallback_reason`。
 - 插件必须同时声明并获授 `web_search` 与 `network`；未授予时不会注册，停用插件即撤回服务并恢复内置搜索。
+
+## 核心网页读取接管（webFetchProviders）
+
+插件也可以直接接管核心 `fetch_url` 的远程正文抽取：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["web_fetch", "network"]
+  },
+  "webFetchProviders": [
+    {
+      "id": "my.reader",
+      "name": "我的网页读取",
+      "script": "providers/my.reader.js"
+    }
+  ]
+}
+```
+
+- 每个插件最多 4 个读取服务；`id` 匹配 `^[a-z][a-z0-9._-]{1,63}$` 且在包内唯一；`name` 1–48 字符；脚本路径由 loader 校验为 `providers/<名称>.js`。
+- 脚本入参 `args`：`url`、`maxChars`、`locale`，以及宿主合并的 `settings`（声明 `secrets` 时可含密钥）。通过 `hostCall("http.request", ...)` 访问公网 HTTPS 读取 API，沿用同一套 broker 安全边界。
+- 脚本返回：`{"ok": true, "content": "# Markdown 正文或 HTML", "format": "markdown" | "text" | "html", "url": "可选最终 URL", "title": "可选标题", "truncated": false}`；失败返回 `{"ok": false, "code": "MY_ERROR", "message": "可读原因"}`。`format` 默认 `markdown`，正文最多 512,000 字符，宿主会再调用 HTML 抽取/链接解析与分页逻辑。
+- 在「设置 → 联网与搜索 → 网页读取」选择「插件读取接管」后，核心 `fetch_url` 优先执行该插件，返回 `provider: "plugin:<owner>/<id>"`、`format` 与 `final_url`。插件失败、停用、卸载或返回无效正文时自动回退到上方读取服务（远端失败再回退本地抓取），并在结果里标注 `fallback_from` 与 `fallback_reason`。
+- 插件必须同时声明并获授 `web_fetch` 与 `network`；未授予时不会注册，停用插件即撤回服务并恢复默认读取链路。
 
 ## 运行时模型与安全边界
 

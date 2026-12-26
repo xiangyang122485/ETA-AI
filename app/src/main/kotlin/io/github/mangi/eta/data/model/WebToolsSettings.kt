@@ -65,6 +65,8 @@ internal data class WebToolsSettings(
     val searchBackend: WebToolBackend = WebToolBackend.BUILTIN,
     /** 非空时优先由该外部插件搜索服务接管 core web_search；停用或失败时回退到 searchBackend。 */
     val searchPluginKey: String = "",
+    /** 非空时优先由该外部插件读取服务接管 core fetch_url；停用或失败时回退到 fetchBackend。 */
+    val fetchPluginKey: String = "",
     val fetchBackend: WebToolBackend = WebToolBackend.BUILTIN,
     val deepSeek: DeepSeekWebConfig = DeepSeekWebConfig(),
     val customSearch: CustomWebSearchConfig = CustomWebSearchConfig(),

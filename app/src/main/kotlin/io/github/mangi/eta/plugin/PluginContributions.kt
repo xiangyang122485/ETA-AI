@@ -152,6 +152,13 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.WEB_SEARCH),
         externalRequiredCapabilities = setOf(PluginCapability.WEB_SEARCH, PluginCapability.NETWORK),
     )
+
+    /** 核心 fetch_url 的网页读取服务扩展点；外部插件可接管正文抽取并自动回退。 */
+    internal val WEB_FETCH_PROVIDERS = ExtensionPoint<WebFetchProviderContribution>(
+        "web.fetch_providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.WEB_FETCH),
+        externalRequiredCapabilities = setOf(PluginCapability.WEB_FETCH, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {
@@ -173,6 +180,7 @@ data class PluginTtsRequest(
 
 internal data class EtapTtsProviderDefinition(val id: String, val script: String)
 internal data class EtapWebSearchProviderDefinition(val id: String, val name: String, val script: String)
+internal data class EtapWebFetchProviderDefinition(val id: String, val name: String, val script: String)
 
 internal fun interface EtapTtsProviderRegistrar {
     fun register(definition: EtapTtsProviderDefinition)
@@ -180,6 +188,10 @@ internal fun interface EtapTtsProviderRegistrar {
 
 internal fun interface EtapWebSearchProviderRegistrar {
     fun register(definition: EtapWebSearchProviderDefinition)
+}
+
+internal fun interface EtapWebFetchProviderRegistrar {
+    fun register(definition: EtapWebFetchProviderDefinition)
 }
 
 internal fun interface EtapExecutionBackendRegistrar {

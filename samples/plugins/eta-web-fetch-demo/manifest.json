@@ -1,0 +1,20 @@
+{
+  "manifest": {
+    "id": "demo.jina.reader",
+    "name": "Jina Reader Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["web_fetch", "network"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "webFetchProviders": [
+    {
+      "id": "jina",
+      "name": "Jina Reader",
+      "script": "providers/reader.js"
+    }
+  ]
+}

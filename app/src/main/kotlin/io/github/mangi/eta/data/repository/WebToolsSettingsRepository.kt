@@ -114,6 +114,7 @@ internal object WebToolsSettingsRepository {
         WebToolsRuntimeConfig(
             searchBackend = settings.searchBackend,
             searchPluginKey = settings.searchPluginKey.trim(),
+            fetchPluginKey = settings.fetchPluginKey.trim(),
             fetchBackend = settings.fetchBackend,
             deepSeekBaseUrl = deepSeekBaseUrl,
             deepSeekApiKey = deepSeekApiKey,

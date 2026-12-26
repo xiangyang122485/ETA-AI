@@ -5,7 +5,9 @@ import io.github.mangi.eta.data.model.CustomWebFetchConfig
 import io.github.mangi.eta.data.model.CustomWebSearchConfig
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.plugin.PluginWebFetchResult
 import io.github.mangi.eta.plugin.PluginWebSearchResult
+import io.github.mangi.eta.plugin.WebFetchProviderContribution
 import io.github.mangi.eta.plugin.WebSearchProviderContribution
 import java.time.Instant
 import okhttp3.Interceptor
@@ -188,6 +190,75 @@ class AgentWebToolsTest {
             assertEquals("plugin:demo/brave", result.getString("fallback_from"))
             assertTrue(result.getString("fallback_reason"), result.getString("fallback_reason").contains("SEARCH_RATE_LIMITED"))
             assertEquals("回退结果", result.getJSONArray("results").getJSONObject(0).getString("title"))
+        }
+    }
+
+    @Test fun pluginFetchProviderTakesOverCoreFetchUrl() {
+        var receivedUrl = ""
+        val contribution = WebFetchProviderContribution("reader", "Reader") { request, _ ->
+            receivedUrl = request.url
+            PluginWebFetchResult(
+                finalUrl = "https://example.test/canonical",
+                title = "插件读取标题",
+                content = "# 插件读取正文\n\n[来源](https://example.test/source)",
+                contentType = "text/markdown",
+            )
+        }
+        val config = WebToolsRuntimeConfig(fetchPluginKey = "demo/reader")
+        AgentWebTools(
+            WebHttpTransport(OkHttpClient()),
+            runtimeConfig = { config },
+            pluginFetchProvider = { key -> if (key == "demo/reader") "demo" to contribution else null },
+            now = { Instant.parse("2026-10-05T08:00:00Z") },
+        ).use { tools ->
+            val result = call(tools, "fetch_url", JSONObject().put("url", "https://example.test/page"))
+            assertTrue(result.toString(), result.getBoolean("ok"))
+            assertEquals("plugin:demo/reader", result.getString("provider"))
+            assertEquals("https://example.test/page", result.getString("requested_url"))
+            assertEquals("https://example.test/canonical", result.getString("final_url"))
+            assertEquals("插件读取标题", result.getString("title"))
+            assertEquals("markdown", result.getString("format"))
+            assertTrue(result.getString("text").contains("插件读取正文"))
+            assertEquals("https://example.test/page", receivedUrl)
+        }
+    }
+
+    @Test fun failedPluginFetchFallsBackToConfiguredFetchAndReportsReason() {
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val request = chain.request()
+            val body = JSONObject().put(
+                "data",
+                JSONObject()
+                    .put("markdown", "回退读取正文")
+                    .put("page_title", "回退读取标题"),
+            ).toString()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type", "application/json").body(body.toResponseBody()).build()
+        }).build()
+        val failing = WebFetchProviderContribution("reader", "Reader") { _, _ ->
+            throw WebSearchException("WEB_FETCH_PLUGIN_FAILED", "plugin reader failed")
+        }
+        val config = WebToolsRuntimeConfig(
+            fetchBackend = WebToolBackend.CUSTOM,
+            fetchPluginKey = "demo/reader",
+            customFetch = CustomWebFetchConfig(
+                url = "https://fetch.example.test/custom/fetch",
+                contentField = "data.markdown",
+                titleField = "data.page_title",
+            ),
+        )
+        AgentWebTools(
+            WebHttpTransport(client),
+            runtimeConfig = { config },
+            pluginFetchProvider = { key -> if (key == "demo/reader") "demo" to failing else null },
+        ).use { tools ->
+            val result = call(tools, "fetch_url", JSONObject().put("url", "https://example.test/page"))
+            assertTrue(result.toString(), result.getBoolean("ok"))
+            assertEquals("custom", result.getString("provider"))
+            assertEquals("plugin:demo/reader", result.getString("fallback_from"))
+            assertTrue(result.getString("fallback_reason"), result.getString("fallback_reason").contains("WEB_FETCH_PLUGIN_FAILED"))
+            assertEquals("回退读取标题", result.getString("title"))
+            assertTrue(result.getString("text").contains("回退读取正文"))
         }
     }
 
