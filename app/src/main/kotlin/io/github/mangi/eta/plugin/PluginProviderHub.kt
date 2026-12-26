@@ -3,6 +3,7 @@ package io.github.mangi.eta.plugin
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.WebToolsSettings
+import io.github.mangi.eta.data.repository.CompactionRepository
 import io.github.mangi.eta.data.repository.ConnectorCatalogRepository
 import io.github.mangi.eta.data.repository.KnowledgeRepository
 import io.github.mangi.eta.data.repository.MemoryArchiveRepository
@@ -23,6 +24,7 @@ object PluginProviderHub {
         KNOWLEDGE("knowledge", R.string.provider_hub_domain_knowledge),
         MEMORY("memory", R.string.provider_hub_domain_memory),
         CONNECTOR_CATALOG("connector_catalog", R.string.provider_hub_domain_connector_catalog),
+        COMPACTION("compaction", R.string.provider_hub_domain_compaction),
     }
 
     data class Option(val key: String, val label: String)
@@ -65,6 +67,9 @@ object PluginProviderHub {
             Domain.CONNECTOR_CATALOG to (
                 ConnectorCatalogRepository.providerKey() to ConnectorCatalogProviders.active().map { Option(it.key, it.label) }
                 ),
+            Domain.COMPACTION to (
+                CompactionRepository.providerKey().trim() to CompactionProviders.active().map { Option(it.key, it.label) }
+                ),
         )
         return entries.map { (domain, pair) ->
             State(domain, pair.first, pair.second, health(domain, pair.first))
@@ -93,6 +98,7 @@ object PluginProviderHub {
             Domain.KNOWLEDGE -> check(KnowledgeRepository.setParserKey(normalized)) { "KNOWLEDGE_PARSER_SAVE_FAILED" }
             Domain.MEMORY -> check(MemoryArchiveRepository.setMemoryPluginKey(normalized)) { "MEMORY_PLUGIN_SAVE_FAILED" }
             Domain.CONNECTOR_CATALOG -> check(ConnectorCatalogRepository.setProviderKey(normalized)) { "CONNECTOR_CATALOG_SAVE_FAILED" }
+            Domain.COMPACTION -> check(CompactionRepository.setProviderKey(normalized)) { "COMPACTION_SAVE_FAILED" }
         }
     }
 

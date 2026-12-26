@@ -1165,6 +1165,7 @@ internal object EtaKernel {
                 PluginCapability.KNOWLEDGE,
                 PluginCapability.MEMORY,
                 PluginCapability.CONNECTORS,
+                PluginCapability.COMPACTION,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1314,6 +1315,24 @@ internal object EtaKernel {
                         val host = pluginHostRef
                             ?: throw PluginException("CONNECTOR_CATALOG_UNAVAILABLE", "插件宿主尚未就绪")
                         host.executeEtapConnectorCatalogProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
+            },
+            compactionContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.model.EtapCompactionProviderFactory.contribution(
+                    id = id,
+                    name = name,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("COMPACTION_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapCompactionProviderScript(
                             ownerId = ownerId,
                             generation = generation,
                             script = scriptBody,

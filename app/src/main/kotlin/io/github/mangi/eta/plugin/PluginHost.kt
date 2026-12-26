@@ -75,6 +75,7 @@ class PluginHost internal constructor(
     private val knowledgeContributionFactory: ((String, String, String, String, Long) -> KnowledgeParserContribution)? = null,
     private val memoryContributionFactory: ((String, String, String, String, Long) -> MemoryProviderContribution)? = null,
     private val connectorCatalogContributionFactory: ((String, String, String, String, Long) -> ConnectorCatalogProviderContribution)? = null,
+    private val compactionContributionFactory: ((String, String, String, String, Long) -> CompactionProviderContribution)? = null,
     private val multimodalProviderContributionFactory: ((String, Long, EtapMultimodalProviderDefinition) -> List<MultimodalProviderContribution>)? = null,
     private val executionBackendBroker: EtapExecutionBackendBroker = EtapExecutionBackendBroker(),
     private val executionBackendExecutorFactory: ((String, Long, EtapExecutionBackendDeclaration) -> EtapExecutionBackendExecutor)? = null,
@@ -417,6 +418,7 @@ class PluginHost internal constructor(
             PluginCapability.KNOWLEDGE,
             PluginCapability.MEMORY,
             PluginCapability.CONNECTORS,
+            PluginCapability.COMPACTION,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.SECRETS,
             PluginCapability.SIDECAR_PLUGIN,
@@ -447,7 +449,8 @@ class PluginHost internal constructor(
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
                 PluginCapability.WEB_FETCH in manifest.capabilities ||
                 PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities ||
-                PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities
+                PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities ||
+                PluginCapability.COMPACTION in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
@@ -482,6 +485,7 @@ class PluginHost internal constructor(
         require((PluginCapability.MCP in manifest.capabilities) ==
             (packageDefinition.mcpServers.isNotEmpty() || packageDefinition.connectorCatalog.isNotEmpty()) &&
             (PluginCapability.CONNECTORS in manifest.capabilities) == packageDefinition.connectorCatalogProviders.isNotEmpty() &&
+            (PluginCapability.COMPACTION in manifest.capabilities) == packageDefinition.compactionProviders.isNotEmpty() &&
             (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
             (PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities) == packageDefinition.executionEnvironments.isNotEmpty() &&
             (PluginCapability.STORAGE in manifest.capabilities) ==
@@ -533,7 +537,7 @@ class PluginHost internal constructor(
                 packageDefinition.ttsProviders.isNotEmpty() || packageDefinition.webSearchProviders.isNotEmpty() ||
                 packageDefinition.webFetchProviders.isNotEmpty() || packageDefinition.asrProviders.isNotEmpty() ||
                 packageDefinition.knowledgeParsers.isNotEmpty() || packageDefinition.memoryProviders.isNotEmpty() ||
-                packageDefinition.connectorCatalogProviders.isNotEmpty(),
+                packageDefinition.connectorCatalogProviders.isNotEmpty() || packageDefinition.compactionProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() ||
@@ -1259,11 +1263,13 @@ class PluginHost internal constructor(
                 val networkProvider = PluginCapability.MULTIMODAL_GENERATION in capabilities ||
                     PluginCapability.WEB_SEARCH in capabilities || PluginCapability.WEB_FETCH in capabilities ||
                     PluginCapability.ASR in capabilities || PluginCapability.KNOWLEDGE in capabilities ||
-                    PluginCapability.MEMORY in capabilities || PluginCapability.CONNECTORS in capabilities
+                    PluginCapability.MEMORY in capabilities || PluginCapability.CONNECTORS in capabilities ||
+                    PluginCapability.COMPACTION in capabilities
                 val networkProviderGranted = PluginCapability.MULTIMODAL_GENERATION in grants ||
                     PluginCapability.WEB_SEARCH in grants || PluginCapability.WEB_FETCH in grants ||
                     PluginCapability.ASR in grants || PluginCapability.KNOWLEDGE in grants ||
-                    PluginCapability.MEMORY in grants || PluginCapability.CONNECTORS in grants
+                    PluginCapability.MEMORY in grants || PluginCapability.CONNECTORS in grants ||
+                    PluginCapability.COMPACTION in grants
                 if (!networkProvider || PluginCapability.NETWORK !in capabilities ||
                     !networkProviderGranted || PluginCapability.NETWORK !in grants
                 ) {
@@ -1477,6 +1483,32 @@ class PluginHost internal constructor(
             val required = setOf(PluginCapability.CONNECTORS, PluginCapability.NETWORK)
             if (required.any { it !in entry.manifest.capabilities || it !in effectiveGrants(ownerId) }) {
                 throw PluginException("CAPABILITY_DENIED", "plugin ${entry.manifest.id} is not granted connector catalog provider access")
+            }
+            if (!isActive(ownerId, generation)) {
+                throw PluginException("PLUGIN_DISABLED", "plugin $ownerId is not active")
+            }
+        }
+        return try {
+            executePluginScript(ownerId, generation, script, argumentsJson, includeSecrets = true, isCancelled = isCancelled)
+        } catch (failure: Throwable) {
+            recordCrash(ownerId, generation, failure)
+            throw failure
+        }
+    }
+
+    internal fun executeEtapCompactionProviderScript(
+        ownerId: String,
+        generation: Long,
+        script: String,
+        argumentsJson: String,
+        isCancelled: () -> Boolean,
+    ): String {
+        synchronized(this) {
+            val entry = entries[ownerId] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
+            if (PluginCapability.COMPACTION !in entry.manifest.capabilities ||
+                PluginCapability.COMPACTION !in effectiveGrants(ownerId)
+            ) {
+                throw PluginException("CAPABILITY_DENIED", "plugin ${entry.manifest.id} is not granted compaction provider access")
             }
             if (!isActive(ownerId, generation)) {
                 throw PluginException("PLUGIN_DISABLED", "plugin $ownerId is not active")
@@ -2741,7 +2773,7 @@ class PluginHost internal constructor(
         private val defaultConfigJson: String = "{}",
         override val ownerId: String = manifest.id,
         override val implementationId: String = manifest.id,
-    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapWebSearchProviderRegistrar, EtapWebFetchProviderRegistrar, EtapAsrProviderRegistrar, EtapKnowledgeParserRegistrar, EtapMemoryProviderRegistrar, EtapConnectorCatalogProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
+    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapWebSearchProviderRegistrar, EtapWebFetchProviderRegistrar, EtapAsrProviderRegistrar, EtapKnowledgeParserRegistrar, EtapMemoryProviderRegistrar, EtapConnectorCatalogProviderRegistrar, EtapCompactionProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
         override fun register(definition: EtapExecutionBackendDefinition) {
             synchronized(this@PluginHost) {
                 requireCurrentContext()
@@ -2870,6 +2902,30 @@ class PluginHost internal constructor(
                 val contribution = factory(definition.id, definition.name, ownerId, definition.script, activationGeneration)
                 validateContribution(ExtensionPoints.MEMORY_PROVIDERS, contribution)
                 contributions.getOrPut(ExtensionPoints.MEMORY_PROVIDERS) { mutableListOf() }.add(ownerId to contribution)
+            }
+        }
+
+        override fun register(definition: EtapCompactionProviderDefinition) {
+            synchronized(this@PluginHost) {
+                requireCurrentContext()
+                if (PluginCapability.COMPACTION !in manifest.capabilities) {
+                    throw PluginException("CAPABILITY_NOT_DECLARED", "plugin ${manifest.id} did not declare compaction provider capability")
+                }
+                val grants = effectiveGrants(ownerId)
+                if (PluginCapability.COMPACTION !in grants) return
+                val factory = compactionContributionFactory
+                    ?: throw PluginException("COMPACTION_UNAVAILABLE", "compaction host factory is unavailable")
+                val existingIds = contributions[ExtensionPoints.COMPACTION_PROVIDERS]
+                    .orEmpty()
+                    .filter { it.first == ownerId }
+                    .map { (it.second as CompactionProviderContribution).id }
+                    .toSet()
+                if (definition.id in existingIds) {
+                    throw PluginException("COMPACTION_DUPLICATE", "compaction provider ${definition.id} is already registered")
+                }
+                val contribution = factory(definition.id, definition.name, ownerId, definition.script, activationGeneration)
+                validateContribution(ExtensionPoints.COMPACTION_PROVIDERS, contribution)
+                contributions.getOrPut(ExtensionPoints.COMPACTION_PROVIDERS) { mutableListOf() }.add(ownerId to contribution)
             }
         }
 

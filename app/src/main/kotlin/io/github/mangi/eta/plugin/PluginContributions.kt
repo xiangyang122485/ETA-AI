@@ -187,6 +187,13 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.CONNECTORS),
         externalRequiredCapabilities = setOf(PluginCapability.CONNECTORS, PluginCapability.NETWORK),
     )
+
+    /** 上下文压缩摘要提供者扩展点；外部插件返回摘要正文并真正接管内置摘要模型调用。 */
+    internal val COMPACTION_PROVIDERS = ExtensionPoint<CompactionProviderContribution>(
+        "context.compaction_providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.COMPACTION),
+        externalRequiredCapabilities = setOf(PluginCapability.COMPACTION),
+    )
 }
 
 fun interface PluginTtsProvider {

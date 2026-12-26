@@ -201,6 +201,7 @@ internal data class LoadedEtapPackage(
     val knowledgeParsers: List<EtapKnowledgeParserDefinition> = emptyList(),
     val memoryProviders: List<EtapMemoryProviderDefinition> = emptyList(),
     val connectorCatalogProviders: List<EtapConnectorCatalogProviderDefinition> = emptyList(),
+    val compactionProviders: List<EtapCompactionProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
@@ -333,6 +334,11 @@ internal data class LoadedEtapPackage(
             connectorCatalogProviders.forEach { definition ->
                 val registrar = context as? EtapConnectorCatalogProviderRegistrar
                     ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP connector catalog host registrar is unavailable")
+                registrar.register(definition)
+            }
+            compactionProviders.forEach { definition ->
+                val registrar = context as? EtapCompactionProviderRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP compaction provider host registrar is unavailable")
                 registrar.register(definition)
             }
             multimodalProviders.forEach { definition ->
@@ -566,6 +572,7 @@ internal object EtapPackageLoader {
     const val MAX_KNOWLEDGE_PARSERS = 4
     const val MAX_MEMORY_PROVIDERS = 4
     const val MAX_CONNECTOR_CATALOG_PROVIDERS = 4
+    const val MAX_COMPACTION_PROVIDERS = 4
     const val MAX_CONNECTOR_PROVIDER_ENTRIES = 64
     const val MAX_SKILLS = 16
     const val MAX_SKILL_PROVIDERS = 4
@@ -718,6 +725,7 @@ internal object EtapPackageLoader {
                 PluginCapability.KNOWLEDGE,
                 PluginCapability.MEMORY,
                 PluginCapability.CONNECTORS,
+                PluginCapability.COMPACTION,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.AGENT_TOOLS,
                 PluginCapability.AGENT_OBSERVER,
@@ -764,7 +772,7 @@ internal object EtapPackageLoader {
                     PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                     PluginCapability.WEB_SEARCH in manifest.capabilities ||
                     PluginCapability.WEB_FETCH in manifest.capabilities ||
-                    PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities || PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities
+                    PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities || PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities || PluginCapability.COMPACTION in manifest.capabilities
             ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
             require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
                 PluginCapability.NETWORK in manifest.capabilities
@@ -1254,6 +1262,41 @@ internal object EtapPackageLoader {
                 EtapConnectorCatalogProviderDefinition(id, name, script)
             }
             require((PluginCapability.CONNECTORS in manifest.capabilities) == connectorCatalogProviders.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val compactionProvidersJson = packageJson.optJSONArray("compactionProviders")
+            require(!packageJson.has("compactionProviders") || compactionProvidersJson != null) {
+                "ETAP_COMPACTION_PROVIDERS_INVALID"
+            }
+            require((compactionProvidersJson?.length() ?: 0) <= MAX_COMPACTION_PROVIDERS) {
+                "ETAP_COMPACTION_PROVIDER_COUNT_INVALID"
+            }
+            val compactionProviderIds = mutableSetOf<String>()
+            val compactionProviders = (0 until (compactionProvidersJson?.length() ?: 0)).map { providerIndex ->
+                val provider = compactionProvidersJson!!.opt(providerIndex) as? JSONObject
+                    ?: error("ETAP_COMPACTION_PROVIDER_INVALID")
+                requireKeys(provider, setOf("id", "name", "script"), setOf("id", "name", "script"))
+                require(provider.opt("id") is String && provider.opt("name") is String && provider.opt("script") is String) {
+                    "ETAP_COMPACTION_PROVIDER_INVALID"
+                }
+                val id = provider.getString("id")
+                val name = provider.getString("name")
+                val scriptPath = provider.getString("script")
+                require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id) && compactionProviderIds.add(id)) {
+                    "ETAP_COMPACTION_PROVIDER_ID_INVALID"
+                }
+                require(name.isNotBlank() && name.length <= 48 &&
+                    name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+                ) { "ETAP_COMPACTION_PROVIDER_NAME_INVALID" }
+                require(PROVIDER_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_COMPACTION_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_COMPACTION_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), scriptLimit, expanded))
+                require(script.isNotBlank() && script.length <= scriptLimit) { "ETAP_COMPACTION_SCRIPT_INVALID" }
+                EtapCompactionProviderDefinition(id, name, script)
+            }
+            require((PluginCapability.COMPACTION in manifest.capabilities) == compactionProviders.isNotEmpty()) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             val multimodalProvidersJson = packageJson.optJSONArray("multimodalProviders")
@@ -2582,6 +2625,7 @@ internal object EtapPackageLoader {
                 knowledgeParsers = knowledgeParsers,
                 memoryProviders = memoryProviders,
                 connectorCatalogProviders = connectorCatalogProviders,
+                compactionProviders = compactionProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
@@ -2881,6 +2925,7 @@ internal object EtapPackageLoader {
             PluginCapability.KNOWLEDGE,
             PluginCapability.MEMORY,
             PluginCapability.CONNECTORS,
+            PluginCapability.COMPACTION,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.AGENT_TOOLS,
             PluginCapability.AGENT_HOOKS,
@@ -2932,7 +2977,7 @@ internal object EtapPackageLoader {
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
                 PluginCapability.WEB_FETCH in manifest.capabilities ||
-                PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities || PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities
+                PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities || PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities || PluginCapability.COMPACTION in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
@@ -3025,6 +3070,15 @@ internal object EtapPackageLoader {
                 provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
                 provider.script.isNotBlank() && provider.script.length <= scriptLimit
             ) { "ETAP_CONNECTOR_CATALOG_PROVIDER_INVALID" }
+        }
+        require(packageDefinition.compactionProviders.size <= MAX_COMPACTION_PROVIDERS &&
+            (PluginCapability.COMPACTION in manifest.capabilities) == packageDefinition.compactionProviders.isNotEmpty()
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        packageDefinition.compactionProviders.forEach { provider ->
+            require(PAYLOAD_ID.matches(provider.id) && provider.name.isNotBlank() && provider.name.length <= 48 &&
+                provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+                provider.script.isNotBlank() && provider.script.length <= scriptLimit
+            ) { "ETAP_COMPACTION_PROVIDER_INVALID" }
         }
         require(packageDefinition.multimodalProviders.size <= MAX_MULTIMODAL_PROVIDERS) {
             "ETAP_MULTIMODAL_PROVIDER_COUNT_INVALID"
@@ -3373,14 +3427,15 @@ internal object EtapPackageLoader {
                 packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS && packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&
                 packageDefinition.webRoutes.size <= MAX_WEB_ROUTES &&
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
-                (PluginCapability.NETWORK in manifest.capabilities) ==
+                (PluginCapability.NETWORK !in manifest.capabilities ||
                     (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
                         PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                         PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                         PluginCapability.WEB_SEARCH in manifest.capabilities ||
                         PluginCapability.WEB_FETCH in manifest.capabilities ||
                         PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities ||
-                        PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities) &&
+                        PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities ||
+                        PluginCapability.COMPACTION in manifest.capabilities)) &&
                 (PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
                 (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
                 packageDefinition.providerAdapters.size <= MAX_PROVIDER_ADAPTERS &&

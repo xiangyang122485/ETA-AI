@@ -471,6 +471,17 @@ TTS 扩展点上的外部插件不再只是“第一个激活的自动生效”�
 - 脚本返回 `{"ok":true,"result":{...}}`：`result` 必须是完整工具结果对象（与内置 `memory_remember` / `memory_recall` / `memory_forget` 的返回字段一致，如 `ok`、`entry`、`entries`、`matched_total`、`count` 等），宿主将其直接作为工具结果返回给模型；失败返回 `{"ok":false,"message":"可读原因"}`。
 - 在「设置 → 记忆 → 插件档案记忆接管」选择 `owner/id` 后，三个档案记忆工具优先交给所选插件；插件失败、停用、卸载或返回非法结果时自动回退本地档案存储。插件必须同时声明并获授 `memory` 与 `network`。`samples/plugins/eta-memory-webhook-demo` 提供通用 webhook 示例。
 
+## 外部插件接管上下文压缩摘要（compaction）
+
+- 清单能力：`compaction`（只做本地摘要可只声明它）；如果脚本还要用 `hostCall("http.request")` 调用外部摘要服务，则同时声明 `network`，宿主会按 `network` 配对规则校验授权。
+- 清单字段 `compactionProviders: [{ id, name, script }]`，每包最多 4 个；`id` 匹配 `^[a-z][a-z0-9._-]{1,63}$`，`script` 位于 `providers/*.js`。声明 `compaction` 与 `compactionProviders` 必须同时出现，缺一或多余都会被 loader 拒绝。
+- 插件启用时通过 `EtapCompactionProviderRegistrar.register(...)` 注册到扩展点 `ExtensionPoints.COMPACTION_PROVIDERS`；宿主配置 `compactionContributionFactory` 与 `executeEtapCompactionProviderScript(...)`，脚本只在宿主获授 `compaction` 后执行。
+- 脚本入参（`args`）：`transcript`（有界对话历史文本，最多 20 万字符）、`previousSummary`（已有摘要文本，最多 5 万字符）、`targetChars`（当前 `CompactionSettings.maxSummaryChars`）、`roleplay`（是否角色扮演会话）、`locale`；声明 `secrets` 时 `args.settings` 包含插件配置。
+- 脚本返回 `{"ok":true,"summary":"摘要正文"}`；`summary` 必须非空、无 NUL、去空白后不超过 40 万字符。失败返回 `{"ok":false,"message":"可读原因"}`。非 JSON、`ok` 非真、空摘要、超长摘要或脚本异常都会记为失败并自动回退内置 `AgentContextSummarizer` 模型摘要。
+- 接管点在 `AgentContextCompactor` 的摘要阶段：外部摘要成功后跳过内置摘要模型请求（`usage=null`，`llmMs` 记录插件耗时），但仍保留 `pendingResponse` 保护、归档头、确定性工具账本、缩小校验、策略过期检查与取消检查；归档写入、账本内容与历史缩减规则不变。插件摘要同样会经过 `buildReducedResult` 校验，无法缩小上下文时仍按原逻辑报错并保留原文。
+- 选择入口：插件接管中心「上下文压缩摘要」下拉（写入 `eta_compaction_settings/compaction_plugin_key`），留空即使用内置摘要。健康记录在接管中心显示最近成功耗时与失败原因。
+- 停用、卸载插件或撤销 `compaction` 授权后，接管中心会把选择显示为不可用并自动回退内置摘要；示例见 `samples/plugins/eta-compaction-demo/`。
+
 ## 运行时模型与安全边界
 
 - 标准 ETAP 脚本统一在独立隔离进程中由 **V8** 执行，脚本和结果通过文件描述符传递，宿主调用走 `hostCall(method, payload)` JSON 桥。V8 隔离进程拥有 128 MB 旧生代堆上限、30 秒单次执行预算、2 MB 结果上限、32 次宿主调用上限，以及 256 KB 请求 / 512 KB 返回的单次载荷上限。

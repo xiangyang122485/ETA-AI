@@ -3378,6 +3378,7 @@
     <string name="provider_hub_domain_knowledge">知識庫文件解析</string>
     <string name="provider_hub_domain_memory">檔案記憶工具</string>
     <string name="provider_hub_domain_connector_catalog">連接器目錄</string>
+    <string name="provider_hub_domain_compaction">上下文壓縮摘要</string>
   <string name="plugins_empty">沒有已註冊的外掛</string>
   <string name="plugins_state_registered">已註冊，未啟動</string>
   <string name="plugins_state_enabled">已啟用</string>

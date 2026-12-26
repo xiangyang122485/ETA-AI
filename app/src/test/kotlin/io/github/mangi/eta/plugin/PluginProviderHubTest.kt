@@ -41,6 +41,6 @@ class PluginProviderHubTest {
     fun domainsHaveStableUniqueIds() {
         val ids = PluginProviderHub.Domain.entries.map { it.id }
         assertEquals(ids.distinct(), ids)
-        assertEquals(7, ids.size)
+        assertEquals(8, ids.size)
     }
 }
