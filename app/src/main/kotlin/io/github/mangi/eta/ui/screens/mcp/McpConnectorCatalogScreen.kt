@@ -40,6 +40,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.repository.ConnectorCatalogRepository
 import io.github.mangi.eta.plugin.ConnectorCatalogProviders
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.PluginProviderHub
 import io.github.mangi.eta.ui.components.CatalogBrandTile
 import io.github.mangi.eta.ui.components.CatalogChip
 import io.github.mangi.eta.ui.components.CatalogListRow
@@ -96,14 +97,24 @@ internal fun McpConnectorCatalogPage(
             McpConnectorCatalog.publishProviderCatalog("", revision, null)
             return@LaunchedEffect
         }
+        val startedAt = System.currentTimeMillis()
         val result = withContext(Dispatchers.IO) {
             runCatching { binding.provider.load { false } }
         }
+        val elapsed = System.currentTimeMillis() - startedAt
         val loaded = result.getOrNull()
         if (loaded != null) {
+            PluginProviderHub.recordSuccess(PluginProviderHub.Domain.CONNECTOR_CATALOG, selectedProviderKey, elapsed)
             providerEntries = loaded
             McpConnectorCatalog.publishProviderCatalog(selectedProviderKey, revision, loaded)
         } else {
+            val failure = result.exceptionOrNull()
+            PluginProviderHub.recordFailure(
+                PluginProviderHub.Domain.CONNECTOR_CATALOG,
+                selectedProviderKey,
+                failure?.message?.take(200) ?: failure?.javaClass?.simpleName.orEmpty(),
+                elapsed,
+            )
             providerFailed = true
             McpConnectorCatalog.publishProviderCatalog("", revision, null)
         }

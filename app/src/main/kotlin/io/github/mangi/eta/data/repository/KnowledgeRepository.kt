@@ -12,6 +12,7 @@ import io.github.mangi.eta.agent.knowledge.KnowledgeTools
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.plugin.KnowledgeParsers
 import io.github.mangi.eta.plugin.PluginKnowledgeRequest
+import io.github.mangi.eta.plugin.PluginProviderHub
 import java.io.File
 import java.io.InputStream
 import org.json.JSONObject
@@ -108,12 +109,18 @@ internal object KnowledgeRepository {
                 { false },
             )
             val format = result.format?.let(KnowledgeFormat::from) ?: hint
+            PluginProviderHub.recordSuccess(PluginProviderHub.Domain.KNOWLEDGE, key)
             KnowledgeTextExtractor.Extracted(
                 format = format,
                 segments = result.segments.map { KnowledgeChunker.Segment(it.locator, it.text) },
                 notes = result.notes,
             )
         } catch (failure: Throwable) {
+            PluginProviderHub.recordFailure(
+                PluginProviderHub.Domain.KNOWLEDGE,
+                key,
+                "${failure.javaClass.simpleName}: ${failure.message.orEmpty().take(160)}",
+            )
             AndroidAgentLogger.warn(
                 "knowledge plugin parser failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty().take(160)}",
             )

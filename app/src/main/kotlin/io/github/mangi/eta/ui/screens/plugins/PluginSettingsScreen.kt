@@ -1710,6 +1710,10 @@ internal fun PluginSettingsScreen(
             }
         }
 
+        if (!marketOnly) item(key = "plugins_provider_hub") {
+            PluginProviderHubSection(surfaceRevision)
+        }
+
         if (!marketOnly) item(key = "plugins_registry") {
             SmallTitle(stringResource(R.string.plugins_downloads))
             EtaPreferenceGroup {
