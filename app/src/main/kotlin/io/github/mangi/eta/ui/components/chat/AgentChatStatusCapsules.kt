@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.components.chat
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.rotate
@@ -255,6 +258,11 @@ private fun PlanCapsule(
         label = "planCapsuleProgress",
     )
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = tween(200),
+        label = "planCapsuleChevron",
+    )
     val detail = when (state) {
         PlanCapsuleState.COMPLETED -> stringResource(R.string.agent_status_plan_detail_completed, done, total)
         PlanCapsuleState.RUNNING -> stringResource(R.string.agent_status_plan_detail_running, done, total, currentTitle)
@@ -265,53 +273,46 @@ private fun PlanCapsule(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(38.dp)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Checklist,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
                 tint = pillTint(open),
             )
-            Column(
+            Text(
+                text = label,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                style = capsuleTextStyle(),
+                color = pillTint(open),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)),
             ) {
-                Text(
-                    text = label,
-                    style = capsuleTextStyle(),
-                    color = pillTint(open),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
+                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(2.dp))
-                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress.coerceIn(0f, 1f))
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(
-                                if (state == PlanCapsuleState.COMPLETED) MiuixTheme.colorScheme.primary.copy(alpha = 0.72f)
-                                else MiuixTheme.colorScheme.primary,
-                            ),
-                    )
-                }
+                        .background(MiuixTheme.colorScheme.primary),
+                )
             }
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(18.dp)
-                    .rotate(if (open) 180f else 0f),
+                    .size(16.dp)
+                    .rotate(chevronRotation),
                 tint = pillTint(open),
             )
         }
@@ -685,6 +686,10 @@ private fun CapsulePopup(
     if (!show && !visibleState.currentState) return
     val density = LocalDensity.current
     val popupWidth = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(296, 420).dp
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enter.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f))
+    }
     Popup(
         popupPositionProvider = remember(density) { CapsulePositionProvider(density) },
         onDismissRequest = onDismiss,
@@ -692,15 +697,7 @@ private fun CapsulePopup(
     ) {
         AnimatedVisibility(
             visibleState = visibleState,
-            enter = fadeIn(animationSpec = tween(90)) +
-                scaleIn(
-                    animationSpec = spring(
-                        dampingRatio = 0.7f,
-                        stiffness = 500f,
-                    ),
-                    initialScale = 0.86f,
-                    transformOrigin = TransformOrigin(0.5f, 1f),
-                ),
+            enter = fadeIn(animationSpec = tween(60)),
             exit = fadeOut(animationSpec = tween(90)) +
                 scaleOut(
                     animationSpec = tween(110),
@@ -716,6 +713,13 @@ private fun CapsulePopup(
                 modifier = Modifier
                     .width(popupWidth)
                     .heightIn(max = 448.dp)
+                    .graphicsLayer {
+                        val p = enter.value.coerceIn(0f, 1f)
+                        alpha = p
+                        scaleX = 0.94f + 0.06f * p
+                        scaleY = 0.18f + 0.82f * p
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .dropShadow(
                         shape = panelShape,
                         shadow = Shadow(radius = 24.dp, color = Color.Black, alpha = 0.22f),

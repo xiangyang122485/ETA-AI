@@ -1587,10 +1587,10 @@
   <string name="subagent_settings_max_steps_item">最多 %1$d 步</string>
   <string name="subagent_settings_footer_hint">默认跟随主模型并复用前缀缓存；也可指定轻量快速模型，由主模型负责规划指挥、子智能体并行检索与编码执行。派生（Fork）模式始终沿用主对话模型。</string>
   <string name="subagent_status_running">正在运行…</string>
-  <string name="agent_status_plan_capsule">计划 · %1$d/%2$d</string>
-  <string name="agent_status_plan_capsule_running">进行中 %1$d/%2$d · %3$s</string>
-  <string name="agent_status_plan_capsule_completed">已完成 %1$d/%2$d</string>
-  <string name="agent_status_plan_capsule_paused">已暂停 %1$d/%2$d</string>
+  <string name="agent_status_plan_capsule">%1$d/%2$d</string>
+  <string name="agent_status_plan_capsule_running">%1$d/%2$d · 正在：%3$s</string>
+  <string name="agent_status_plan_capsule_completed">%1$d/%2$d · 全部完成</string>
+  <string name="agent_status_plan_capsule_paused">%1$d/%2$d · 已暂停</string>
   <string name="agent_status_plan_detail">%1$d/%2$d</string>
   <string name="agent_status_plan_detail_running">%1$d/%2$d · 正在：%3$s</string>
   <string name="agent_status_plan_detail_completed">%1$d/%2$d · 全部完成</string>
