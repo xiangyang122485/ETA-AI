@@ -1,6 +1,11 @@
 package io.github.mangi.eta.ui.components.chat
 
+import androidx.compose.ui.draw.rotate
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
@@ -115,7 +120,9 @@ internal fun AgentChatStatusCapsules(
     val visiblePlan = plan?.takeIf { snapshot -> snapshot.items.isNotEmpty() }
     val showPlan = !statusHidden && visiblePlan != null
     val showSubagents = !statusHidden && subagents.isNotEmpty()
-    val anyVisible = showPlan || showSubagents || showBackToBottom
+    // 计划胶囊是主状态条；有它时把子智能体收进胶囊详情，避免输入框上方挂一排胶囊。
+    val showSubagentCapsule = showSubagents && !showPlan
+    val anyVisible = showPlan || showSubagentCapsule || showBackToBottom
     val bottomGap by animateDpAsState(
         targetValue = if (anyVisible) 8.dp else 0.dp,
         animationSpec = tween(180),
@@ -150,15 +157,25 @@ internal fun AgentChatStatusCapsules(
         }
         AnimatedVisibility(
             visible = showPlan,
+            modifier = if (showPlan) Modifier.weight(1f) else Modifier,
             enter = capsuleEnter(),
             exit = capsuleExit(),
         ) {
             Box(modifier = Modifier.padding(horizontal = 4.dp)) {
-                visiblePlan?.let { PlanCapsule(plan = it, backdrop = backdrop, isRunning = isRunning) }
+                visiblePlan?.let {
+                    PlanCapsule(
+                        plan = it,
+                        backdrop = backdrop,
+                        isRunning = isRunning,
+                        subagents = subagents,
+                        onOpenSubagent = onOpenSubagent,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
         AnimatedVisibility(
-            visible = showSubagents,
+            visible = showSubagentCapsule,
             enter = capsuleEnter(),
             exit = capsuleExit(),
         ) {
@@ -207,6 +224,9 @@ private fun PlanCapsule(
     plan: PlanSnapshot,
     backdrop: Backdrop?,
     isRunning: Boolean,
+    subagents: List<SubagentCapsuleUi>,
+    onOpenSubagent: (SubagentCapsuleUi) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val anchor = rememberGlassPopupAnchor()
@@ -225,6 +245,11 @@ private fun PlanCapsule(
         PlanCapsuleState.PAUSED -> stringResource(R.string.agent_status_plan_capsule_paused, done, total)
         PlanCapsuleState.IDLE -> stringResource(R.string.agent_status_plan_capsule, done, total)
     }
+    val progress by animateFloatAsState(
+        targetValue = if (total > 0) done.toFloat() / total else 0f,
+        animationSpec = tween(220),
+        label = "planCapsuleProgress",
+    )
     val detail = when (state) {
         PlanCapsuleState.COMPLETED -> stringResource(R.string.agent_status_plan_detail_completed, done, total)
         PlanCapsuleState.RUNNING -> stringResource(R.string.agent_status_plan_detail_running, done, total, currentTitle)
@@ -234,29 +259,60 @@ private fun PlanCapsule(
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
-                .height(32.dp)
+                .fillMaxWidth()
+                .height(46.dp)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.AccountTree,
+                imageVector = Icons.Rounded.Checklist,
                 contentDescription = null,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(16.dp),
                 tint = pillTint(open),
             )
-            Text(
-                text = label,
-                modifier = Modifier.widthIn(max = 250.dp),
-                style = capsuleTextStyle(),
-                color = pillTint(open),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = capsuleTextStyle(),
+                    color = pillTint(open),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                if (state == PlanCapsuleState.COMPLETED) MiuixTheme.colorScheme.primary.copy(alpha = 0.72f)
+                                else MiuixTheme.colorScheme.primary,
+                            ),
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(if (open) 180f else 0f),
+                tint = pillTint(open),
             )
         }
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .glassPopupAnchor(anchor = anchor, cornerRadius = 16.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (open) activePillBackground() else MiuixTheme.colorScheme.surfaceContainer)
@@ -290,6 +346,45 @@ private fun PlanCapsule(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (subagents.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                            ) {
+                                open = false
+                                subagents.firstOrNull()?.let(onOpenSubagent)
+                            }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = stringResource(R.string.agent_status_plan_subagents, subagents.size),
+                            modifier = Modifier.weight(1f),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.72f),
+                        )
+                    }
                 }
                 Column(
                     modifier = Modifier
