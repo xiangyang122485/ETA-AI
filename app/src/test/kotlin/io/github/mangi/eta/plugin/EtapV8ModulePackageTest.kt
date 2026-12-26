@@ -1,5 +1,6 @@
 package io.github.mangi.eta.plugin
 
+import io.github.mangi.eta.kernel.EtaHostRpc
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -94,6 +95,45 @@ class EtapV8ModulePackageTest {
         assertRejected(archive(extraEntries = many), "ETAP_V8_MODULES_TOO_MANY")
     }
 
+    @Test
+    fun toolPluginWithAgentToolsAndNetworkCanUseHttpBrokerOnlyWhenBothGrantsExist() {
+        var brokerCalls = 0
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = setOf(PluginCapability.AGENT_TOOLS, PluginCapability.NETWORK),
+            requireExplicitCapabilityGrants = true,
+            isolatedModuleScriptExecutor = { _, _, _, _, _, _ -> "{\"ok\":true}" },
+            networkRequestBroker = { _, _, _ ->
+                brokerCalls++
+                EtaHostRpc.success(
+                    JSONObject()
+                        .put("status", 200)
+                        .put("contentType", "application/json")
+                        .put("body", "{\"value\":7}"),
+                )
+            },
+        )
+        val definition = EtapPackageLoader.load(archive(network = true))
+        host.registerInstalledPackage(definition)
+        val owner = definition.manifest.id
+        val beforeGrant = JSONObject(host.handleIsolatedHostCall(owner, 1L, "http.request", "{}"))
+        assertEquals("CAPABILITY_DENIED", beforeGrant.getJSONObject("error").getString("code"))
+        assertEquals(0, brokerCalls)
+
+        host.grantCapabilities(owner, setOf(PluginCapability.AGENT_TOOLS, PluginCapability.NETWORK))
+        host.enable(owner, manual = true)
+        val generation = requireNotNull(host.activationGeneration(owner))
+        val grantBroker = JSONObject(host.handleIsolatedHostCall(owner, generation, "http.request", "{}"))
+        assertTrue(grantBroker.getBoolean("ok"))
+        assertEquals(200, grantBroker.getJSONObject("result").getInt("status"))
+        assertEquals(1, brokerCalls)
+
+        host.revokeCapabilities(owner, setOf(PluginCapability.NETWORK))
+        val revoked = JSONObject(host.handleIsolatedHostCall(owner, generation, "http.request", "{}"))
+        assertEquals("CAPABILITY_DENIED", revoked.getJSONObject("error").getString("code"))
+        assertEquals(1, brokerCalls)
+    }
+
     private fun assertRejected(file: File, expectedCode: String) {
         val failure = runCatching { EtapPackageLoader.load(file) }.exceptionOrNull()
         assertEquals(expectedCode, failure?.message)
@@ -103,6 +143,7 @@ class EtapV8ModulePackageTest {
         moduleRoots: List<String>? = listOf("lib", "node_modules"),
         modules: Map<String, String> = defaultModules(),
         extraEntries: Map<String, String> = emptyMap(),
+        network: Boolean = false,
     ): File {
         val file = temporaryFolder.newFile("${UUID.randomUUID()}.etap")
         val manifest = JSONObject()
@@ -112,7 +153,13 @@ class EtapV8ModulePackageTest {
             .put("runtime", "V8")
             .put("defaultEnabled", false)
             .put("maxCrashes", 1)
-            .put("capabilities", JSONArray(listOf(PluginCapability.AGENT_TOOLS)))
+            .put(
+                "capabilities",
+                JSONArray(
+                    if (network) listOf(PluginCapability.AGENT_TOOLS, PluginCapability.NETWORK)
+                    else listOf(PluginCapability.AGENT_TOOLS),
+                ),
+            )
         val schema = JSONObject()
             .put("type", "function")
             .put("function", JSONObject()

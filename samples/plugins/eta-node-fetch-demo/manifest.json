@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "id": "demo.node.fetch",
+    "name": "V8 Node Fetch Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools", "network"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "v8ModuleRoots": ["lib"],
+  "tools": [
+    {
+      "name": "node_fetch_json",
+      "script": "tools/fetch.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "node_fetch_json",
+          "description": "Fetch an HTTPS JSON endpoint through the authorized host network broker using Node-style fetch and timers/promises.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "HTTPS URL on port 443 pointing to a public unicast host."
+              },
+              "delayMs": {
+                "type": "integer",
+                "description": "Optional virtual delay (milliseconds) before the request."
+              }
+            },
+            "required": ["url"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

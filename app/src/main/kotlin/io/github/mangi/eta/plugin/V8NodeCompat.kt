@@ -4,10 +4,10 @@ import org.json.JSONObject
 
 /**
  * V8 隔离运行时内置的 Node 兼容层：CommonJS/ESM 壳、常用同步内置模块、虚拟模块解析、定时器与异步 Promise 泵。
- * 只补齐纯 JS 工具库与包内模块的高频依赖，不绕过能力授权，也不提供网络、文件或进程能力。
+ * 只补齐纯 JS 工具库与包内模块的高频依赖；网络仅通过已授权宿主 broker 提供，不直接访问文件或启动进程。
  */
 internal object V8NodeCompat {
-    const val VERSION = "0.4.0"
+    const val VERSION = "0.5.0"
 
     val PRELUDE: String = """(function (root) {
   if (!root) return;
@@ -1253,7 +1253,7 @@ internal object V8NodeCompat {
     platform: "android",
     arch: "arm64",
     version: "v22.0.0-eta",
-    versions: { node: "22.0.0-eta", etaNodeCompat: "0.4.0", v8: "native" },
+    versions: { node: "22.0.0-eta", etaNodeCompat: "0.5.0", v8: "native" },
     env: {},
     argv: ["eta"],
     execArgv: [],
@@ -1287,6 +1287,299 @@ internal object V8NodeCompat {
     binding: function (name) { throw unsupported("process.binding('" + name + "')", "internal Node bindings are not available"); }
   };
 
+  function __etaAbortError(reason) {
+    if (reason && typeof reason === "object" && reason.name) return reason;
+    var error = new Error(reason === undefined ? "The operation was aborted" : String(reason));
+    error.name = "AbortError";
+    error.code = "ABORT_ERR";
+    return error;
+  }
+  function __etaFetchError(code, message) {
+    var error = new Error((code ? code + ": " : "") + message);
+    error.code = code || "FETCH_FAILED";
+    return error;
+  }
+  function AbortSignal() {
+    this.aborted = false;
+    this.reason = undefined;
+    this.onabort = null;
+    this._listeners = [];
+  }
+  AbortSignal.prototype.addEventListener = function (type, listener) {
+    if (type === "abort" && typeof listener === "function" && this._listeners.indexOf(listener) < 0) {
+      this._listeners.push(listener);
+    }
+  };
+  AbortSignal.prototype.removeEventListener = function (type, listener) {
+    if (type !== "abort") return;
+    var index = this._listeners.indexOf(listener);
+    if (index >= 0) this._listeners.splice(index, 1);
+  };
+  AbortSignal.prototype.throwIfAborted = function () {
+    if (this.aborted) throw (this.reason || __etaAbortError());
+  };
+  AbortSignal.abort = function (reason) {
+    var controller = new AbortController();
+    controller.abort(reason);
+    return controller.signal;
+  };
+  AbortSignal.timeout = function (ms) {
+    var controller = new AbortController();
+    var timeoutMs = Number(ms);
+    if (!isFinite(timeoutMs) || timeoutMs < 0) timeoutMs = 0;
+    setTimeout(function () {
+      controller.abort(__etaAbortError("The operation timed out"));
+    }, timeoutMs);
+    return controller.signal;
+  };
+  function AbortController() {
+    this.signal = new AbortSignal();
+  }
+  AbortController.prototype.abort = function (reason) {
+    var signal = this.signal;
+    if (signal.aborted) return;
+    signal.aborted = true;
+    signal.reason = reason === undefined ? __etaAbortError() : (reason && reason.name ? reason : __etaAbortError(reason));
+    var listeners = signal._listeners.slice();
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i].call(signal, { type: "abort", target: signal }); } catch (error) {}
+    }
+    if (typeof signal.onabort === "function") {
+      try { signal.onabort.call(signal, { type: "abort", target: signal }); } catch (error) {}
+    }
+  };
+  function EtaHeaders(init) {
+    this._map = {};
+    if (init === undefined || init === null) return;
+    if (init instanceof EtaHeaders) {
+      init.forEach(function (value, name) { this.set(name, value); }, this);
+      return;
+    }
+    if (typeof init === "string") {
+      var lines = init.split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        var colon = line.indexOf(":");
+        if (colon > 0) this.append(line.slice(0, colon), line.slice(colon + 1));
+      }
+      return;
+    }
+    if (typeof init === "object" && typeof init.length === "number") {
+      for (var j = 0; j < init.length; j++) {
+        var pair = init[j];
+        if (pair && pair.length >= 2) this.append(pair[0], pair[1]);
+      }
+      return;
+    }
+    if (typeof init === "object") {
+      var keys = Object.keys(init);
+      for (var k = 0; k < keys.length; k++) this.set(keys[k], init[keys[k]]);
+    }
+  }
+  EtaHeaders.prototype._name = function (name) { return String(name || "").trim().toLowerCase(); };
+  EtaHeaders.prototype.set = function (name, value) {
+    var key = this._name(name);
+    if (!key) throw new TypeError("Header name must not be empty");
+    this._map[key] = String(value === undefined ? "" : value).trim();
+  };
+  EtaHeaders.prototype.append = function (name, value) {
+    var key = this._name(name);
+    if (!key) throw new TypeError("Header name must not be empty");
+    var text = String(value === undefined ? "" : value).trim();
+    this._map[key] = hasOwn(this._map, key) ? this._map[key] + ", " + text : text;
+  };
+  EtaHeaders.prototype.get = function (name) {
+    var key = this._name(name);
+    return hasOwn(this._map, key) ? this._map[key] : null;
+  };
+  EtaHeaders.prototype.has = function (name) { return hasOwn(this._map, this._name(name)); };
+  EtaHeaders.prototype.delete = function (name) { delete this._map[this._name(name)]; };
+  EtaHeaders.prototype.forEach = function (callback, thisArg) {
+    var keys = Object.keys(this._map).sort();
+    for (var i = 0; i < keys.length; i++) callback.call(thisArg, this._map[keys[i]], keys[i], this);
+  };
+  EtaHeaders.prototype.entries = function () {
+    var items = [];
+    this.forEach(function (value, name) { items.push([name, value]); });
+    return items[Symbol.iterator] ? items[Symbol.iterator]() : items;
+  };
+  EtaHeaders.prototype.keys = function () {
+    var items = [];
+    this.forEach(function (value, name) { items.push(name); });
+    return items[Symbol.iterator] ? items[Symbol.iterator]() : items;
+  };
+  EtaHeaders.prototype.values = function () {
+    var items = [];
+    this.forEach(function (value) { items.push(value); });
+    return items[Symbol.iterator] ? items[Symbol.iterator]() : items;
+  };
+  if (typeof Symbol !== "undefined" && Symbol.iterator) {
+    EtaHeaders.prototype[Symbol.iterator] = EtaHeaders.prototype.entries;
+  }
+  function __etaStatusText(status) {
+    var texts = {
+      200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 206: "Partial Content",
+      301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect",
+      400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+      408: "Request Timeout", 409: "Conflict", 413: "Payload Too Large", 415: "Unsupported Media Type",
+      422: "Unprocessable Entity", 429: "Too Many Requests", 500: "Internal Server Error",
+      501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout"
+    };
+    return texts[status] || "";
+  }
+  function EtaResponse(status, statusText, headers, body, url) {
+    this.status = Number(status) || 0;
+    this.statusText = typeof statusText === "string" ? statusText : __etaStatusText(this.status);
+    this.ok = this.status >= 200 && this.status < 300;
+    this.headers = headers instanceof EtaHeaders ? headers : new EtaHeaders(headers);
+    this._body = body === undefined || body === null ? "" : String(body);
+    this.bodyUsed = false;
+    this.url = url || "";
+    this.redirected = false;
+    this.type = "basic";
+  }
+  EtaResponse.prototype.text = function () {
+    this.bodyUsed = true;
+    return Promise.resolve(this._body);
+  };
+  EtaResponse.prototype.json = function () {
+    this.bodyUsed = true;
+    var text = this._body;
+    return new Promise(function (resolve) { resolve(JSON.parse(text)); });
+  };
+  EtaResponse.prototype.arrayBuffer = function () {
+    this.bodyUsed = true;
+    var bytes = new TextEncoder().encode(this._body);
+    var copy = new Uint8Array(bytes.length);
+    copy.set(bytes);
+    return Promise.resolve(copy.buffer);
+  };
+  EtaResponse.prototype.clone = function () {
+    return new EtaResponse(this.status, this.statusText, new EtaHeaders(this.headers), this._body, this.url);
+  };
+  EtaResponse.json = function (data, init) {
+    var options = init || {};
+    var headers = new EtaHeaders(options.headers);
+    if (!headers.has("content-type")) headers.set("content-type", "application/json");
+    return new EtaResponse(options.status || 200, options.statusText || "OK", headers, JSON.stringify(data), "");
+  };
+  function __etaNormalizeRequestBody(body, headers) {
+    if (body === undefined || body === null) return body;
+    if (typeof body === "string") return body;
+    if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
+      if (!headers.has("content-type")) headers.set("content-type", "application/x-www-form-urlencoded;charset=UTF-8");
+      return body.toString();
+    }
+    if (typeof Buffer !== "undefined" && typeof Buffer.isBuffer === "function" && Buffer.isBuffer(body)) {
+      return body.toString("utf8");
+    }
+    if (typeof Uint8Array !== "undefined" && body instanceof Uint8Array) {
+      return new TextDecoder().decode(body);
+    }
+    if (typeof body === "object") {
+      if (!headers.has("content-type")) headers.set("content-type", "application/json");
+      return body;
+    }
+    return String(body);
+  }
+  function EtaRequest(input, init) {
+    var options = init || {};
+    var source = input instanceof EtaRequest ? input : null;
+    if (source) {
+      this.url = source.url;
+      this.method = source.method;
+      this.headers = new EtaHeaders(source.headers);
+      this.body = source.body;
+      this.signal = source.signal;
+      this.delayMs = source.delayMs;
+    } else {
+      if (typeof input === "string") this.url = input;
+      else if (input && typeof input.href === "string") this.url = input.href;
+      else if (input && typeof input.url === "string") this.url = input.url;
+      else this.url = String(input === undefined ? "" : input);
+      this.method = "GET";
+      this.headers = new EtaHeaders();
+      this.body = undefined;
+      this.signal = undefined;
+      this.delayMs = undefined;
+      if (input && typeof input === "object" && !(typeof input.href === "string")) {
+        if (input.method) this.method = String(input.method).toUpperCase();
+        if (input.headers) this.headers = new EtaHeaders(input.headers);
+        if (input.body !== undefined) this.body = input.body;
+        if (input.signal) this.signal = input.signal;
+        if (input.delayMs !== undefined) this.delayMs = input.delayMs;
+      }
+    }
+    var request = this;
+    if (options.method !== undefined) request.method = String(options.method).toUpperCase();
+    if (options.headers !== undefined) request.headers = new EtaHeaders(options.headers);
+    if (options.body !== undefined) request.body = options.body;
+    if (options.signal !== undefined) request.signal = options.signal;
+    if (options.delayMs !== undefined) request.delayMs = options.delayMs;
+    request.method = String(request.method || "GET").toUpperCase();
+    request.body = __etaNormalizeRequestBody(request.body, request.headers);
+    request.url = String(request.url || "").trim();
+  }
+  function fetch(input, init) {
+    return new Promise(function (resolve, reject) {
+      var request;
+      try {
+        request = new EtaRequest(input, init);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      var signal = request.signal;
+      if (signal && signal.aborted) {
+        reject(signal.reason || __etaAbortError());
+        return;
+      }
+      var headerMap = {};
+      request.headers.forEach(function (value, name) { headerMap[name] = value; });
+      var payload = { method: request.method, url: request.url };
+      if (Object.keys(headerMap).length > 0) payload.headers = headerMap;
+      if (request.body !== undefined && request.body !== null && request.method !== "GET" && request.method !== "HEAD") {
+        payload.body = request.body;
+      }
+      if (request.delayMs !== undefined && request.delayMs !== null) payload.delayMs = request.delayMs;
+      var raw;
+      try {
+        if (typeof hostCall !== "function") {
+          throw __etaFetchError("HOST_CALL_UNAVAILABLE", "hostCall is unavailable in this runtime");
+        }
+        raw = hostCall("http.request", JSON.stringify(payload));
+      } catch (error) {
+        reject(error && error.name === "AbortError" ? error : __etaFetchError(error && error.code ? error.code : "FETCH_FAILED", error && error.message ? error.message : String(error)));
+        return;
+      }
+      if (signal && signal.aborted) {
+        reject(signal.reason || __etaAbortError());
+        return;
+      }
+      var envelope;
+      try {
+        envelope = JSON.parse(String(raw));
+      } catch (error) {
+        reject(__etaFetchError("FETCH_RESPONSE_INVALID", "host returned an invalid HTTP envelope"));
+        return;
+      }
+      if (!envelope || envelope.ok !== true || !envelope.result) {
+        var info = (envelope && envelope.error) || {};
+        reject(__etaFetchError(info.code || "FETCH_FAILED", info.message || "HTTP request failed"));
+        return;
+      }
+      var result = envelope.result;
+      var status = Number(result.status) || 0;
+      var headers = new EtaHeaders();
+      if (typeof result.contentType === "string" && result.contentType) headers.set("content-type", result.contentType);
+      var response = new EtaResponse(status, __etaStatusText(status), headers, result.body === undefined || result.body === null ? "" : String(result.body), request.url);
+      if (signal && signal.aborted) {
+        reject(signal.reason || __etaAbortError());
+        return;
+      }
+      resolve(response);
+    });
+  }
   var timersModule = {
     setTimeout: setTimeout,
     clearTimeout: clearTimeout,
@@ -1297,8 +1590,59 @@ internal object V8NodeCompat {
     queueMicrotask: queueMicrotask
   };
 
+  function __etaTimerPromise(kind) {
+    return function (delayOrValue, valueOrOptions, maybeOptions) {
+      var delay = 0;
+      var value = undefined;
+      var options = undefined;
+      if (kind === "timeout") {
+        delay = Number(delayOrValue);
+        if (!isFinite(delay) || delay < 0) delay = 0;
+        value = valueOrOptions;
+        options = maybeOptions;
+      } else {
+        value = delayOrValue;
+        options = valueOrOptions;
+      }
+      return new Promise(function (resolve, reject) {
+        var signal = options && options.signal;
+        if (signal && signal.aborted) {
+          reject(signal.reason || __etaAbortError());
+          return;
+        }
+        var settled = false;
+        function onAbort() {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(signal.reason || __etaAbortError());
+        }
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          if (signal && typeof signal.removeEventListener === "function") {
+            signal.removeEventListener("abort", onAbort);
+          }
+          resolve(value);
+        }, delay);
+        if (signal && typeof signal.addEventListener === "function") {
+          signal.addEventListener("abort", onAbort);
+        }
+      });
+    };
+  }
+  var timersPromisesModule = {
+    setTimeout: __etaTimerPromise("timeout"),
+    setImmediate: __etaTimerPromise("immediate"),
+    scheduler: {
+      wait: function (delay, options) {
+        return timersPromisesModule.setTimeout(delay, undefined, options);
+      }
+    }
+  };
+
   var moduleModule = {
-    builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "timers", "url", "util"],
+    builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "timers", "timers/promises", "url", "util"],
     isBuiltin: function (name) {
       var clean = String(name || "").replace(/^node:/, "");
       return moduleModule.builtinModules.indexOf(clean) >= 0;
@@ -1317,6 +1661,7 @@ internal object V8NodeCompat {
     stream: streamModule,
     string_decoder: stringDecoderModule,
     timers: timersModule,
+    "timers/promises": timersPromisesModule,
     url: urlModule,
     util: utilModule
   };
@@ -1920,6 +2265,12 @@ internal object V8NodeCompat {
 
   root.process = process;
   root.Buffer = Buffer;
+  root.Headers = EtaHeaders;
+  root.Response = EtaResponse;
+  root.Request = EtaRequest;
+  root.AbortController = AbortController;
+  root.AbortSignal = AbortSignal;
+  root.fetch = fetch;
   root.setTimeout = setTimeout;
   root.clearTimeout = clearTimeout;
   root.setInterval = setInterval;
@@ -1930,8 +2281,9 @@ internal object V8NodeCompat {
   root.__etaFinish = __etaFinish;
   root.__etaAsyncStep = __etaAsyncStep;
   root.__etaAsyncReset = __etaAsyncReset;
-  root.__etaNodeCompat = { version: "0.4.0", builtins: Object.keys(builtins), syncOnly: false, esm: true, asyncPump: true };
-})(typeof globalThis !== "undefined" ? globalThis : this);"""
+  root.__etaNodeCompat = { version: "0.5.0", builtins: Object.keys(builtins), syncOnly: false, esm: true, asyncPump: true, fetch: true };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+"""
 
     fun wrapScript(script: String): String = buildString {
         append("(function(){")
