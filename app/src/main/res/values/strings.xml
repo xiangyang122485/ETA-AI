@@ -3402,6 +3402,7 @@
     <string name="provider_hub_domain_knowledge">Knowledge document parsing</string>
     <string name="provider_hub_domain_memory">Archive memory tools</string>
     <string name="provider_hub_domain_connector_catalog">Connector directory</string>
+    <string name="provider_hub_domain_compaction">Context compaction summary</string>
   <string name="plugins_empty">No plugins registered</string>
   <string name="plugins_state_registered">Registered, not started</string>
   <string name="plugins_state_enabled">Enabled</string>

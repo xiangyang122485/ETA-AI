@@ -1,0 +1,20 @@
+{
+  "manifest": {
+    "id": "demo.compaction.local",
+    "name": "Local Compaction Summary Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["compaction"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "compactionProviders": [
+    {
+      "id": "local",
+      "name": "本地规则摘要",
+      "script": "providers/summary.js"
+    }
+  ]
+}

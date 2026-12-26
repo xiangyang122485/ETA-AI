@@ -79,6 +79,7 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         MemoryArchiveRepository.init(this)
         KnowledgeRepository.init(this)
         io.github.mangi.eta.data.repository.ConnectorCatalogRepository.init(this)
+        io.github.mangi.eta.data.repository.CompactionRepository.init(this)
         DeviceSpaceRepository.init(this)
         HomeDeviceRepository.init(this)
         QqBotRepository.init(this)
