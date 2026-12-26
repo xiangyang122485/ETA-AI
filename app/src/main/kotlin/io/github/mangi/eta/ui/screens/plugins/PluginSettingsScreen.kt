@@ -849,10 +849,20 @@ internal fun PluginSettingsScreen(
                             },
                         )
                         if (detail.external) {
-                            val usedQuotas = snapshot.quotas[detail.id].orEmpty().filter { it.used > 0 }
-                            if (usedQuotas.isNotEmpty()) {
+                            val allQuotas = snapshot.quotas[detail.id].orEmpty()
+                            val usedQuotas = allQuotas.filter { it.used > 0 }
+                            if (allQuotas.isNotEmpty()) {
+                                var showAllQuotas by remember(detail.id) { mutableStateOf(false) }
                                 SmallTitle(stringResource(R.string.plugins_quota_title))
-                                usedQuotas.forEach { quota ->
+                                EtaArrowPreference(
+                                    title = stringResource(
+                                        if (showAllQuotas) R.string.plugins_quota_toggle_collapse else R.string.plugins_quota_toggle_expand,
+                                    ),
+                                    summary = stringResource(R.string.plugins_quota_summary, usedQuotas.size, allQuotas.size),
+                                    enabled = true,
+                                    onClick = { showAllQuotas = !showAllQuotas },
+                                )
+                                (if (showAllQuotas) allQuotas else usedQuotas).forEach { quota ->
                                     EtaArrowPreference(
                                         title = stringResource(pluginQuotaLabelRes(quota.kind)),
                                         summary = stringResource(R.string.plugins_quota_usage, quota.used, quota.limit),
