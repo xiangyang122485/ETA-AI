@@ -88,6 +88,7 @@ import io.github.mangi.eta.agent.plan.PlanStatus
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.TopLayer
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.subagentNameLabel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -142,7 +143,7 @@ internal fun AgentChatStatusCapsules(
         modifier = modifier
             .fillMaxWidth()
             .padding(bottom = bottomGap),
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedVisibility(
@@ -150,7 +151,7 @@ internal fun AgentChatStatusCapsules(
             enter = capsuleEnter(),
             exit = capsuleExit(),
         ) {
-            Box(modifier = Modifier.padding(horizontal = 4.dp)) {
+            Box {
                 GlassIconButton(
                     onClick = onBackToBottom,
                     backdrop = backdrop,
@@ -170,7 +171,7 @@ internal fun AgentChatStatusCapsules(
             enter = capsuleEnter(),
             exit = capsuleExit(),
         ) {
-            Box(modifier = Modifier.padding(horizontal = 4.dp)) {
+            Box {
                 visiblePlan?.let {
                     PlanCapsule(
                         plan = it,
@@ -187,7 +188,7 @@ internal fun AgentChatStatusCapsules(
             enter = capsuleEnter(),
             exit = capsuleExit(),
         ) {
-            Box(modifier = Modifier.padding(horizontal = 4.dp)) {
+            Box {
                 SubagentCapsule(
                     subagents = subagents,
                     onOpenSubagent = onOpenSubagent,
@@ -699,8 +700,47 @@ private fun CapsulePopup(
     backdrop: Backdrop?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // 不使用随内容收缩的变形玻璃弹层：它会把面板压到内容固有宽度，任务文字被挤成多行。
-    // 这里按屏幕宽度显式定宽，并始终从胶囊上方展开，保证展开后的阅读宽度稳定。
+    val overlayBackdrop = currentGlassOverlayBackdrop() ?: backdrop
+    if (overlayBackdrop != null) {
+        TopLayer {
+            GlassTransformPopup(
+                show = show,
+                onDismissRequest = onDismiss,
+                anchor = anchor,
+                backdrop = overlayBackdrop,
+                gap = 10.dp,
+                sizing = GlassPopupSizing(
+                    minWidth = 300.dp,
+                    maxWidth = 340.dp,
+                    maxHeight = 448.dp,
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                anchorContent = anchorContent,
+                content = content,
+            )
+        }
+    } else {
+        FallbackCapsulePopup(
+            show = show,
+            onDismiss = onDismiss,
+            anchor = anchor,
+            anchorContent = anchorContent,
+            backdrop = backdrop,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun FallbackCapsulePopup(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    anchor: GlassPopupAnchor,
+    anchorContent: @Composable () -> Unit,
+    backdrop: Backdrop?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val visibleState = remember { MutableTransitionState(false) }
     visibleState.targetState = show
     if (!show && !visibleState.currentState) return
