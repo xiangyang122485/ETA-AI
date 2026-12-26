@@ -1,0 +1,144 @@
+package io.github.mangi.eta.plugin
+
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class EtapV8ModulePackageTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun packageLoadsDeclaredModuleRootsAndPassesThemToModuleAwareExecutor() {
+        val definition = EtapPackageLoader.load(archive())
+        assertEquals(setOf("lib/helper.js", "lib/data.json", "node_modules/tiny-pkg/package.json", "node_modules/tiny-pkg/index.js"), definition.v8Modules.keys)
+        assertTrue(definition.v8Modules.getValue("lib/helper.js").contains("module.exports"))
+        assertTrue(definition.v8Modules.getValue("lib/data.json").contains("prefix"))
+
+        var captured: Map<String, String>? = null
+        var capturedScript = ""
+        var legacyCalled = false
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = setOf(PluginCapability.AGENT_TOOLS),
+            requireExplicitCapabilityGrants = true,
+            isolatedScriptExecutor = { _, _, _, _, _ ->
+                legacyCalled = true
+                "{\"ok\":false}"
+            },
+            isolatedModuleScriptExecutor = { _, _, script, _, modules, _ ->
+                capturedScript = script
+                captured = modules
+                "{\"ok\":true}"
+            },
+        )
+        host.registerInstalledPackage(definition)
+        val owner = definition.manifest.id
+        host.grantCapabilities(owner, setOf(PluginCapability.AGENT_TOOLS))
+        host.enable(owner, manual = true)
+        val generation = requireNotNull(host.activationGeneration(owner))
+        val result = host.executeIsolatedScript(owner, generation, "tools/run.js", "{}")
+        assertEquals("{\"ok\":true}", result)
+        assertFalse(legacyCalled)
+        assertEquals(definition.v8Modules, captured)
+        assertEquals("tools/run.js", capturedScript)
+    }
+
+    @Test
+    fun packageWithoutModulesStillUsesLegacyExecutor() {
+        var legacyCalled = 0
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = setOf(PluginCapability.AGENT_TOOLS),
+            requireExplicitCapabilityGrants = true,
+            isolatedScriptExecutor = { _, _, script, _, _ ->
+                legacyCalled++
+                assertEquals("tools/run.js", script)
+                "{\"ok\":true}"
+            },
+            isolatedModuleScriptExecutor = { _, _, _, _, _, _ -> "{\"ok\":false}" },
+        )
+        val definition = EtapPackageLoader.load(archive(moduleRoots = null, modules = emptyMap()))
+        host.registerInstalledPackage(definition)
+        val owner = definition.manifest.id
+        host.grantCapabilities(owner, setOf(PluginCapability.AGENT_TOOLS))
+        host.enable(owner, manual = true)
+        val result = host.executeIsolatedScript(owner, requireNotNull(host.activationGeneration(owner)), "tools/run.js", "{}")
+        assertEquals("{\"ok\":true}", result)
+        assertEquals(1, legacyCalled)
+    }
+
+    @Test
+    fun invalidModuleRootsFilesAndJsonAreRejected() {
+        assertRejected(archive(moduleRoots = listOf("src")), "ETAP_V8_MODULE_ROOTS_INVALID")
+        assertRejected(archive(moduleRoots = listOf("lib", "lib")), "ETAP_V8_MODULE_ROOTS_INVALID")
+        assertRejected(archive(moduleRoots = listOf("modules")), "ETAP_UNREFERENCED_ENTRY")
+        assertRejected(archive(extraEntries = mapOf("lib/native.node" to "binary")), "ETAP_ENTRY_PATH_INVALID")
+        assertRejected(archive(extraEntries = mapOf("lib/../escape.js" to "module.exports={};")), "ETAP_ENTRY_PATH_INVALID")
+        assertRejected(archive(extraEntries = mapOf("lib/broken.json" to "{not json")), "ETAP_V8_MODULE_JSON_INVALID")
+        val many = (0 until 62).associate { "lib/m$it.js" to "module.exports=$it;" }
+        assertRejected(archive(extraEntries = many), "ETAP_V8_MODULES_TOO_MANY")
+    }
+
+    private fun assertRejected(file: File, expectedCode: String) {
+        val failure = runCatching { EtapPackageLoader.load(file) }.exceptionOrNull()
+        assertEquals(expectedCode, failure?.message)
+    }
+
+    private fun archive(
+        moduleRoots: List<String>? = listOf("lib", "node_modules"),
+        modules: Map<String, String> = defaultModules(),
+        extraEntries: Map<String, String> = emptyMap(),
+    ): File {
+        val file = temporaryFolder.newFile("${UUID.randomUUID()}.etap")
+        val manifest = JSONObject()
+            .put("id", "dev.v8modules.fixture")
+            .put("name", "V8 modules fixture")
+            .put("version", "1.0.0")
+            .put("runtime", "V8")
+            .put("defaultEnabled", false)
+            .put("maxCrashes", 1)
+            .put("capabilities", JSONArray(listOf(PluginCapability.AGENT_TOOLS)))
+        val schema = JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject()
+                .put("name", "module_fixture")
+                .put("description", "fixture")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())))
+        val tool = JSONObject()
+            .put("name", "module_fixture")
+            .put("script", "tools/run.js")
+            .put("risk", "READ_ONLY")
+            .put("schema", schema)
+        val root = JSONObject().put("manifest", manifest).put("tools", JSONArray().put(tool))
+        if (moduleRoots != null) root.put("v8ModuleRoots", JSONArray(moduleRoots))
+        ZipOutputStream(FileOutputStream(file)).use { zip ->
+            fun put(name: String, text: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            put("manifest.json", root.toString())
+            put("tools/run.js", "module.exports = function(args){ return { ok: true }; };")
+            (modules + extraEntries).forEach { (name, text) -> put(name, text) }
+        }
+        return file
+    }
+
+    private fun defaultModules(): Map<String, String> = linkedMapOf(
+        "lib/helper.js" to "var data = require('./data.json'); module.exports = function(){ return data.prefix; };",
+        "lib/data.json" to "{\"prefix\":\"hello\"}",
+        "node_modules/tiny-pkg/package.json" to "{\"name\":\"tiny-pkg\",\"main\":\"index.js\"}",
+        "node_modules/tiny-pkg/index.js" to "module.exports = require('../../lib/helper');",
+    )
+}

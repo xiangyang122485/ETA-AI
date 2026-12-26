@@ -82,6 +82,7 @@ class PluginHost internal constructor(
     private val runtimeResolutionContextProvider: (() -> PluginRuntimeResolutionContext)? = null,
     private val secretStore: EtapPluginSecretStore = MemoryEtapPluginSecretStore(),
     private val networkRequestBroker: ((String, () -> Boolean, (String) -> ByteArray?) -> String)? = null,
+    private val isolatedModuleScriptExecutor: ((String, Long, String, String, Map<String, String>, () -> Boolean) -> String)? = null,
 ) {
     private val audioUploads = java.util.concurrent.ConcurrentHashMap<String, AudioUploadGrant>()
     private val documentUploads = java.util.concurrent.ConcurrentHashMap<String, DocumentUploadGrant>()
@@ -425,6 +426,10 @@ class PluginHost internal constructor(
             PluginCapability.SERVICES,
             PluginCapability.RUNTIME_FAMILIES,
         )
+        require(packageDefinition.v8Modules.size <= EtapPackageLoader.MAX_V8_MODULES &&
+            packageDefinition.v8Modules.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <=
+            EtapPackageLoader.MAX_V8_MODULES_TOTAL_BYTES
+        ) { "ETAP_V8_MODULES_INVALID" }
         require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
             (PluginCapability.TERMINAL !in manifest.capabilities ||
                 PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities ||
@@ -646,7 +651,7 @@ class PluginHost internal constructor(
             throw PluginException("SAFE_MODE", "safe mode is on; plugin $id is not loaded")
         }
         val runtimeReady = !entry.runtimeRequired || entry.manifest.runtime.ready ||
-            (entry.manifest.runtime == PluginRuntime.V8 && isolatedScriptExecutor != null)
+            (entry.manifest.runtime == PluginRuntime.V8 && (isolatedScriptExecutor != null || isolatedModuleScriptExecutor != null))
         if (!runtimeReady) {
             entry.state = PluginState.UNAVAILABLE
             throw PluginException(
@@ -1231,7 +1236,7 @@ class PluginHost internal constructor(
             }
             if (!isActive(id, generation)) throw PluginException("PLUGIN_DISABLED", "plugin $id is disabled")
         }
-        if (isolatedScriptExecutor == null) {
+        if (isolatedScriptExecutor == null && isolatedModuleScriptExecutor == null) {
             throw PluginException("RUNTIME_UNAVAILABLE", "isolated JS execution is unavailable")
         }
         return executePluginScript(id, generation, script, argumentsJson, includeSecrets = true, isCancelled = isCancelled)
@@ -1530,11 +1535,13 @@ class PluginHost internal constructor(
         includeSecrets: Boolean = false,
         isCancelled: () -> Boolean,
     ): String {
+        var modules: Map<String, String> = emptyMap()
         val enrichedArguments = synchronized(this) {
             val entry = entries[ownerId] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
             if (!isCurrentActivation(entry, generation, allowEnabling = true)) {
                 throw PluginException("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
             }
+            modules = entry.externalDefinition?.v8Modules.orEmpty()
             val schema = entry.externalDefinition?.settingsSchema ?: return@synchronized argumentsJson
             val settings = settingsSnapshot(ownerId, schema)
             if (includeSecrets && PluginCapability.SECRETS in effectiveGrants(ownerId)) {
@@ -1543,6 +1550,11 @@ class PluginHost internal constructor(
                 }
             }
             JSONObject(argumentsJson).put("settings", settings).toString()
+        }
+        if (modules.isNotEmpty()) {
+            val moduleExecutor = isolatedModuleScriptExecutor
+                ?: throw PluginException("RUNTIME_UNAVAILABLE", "isolated JS module execution is unavailable")
+            return moduleExecutor(ownerId, generation, script, enrichedArguments, modules, isCancelled)
         }
         val executor = isolatedScriptExecutor
             ?: throw PluginException("RUNTIME_UNAVAILABLE", "isolated JS execution is unavailable")

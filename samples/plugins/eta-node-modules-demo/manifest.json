@@ -1,0 +1,39 @@
+{
+  "manifest": {
+    "id": "demo.node.modules",
+    "name": "V8 Node Modules Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "v8ModuleRoots": ["lib", "node_modules"],
+  "tools": [
+    {
+      "name": "node_module_brief",
+      "script": "tools/brief.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "node_module_brief",
+          "description": "Load package-local JS/JSON modules and a pure-JS npm-style package inside the V8 sandbox.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Text to summarize and slugify."
+              }
+            },
+            "required": ["text"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

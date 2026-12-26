@@ -12,7 +12,10 @@ class V8NodeCompatTest {
         listOf(
             "root.process = process;",
             "root.Buffer = Buffer;",
-            "root.require = require;",
+            "root.require = createRequire(\"__entry__.js\");",
+            "__etaSetModules",
+            "package.json",
+            "localRequire.resolve",
             "__etaNodeCompat",
             "string_decoder",
             "URLSearchParams",
@@ -29,6 +32,8 @@ class V8NodeCompatTest {
         val wrapped = V8NodeCompat.wrapScript(raw)
         assertTrue(wrapped.contains("var module={exports:{}};"))
         assertTrue(wrapped.contains("var exports=module.exports;"))
+        assertTrue(wrapped.contains("var __filename='__entry__.js';"))
+        assertTrue(wrapped.contains("var __dirname='.';"))
         assertTrue(wrapped.contains("var __etaResult=eval(" + JSONObject.quote(raw) + ");"))
         assertTrue(wrapped.contains("__etaResult=module.exports;"))
         assertTrue(wrapped.contains("__etaResult=__etaResult(typeof args==='undefined'?{}:args)"))
