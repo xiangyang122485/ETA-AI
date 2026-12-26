@@ -27,7 +27,8 @@ SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
 PROVIDER_SCRIPT_RE = re.compile(r"^providers/[a-zA-Z0-9._-]{1,80}\.js$")
 PROVIDER_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\.(mjs|js)$")
+SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs)$")
+SIDECAR_FILE_RE = re.compile(r"^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs|json)$")
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
     "sidecar", "sidecar_plugin",
@@ -67,7 +68,7 @@ def package_files(directory: Path) -> dict[str, bytes]:
             continue
         if (relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative)
                 and not PROVIDER_SCRIPT_RE.fullmatch(relative)
-                and not SIDECAR_SCRIPT_RE.fullmatch(relative)):
+                and not SIDECAR_FILE_RE.fullmatch(relative)):
             fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js 模块；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
@@ -162,7 +163,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if not isinstance(item, dict):
             errors.append(f"sidecarPlugins[{index}] 必须为对象")
             continue
-        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs", "compat", "config"}
+        unknown_keys = set(item) - {"id", "entry", "provides", "requires", "timeoutMs", "compat", "config", "installDependencies", "allowInstallScripts"}
         if unknown_keys:
             errors.append(f"sidecarPlugins[{index}] 包含不支持的字段：" + ", ".join(sorted(unknown_keys)))
         plugin_id = item.get("id")
@@ -174,7 +175,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
             sidecar_ids.add(plugin_id)
         entry = item.get("entry")
         if not isinstance(entry, str) or not SIDECAR_SCRIPT_RE.fullmatch(entry):
-            errors.append(f"sidecarPlugins[{index}].entry 必须匹配 sidecar/<模块目录>/<入口>.mjs|js 或 sidecar/<入口>.mjs")
+            errors.append(f"sidecarPlugins[{index}].entry 必须匹配 sidecar/<模块目录>/<入口>.mjs|js|cjs 或 sidecar/<入口>.mjs|js|cjs")
         elif entry not in files:
             errors.append(f"sidecarPlugins[{index}].entry 不存在：{entry}")
         else:
@@ -184,16 +185,19 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 prefix = f"sidecar/{folder}/"
                 module_paths = [path for path in files if path.startswith(prefix)]
                 total_bytes = sum(len(files[path]) for path in module_paths)
-                if len(module_paths) > 24:
-                    errors.append(f"sidecarPlugins[{index}] 模块数量超过 24 个")
-                if total_bytes > 1024 * 1024:
-                    errors.append(f"sidecarPlugins[{index}] 模块总大小超过 1 MiB")
+                if len(module_paths) > 1024:
+                    errors.append(f"sidecarPlugins[{index}] 模块数量超过 1024 个")
+                if total_bytes > 24 * 1024 * 1024:
+                    errors.append(f"sidecarPlugins[{index}] 模块总大小超过 24 MiB")
                 for module_path in module_paths:
-                    if len(files[module_path]) > 256 * 1024:
-                        errors.append(f"sidecarPlugins[{index}] 模块超过 256 KiB：{module_path}")
+                    if not SIDECAR_FILE_RE.fullmatch(module_path):
+                        errors.append(f"sidecarPlugins[{index}] 模块路径非法：{module_path}")
                         break
-            elif len(files[entry]) > 256 * 1024:
-                errors.append(f"sidecarPlugins[{index}] 脚本超过 256 KiB")
+                    if len(files[module_path]) > 2 * 1024 * 1024:
+                        errors.append(f"sidecarPlugins[{index}] 模块超过 2 MiB：{module_path}")
+                        break
+            elif len(files[entry]) > 2 * 1024 * 1024:
+                errors.append(f"sidecarPlugins[{index}] 脚本超过 2 MiB")
         for key in ("provides", "requires"):
             services = item.get(key, [])
             if not isinstance(services, list) or len(services) > 8 or any(not isinstance(s, str) or not SERVICE_RE.fullmatch(s) for s in services):
@@ -202,10 +206,15 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 errors.append(f"sidecarPlugins[{index}].{key} 不得重复")
         if "timeoutMs" in item:
             timeout = item.get("timeoutMs")
-            if isinstance(timeout, bool) or not isinstance(timeout, int) or not 100 <= timeout <= 15000:
-                errors.append(f"sidecarPlugins[{index}].timeoutMs 必须为 100..15000 的整数")
+            if isinstance(timeout, bool) or not isinstance(timeout, int) or not 100 <= timeout <= 300000:
+                errors.append(f"sidecarPlugins[{index}].timeoutMs 必须为 100..300000 的整数")
         if "compat" in item and item.get("compat") not in {"eta", "cordis"}:
             errors.append(f"sidecarPlugins[{index}].compat 必须为 eta 或 cordis")
+        for key in ("installDependencies", "allowInstallScripts"):
+            if key in item and not isinstance(item[key], bool):
+                errors.append(f"sidecarPlugins[{index}].{key} 必须为布尔值")
+        if item.get("allowInstallScripts") and not item.get("installDependencies"):
+            errors.append(f"sidecarPlugins[{index}].allowInstallScripts 需要同时开启 installDependencies")
         if "config" in item:
             config = item.get("config")
             if not isinstance(config, dict):

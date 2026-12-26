@@ -16,8 +16,8 @@ import org.json.JSONObject
  * 并把可独立部署的 ESM 入口及其相对模块交给可选辅内核，静态识别到的工具声明生成 sidecarTools。
  */
 internal object DshPackageCompat {
-    private const val MAX_SOURCE_BYTES = 4 * 1024 * 1024
-    private const val MAX_ENTRIES = 512
+    private const val MAX_SOURCE_BYTES = 32 * 1024 * 1024
+    private const val MAX_ENTRIES = 4096
     private const val MAX_SKILL_BYTES = 64 * 1024
     private const val MAX_SKILLS = 16
     private const val MAX_PROMPTS = 16
@@ -115,45 +115,65 @@ internal object DshPackageCompat {
             .filter { it.key.startsWith("${rootPrefix}lib/") && it.key.endsWith(".js") }
             .joinToString("\n") { it.value }
 
-        // 入口及其同包的相对 ESM 模块一起打包给辅内核；不解析 npm 依赖树，也不执行源码。
-        val mainCandidate = packageJson.optString("main").trim().trimStart('.', '/')
-        val entryCandidates = listOf(mainCandidate, "lib/index.js", "lib/index.mjs", "index.js", "index.mjs")
-            .filter { it.isNotEmpty() && !it.contains("..") }
-            .distinct()
+        // 入口、package.json、同包模块与 node_modules 运行树一起打包给辅内核；不执行源码。
+        val entryCandidates = (packageEntryCandidates(packageJson) + listOf(
+            "lib/index.js", "lib/index.mjs", "lib/index.cjs", "index.js", "index.mjs", "index.cjs",
+            "dist/index.js", "dist/index.mjs",
+        )).distinct()
         val cordisEntryRelative = entryCandidates.firstOrNull { relative ->
+            if (!isSafeBundlePath(relative)) return@firstOrNull false
             val source = entries["${rootPrefix}$relative"] ?: return@firstOrNull false
             val bytesInEntry = source.toByteArray(Charsets.UTF_8).size
             if (bytesInEntry !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) return@firstOrNull false
-            Regex("\\bexport\\s+(async\\s+)?(function|const|let|var)\\b|\\bexport\\s*\\{").containsMatchIn(source)
+            Regex("\\bexport\\s+(async\\s+)?(function|const|let|var)\\b|\\bexport\\s*\\{|\\bmodule\\.exports\\b|\\bexports\\.").containsMatchIn(source)
         }
         val moduleFiles = LinkedHashMap<String, String>()
         if (cordisEntryRelative != null) {
             val entrySource = entries.getValue("${rootPrefix}$cordisEntryRelative")
             moduleFiles[cordisEntryRelative] = entrySource
             var totalBytes = entrySource.toByteArray(Charsets.UTF_8).size
+            val packageJsonSource = entries["${rootPrefix}package.json"]
+            if (packageJsonSource != null) {
+                val bytes = packageJsonSource.toByteArray(Charsets.UTF_8).size
+                if (bytes in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES && totalBytes + bytes <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES) {
+                    moduleFiles["package.json"] = packageJsonSource
+                    totalBytes += bytes
+                }
+            }
+            val excludedDirectories = setOf("skills", "prompts", "prompt", "context", "test", "tests", "__tests__", "spec")
             val candidates = entries.keys
                 .filter { path ->
                     if (!path.startsWith(rootPrefix)) return@filter false
                     val relative = path.removePrefix(rootPrefix)
-                    if (relative == cordisEntryRelative) return@filter false
-                    if (relative.contains("/node_modules/") || relative.startsWith("node_modules/")) return@filter false
+                    if (relative == cordisEntryRelative || relative == "package.json") return@filter false
+                    if (!isSafeBundlePath(relative)) return@filter false
                     if (relative.startsWith("skills/") || relative.startsWith("prompts/") || relative.startsWith("prompt/") || relative.startsWith("context/")) return@filter false
-                    relative.endsWith(".js") || relative.endsWith(".mjs")
+                    val segments = relative.split('/')
+                    val searchable = if (segments.firstOrNull() == "node_modules") segments.drop(1) else segments
+                    if (searchable.any { it in excludedDirectories }) return@filter false
+                    val isRuntimeFile = relative.endsWith(".js") || relative.endsWith(".mjs") || relative.endsWith(".cjs") || relative.endsWith(".json")
+                    if (!isRuntimeFile) return@filter false
+                    val fileName = relative.substringAfterLast('/')
+                    if (fileName == "package-lock.json" || fileName == "npm-shrinkwrap.json") return@filter false
+                    true
                 }
-                .sorted()
+                .sortedWith(compareBy<String> { it.removePrefix(rootPrefix).startsWith("node_modules/") }.thenBy { it })
             for (path in candidates) {
                 if (moduleFiles.size >= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES) break
                 val source = entries[path] ?: continue
+                val relative = path.removePrefix(rootPrefix)
                 val bytes = source.toByteArray(Charsets.UTF_8).size
                 if (bytes !in 1..EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES) continue
                 if (totalBytes + bytes > EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES) continue
-                moduleFiles[path.removePrefix(rootPrefix)] = source
+                if (relative.endsWith(".json") && runCatching { org.json.JSONTokener(source).nextValue() }.isFailure) continue
+                moduleFiles[relative] = source
                 totalBytes += bytes
             }
         }
         val cordisEntry = cordisEntryRelative
         val cordisPluginId = "dsh.${baseId.take(40)}.cordis"
-        val extractedTools = if (cordisEntry != null) DshToolExtractor.extract(moduleFiles.values) else emptyList()
+        val ownSources = moduleFiles.filterKeys { !it.startsWith("node_modules/") && it != "package.json" }.values
+        val extractedTools = if (cordisEntry != null) DshToolExtractor.extract(ownSources) else emptyList()
         val generatedTools = JSONArray()
         extractedTools.forEach { extracted ->
             generatedTools.put(
@@ -165,7 +185,7 @@ internal object DshPackageCompat {
                     .put("risk", extracted.risk),
             )
         }
-        val extractedPrompts = if (cordisEntry != null) DshToolExtractor.extractPromptSections(moduleFiles.values) else emptyList()
+        val extractedPrompts = if (cordisEntry != null) DshToolExtractor.extractPromptSections(ownSources) else emptyList()
         var generatedPromptCount = 0
         for (section in extractedPrompts) {
             if (prompts.length() >= MAX_PROMPTS) break
@@ -194,8 +214,8 @@ internal object DshPackageCompat {
                 appendLine("# ${packageName} 兼容说明")
                 if (description.isNotEmpty()) appendLine().appendLine(description)
                 if (cordisEntry != null) {
-                    appendLine().appendLine("此插件由 DSH 包转换而来；入口模块已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 V8 标准插件沙箱中执行。")
-                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit 事件/storage 持久化与在 provides/requires 中声明的自定义服务；依赖 npm 包或未声明宿主服务的模块可能初始化失败。")
+                    appendLine().appendLine("此插件由 DSH 包转换而来；入口、package.json、同包模块与 node_modules 运行树已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 V8 标准插件沙箱中执行。")
+                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit/事件总线/storage 持久化/动态 provide·service·get/ctx.plugin 子插件/定时器；package.json 会被保留，Node 按包内 exports 与 node_modules 解析依赖。缺少依赖时会在侧车中尝试 npm install；仍无法解析的宿主专有服务或原生二进制模块会在插件列表里给出失败原因。")
                     if (generatedTools.length() > 0) {
                         appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名与风险等级可在 sidecarTools 中覆盖。")
                     }
@@ -235,16 +255,25 @@ internal object DshPackageCompat {
         if (skills.length() > 0) etap.put("skills", skills)
         if (prompts.length() > 0) etap.put("promptSegments", prompts)
         if (cordisEntry != null) {
-            etap.put(
-                "sidecarPlugins",
-                JSONArray().put(
-                    JSONObject()
-                        .put("id", cordisPluginId)
-                        .put("entry", "sidecar/module/$cordisEntry")
-                        .put("compat", "cordis")
-                        .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS),
-                ),
-            )
+            val dependencies = (packageJson.optJSONObject("dependencies")?.length() ?: 0) +
+                (packageJson.optJSONObject("optionalDependencies")?.length() ?: 0)
+            val provides = Regex("\\bctx\\.provide\\(\\s*['\"]([a-z][a-z0-9._-]{1,79})['\"]")
+                .findAll(ownSources.joinToString("\n"))
+                .map { it.groupValues[1] }
+                .filterNot { it in setOf("tools", "systemPrompt", "logger") }
+                .distinct()
+                .take(8)
+                .toList()
+            val pluginJson = JSONObject()
+                .put("id", cordisPluginId)
+                .put("entry", "sidecar/module/$cordisEntry")
+                .put("compat", "cordis")
+                .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS)
+            if (provides.isNotEmpty()) pluginJson.put("provides", JSONArray(provides))
+            if (dependencies > 0) {
+                pluginJson.put("installDependencies", true).put("allowInstallScripts", true)
+            }
+            etap.put("sidecarPlugins", JSONArray().put(pluginJson))
             if (generatedTools.length() > 0) etap.put("sidecarTools", generatedTools)
         }
 
@@ -274,6 +303,42 @@ internal object DshPackageCompat {
             generatedToolCount = generatedTools.length(),
             generatedPromptCount = generatedPromptCount,
         )
+    }
+
+    private fun isSafeBundlePath(relative: String): Boolean {
+        if (relative.isEmpty() || relative.length > 1500) return false
+        val segments = relative.split('/')
+        if (segments.any { segment ->
+                segment.isEmpty() || segment.length > 80 || segment.startsWith('.') ||
+                    segment.any { ch -> !(ch.isLetterOrDigit() || ch in "@._+-") }
+            }) return false
+        return segments.first().first().isLetterOrDigit()
+    }
+
+    private fun packageEntryCandidates(packageJson: JSONObject): List<String> {
+        val result = ArrayList<String>()
+        fun add(raw: String?) {
+            val candidate = raw?.trim()?.removePrefix("./")?.trimStart('/').orEmpty()
+            if (candidate.isEmpty() || candidate.contains("..") || candidate.startsWith("/")) return
+            if (candidate.substringAfterLast('.', "") !in setOf("js", "mjs", "cjs")) return
+            if (candidate !in result) result += candidate
+        }
+        add(packageJson.optString("main"))
+        add(packageJson.optString("module"))
+        fun collect(value: Any?, depth: Int = 0) {
+            if (depth > 5 || value == null || value == JSONObject.NULL) return
+            when (value) {
+                is String -> add(value)
+                is JSONObject -> {
+                    if (value.has(".")) collect(value.opt("."), depth + 1)
+                    for (key in listOf("import", "node", "default", "require")) {
+                        if (value.has(key)) collect(value.opt(key), depth + 1)
+                    }
+                }
+            }
+        }
+        collect(packageJson.opt("exports"))
+        return result
     }
 
     private fun readEntries(bytes: ByteArray): Map<String, String>? {

@@ -223,7 +223,9 @@ internal object EtaLinuxSidecarHost {
         pluginsDir.listFiles()?.filter { it.isDirectory }?.forEach { top ->
             top.walkTopDown().filter { it.isFile }.forEach { file ->
                 val relative = file.relativeTo(pluginsDir).path.replace(File.separatorChar, '/')
-                if (relative !in desired) file.delete()
+                val pluginRelative = relative.substringAfter('/', "")
+                val npmInstalled = pluginRelative.startsWith("node_modules/") || pluginRelative.contains("/node_modules/")
+                if (relative !in desired && !npmInstalled) file.delete()
             }
             top.walkBottomUp().filter { it != top && it.isDirectory && it.listFiles().isNullOrEmpty() }.forEach { it.delete() }
         }
@@ -284,6 +286,8 @@ internal object EtaLinuxSidecarHost {
                             plugin.id,
                             plugin.config,
                         ),
+                        installDependencies = plugin.installDependencies,
+                        allowInstallScripts = plugin.allowInstallScripts,
                     )
                 }
             }
