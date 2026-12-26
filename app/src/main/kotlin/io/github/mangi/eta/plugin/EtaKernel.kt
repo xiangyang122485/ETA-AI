@@ -1164,6 +1164,7 @@ internal object EtaKernel {
                 PluginCapability.ASR,
                 PluginCapability.KNOWLEDGE,
                 PluginCapability.MEMORY,
+                PluginCapability.CONNECTORS,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1295,6 +1296,24 @@ internal object EtaKernel {
                         val host = pluginHostRef
                             ?: throw PluginException("MEMORY_UNAVAILABLE", "插件宿主尚未就绪")
                         host.executeEtapMemoryProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
+            },
+            connectorCatalogContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.mcp.EtapConnectorCatalogProviderFactory.contribution(
+                    id = id,
+                    name = name,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("CONNECTOR_CATALOG_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapConnectorCatalogProviderScript(
                             ownerId = ownerId,
                             generation = generation,
                             script = scriptBody,

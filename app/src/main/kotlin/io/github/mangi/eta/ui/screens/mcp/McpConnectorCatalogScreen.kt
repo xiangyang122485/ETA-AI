@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,15 +37,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.data.repository.ConnectorCatalogRepository
+import io.github.mangi.eta.plugin.ConnectorCatalogProviders
+import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.ui.components.CatalogBrandTile
 import io.github.mangi.eta.ui.components.CatalogChip
 import io.github.mangi.eta.ui.components.CatalogListRow
 import io.github.mangi.eta.ui.components.CatalogRowAccessory
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -65,7 +76,50 @@ internal fun McpConnectorCatalogPage(
     var category by remember { mutableStateOf<McpConnectorCategory?>(null) }
     var domesticOnly by remember { mutableStateOf(false) }
 
-    val rows = McpConnectorCatalog.ALL.map { entry ->
+    val host = remember { EtaKernel.pluginHost() }
+    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+    val revision by revisionFlow.collectAsState()
+    val providers = remember(host, revision) { ConnectorCatalogProviders.active() }
+    var selectedProviderKey by remember { mutableStateOf(ConnectorCatalogRepository.providerKey()) }
+    var providerEntries by remember { mutableStateOf<List<io.github.mangi.eta.plugin.ConnectorCatalogContribution>?>(null) }
+    var providerFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedProviderKey, revision) {
+        providerEntries = null
+        providerFailed = false
+        if (selectedProviderKey.isBlank()) {
+            McpConnectorCatalog.publishProviderCatalog("", revision, null)
+            return@LaunchedEffect
+        }
+        val binding = providers.firstOrNull { it.key == selectedProviderKey }
+        if (binding == null) {
+            providerFailed = true
+            McpConnectorCatalog.publishProviderCatalog("", revision, null)
+            return@LaunchedEffect
+        }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { binding.provider.load { false } }
+        }
+        val loaded = result.getOrNull()
+        if (loaded != null) {
+            providerEntries = loaded
+            McpConnectorCatalog.publishProviderCatalog(selectedProviderKey, revision, loaded)
+        } else {
+            providerFailed = true
+            McpConnectorCatalog.publishProviderCatalog("", revision, null)
+        }
+    }
+    val providerLabels = buildList {
+        add(stringResource(R.string.mcp_catalog_provider_none))
+        providers.forEach { add(it.label) }
+    }
+    val selectedProviderIndex = providers.indexOfFirst { it.key == selectedProviderKey }
+        .let { if (it >= 0) it + 1 else 0 }
+    val catalogEntries = if (selectedProviderKey.isNotBlank() && providerEntries != null) {
+        McpConnectorCatalog.catalogWith(providerEntries)
+    } else {
+        McpConnectorCatalog.ALL
+    }
+    val rows = catalogEntries.map { entry ->
         CatalogRowData(
             entry = entry,
             name = entry.nameRes?.let { stringResource(it) } ?: entry.name,
@@ -98,6 +152,34 @@ internal fun McpConnectorCatalogPage(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                GlassDropdownPreference(
+                    title = stringResource(R.string.mcp_catalog_provider_title),
+                    items = providerLabels,
+                    selectedIndex = selectedProviderIndex,
+                    backdrop = currentGlassOverlayBackdrop(),
+                    onSelectedIndexChange = { index ->
+                        val newKey = if (index == 0) "" else providers.getOrNull(index - 1)?.key.orEmpty()
+                        selectedProviderKey = newKey
+                        ConnectorCatalogRepository.setProviderKey(newKey)
+                    },
+                )
+            }
+            val providerHint = when {
+                providers.isEmpty() -> R.string.mcp_catalog_provider_empty
+                selectedProviderKey.isNotBlank() && selectedProviderIndex == 0 -> R.string.mcp_catalog_provider_missing
+                providerFailed -> R.string.mcp_catalog_provider_fallback
+                selectedProviderKey.isNotBlank() -> R.string.mcp_catalog_provider_active
+                else -> null
+            }
+            if (providerHint != null) {
+                Text(
+                    text = stringResource(providerHint),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                )
+            }
             TextField(
                 value = query,
                 onValueChange = { query = it },

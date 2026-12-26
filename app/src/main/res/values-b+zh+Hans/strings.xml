@@ -2500,6 +2500,12 @@
     <string name="mcp_catalog_oauth_verifying">正在验证登录…</string>
     <string name="mcp_catalog_search">搜索应用</string>
     <string name="mcp_catalog_title">连接应用</string>
+    <string name="mcp_catalog_provider_title">连接器目录来源</string>
+    <string name="mcp_catalog_provider_none">内置目录</string>
+    <string name="mcp_catalog_provider_empty">尚未启用插件目录提供者</string>
+    <string name="mcp_catalog_provider_missing">所选插件目录不可用，已显示内置目录</string>
+    <string name="mcp_catalog_provider_fallback">插件目录加载失败，已回退内置目录</string>
+    <string name="mcp_catalog_provider_active">当前目录由所选插件动态提供</string>
     <string name="mcp_catalog_use_local">改用「%1$s」</string>
     <string name="mcp_catalog_use_token">改用访问令牌</string>
     <string name="mcp_command_invalid">启动命令不合法</string>

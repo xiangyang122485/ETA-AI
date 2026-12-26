@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "id": "demo.connector.catalog",
+    "name": "Connector Catalog Provider Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["connectors", "network", "secrets"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "settings": {
+    "version": 1,
+    "fields": [
+      {
+        "key": "endpoint",
+        "label": "Catalog Endpoint",
+        "description": "可选；HTTPS JSON 服务，返回 {\"entries\":[...]} 或直接返回条目数组。留空时返回示例目录。",
+        "type": "text",
+        "default": "",
+        "required": false,
+        "maxLength": 512
+      },
+      {
+        "key": "api_key",
+        "label": "Bearer Token",
+        "description": "可选；填写后以 Authorization: Bearer 方式请求目录服务。",
+        "type": "secret",
+        "default": "",
+        "required": false,
+        "maxLength": 4096
+      }
+    ]
+  },
+  "connectorCatalogProviders": [
+    {
+      "id": "remote",
+      "name": "远程连接器目录",
+      "script": "providers/catalog.js"
+    }
+  ]
+}

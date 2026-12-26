@@ -180,6 +180,13 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.MEMORY),
         externalRequiredCapabilities = setOf(PluginCapability.MEMORY, PluginCapability.NETWORK),
     )
+
+    /** 连接器目录提供者扩展点；外部插件返回整份目录并接管内置目录，失败时自动回退。 */
+    internal val CONNECTOR_CATALOG_PROVIDERS = ExtensionPoint<ConnectorCatalogProviderContribution>(
+        "agent.connector_catalog_providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.CONNECTORS),
+        externalRequiredCapabilities = setOf(PluginCapability.CONNECTORS, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {

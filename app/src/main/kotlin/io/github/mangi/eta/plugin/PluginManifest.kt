@@ -46,6 +46,8 @@ object PluginCapability {
     const val KNOWLEDGE = "knowledge"
     /** 外部插件接管档案记忆工具；必须与 network 配对声明。 */
     const val MEMORY = "memory"
+    /** 外部插件动态提供/接管连接器目录；必须与 network 配对声明。 */
+    const val CONNECTORS = "connectors"
     /** Static, package-embedded text context sources; they receive no user/session data. */
     const val CONTEXT = "context"
     const val AGENT_TOOLS = "agent_tools"
@@ -63,7 +65,7 @@ object PluginCapability {
     val all: Set<String> = setOf(
         NETWORK, FILES, TERMINAL, MCP, MODEL, UI_AUTOMATION, DEVICE, IMAGE_GENERATION, MULTIMODAL_GENERATION, STORAGE, UI, PROMPT, PROMPT_OVERRIDE, SKILLS, SERVICES,
         AGENT_TOOLS, AGENT_HOOKS, AGENT_OBSERVER, AGENT_WORKFLOW, EXECUTION_ENVIRONMENT, SCHEDULER, EVENT, BACKGROUND_EVENTS, CONTEXT,
-        TTS, WEB_SEARCH, WEB_FETCH, ASR, KNOWLEDGE, MEMORY, EXECUTION_BACKEND, SECRETS, SIDECAR, SIDECAR_PLUGIN, RUNTIME_FAMILIES,
+        TTS, WEB_SEARCH, WEB_FETCH, ASR, KNOWLEDGE, MEMORY, CONNECTORS, EXECUTION_BACKEND, SECRETS, SIDECAR, SIDECAR_PLUGIN, RUNTIME_FAMILIES,
     )
 }
 
