@@ -298,6 +298,8 @@ test('modern DSH skill providers, session ids and durable image attachments surv
     assert.equal(services.result.providerSkill.body, 'provider skill body');
     assert.equal(services.result.sessionId, 'modern-session-id');
     assert.equal(services.result.sessionSeq, 1);
+    assert.equal(services.result.connectorId, 'modern-conn');
+    assert.equal(services.result.connectorCount, 1);
     assert.match(services.result.attachmentId, /^att_[a-f0-9]{32}$/);
     assert.equal(services.result.attachmentDedup, true);
     assert.equal(services.result.attachmentSize, 68);
@@ -309,6 +311,7 @@ test('modern DSH skill providers, session ids and durable image attachments surv
     const listed = await rpc1('plugins.list', {});
     assert.equal(listed.ok, true, JSON.stringify(listed));
     assert.equal(listed.result.hostServices.counts.skillProviders, 1);
+    assert.equal(listed.result.hostServices.counts.connectors, 1);
     assert.ok(listed.result.hostServices.counts.attachments >= 1);
     assert.equal(listed.result.hostServices.skillProviders.includes('corpus.tool-modern:modern-provider'), true);
 

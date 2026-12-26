@@ -161,7 +161,7 @@ test('shared DSH host services are visible across plugins and cleaned on dispose
   try {
     const listed = await sidecar.rpc('plugins.list', {});
     assert.equal(listed.ok, true, JSON.stringify(listed));
-    assert.deepEqual(listed.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1, skillProviders: 0, attachments: 0 });
+    assert.deepEqual(listed.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1, skillProviders: 0, attachments: 0, connectors: 0 });
     assert.deepEqual(listed.result.hostServices.skills, ['skill-a']);
     const before = await sidecar.rpc('plugins.invokeTool', { plugin: 'host.b', tool: 'host_b_list', args: {} });
     assert.equal(before.ok, true, JSON.stringify(before));
@@ -174,7 +174,7 @@ test('shared DSH host services are visible across plugins and cleaned on dispose
     assert.equal(afterReload.ok, true, JSON.stringify(afterReload));
     assert.deepEqual(afterReload.result, { skills: ['skill-a'], agents: ['agent-a'], sessions: ['session-a'], providers: ['provider-a'] });
     const listedAfter = await sidecar.rpc('plugins.list', {});
-    assert.deepEqual(listedAfter.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1, skillProviders: 0, attachments: 0 });
+    assert.deepEqual(listedAfter.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1, skillProviders: 0, attachments: 0, connectors: 0 });
 
     fs.rmSync(path.join(root, 'host.a'), { recursive: true, force: true });
     const removed = await sidecar.rpc('plugins.reload', { plugins: ['host.a'] });
@@ -230,6 +230,7 @@ test('ctx.host.call, host catalog hydration and registration mirroring use the l
   ctx.tools.register({ name: 'register_host_entities', description: 'mirror registrations', parameters: {}, execute: () => {
     ctx.skills.register({ name: 'plugin-skill', description: 'From plugin', body: 'plugin skill body' });
     ctx.agents.register({ id: 'plugin-agent', name: 'Plugin Agent', description: 'plugin agent prompt' });
+    ctx.connectors.register({ id: 'plugin-conn', name: 'Plugin Conn', description: 'Connector from plugin', category: 'dev', auth: 'headers', endpoint: 'https://example.com/mcp', keywords: ['plugin'] });
     return { registered: true };
   } });
 }`,
@@ -249,7 +250,7 @@ test('ctx.host.call, host catalog hydration and registration mirroring use the l
     const registered = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.host', tool: 'register_host_entities', args: {} });
     assert.equal(registered.ok, true, JSON.stringify(registered));
     const deadline = Date.now() + 2000;
-    while (Date.now() < deadline && !requests.some((item) => item.payload.method === 'agents.register')) {
+    while (Date.now() < deadline && !requests.some((item) => item.payload.method === 'connectors.register')) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     const snapshotRequest = requests.find((item) => item.payload.method === 'host.snapshot');
@@ -266,6 +267,10 @@ test('ctx.host.call, host catalog hydration and registration mirroring use the l
     assert.equal(skillRegister.payload.params.skill.name, 'plugin-skill');
     const agentRegister = requests.find((item) => item.payload.method === 'agents.register');
     assert.equal(agentRegister.payload.params.agent.id, 'plugin-agent');
+    const connectorRegister = requests.find((item) => item.payload.method === 'connectors.register');
+    assert.equal(connectorRegister.owner, 'owner.demo');
+    assert.equal(connectorRegister.payload.params.connector.id, 'plugin-conn');
+    assert.equal(connectorRegister.payload.params.connector.category, 'dev');
     const reconfigured = await sidecar.rpc('host.configure', { callbackUrl: `http://127.0.0.1:${callbackPort}/host`, token: 'host-secret' });
     assert.equal(reconfigured.ok, true, JSON.stringify(reconfigured));
     assert.equal(reconfigured.result.configured, true);

@@ -167,4 +167,9 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - `ctx.sessions.create('id')` 兼容真实 DSH 字符串 id 调用；Session 实例新增 `seq`、`events`、`deriveMessages/requestHeader/requestContext` 兼容面。`ctx.agents`、`ctx.subagents` 保持既有共享实现。
   - `ctx.attachments` 从只读空实现升级为真实内容寻址图片存储：支持 `validateImage/saveImage/readImage`（PNG/JPEG/WebP/GIF 魔数与尺寸校验、单图 8 MiB 上限、SHA-256 去重、`att_<hash>` 引用、展示名清洗），同时保留 `get/has/list/put/delete`。附件写入 `plugin-data/attachments/<id>.bin/.json`，侧车重启后可恢复读取，删除时清理磁盘文件。
   - `hostServices` 快照新增 `skillProviders`、`attachments` 与对应计数；新增 `corpus.tool-modern` 扩展用例覆盖提供方技能、字符串会话 id、1×1 PNG 去重保存、磁盘落盘、重启后读取与宿主服务计数，Node 测试 12/12 通过。
+- r96 侧车插件连接器目录贡献
+  - Cordis 侧新增内置 `ctx.connectors` 服务：`register(connector|connectors[])`（单插件最多 16 条、总计 128 条，校验 id/name/description/endpoint/category/auth 等字段）、`unregister/list/get/has`；注册/注销通过宿主回调 `connectors.register/unregister` 镜像到 Eta，支持 `dispose` 自动撤回。`plugins.list.hostServices` 快照新增 `connectors` 名称列表与计数。
+  - Android 宿主的 `EtaSidecarHostRegistry` 新增侧车连接器注册表：校验类别/鉴权档/HTTPS endpoint/tokenUrl/cookieLoginUrl/回调路径/关键词/颜色/模板长度等字段，生成 `pluginId.slug` 形式的全局唯一连接器 id，按 `(owner,plugin,id)` 归属并限制单插件 16 条、总计 64 条；`EtaSidecarHostBridgeDispatcher` 新增受 `sidecar_plugin` 能力保护的 `connectors.register/unregister`。
+  - `McpConnectorCatalog.catalogWith` 将已授权且仍活跃的侧车连接器并入 MCP 连接器目录（内置/ETAP 之后追加，按 id 去重）；侧车停止时随注册表清空。`DshPackageCompat` 的 Cordis 内置服务集合纳入 `connectors`，避免误判为缺失依赖。
+  - `EtaSidecarHostBridgeTest` 新增连接器校验、鉴权、前缀 id、贡献转换与注销用例（Kotlin 指定测试 36/36 通过）；`cordis-scope.test.mjs` 覆盖插件头写回连接器，`corpus.tool-modern` 覆盖 `ctx.connectors` 注册与列出，Node 测试 12/12 通过。
 - 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、侧车附件/会话双向持久化与 DSH 远端任务编排服务；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
