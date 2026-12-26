@@ -3664,4 +3664,6 @@
   <string name="plugins_quota_multimodal_providers">多模态服务商</string>
   <string name="plugins_quota_execution_backends">执行后端</string>
   <string name="plugins_quota_sidecar_plugins">侧车插件</string>
+    <string name="memory_plugin_title">插件档案记忆接管</string>
+    <string name="memory_plugin_none">关闭（使用本地档案记忆）</string>
 </resources>

@@ -38,6 +38,7 @@ internal data class AgentMemoryUiState(
     val resourceBytes: Long = 0,
     val resourceLimitBytes: Long = MemoryArchiveStore.MAX_TOTAL_RESOURCE_BYTES,
     val resourcesLoading: Boolean = false,
+    val memoryPluginKey: String = "",
 ) {
     val hasUnsavedChanges: Boolean get() = draft != savedContent
     val canSave: Boolean

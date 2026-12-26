@@ -1163,6 +1163,7 @@ internal object EtaKernel {
                 PluginCapability.WEB_FETCH,
                 PluginCapability.ASR,
                 PluginCapability.KNOWLEDGE,
+                PluginCapability.MEMORY,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1280,6 +1281,24 @@ internal object EtaKernel {
                             script = scriptBody,
                             argumentsJson = argumentsJson,
                             document = document,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
+            },
+            memoryContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.memory.EtapMemoryProviderFactory.contribution(
+                    id = id,
+                    name = name,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("MEMORY_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapMemoryProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
                             isCancelled = cancelled,
                         )
                     },

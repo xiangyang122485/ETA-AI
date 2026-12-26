@@ -199,6 +199,7 @@ internal data class LoadedEtapPackage(
     val webFetchProviders: List<EtapWebFetchProviderDefinition> = emptyList(),
     val asrProviders: List<EtapAsrProviderDefinition> = emptyList(),
     val knowledgeParsers: List<EtapKnowledgeParserDefinition> = emptyList(),
+    val memoryProviders: List<EtapMemoryProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
@@ -321,6 +322,11 @@ internal data class LoadedEtapPackage(
             knowledgeParsers.forEach { definition ->
                 val registrar = context as? EtapKnowledgeParserRegistrar
                     ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP knowledge parser host registrar is unavailable")
+                registrar.register(definition)
+            }
+            memoryProviders.forEach { definition ->
+                val registrar = context as? EtapMemoryProviderRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP memory provider host registrar is unavailable")
                 registrar.register(definition)
             }
             multimodalProviders.forEach { definition ->
@@ -552,6 +558,7 @@ internal object EtapPackageLoader {
     const val MAX_WEB_FETCH_PROVIDERS = 4
     const val MAX_ASR_PROVIDERS = 4
     const val MAX_KNOWLEDGE_PARSERS = 4
+    const val MAX_MEMORY_PROVIDERS = 4
     const val MAX_SKILLS = 16
     const val MAX_SKILL_PROVIDERS = 4
     const val MAX_WEB_ROUTES = 16
@@ -701,6 +708,7 @@ internal object EtapPackageLoader {
                 PluginCapability.WEB_FETCH,
                 PluginCapability.ASR,
                 PluginCapability.KNOWLEDGE,
+                PluginCapability.MEMORY,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.AGENT_TOOLS,
                 PluginCapability.AGENT_OBSERVER,
@@ -747,7 +755,7 @@ internal object EtapPackageLoader {
                     PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                     PluginCapability.WEB_SEARCH in manifest.capabilities ||
                     PluginCapability.WEB_FETCH in manifest.capabilities ||
-                    PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities
+                    PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities || PluginCapability.MEMORY in manifest.capabilities
             ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
             require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
                 PluginCapability.NETWORK in manifest.capabilities
@@ -764,6 +772,9 @@ internal object EtapPackageLoader {
             require(PluginCapability.KNOWLEDGE !in manifest.capabilities ||
                 PluginCapability.NETWORK in manifest.capabilities
             ) { "ETAP_KNOWLEDGE_CAPABILITY_PAIR_INVALID" }
+            require(PluginCapability.MEMORY !in manifest.capabilities ||
+                PluginCapability.NETWORK in manifest.capabilities
+            ) { "ETAP_MEMORY_CAPABILITY_PAIR_INVALID" }
             require(!manifest.essential && manifest.entry == null) {
                 "ETAP_MANIFEST_POLICY_INVALID"
             }
@@ -1161,6 +1172,41 @@ internal object EtapPackageLoader {
                 EtapKnowledgeParserDefinition(id, name, script)
             }
             require((PluginCapability.KNOWLEDGE in manifest.capabilities) == knowledgeParsers.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val memoryProvidersJson = packageJson.optJSONArray("memoryProviders")
+            require(!packageJson.has("memoryProviders") || memoryProvidersJson != null) {
+                "ETAP_MEMORY_PROVIDERS_INVALID"
+            }
+            require((memoryProvidersJson?.length() ?: 0) <= MAX_MEMORY_PROVIDERS) {
+                "ETAP_MEMORY_PROVIDER_COUNT_INVALID"
+            }
+            val memoryProviderIds = mutableSetOf<String>()
+            val memoryProviders = (0 until (memoryProvidersJson?.length() ?: 0)).map { providerIndex ->
+                val provider = memoryProvidersJson!!.opt(providerIndex) as? JSONObject
+                    ?: error("ETAP_MEMORY_PROVIDER_INVALID")
+                requireKeys(provider, setOf("id", "name", "script"), setOf("id", "name", "script"))
+                require(provider.opt("id") is String && provider.opt("name") is String && provider.opt("script") is String) {
+                    "ETAP_MEMORY_PROVIDER_INVALID"
+                }
+                val id = provider.getString("id")
+                val name = provider.getString("name")
+                val scriptPath = provider.getString("script")
+                require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id) && memoryProviderIds.add(id)) {
+                    "ETAP_MEMORY_PROVIDER_ID_INVALID"
+                }
+                require(name.isNotBlank() && name.length <= 48 &&
+                    name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+                ) { "ETAP_MEMORY_PROVIDER_NAME_INVALID" }
+                require(PROVIDER_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_MEMORY_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_MEMORY_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), scriptLimit, expanded))
+                require(script.isNotBlank() && script.length <= scriptLimit) { "ETAP_MEMORY_SCRIPT_INVALID" }
+                EtapMemoryProviderDefinition(id, name, script)
+            }
+            require((PluginCapability.MEMORY in manifest.capabilities) == memoryProviders.isNotEmpty()) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             val multimodalProvidersJson = packageJson.optJSONArray("multimodalProviders")
@@ -2487,6 +2533,7 @@ internal object EtapPackageLoader {
                 webFetchProviders = webFetchProviders,
                 asrProviders = asrProviders,
                 knowledgeParsers = knowledgeParsers,
+                memoryProviders = memoryProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
@@ -2775,6 +2822,7 @@ internal object EtapPackageLoader {
             PluginCapability.WEB_FETCH,
             PluginCapability.ASR,
             PluginCapability.KNOWLEDGE,
+            PluginCapability.MEMORY,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.AGENT_TOOLS,
             PluginCapability.AGENT_HOOKS,
@@ -2826,7 +2874,7 @@ internal object EtapPackageLoader {
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
                 PluginCapability.WEB_FETCH in manifest.capabilities ||
-                PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities
+                PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities || PluginCapability.MEMORY in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
@@ -2843,6 +2891,9 @@ internal object EtapPackageLoader {
         require(PluginCapability.KNOWLEDGE !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
         ) { "ETAP_KNOWLEDGE_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.MEMORY !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_MEMORY_CAPABILITY_PAIR_INVALID" }
         require(packageDefinition.schedulerTasks.isEmpty() ||
             PluginCapability.BACKGROUND_EVENTS in manifest.capabilities
         ) { "ETAP_SCHEDULER_CAPABILITY_PAIR_INVALID" }
@@ -2893,6 +2944,16 @@ internal object EtapPackageLoader {
                 provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
                 provider.script.isNotBlank() && provider.script.length <= scriptLimit
             ) { "ETAP_KNOWLEDGE_PARSER_INVALID" }
+        }
+        require(packageDefinition.memoryProviders.size <= MAX_MEMORY_PROVIDERS &&
+            (PluginCapability.MEMORY in manifest.capabilities) == packageDefinition.memoryProviders.isNotEmpty() &&
+            (packageDefinition.memoryProviders.isEmpty() || PluginCapability.NETWORK in manifest.capabilities)
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        packageDefinition.memoryProviders.forEach { provider ->
+            require(PAYLOAD_ID.matches(provider.id) && provider.name.isNotBlank() && provider.name.length <= 48 &&
+                provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+                provider.script.isNotBlank() && provider.script.length <= scriptLimit
+            ) { "ETAP_MEMORY_PROVIDER_INVALID" }
         }
         require(packageDefinition.multimodalProviders.size <= MAX_MULTIMODAL_PROVIDERS) {
             "ETAP_MULTIMODAL_PROVIDER_COUNT_INVALID"
@@ -3247,7 +3308,8 @@ internal object EtapPackageLoader {
                         PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                         PluginCapability.WEB_SEARCH in manifest.capabilities ||
                         PluginCapability.WEB_FETCH in manifest.capabilities ||
-                        PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities) &&
+                        PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities ||
+                        PluginCapability.MEMORY in manifest.capabilities) &&
                 (PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
                 (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
                 packageDefinition.providerAdapters.size <= MAX_PROVIDER_ADAPTERS &&

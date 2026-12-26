@@ -3687,4 +3687,6 @@
   <string name="plugins_quota_multimodal_providers">Multimodal providers</string>
   <string name="plugins_quota_execution_backends">Execution backends</string>
   <string name="plugins_quota_sidecar_plugins">Sidecar plugins</string>
+    <string name="memory_plugin_title">Plugin archive memory</string>
+    <string name="memory_plugin_none">Off (use local archive)</string>
 </resources>
