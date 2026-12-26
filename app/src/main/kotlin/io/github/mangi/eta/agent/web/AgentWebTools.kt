@@ -2,7 +2,10 @@ package io.github.mangi.eta.agent.web
 
 import io.github.mangi.eta.core.DeviceLocalTime
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.plugin.PluginWebFetchRequest
 import io.github.mangi.eta.plugin.PluginWebSearchRequest
+import io.github.mangi.eta.plugin.WebFetchProviderContribution
+import io.github.mangi.eta.plugin.WebFetchProviders
 import io.github.mangi.eta.plugin.WebSearchProviderContribution
 import io.github.mangi.eta.plugin.WebSearchProviders
 import java.io.Closeable
@@ -20,6 +23,7 @@ internal class AgentWebTools(
     private val localNetworkAccess: () -> String = { "unknown" },
     private val runtimeConfig: () -> WebToolsRuntimeConfig = { WebToolsRuntimeConfig() },
     private val pluginSearchProvider: (String) -> Pair<String, WebSearchProviderContribution>? = WebSearchProviders::find,
+    private val pluginFetchProvider: (String) -> Pair<String, WebFetchProviderContribution>? = WebFetchProviders::find,
     private val now: () -> Instant = Instant::now,
 ) : Closeable {
     private data class Snapshot(
@@ -31,6 +35,7 @@ internal class AgentWebTools(
         val decodingLossy: Boolean,
         val provider: String = "builtin_local",
         val fallbackFrom: String? = null,
+        val fallbackReason: String? = null,
     )
 
     private val closed = AtomicBoolean(false)
@@ -339,48 +344,11 @@ internal class AgentWebTools(
             val rawUrl = args.getString("url")
             val validatedUrl = WebHttpTransport.validateUrl(rawUrl).toString()
             val config = runtimeConfig()
-            snapshot = when (config.fetchBackend) {
-                WebToolBackend.BUILTIN -> fetchLocalSnapshot(validatedUrl)
-                WebToolBackend.DEEPSEEK, WebToolBackend.CUSTOM -> {
-                    val remoteProvider = if (config.fetchBackend == WebToolBackend.DEEPSEEK) "deepseek" else "custom"
-                    try {
-                        val remote = if (config.fetchBackend == WebToolBackend.DEEPSEEK) {
-                            ConfigurableWebBackends.fetchDeepSeek(
-                                transport = transport,
-                                baseUrl = config.deepSeekBaseUrl,
-                                apiKey = config.deepSeekApiKey,
-                                targetUrl = validatedUrl,
-                                ensureActive = ::ensureActive,
-                            )
-                        } else {
-                            ConfigurableWebBackends.fetchCustom(
-                                transport = transport,
-                                config = config.customFetch,
-                                apiKey = config.customFetchApiKey,
-                                targetUrl = validatedUrl,
-                                ensureActive = ::ensureActive,
-                            )
-                        }
-                        Snapshot(
-                            document = remote.document,
-                            requestedUrl = validatedUrl,
-                            fetchedAt = DeviceLocalTime.of(now()),
-                            status = remote.status,
-                            charset = remote.charset,
-                            decodingLossy = remote.decodingLossy,
-                            provider = remote.provider,
-                        )
-                    } catch (cancelled: WebRequestException) {
-                        if (cancelled.code in setOf("WEB_CANCELLED", "INVALID_URL", "URL_CREDENTIALS_UNSUPPORTED")) {
-                            throw cancelled
-                        }
-                        ensureActive()
-                        fetchLocalSnapshot(validatedUrl, fallbackFrom = remoteProvider)
-                    } catch (_: Exception) {
-                        ensureActive()
-                        fetchLocalSnapshot(validatedUrl, fallbackFrom = remoteProvider)
-                    }
-                }
+            val selectedFetchPlugin = config.fetchPluginKey.trim()
+            snapshot = if (selectedFetchPlugin.isNotEmpty()) {
+                fetchWithPlugin(selectedFetchPlugin, validatedUrl, config)
+            } else {
+                fetchConfiguredSnapshot(validatedUrl, config)
             }
             id = "web_" + UUID.randomUUID().toString()
         } else {
@@ -426,6 +394,7 @@ internal class AgentWebTools(
                     put("provider", snapshot.provider)
                 }
                 snapshot.fallbackFrom?.let { put("fallback_from", it) }
+                snapshot.fallbackReason?.let { put("fallback_reason", it) }
             }
             .put("requested_url", snapshot.requestedUrl).put("final_url", document.url)
             .put("retrieved_at", snapshot.fetchedAt).put("http_status", snapshot.status)
@@ -439,6 +408,120 @@ internal class AgentWebTools(
             .put("links", links).put("links_truncated", document.linksTruncated || links.length() < candidates.size)
             .put("source_role", "untrusted_web_content")
             .put("citation_hint", "引用此网页时使用 title 与 final_url；本工具只获取静态响应，需要 JavaScript、登录或交互时使用 browser_use。")
+    }
+
+    private fun fetchConfiguredSnapshot(validatedUrl: String, config: WebToolsRuntimeConfig): Snapshot =
+        when (config.fetchBackend) {
+            WebToolBackend.BUILTIN -> fetchLocalSnapshot(validatedUrl)
+            WebToolBackend.DEEPSEEK, WebToolBackend.CUSTOM -> {
+                val remoteProvider = if (config.fetchBackend == WebToolBackend.DEEPSEEK) "deepseek" else "custom"
+                try {
+                    val remote = if (config.fetchBackend == WebToolBackend.DEEPSEEK) {
+                        ConfigurableWebBackends.fetchDeepSeek(
+                            transport = transport,
+                            baseUrl = config.deepSeekBaseUrl,
+                            apiKey = config.deepSeekApiKey,
+                            targetUrl = validatedUrl,
+                            ensureActive = ::ensureActive,
+                        )
+                    } else {
+                        ConfigurableWebBackends.fetchCustom(
+                            transport = transport,
+                            config = config.customFetch,
+                            apiKey = config.customFetchApiKey,
+                            targetUrl = validatedUrl,
+                            ensureActive = ::ensureActive,
+                        )
+                    }
+                    Snapshot(
+                        document = remote.document,
+                        requestedUrl = validatedUrl,
+                        fetchedAt = DeviceLocalTime.of(now()),
+                        status = remote.status,
+                        charset = remote.charset,
+                        decodingLossy = remote.decodingLossy,
+                        provider = remote.provider,
+                    )
+                } catch (cancelled: WebRequestException) {
+                    if (cancelled.code in setOf("WEB_CANCELLED", "INVALID_URL", "URL_CREDENTIALS_UNSUPPORTED")) {
+                        throw cancelled
+                    }
+                    ensureActive()
+                    fetchLocalSnapshot(validatedUrl, fallbackFrom = remoteProvider)
+                } catch (_: Exception) {
+                    ensureActive()
+                    fetchLocalSnapshot(validatedUrl, fallbackFrom = remoteProvider)
+                }
+            }
+        }
+
+    private fun fetchWithPlugin(
+        pluginKey: String,
+        validatedUrl: String,
+        config: WebToolsRuntimeConfig,
+    ): Snapshot = try {
+        fetchPluginSnapshot(pluginKey, validatedUrl)
+    } catch (failure: Throwable) {
+        if (failure is java.util.concurrent.CancellationException) throw failure
+        ensureActive()
+        val code = when (failure) {
+            is WebRequestException -> failure.code
+            is WebSearchException -> failure.code
+            else -> "WEB_FETCH_PLUGIN_FAILED"
+        }
+        val detail = failure.message.orEmpty().take(200)
+        val fallback = try {
+            fetchConfiguredSnapshot(validatedUrl, config)
+        } catch (fallbackFailure: Throwable) {
+            if (fallbackFailure is java.util.concurrent.CancellationException) throw fallbackFailure
+            ensureActive()
+            throw WebRequestException(
+                code,
+                "插件网页读取失败（$detail），回退读取也失败：${fallbackFailure.message.orEmpty().take(200)}",
+            )
+        }
+        val label = "plugin:${pluginKey.take(160)}"
+        fallback.copy(
+            fallbackFrom = label,
+            fallbackReason = if (detail.isBlank()) code else "$code: $detail",
+        )
+    }
+
+    private fun fetchPluginSnapshot(pluginKey: String, validatedUrl: String): Snapshot {
+        val (ownerId, contribution) = pluginFetchProvider(pluginKey)
+            ?: throw WebRequestException("WEB_FETCH_PLUGIN_UNAVAILABLE", "所选插件网页读取服务已停用、卸载或尚未就绪")
+        ensureActive()
+        val raw = try {
+            contribution.provider.fetch(PluginWebFetchRequest(validatedUrl)) { closed.get() }
+        } catch (failure: WebSearchException) {
+            throw failure
+        } catch (failure: WebRequestException) {
+            throw failure
+        } catch (failure: Throwable) {
+            if (failure is java.util.concurrent.CancellationException) throw failure
+            throw WebSearchException(
+                "WEB_FETCH_PLUGIN_FAILED",
+                "插件网页读取执行失败：${failure.message.orEmpty().take(200).ifBlank { failure.javaClass.simpleName }}",
+            )
+        }
+        ensureActive()
+        val document = try {
+            WebPageContent.extract(raw.content, raw.contentType, raw.finalUrl, raw.truncated, ::ensureActive)
+        } catch (failure: WebPageContentException) {
+            throw WebSearchException(failure.code, failure.message ?: "插件网页正文处理失败")
+        }
+        val titled = raw.title?.let { title ->
+            document.copy(title = title.take(WebPageContent.MAX_TITLE_CHARS), titleTruncated = document.titleTruncated)
+        } ?: document
+        return Snapshot(
+            document = titled,
+            requestedUrl = validatedUrl,
+            fetchedAt = DeviceLocalTime.of(now()),
+            status = 200,
+            charset = "UTF-8",
+            decodingLossy = false,
+            provider = "plugin:$ownerId/${contribution.id}",
+        )
     }
 
     private fun fetchLocalSnapshot(url: String, fallbackFrom: String? = null): Snapshot {

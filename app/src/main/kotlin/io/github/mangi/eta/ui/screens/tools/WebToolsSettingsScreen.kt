@@ -31,6 +31,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.WebFetchProviders
 import io.github.mangi.eta.plugin.WebSearchProviders
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.mangi.eta.ui.components.FooterHint
@@ -104,6 +105,7 @@ internal fun LazyListScope.webToolsSettingsItems(store: WebToolsSettingsStore) {
                 WebToolsNote(stringResource(R.string.web_tools_overview_remote_note))
             }
             WebToolsSearchPluginSection(store)
+            WebToolsFetchPluginSection(store)
         }
     }
     if (usesDeepSeek) {
@@ -123,6 +125,50 @@ internal fun LazyListScope.webToolsSettingsItems(store: WebToolsSettingsStore) {
     }
     item(key = "web_tools_save") {
         WebToolsSaveBlock(store)
+    }
+}
+
+@Composable
+private fun WebToolsFetchPluginSection(store: WebToolsSettingsStore) {
+    val settings = store.settings
+    val host = remember { EtaKernel.pluginHost() }
+    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+    val revision by revisionFlow.collectAsState()
+    val providers = remember(host, revision) { WebFetchProviders.active() }
+    val labels = buildList {
+        add(stringResource(R.string.web_tools_fetch_plugin_none))
+        providers.forEach { add(it.label) }
+    }
+    val selectedIndex = providers.indexOfFirst { it.key == settings.fetchPluginKey }
+        .let { if (it >= 0) it + 1 else 0 }
+    Column {
+        Card(
+            modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+        ) {
+            GlassDropdownPreference(
+                title = stringResource(R.string.web_tools_fetch_plugin),
+                items = labels,
+                selectedIndex = selectedIndex,
+                backdrop = currentGlassOverlayBackdrop(),
+                onSelectedIndexChange = { index ->
+                    if (index == 0) {
+                        store.edit(settings.copy(fetchPluginKey = ""))
+                    } else {
+                        providers.getOrNull(index - 1)?.let { provider ->
+                            store.edit(settings.copy(fetchPluginKey = provider.key))
+                        }
+                    }
+                },
+            )
+        }
+        when {
+            providers.isEmpty() -> WebToolsNote(stringResource(R.string.web_tools_fetch_plugin_empty))
+            settings.fetchPluginKey.isNotBlank() && selectedIndex == 0 ->
+                WebToolsNote(stringResource(R.string.web_tools_fetch_plugin_missing))
+            selectedIndex > 0 -> WebToolsNote(stringResource(R.string.web_tools_fetch_plugin_note))
+        }
     }
 }
 

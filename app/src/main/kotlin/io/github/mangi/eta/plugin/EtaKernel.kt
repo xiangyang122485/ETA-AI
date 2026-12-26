@@ -1160,6 +1160,7 @@ internal object EtaKernel {
                 PluginCapability.MULTIMODAL_GENERATION,
                 PluginCapability.TTS,
                 PluginCapability.WEB_SEARCH,
+                PluginCapability.WEB_FETCH,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1212,6 +1213,25 @@ internal object EtaKernel {
                         val host = pluginHostRef
                             ?: throw PluginException("WEB_SEARCH_UNAVAILABLE", "插件宿主尚未就绪")
                         host.executeEtapWebSearchProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
+            },
+            webFetchContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.web.EtapWebFetchProviderFactory.contribution(
+                    id = id,
+                    name = name,
+                    ownerId = ownerId,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("WEB_FETCH_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapWebFetchProviderScript(
                             ownerId = ownerId,
                             generation = generation,
                             script = scriptBody,

@@ -1410,6 +1410,11 @@
   <string name="tool_generate_image_description">使用已設定的生圖模型根據文字描述創作圖片，或依據參考圖進行圖像編輯與風格遷移。</string>
   <string name="web_tools_group_service">服務</string>
   <string name="web_tools_search_service">網頁搜尋</string>
+  <string name="web_tools_fetch_plugin">外掛讀取接管</string>
+  <string name="web_tools_fetch_plugin_none">關閉（使用上方讀取服務）</string>
+  <string name="web_tools_fetch_plugin_note">開啟後，核心 fetch_url 會優先執行該外掛；外掛失敗、停用或解除安裝時自動回退到上方讀取服務。</string>
+  <string name="web_tools_fetch_plugin_empty">目前沒有已啟用的外掛讀取服務。宣告 web_fetch 能力的外掛會出現在這裡。</string>
+  <string name="web_tools_fetch_plugin_missing">所選外掛讀取服務目前無法使用，讀取會自動回退到上方讀取服務；重新啟用外掛後恢復接管。</string>
   <string name="web_tools_search_plugin">外掛搜尋接管</string>
   <string name="web_tools_search_plugin_none">關閉（使用上方搜尋服務）</string>
   <string name="web_tools_search_plugin_note">開啟後，核心 web_search 會優先執行該外掛；外掛失敗、停用或解除安裝時自動回退到上方搜尋服務。</string>
