@@ -63,7 +63,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 调度/后台事件 | `scheduler`、`event` + `background_events` | `scheduler` | 事件类型与订阅受限，任务必须匹配已声明订阅 |
 | Provider adapter | `model` + `network` | `providerAdapters` | base URL 与脚本由宿主 broker/策略控制 |
 | 执行环境/backend | 对应 `execution_environment`、`execution_backend` 等 | 对应 payload | 部分能力受宿主功能、profile 和用户授权限制；backend 不接受 command=true |
-| TTS | `tts` | `tts` | 外部注册路径；需目标版本与设备验证 |
+| TTS | `tts` | `tts` | 外部插件可接管核心朗读：设置 → 语音 → 播报服务 → 插件朗读接管中选择；失败/停用/卸载自动回退到已配置播报服务（或系统朗读） |
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
 | 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 V8 `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
@@ -333,6 +333,15 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - 脚本返回：`{"ok": true, "content": "# Markdown 正文或 HTML", "format": "markdown" | "text" | "html", "url": "可选最终 URL", "title": "可选标题", "truncated": false}`；失败返回 `{"ok": false, "code": "MY_ERROR", "message": "可读原因"}`。`format` 默认 `markdown`，正文最多 512,000 字符，宿主会再调用 HTML 抽取/链接解析与分页逻辑。
 - 在「设置 → 联网与搜索 → 网页读取」选择「插件读取接管」后，核心 `fetch_url` 优先执行该插件，返回 `provider: "plugin:<owner>/<id>"`、`format` 与 `final_url`。插件失败、停用、卸载或返回无效正文时自动回退到上方读取服务（远端失败再回退本地抓取），并在结果里标注 `fallback_from` 与 `fallback_reason`。
 - 插件必须同时声明并获授 `web_fetch` 与 `network`；未授予时不会注册，停用插件即撤回服务并恢复默认读取链路。
+
+## 核心朗读接管（TTS 插件选择）
+
+TTS 扩展点上的外部插件不再只是“第一个激活的自动生效”：在「设置 → 语音 → 语音合成 → 插件朗读接管」可显式选择一个 `owner/id`。
+
+- 清单继续使用既有 `tts` 能力与 `tts.providers` 字段；脚本入参包含 `text`、`language`、`voice`、`speed`（以及 `settings` 中的插件配置）。
+- 脚本通过 `hostCall("http.request", ...)` 访问公网 HTTPS 语音服务（需同时声明并获授 `tts` + `network`），返回/流出的 PCM 以宿主流式协议交给播放器（24 kHz 单声道 S16LE，单块上限 32 KiB）。
+- 选中插件后，朗读与实时播报优先走该插件；插件未激活、执行失败、未输出音频或被停用/卸载时，自动回退到当前配置的内置播报服务；若内置服务为 `SYSTEM`，直接使用系统朗读，不再递归进入插件路径。
+- 当选择了插件朗读时，可以不配置内置播报凭据；插件使用自己声明的 `settings` 与 `secrets` 字段保存密钥。
 
 ## 运行时模型与安全边界
 

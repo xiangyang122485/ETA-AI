@@ -34,6 +34,7 @@ internal object PluginTtsPlayback {
         nativeFallback: (suspend (String) -> Unit)?,
         createOutput: () -> SpeechAudioOutput,
         host: PluginHost? = EtaKernel.pluginHost(),
+        preferredKey: String? = null,
     ) {
         suspend fun playNativeText(text: String, unavailable: Throwable? = null) {
             val native = nativeFallback ?: throw (unavailable ?: SpeechFailure(SpeechErrorCode.CONFIGURATION, "系统朗读不可用"))
@@ -50,8 +51,10 @@ internal object PluginTtsPlayback {
         }
 
         val activeHost = host
+        val wantedKey = preferredKey?.trim()?.takeIf { it.isNotEmpty() }
         val binding = activeHost?.activeExtensionsWithOwner(ExtensionPoints.TTS_PROVIDERS)
             ?.firstNotNullOfOrNull { (ownerId, contribution) ->
+                if (wantedKey != null && "$ownerId/${contribution.id}" != wantedKey) return@firstNotNullOfOrNull null
                 val generation = activeHost.activationGeneration(ownerId) ?: return@firstNotNullOfOrNull null
                 val grants = activeHost.grantedCapabilities(ownerId)
                 val leaseCapability = if (PluginCapability.TTS in grants) PluginCapability.TTS else PluginCapability.SERVICES

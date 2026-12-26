@@ -112,6 +112,12 @@ internal class SpeechPlaybackController(
                     )
                 }
                 lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
+                val selectedPlugin = config.ttsPluginKey.trim()
+                if (selectedPlugin.isNotEmpty()) {
+                    playWithSelectedPlugin(config, secrets, selectedPlugin, readable, messageId, session)
+                    if (session == generation) stop()
+                    return@launch
+                }
                 if (config.tts == TtsProvider.SYSTEM) {
                     runSystemTts(config) { speakChunk ->
                         SpeechText.chunks(readable, SYSTEM_TTS_CHUNK_LIMIT).forEach { speakChunk(it) }
@@ -119,22 +125,7 @@ internal class SpeechPlaybackController(
                     if (session == generation) stop()
                     return@launch
                 }
-                val player = createOutput()
-                output = player
-                playChunks(config, secrets, SpeechText.chunks(readable), player) {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
-                    }
-                }
-                player.finish()
-                try {
-                    withTimeout(180_000) { while (!player.drained()) delay(20) }
-                } catch (timeout: TimeoutCancellationException) {
-                    // 走到这里合成字节已全部写进音轨，等的是播放头追上。把这一起Timeout说成
-                    // 「语音服务响应超时」会把设备侧输出中断（蓝牙耳机掉线、通话抢占、输出面被换掉）
-                    // 记到服务端头上，而服务端此刻早已交完货。
-                    throw SpeechFailure(SpeechErrorCode.AUDIO, "音频未能播完，输出可能已被系统中断")
-                }
+                playConfiguredSpeech(config, secrets, readable, messageId, session)
                 if (session == generation) stop()
             } catch (error: Exception) {
                 if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
@@ -188,6 +179,27 @@ internal class SpeechPlaybackController(
                 val announce = {
                     if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
                 }
+                val selectedPlugin = config.ttsPluginKey.trim()
+                if (selectedPlugin.isNotEmpty()) {
+                    var latest = ""
+                    for (text in feed) latest = text
+                    val readable = withContext(Dispatchers.Default) { SpeechText.readable(latest) }
+                    if (readable.isBlank()) {
+                        throw SpeechFailure(
+                            SpeechErrorCode.NO_SPEECH,
+                            AppStrings.get(R.string.voice_i18n_playback_no_readable_text, "这条消息没有可朗读的正文"),
+                        )
+                    }
+                    if (readable.length > 30_000) {
+                        throw SpeechFailure(
+                            SpeechErrorCode.CONFIGURATION,
+                            AppStrings.get(R.string.voice_i18n_playback_text_too_long, "正文过长，请选择较短的回答朗读"),
+                        )
+                    }
+                    playWithSelectedPlugin(config, secrets, selectedPlugin, readable, messageId, session)
+                    if (session == generation) stop()
+                    return@launch
+                }
                 if (config.tts == TtsProvider.SYSTEM) {
                     var first = true
                     runSystemTts(config) { speakChunk ->
@@ -222,6 +234,93 @@ internal class SpeechPlaybackController(
             } finally {
                 if (session == generation) stop()
             }
+        }
+    }
+
+    /**
+     * 用户显式选择的外部朗读插件：优先走插件合成；插件不可用、失败或没有产出音频时，
+     * 回退到当前配置的内置播报服务（tts == SYSTEM 时直接走系统朗读，避免再次进入插件路径）。
+     */
+    private suspend fun playWithSelectedPlugin(
+        config: SpeechSettings,
+        secrets: SpeechCredentials,
+        pluginKey: String,
+        readable: String,
+        messageId: String,
+        session: Long,
+    ) {
+        var fallbackStarted = false
+        val fallback: suspend (String) -> Unit = { _ ->
+            if (!fallbackStarted) {
+                fallbackStarted = true
+                if (config.tts == TtsProvider.NONE) {
+                    throw SpeechFailure(
+                        SpeechErrorCode.CONFIGURATION,
+                        AppStrings.get(R.string.voice_i18n_config_tts_required, "请先在设置中配置语音播报"),
+                    )
+                }
+                playConfiguredSpeech(config, secrets, readable, messageId, session)
+            }
+        }
+        val announcingOutput: () -> SpeechAudioOutput = {
+            val base = createOutput()
+            object : SpeechAudioOutput {
+                private var announced = false
+                override fun write(bytes: ByteArray) {
+                    if (!announced && bytes.isNotEmpty()) {
+                        announced = true
+                        if (session == generation) {
+                            mutableState.value = SpeechPlaybackState(messageId)
+                        }
+                    }
+                    base.write(bytes)
+                }
+                override fun finish() = base.finish()
+                override fun drained(): Boolean = base.drained()
+                override fun close() = base.close()
+            }
+        }
+        PluginTtsPlayback.speak(
+            settings = config,
+            produceText = { emit ->
+                SpeechText.chunks(readable, SYSTEM_TTS_CHUNK_LIMIT).forEach { emit(it) }
+            },
+            nativeFallback = fallback,
+            createOutput = announcingOutput,
+            host = pluginHost(),
+            preferredKey = pluginKey,
+        )
+    }
+
+    private suspend fun playConfiguredSpeech(
+        config: SpeechSettings,
+        secrets: SpeechCredentials,
+        readable: String,
+        messageId: String,
+        session: Long,
+    ) {
+        if (config.tts == TtsProvider.SYSTEM) {
+            val native = nativeSynthesize ?: throw SpeechFailure(SpeechErrorCode.CONFIGURATION, "系统朗读不可用")
+            SpeechText.chunks(readable, SYSTEM_TTS_CHUNK_LIMIT).forEach { native(config, it) }
+            if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+            return
+        }
+        validateSpeechSettings(config.copy(ttsPluginKey = ""), secrets, synthesis = true)
+        val player = createOutput()
+        output = player
+        playChunks(config, secrets, SpeechText.chunks(readable), player) {
+            scope.launch(Dispatchers.Main.immediate) {
+                if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+            }
+        }
+        player.finish()
+        try {
+            withTimeout(180_000) { while (!player.drained()) delay(20) }
+        } catch (timeout: TimeoutCancellationException) {
+            // 走到这里合成字节已全部写进音轨，等的是播放头追上。把这一起Timeout说成
+            // 「语音服务响应超时」会把设备侧输出中断（蓝牙耳机掉线、通话抢占、输出面被换掉）
+            // 记到服务端头上，而服务端此刻早已交完货。
+            throw SpeechFailure(SpeechErrorCode.AUDIO, "音频未能播完，输出可能已被系统中断")
         }
     }
 

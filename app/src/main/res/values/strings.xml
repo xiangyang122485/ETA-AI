@@ -1476,6 +1476,12 @@
   <string name="speech_language_english">English</string>
   <string name="speech_tts_minimax">MiniMax</string>
   <string name="speech_tts_service">Narration service</string>
+  <string name="speech_tts_plugin">Plugin narration</string>
+  <string name="speech_tts_plugin_none">Narration plugin</string>
+  <string name="speech_tts_plugin_note">Off (use service above)</string>
+  <string name="speech_tts_plugin_empty">The selected plugin synthesizes speech first. If it fails, is disabled, or is uninstalled, playback falls back to the narration service above.</string>
+  <string name="speech_tts_plugin_missing">No plugin narration services are active. Plugins declaring the tts capability appear here.</string>
+  <string name="speech_group_plugin">The selected plugin narration service is unavailable; playback falls back to the service above until it is enabled again.</string>
   <string name="speech_tts_model">Speech model</string>
   <string name="speech_gemini_flash">Gemini 3.8 Flash · Quality first</string>
   <string name="speech_gemini_flash_lite">Gemini 3.8 Flash-Lite · Lower latency</string>

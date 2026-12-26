@@ -2741,6 +2741,12 @@
   <string name="speech_tts_minimax">MiniMax</string>
   <string name="speech_tts_model">語音模型</string>
   <string name="speech_tts_service">播報服務</string>
+  <string name="speech_tts_plugin">外掛朗讀接管</string>
+  <string name="speech_tts_plugin_none">語音外掛</string>
+  <string name="speech_tts_plugin_note">關閉（使用上方播報服務）</string>
+  <string name="speech_tts_plugin_empty">開啟後，朗讀會優先執行該外掛；外掛失敗、停用或解除安裝時自動回退到上方播報服務。</string>
+  <string name="speech_tts_plugin_missing">目前沒有已啟用的外掛朗讀服務。宣告 tts 能力的外掛會出現在這裡。</string>
+  <string name="speech_group_plugin">所選外掛朗讀服務目前無法使用，朗讀會自動回退到上方播報服務；重新啟用外掛後恢復接管。</string>
   <string name="speech_voice_breezy">輕鬆</string>
   <string name="speech_voice_bright">明亮</string>
   <string name="speech_voice_chinese_female">中文女聲</string>
