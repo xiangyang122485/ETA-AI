@@ -172,4 +172,8 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - Android 宿主的 `EtaSidecarHostRegistry` 新增侧车连接器注册表：校验类别/鉴权档/HTTPS endpoint/tokenUrl/cookieLoginUrl/回调路径/关键词/颜色/模板长度等字段，生成 `pluginId.slug` 形式的全局唯一连接器 id，按 `(owner,plugin,id)` 归属并限制单插件 16 条、总计 64 条；`EtaSidecarHostBridgeDispatcher` 新增受 `sidecar_plugin` 能力保护的 `connectors.register/unregister`。
   - `McpConnectorCatalog.catalogWith` 将已授权且仍活跃的侧车连接器并入 MCP 连接器目录（内置/ETAP 之后追加，按 id 去重）；侧车停止时随注册表清空。`DshPackageCompat` 的 Cordis 内置服务集合纳入 `connectors`，避免误判为缺失依赖。
   - `EtaSidecarHostBridgeTest` 新增连接器校验、鉴权、前缀 id、贡献转换与注销用例（Kotlin 指定测试 36/36 通过）；`cordis-scope.test.mjs` 覆盖插件头写回连接器，`corpus.tool-modern` 覆盖 `ctx.connectors` 注册与列出，Node 测试 12/12 通过。
+- r97 侧车日志诊断与 DSH 核心包补全
+  - 侧车进程增加 300 条环形日志缓冲，捕获 `console.log/info/warn/error/debug` 并结构化记录时间、级别、归属插件（从 `[eta-sidecar:<id>]` 前缀识别）与消息（≤1600 字符）；新增 RPC `node.logs`（参数 `limit` 1–300、`plugin` 按插件或文本过滤），并加入 `PLUGIN_CAPABILITIES` 与 `EtaSidecarRuntime.PUBLIC_METHODS`，插件可通过受控侧车调用读取诊断日志。
+  - 新增 `@deepseek-ai/dsh-session`（`Session`/`SessionStore`/`SessionId`/会话事件辅助与常量）、`@deepseek-ai/dsh-agent`（`AgentRegistry`/`Inbox` 等）与 `@deepseek-ai/dsh-scope`（作用域键与分层辅助）兼容包，影子目录同样强制注入，补齐 DSH 核心包运行时导入面。
+  - `corpus.tool-modern` 覆盖上述 shim 导入与插件 apply 日志；`dsh-corpus.test.mjs` 验证 `node.logs` 按插件过滤；`EtaSidecarRuntimeTest` 验证 `node.logs` 公共方法放行；Node 测试 12/12 通过。
 - 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、侧车附件/会话双向持久化与 DSH 远端任务编排服务；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

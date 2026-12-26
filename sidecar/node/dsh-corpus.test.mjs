@@ -256,6 +256,10 @@ test('modern DSH schema DSL, registry execution, guards and Cordis context work 
     assert.equal(probe.result.skillInvocable, true);
     assert.match(probe.result.skillRendered, /<skill_content name="x&amp;y">/);
     assert.equal(probe.result.attachmentErrorCode, 'BAD_IMAGE');
+    assert.equal(probe.result.shimSessionId, 'fixed');
+    assert.equal(probe.result.shimSessionVersion, 1);
+    assert.equal(probe.result.shimInbox, 0);
+    assert.equal(probe.result.shimScopeKey, true);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));
@@ -311,6 +315,9 @@ test('modern DSH skill providers, session ids and durable image attachments surv
     const listed = await rpc1('plugins.list', {});
     assert.equal(listed.ok, true, JSON.stringify(listed));
     assert.equal(listed.result.hostServices.counts.skillProviders, 1);
+    const logs = await rpc1('node.logs', { plugin: 'corpus.tool-modern', limit: 20 });
+    assert.equal(logs.ok, true, JSON.stringify(logs));
+    assert.equal(logs.result.logs.some((entry) => entry.level === 'log' && entry.message.includes('modern plugin apply marker') && entry.plugin === 'corpus.tool-modern'), true, JSON.stringify(logs.result));
     assert.equal(listed.result.hostServices.counts.connectors, 1);
     assert.ok(listed.result.hostServices.counts.attachments >= 1);
     assert.equal(listed.result.hostServices.skillProviders.includes('corpus.tool-modern:modern-provider'), true);

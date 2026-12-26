@@ -153,7 +153,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 | 动态 Skill Provider（脚本枚举与按需读取） | 已落地 |
 | 插件 Web 路由（`/plugins/<owner>/<path>`、方法/体积/响应头约束） | 已落地 |
 | 插件设置 Locale、设置字段高级类型（number/url） | 已落地 |
-| Cordis/Node 可选辅内核 | 侧车配置页、加密令牌、探活、受控 RPC、能力授权、限流与熔断已落地；默认由 Eta Linux 托管 Node 进程并可按需安装 Node 运行时；侧车侧插件图（服务依赖排序、方法注册、`plugins.list/invoke/invokeTool`、按插件增量热重载与依赖传播）、Cordis/DSH 风格 `apply(ctx)` 兼容层、ETAP `sidecarPlugins` 部署与 `sidecarTools` Agent 工具桥接已落地；ESM/CJS DSH 插件可连同 `package.json`、相对模块、`node_modules/` 与 `.node`/`.wasm` 二进制转换为侧车包并自动生成 `sidecarTools`/`promptSegments`，Cordis 兼容层支持自定义服务、延迟 `ctx.inject`、配置、跨插件事件（`emit`/`parallel`/`bail`）、每插件持久化存储与生命周期释放；内置宿主在脚本/token 未变时优先调用 `plugins.reload` 热重载变化插件；运行时提示段与动态工具桥接已落地；兼容包注入（dsh-tools/cordis 等 peer 依赖）与包内 `node_modules` 热刷新已落地；完整 Cordis 服务作用域、所有 DSH 宿主专有 API 与原生工具链自动安装仍属边界 |
+| Cordis/Node 可选辅内核 | 侧车配置页、加密令牌、探活、受控 RPC、能力授权、限流与熔断已落地；默认由 Eta Linux 托管 Node 进程并可按需安装 Node 运行时；侧车侧插件图（服务依赖排序、方法注册、`plugins.list/invoke/invokeTool`、按插件增量热重载与依赖传播）、Cordis/DSH 风格 `apply(ctx)` 兼容层、ETAP `sidecarPlugins` 部署与 `sidecarTools` Agent 工具桥接已落地；ESM/CJS DSH 插件可连同 `package.json`、相对模块、`node_modules/` 与 `.node`/`.wasm` 二进制转换为侧车包并自动生成 `sidecarTools`/`promptSegments`，Cordis 兼容层支持自定义服务、延迟 `ctx.inject`、配置、跨插件事件（`emit`/`parallel`/`bail`）、每插件持久化存储与生命周期释放；内置宿主在脚本/token 未变时优先调用 `plugins.reload` 热重载变化插件；运行时提示段与动态工具桥接已落地；兼容包注入（dsh-tools/cordis 及 dsh-llm/system-prompt/session/agent/scope/skill/attachment 等核心包，核心包强制替换为 Eta 兼容实现）与包内 `node_modules` 热刷新已落地；Cordis 作用域/反射/事件（含 serial/waterfall/once）、真实 DSH 工具 schema 与 ToolRegistry 常用面、技能提供方、会话/代理/附件/连接器宿主回环桥接（含图片附件持久化与侧车插件连接器目录并入）以及 `node.logs` 诊断均已落地；原生工具链自动安装、DSH 远端任务编排/宿主 UI 私有扩展与严格文件/网络沙箱仍属边界 |
 
 ## 性能原则
 

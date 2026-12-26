@@ -10,6 +10,9 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { isModelInvocable, renderSkillContent } from '@deepseek-ai/dsh-skill'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
+import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { Inbox } from '@deepseek-ai/dsh-agent'
+import { ScopeKey, createScope } from '@deepseek-ai/dsh-scope'
 
 export const name = 'corpus-tool-modern'
 export const inject = ['tools', 'skills', 'sessions', 'attachments', 'connectors']
@@ -43,6 +46,7 @@ export function apply(ctx) {
       }
     },
   }))
+  console.log('[eta-sidecar:corpus.tool-modern] modern plugin apply marker')
   ctx.connectors.register({ id: 'modern-conn', name: 'Modern Connector', description: 'Connector registered by modern DSH plugin', category: 'dev', auth: 'headers', endpoint: 'https://example.com/mcp', keywords: ['modern'], monogram: 'MC', color: '#112233' })
   const modernSession = ctx.sessions.create('modern-session-id')
   modernSession.append('corpus/created', { ok: true })
@@ -181,6 +185,10 @@ export function apply(ctx) {
         skillInvocable: isModelInvocable({ invocation: { modelInvocable: true, userInvocable: true } }),
         skillRendered: renderSkillContent({ name: 'x&y', content: 'body' }),
         attachmentErrorCode: new AttachmentError('x', 'BAD_IMAGE').code,
+        shimSessionId: SessionId('fixed'),
+        shimSessionVersion: SESSION_FORMAT_VERSION,
+        shimInbox: new Inbox().size,
+        shimScopeKey: typeof ScopeKey === 'symbol' && !!createScope('s'),
       }
     },
   })
