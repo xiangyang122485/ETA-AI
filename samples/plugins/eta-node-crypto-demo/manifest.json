@@ -1,0 +1,46 @@
+{
+  "manifest": {
+    "id": "demo.node.crypto",
+    "name": "V8 Node Crypto Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "tools": [
+    {
+      "name": "node_crypto_digest",
+      "script": "tools/digest.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "node_crypto_digest",
+          "description": "Compute md5/sha1/sha256/sha384/sha512, HMAC or PBKDF2 in pure JS inside the V8 sandbox.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Input text."
+              },
+              "algorithm": {
+                "type": "string",
+                "description": "Hash algorithm: md5, sha1, sha256, sha384 or sha512."
+              },
+              "hmacKey": {
+                "type": "string",
+                "description": "Optional HMAC key."
+              }
+            },
+            "required": ["text"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}
