@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "id": "demo.node.async",
+    "name": "V8 Node Async Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "v8ModuleRoots": ["lib"],
+  "tools": [
+    {
+      "name": "node_async_delay_echo",
+      "script": "tools/async.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "node_async_delay_echo",
+          "description": "Run an async/await tool with virtual timers and microtasks inside the V8 sandbox.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Text to echo after the async delay."
+              },
+              "delayMs": {
+                "type": "integer",
+                "description": "Virtual delay in milliseconds (does not block wall-clock time)."
+              }
+            },
+            "required": ["text"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

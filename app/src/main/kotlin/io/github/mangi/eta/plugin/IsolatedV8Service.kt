@@ -78,6 +78,10 @@ internal object IsolatedV8Protocol {
     const val MAX_ARGUMENT_BYTES = 512 * 1024
     const val MAX_RESULT_BYTES = 2 * 1024 * 1024
     const val MAX_MODULES_BYTES = 4 * 1024 * 1024
+    const val ASYNC_PENDING_SENTINEL = "__ETA_ASYNC_PENDING__"
+    const val ASYNC_PUMP_BUDGET_MS = 25_000L
+    const val MAX_ASYNC_STEPS = 200_000
+    const val MAX_ASYNC_IDLE_STEPS = 32
     const val HEAP_LIMIT_MB = 128
 
     fun validateRequest(scriptBytes: ByteArray, arguments: String): String? = when {
@@ -459,9 +463,11 @@ internal class IsolatedV8Service : Service() {
             val modulesJson = JSONObject().apply {
                 modules.forEach { (path, source) -> put(path, source) }
             }.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+            runtime.executeScript("__etaAsyncReset();")
             runtime.executeScript("__etaSetModules(" + modulesJson + ");")
             runtime.executeScript("var args = JSON.parse(" + JSONObject.quote(arguments) + ");")
             val encoded = runtime.executeScript(V8NodeCompat.wrapScript(script))
+            if (encoded == IsolatedV8Protocol.ASYNC_PENDING_SENTINEL) return awaitAsyncResult(runtime)
             return when (encoded) {
                 null -> "null"
                 is String -> encoded.ifBlank { "null" }
@@ -469,6 +475,34 @@ internal class IsolatedV8Service : Service() {
             }
         } finally {
             runCatching { runtime.close() }
+        }
+    }
+
+    private fun awaitAsyncResult(runtime: V8): String {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(IsolatedV8Protocol.ASYNC_PUMP_BUDGET_MS)
+        var idle = 0
+        var steps = 0
+        while (true) {
+            if (System.nanoTime() >= deadline || steps++ >= IsolatedV8Protocol.MAX_ASYNC_STEPS) {
+                throw PluginException("ASYNC_TIMEOUT", "ASYNC_TIMEOUT: async plugin exceeded its execution budget")
+            }
+            val raw = runtime.executeScript("__etaAsyncStep()")
+            val step = raw as? String
+                ?: throw PluginException("ASYNC_UNSETTLED", "ASYNC_UNSETTLED: async pump returned an invalid state")
+            when {
+                step.startsWith("F") -> return step.substring(1).ifBlank { "null" }
+                step.startsWith("R") -> {
+                    val reason = step.substring(1).take(500).ifBlank { "async task rejected" }
+                    throw PluginException("ASYNC_REJECTED", "ASYNC_REJECTED: $reason")
+                }
+                step == "W" -> idle = 0
+                else -> {
+                    idle++
+                    if (idle >= IsolatedV8Protocol.MAX_ASYNC_IDLE_STEPS) {
+                        throw PluginException("ASYNC_UNSETTLED", "ASYNC_UNSETTLED: async plugin promise never settled")
+                    }
+                }
+            }
         }
     }
 
@@ -522,6 +556,9 @@ internal class IsolatedV8Service : Service() {
             "ERR_NODE_BUILTIN_UNSUPPORTED",
             "MODULE_NOT_FOUND",
             "ERR_ESM_TRANSFORM_FAILED",
+            "ASYNC_REJECTED",
+            "ASYNC_TIMEOUT",
+            "ASYNC_UNSETTLED",
             "MODULES_INVALID",
             "HOST_CALL_LIMIT",
             "HOST_CALL_TIMEOUT",
