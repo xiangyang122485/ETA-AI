@@ -63,16 +63,26 @@ class TaskPlanTest {
     }
 
     @Test
-    fun `rejects oversized or malformed plans`() {
+    fun `allows large plans without a fixed item cap`() {
         val tool = newTool()
-        val tooMany = JSONArray().also { array ->
-            repeat(TaskPlanStore.MAX_ITEMS + 1) { index ->
-                array.put(JSONObject().put("title", "s$index").put("status", "pending"))
+        val many = JSONArray().also { array ->
+            repeat(200) { index ->
+                array.put(JSONObject().put("title", "任务 $index").put("status", "pending"))
             }
         }
+        val result = JSONObject(tool.execute(JSONObject().put("action", "update").put("items", many)))
+        assertTrue(result.getBoolean("ok"))
+        val stored = result.getJSONObject("plan").getJSONArray("items")
+        assertEquals(200, stored.length())
+        val parsed = PlanSnapshot.parse(result.getJSONObject("plan").toString())!!
+        assertEquals(200, parsed.items.size)
+    }
+
+    @Test
+    fun `rejects malformed plans`() {
+        val tool = newTool()
         val failures = listOf(
             JSONObject().put("action", "update").put("items", JSONArray()),
-            JSONObject().put("action", "update").put("items", tooMany),
             JSONObject().put("action", "update")
                 .put("items", JSONArray(items("x" to "unknown"))),
             JSONObject().put("action", "update")
