@@ -142,6 +142,16 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.MULTIMODAL_GENERATION),
         externalRequiredCapabilities = setOf(PluginCapability.MULTIMODAL_GENERATION, PluginCapability.NETWORK),
     )
+
+    /**
+     * 核心 web_search 的搜索服务扩展点。外部插件贡献会真正接管搜索出口，
+     * 而不是只在旁边追加一个工具；失败时由 AgentWebTools 回退到内置搜索。
+     */
+    internal val WEB_SEARCH_PROVIDERS = ExtensionPoint<WebSearchProviderContribution>(
+        "web.search_providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.WEB_SEARCH),
+        externalRequiredCapabilities = setOf(PluginCapability.WEB_SEARCH, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {
@@ -162,9 +172,14 @@ data class PluginTtsRequest(
 )
 
 internal data class EtapTtsProviderDefinition(val id: String, val script: String)
+internal data class EtapWebSearchProviderDefinition(val id: String, val name: String, val script: String)
 
 internal fun interface EtapTtsProviderRegistrar {
     fun register(definition: EtapTtsProviderDefinition)
+}
+
+internal fun interface EtapWebSearchProviderRegistrar {
+    fun register(definition: EtapWebSearchProviderDefinition)
 }
 
 internal fun interface EtapExecutionBackendRegistrar {

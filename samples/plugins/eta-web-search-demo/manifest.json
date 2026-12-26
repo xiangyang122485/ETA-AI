@@ -1,0 +1,20 @@
+{
+  "manifest": {
+    "id": "demo.wikipedia.search",
+    "name": "Wikipedia Search Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["web_search", "network"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "webSearchProviders": [
+    {
+      "id": "wikipedia",
+      "name": "维基百科搜索",
+      "script": "providers/search.js"
+    }
+  ]
+}

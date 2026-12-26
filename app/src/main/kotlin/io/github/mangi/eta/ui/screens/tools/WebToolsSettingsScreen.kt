@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.WebSearchProviders
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.SettingsTextField
@@ -99,6 +103,7 @@ internal fun LazyListScope.webToolsSettingsItems(store: WebToolsSettingsStore) {
             if (usesRemote) {
                 WebToolsNote(stringResource(R.string.web_tools_overview_remote_note))
             }
+            WebToolsSearchPluginSection(store)
         }
     }
     if (usesDeepSeek) {
@@ -118,6 +123,50 @@ internal fun LazyListScope.webToolsSettingsItems(store: WebToolsSettingsStore) {
     }
     item(key = "web_tools_save") {
         WebToolsSaveBlock(store)
+    }
+}
+
+@Composable
+private fun WebToolsSearchPluginSection(store: WebToolsSettingsStore) {
+    val settings = store.settings
+    val host = remember { EtaKernel.pluginHost() }
+    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+    val revision by revisionFlow.collectAsState()
+    val providers = remember(host, revision) { WebSearchProviders.active() }
+    val labels = buildList {
+        add(stringResource(R.string.web_tools_search_plugin_none))
+        providers.forEach { add(it.label) }
+    }
+    val selectedIndex = providers.indexOfFirst { it.key == settings.searchPluginKey }
+        .let { if (it >= 0) it + 1 else 0 }
+    Column {
+        Card(
+            modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+        ) {
+            GlassDropdownPreference(
+                title = stringResource(R.string.web_tools_search_plugin),
+                items = labels,
+                selectedIndex = selectedIndex,
+                backdrop = currentGlassOverlayBackdrop(),
+                onSelectedIndexChange = { index ->
+                    if (index == 0) {
+                        store.edit(settings.copy(searchPluginKey = ""))
+                    } else {
+                        providers.getOrNull(index - 1)?.let { provider ->
+                            store.edit(settings.copy(searchPluginKey = provider.key))
+                        }
+                    }
+                },
+            )
+        }
+        when {
+            providers.isEmpty() -> WebToolsNote(stringResource(R.string.web_tools_search_plugin_empty))
+            settings.searchPluginKey.isNotBlank() && selectedIndex == 0 ->
+                WebToolsNote(stringResource(R.string.web_tools_search_plugin_missing))
+            selectedIndex > 0 -> WebToolsNote(stringResource(R.string.web_tools_search_plugin_note))
+        }
     }
 }
 

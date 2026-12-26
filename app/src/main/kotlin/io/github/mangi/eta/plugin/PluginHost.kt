@@ -67,6 +67,7 @@ class PluginHost internal constructor(
     private val pluginTaskSchedulerFactory: ((String, Long, () -> Set<String>, () -> Boolean) -> PluginTaskScheduler)? = null,
     private val pluginBackgroundEventsFactory: ((String, Long, () -> Set<String>, () -> Boolean) -> PluginBackgroundEvents)? = null,
     private val ttsContributionFactory: ((String, String, Long, String) -> PluginTtsProviderContribution)? = null,
+    private val webSearchContributionFactory: ((String, String, String, String, Long) -> WebSearchProviderContribution)? = null,
     private val multimodalProviderContributionFactory: ((String, Long, EtapMultimodalProviderDefinition) -> List<MultimodalProviderContribution>)? = null,
     private val executionBackendBroker: EtapExecutionBackendBroker = EtapExecutionBackendBroker(),
     private val executionBackendExecutorFactory: ((String, Long, EtapExecutionBackendDeclaration) -> EtapExecutionBackendExecutor)? = null,
@@ -401,6 +402,7 @@ class PluginHost internal constructor(
             PluginCapability.IMAGE_GENERATION,
             PluginCapability.MULTIMODAL_GENERATION,
             PluginCapability.TTS,
+            PluginCapability.WEB_SEARCH,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.SECRETS,
             PluginCapability.SIDECAR_PLUGIN,
@@ -427,11 +429,15 @@ class PluginHost internal constructor(
         require(PluginCapability.NETWORK !in manifest.capabilities ||
             PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
-                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities
+                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
+                PluginCapability.WEB_SEARCH in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
         ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.WEB_SEARCH !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_WEB_SEARCH_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.STORAGE !in manifest.capabilities ||
             packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_SET_INVALID" }
@@ -490,7 +496,8 @@ class PluginHost internal constructor(
                 packageDefinition.middleware.isNotEmpty() || packageDefinition.skillProviders.isNotEmpty() ||
                 packageDefinition.webRoutes.isNotEmpty() ||
                 packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty() ||
-                packageDefinition.serviceProviders.isNotEmpty() || packageDefinition.runtimeFamilies.isNotEmpty(),
+                packageDefinition.serviceProviders.isNotEmpty() || packageDefinition.runtimeFamilies.isNotEmpty() ||
+                packageDefinition.ttsProviders.isNotEmpty() || packageDefinition.webSearchProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() ||
@@ -1213,14 +1220,16 @@ class PluginHost internal constructor(
             if (method == MultimodalHttpBroker.METHOD_NAME) {
                 val capabilities = entry.manifest.capabilities
                 val grants = effectiveGrants(ownerId)
-                if (PluginCapability.MULTIMODAL_GENERATION !in capabilities ||
-                    PluginCapability.NETWORK !in capabilities ||
-                    PluginCapability.MULTIMODAL_GENERATION !in grants ||
-                    PluginCapability.NETWORK !in grants
+                val networkProvider = PluginCapability.MULTIMODAL_GENERATION in capabilities ||
+                    PluginCapability.WEB_SEARCH in capabilities
+                val networkProviderGranted = PluginCapability.MULTIMODAL_GENERATION in grants ||
+                    PluginCapability.WEB_SEARCH in grants
+                if (!networkProvider || PluginCapability.NETWORK !in capabilities ||
+                    !networkProviderGranted || PluginCapability.NETWORK !in grants
                 ) {
                     return EtaHostRpc.failure(
                         "CAPABILITY_DENIED",
-                        "plugin $ownerId needs multimodal_generation and network grants for ${MultimodalHttpBroker.METHOD_NAME}",
+                        "plugin $ownerId needs network with multimodal_generation or web_search grants for ${MultimodalHttpBroker.METHOD_NAME}",
                     )
                 }
                 if (!isActive(ownerId, generation)) {
@@ -1251,6 +1260,31 @@ class PluginHost internal constructor(
                 ?: EtaHostRpc.failure("NETWORK_BROKER_UNAVAILABLE", "宿主网络代理不可用")
         }
         return EtaHostRpc.dispatch(EtaCoreKernel.services, ownerId, method, payloadJson)
+    }
+
+    internal fun executeEtapWebSearchProviderScript(
+        ownerId: String,
+        generation: Long,
+        script: String,
+        argumentsJson: String,
+        isCancelled: () -> Boolean,
+    ): String {
+        synchronized(this) {
+            val entry = entries[ownerId] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
+            val required = setOf(PluginCapability.WEB_SEARCH, PluginCapability.NETWORK)
+            if (required.any { it !in entry.manifest.capabilities || it !in effectiveGrants(ownerId) }) {
+                throw PluginException("CAPABILITY_DENIED", "plugin ${entry.manifest.id} is not granted web search provider access")
+            }
+            if (!isActive(ownerId, generation)) {
+                throw PluginException("PLUGIN_DISABLED", "plugin $ownerId is not active")
+            }
+        }
+        return try {
+            executePluginScript(ownerId, generation, script, argumentsJson, includeSecrets = true, isCancelled = isCancelled)
+        } catch (failure: Throwable) {
+            recordCrash(ownerId, generation, failure)
+            throw failure
+        }
     }
 
     private fun executePluginScript(
@@ -2284,6 +2318,7 @@ class PluginHost internal constructor(
             ContributionQuota("connector_catalog", def.connectorCatalog.size, EtapPackageLoader.MAX_CONNECTOR_CATALOG),
             ContributionQuota("provider_adapters", def.providerAdapters.size, EtapPackageLoader.MAX_PROVIDER_ADAPTERS),
             ContributionQuota("multimodal_providers", def.multimodalProviders.size, EtapPackageLoader.MAX_MULTIMODAL_PROVIDERS),
+            ContributionQuota("web_search_providers", def.webSearchProviders.size, EtapPackageLoader.MAX_WEB_SEARCH_PROVIDERS),
             ContributionQuota("execution_backends", def.executionBackends.size, EtapPackageLoader.MAX_EXECUTION_BACKENDS),
             ContributionQuota("sidecar_plugins", def.sidecarPlugins.size, EtapPackageLoader.MAX_SIDECAR_PLUGINS),
         )
@@ -2499,7 +2534,7 @@ class PluginHost internal constructor(
         private val defaultConfigJson: String = "{}",
         override val ownerId: String = manifest.id,
         override val implementationId: String = manifest.id,
-    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
+    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapWebSearchProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
         override fun register(definition: EtapExecutionBackendDefinition) {
             synchronized(this@PluginHost) {
                 requireCurrentContext()
@@ -2524,6 +2559,32 @@ class PluginHost internal constructor(
                     }
                 registerExecutionBackend(ownerId, activationGeneration, declaration, executor)
                     ?: throw PluginException("EXECUTION_BACKEND_UNAVAILABLE", "execution backend grant is unavailable")
+            }
+        }
+
+        override fun register(definition: EtapWebSearchProviderDefinition) {
+            synchronized(this@PluginHost) {
+                requireCurrentContext()
+                if (PluginCapability.WEB_SEARCH !in manifest.capabilities ||
+                    PluginCapability.NETWORK !in manifest.capabilities
+                ) {
+                    throw PluginException("CAPABILITY_NOT_DECLARED", "plugin ${manifest.id} did not declare web search provider capabilities")
+                }
+                val grants = effectiveGrants(ownerId)
+                if (PluginCapability.WEB_SEARCH !in grants || PluginCapability.NETWORK !in grants) return
+                val factory = webSearchContributionFactory
+                    ?: throw PluginException("WEB_SEARCH_UNAVAILABLE", "web search host factory is unavailable")
+                val existingIds = contributions[ExtensionPoints.WEB_SEARCH_PROVIDERS]
+                    .orEmpty()
+                    .filter { it.first == ownerId }
+                    .map { (it.second as WebSearchProviderContribution).id }
+                    .toSet()
+                if (definition.id in existingIds) {
+                    throw PluginException("WEB_SEARCH_DUPLICATE", "web search provider ${definition.id} is already registered")
+                }
+                val contribution = factory(definition.id, definition.name, ownerId, definition.script, activationGeneration)
+                validateContribution(ExtensionPoints.WEB_SEARCH_PROVIDERS, contribution)
+                contributions.getOrPut(ExtensionPoints.WEB_SEARCH_PROVIDERS) { mutableListOf() }.add(ownerId to contribution)
             }
         }
 
