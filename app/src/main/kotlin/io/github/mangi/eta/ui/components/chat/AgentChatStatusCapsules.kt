@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -253,6 +254,7 @@ private fun PlanCapsule(
         animationSpec = tween(220),
         label = "planCapsuleProgress",
     )
+    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val detail = when (state) {
         PlanCapsuleState.COMPLETED -> stringResource(R.string.agent_status_plan_detail_completed, done, total)
         PlanCapsuleState.RUNNING -> stringResource(R.string.agent_status_plan_detail_running, done, total, currentTitle)
@@ -340,26 +342,20 @@ private fun PlanCapsule(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Checklist,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MiuixTheme.colorScheme.primary,
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Checklist,
+                        contentDescription = null,
+                        modifier = Modifier.size(21.dp),
+                        tint = MiuixTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = stringResource(R.string.agent_status_plan_title),
-                            style = MiuixTheme.textStyles.title3,
+                            style = MiuixTheme.textStyles.title3.copy(fontSize = 17.sp, lineHeight = 22.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = detail,
@@ -372,20 +368,20 @@ private fun PlanCapsule(
                     Text(
                         text = "$done/$total",
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                        style = MiuixTheme.textStyles.footnote2,
-                        fontWeight = FontWeight.Medium,
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.13f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MiuixTheme.textStyles.footnote1,
+                        fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.primary,
                     )
                 }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(5.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)),
+                        .background(if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)),
                 ) {
                     Box(
                         modifier = Modifier
@@ -440,7 +436,7 @@ private fun PlanCapsule(
                         .fillMaxWidth()
                         .heightIn(max = 330.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     plan.items.forEach { item -> PlanRow(item) }
                 }
@@ -463,9 +459,9 @@ private fun PlanRow(item: PlanItem) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (doing) MiuixTheme.colorScheme.primary.copy(alpha = 0.07f) else Color.Transparent)
-            .padding(horizontal = 8.dp, vertical = 9.dp),
+            .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         Box(modifier = Modifier.padding(top = 2.dp)) {
             PlanStatusMark(item.status)
@@ -474,6 +470,8 @@ private fun PlanRow(item: PlanItem) {
             text = item.title,
             modifier = Modifier.weight(1f),
             style = MiuixTheme.textStyles.body2.copy(
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 fontWeight = if (doing) FontWeight.Medium else FontWeight.Normal,
             ),
             color = color,
@@ -485,7 +483,7 @@ private fun PlanRow(item: PlanItem) {
 
 @Composable
 private fun PlanStatusMark(status: PlanStatus) {
-    val size = 18.dp
+    val size = 20.dp
     when (status) {
         PlanStatus.DONE -> Box(
             modifier = Modifier
@@ -504,7 +502,7 @@ private fun PlanStatusMark(status: PlanStatus) {
         PlanStatus.DOING -> Box(
             modifier = Modifier
                 .size(size)
-                .border(2.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape),
+                .border(2.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -530,7 +528,7 @@ private fun PlanStatusMark(status: PlanStatus) {
         PlanStatus.PENDING -> Box(
             modifier = Modifier
                 .size(size)
-                .border(1.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape),
+                .border(1.8.dp, MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.50f), CircleShape),
         )
     }
 }
@@ -686,7 +684,7 @@ private fun CapsulePopup(
     visibleState.targetState = show
     if (!show && !visibleState.currentState) return
     val density = LocalDensity.current
-    val popupWidth = (LocalConfiguration.current.screenWidthDp - 24).coerceIn(296, 420).dp
+    val popupWidth = (LocalConfiguration.current.screenWidthDp - 32).coerceIn(296, 420).dp
     Popup(
         popupPositionProvider = remember(density) { CapsulePositionProvider(density) },
         onDismissRequest = onDismiss,
@@ -710,17 +708,23 @@ private fun CapsulePopup(
                     transformOrigin = TransformOrigin(0.5f, 1f),
                 ),
         ) {
+            val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+            val panelShape = RoundedCornerShape(22.dp)
+            val panelColor = if (dark) Color(0xFF1C1C1E) else Color.White
+            val panelBorder = if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
             Column(
                 modifier = Modifier
                     .width(popupWidth)
                     .heightIn(max = 448.dp)
                     .dropShadow(
-                        shape = RoundedCornerShape(22.dp),
-                        shadow = Shadow(radius = 22.dp, color = Color.Black, alpha = 0.14f),
+                        shape = panelShape,
+                        shadow = Shadow(radius = 24.dp, color = Color.Black, alpha = 0.22f),
                     )
-                    .squircleSurface(color = MiuixTheme.colorScheme.surfaceContainerHigh, cornerRadius = 22.dp)
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .clip(panelShape)
+                    .background(panelColor)
+                    .border(1.dp, panelBorder, panelShape)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = content,
             )
         }
