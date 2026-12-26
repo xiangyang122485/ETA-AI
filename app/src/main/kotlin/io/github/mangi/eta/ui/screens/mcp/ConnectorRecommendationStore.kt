@@ -8,7 +8,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 对话里的连接器推荐频率控制：既支持用户明确提到服务名/关键词时提示，
  * 也支持模型按能力缺口调用 connector_recommend 后展示。
- * 全局最多 24 小时一次，同一连接器最多 7 天一次；忽略或去连接后该连接器永久不再推荐。
+ * 关键词触发保留 24 小时全局冷却；模型按能力缺口触发时可以接住当前卡片（同一连接器可刷新原因，
+ * 不同连接器可直接替换），只按单条连接器 7 天冷却和忽略记录约束。
  */
 internal class ConnectorRecommendationStore(context: Context) {
     private val appContext = context.applicationContext
@@ -38,12 +39,15 @@ internal class ConnectorRecommendationStore(context: Context) {
             id = id,
             name = displayName,
             matchedTerm = match.term,
+            monogram = match.entry.monogram,
+            brandColor = match.entry.color,
         )
     }
 
     /**
-     * 模型按能力缺口推荐：校验该连接器还没连接、没被忽略、还在冷却期外，然后占用一次全局/单条冷却。
-     * 不能展示时 [ModelSuggestionResult.suggestion] 为空，调用方按 [ModelSuggestionResult.code] 给模型明确原因。
+     * 模型按能力缺口推荐：校验该连接器还没连接、没被忽略，然后刷新或占用当前固定卡片位。
+     * 同一连接器刚展示过（例如用户点名触发过关键词卡片）时允许刷新原因，避免模型推荐被全局冷却吞掉；
+     * 不同连接器直接替换当前卡片。不能展示时 [ModelSuggestionResult.suggestion] 为空，按 [ModelSuggestionResult.code] 说明原因。
      */
     fun maybeRecommendFromModel(
         connectorId: String,
@@ -77,16 +81,10 @@ internal class ConnectorRecommendationStore(context: Context) {
             )
         }
         val now = System.currentTimeMillis()
-        val lastShown = prefs.getLong(KEY_LAST_SHOWN, 0L)
-        if (lastShown > 0L && now - lastShown < GLOBAL_COOLDOWN_MS) {
-            return ModelSuggestionResult(
-                code = "cooldown",
-                message = "聊天里刚展示过连接器推荐，暂时不重复弹提示；可在正文里简单告诉用户可以到连接器页面查看。",
-                displayName = displayName,
-            )
-        }
         val lastForId = prefs.getLong(shownKey(id), 0L)
-        if (lastForId > 0L && now - lastForId < ID_COOLDOWN_MS) {
+        val lastId = prefs.getString(KEY_LAST_ID, "").orEmpty()
+        val refreshingActiveCard = lastId == id && lastForId > 0L && now - lastForId < ACTIVE_REFRESH_MS
+        if (!refreshingActiveCard && lastForId > 0L && now - lastForId < ID_COOLDOWN_MS) {
             return ModelSuggestionResult(
                 code = "cooldown",
                 message = "最近已经推荐过 $displayName，暂时不重复弹提示。",
@@ -101,6 +99,8 @@ internal class ConnectorRecommendationStore(context: Context) {
                 name = displayName,
                 matchedTerm = "",
                 reason = trimmedReason,
+                monogram = entry.monogram,
+                brandColor = entry.color,
             ),
             displayName = displayName,
         )
@@ -109,6 +109,7 @@ internal class ConnectorRecommendationStore(context: Context) {
     private fun markShown(id: String, now: Long) {
         prefs.edit()
             .putLong(KEY_LAST_SHOWN, now)
+            .putString(KEY_LAST_ID, id)
             .putLong(shownKey(id), now)
             .apply()
     }
@@ -127,9 +128,11 @@ internal class ConnectorRecommendationStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "eta_connector_recommendations"
         const val KEY_LAST_SHOWN = "last_shown_at"
+        const val KEY_LAST_ID = "last_shown_id"
         const val MAX_REASON_CHARS = 120
         val GLOBAL_COOLDOWN_MS = TimeUnit.HOURS.toMillis(24)
         val ID_COOLDOWN_MS = TimeUnit.DAYS.toMillis(7)
+        val ACTIVE_REFRESH_MS = TimeUnit.MINUTES.toMillis(10)
     }
 }
 

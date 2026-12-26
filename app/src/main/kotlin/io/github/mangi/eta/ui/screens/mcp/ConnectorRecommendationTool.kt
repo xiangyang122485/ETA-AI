@@ -9,8 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * `connector_recommend` 的执行体：模型发现当前工具覆盖不了任务能力时，
- * 先在目录里按能力描述搜索，再把最匹配的未连接条目落成聊天末端的连接卡片。
+ * `connector_recommend` 的执行体：一个工具两个动作，`search` 按能力搜索目录，
+ * `suggest` 把未连接条目落成输入框上方的固定连接卡片。
  */
 internal class ConnectorRecommendationTool(
     private val context: Context,
@@ -26,8 +26,7 @@ internal class ConnectorRecommendationTool(
     private fun search(args: JSONObject): String {
         val query = args.optString("query").trim()
         require(query.length >= 2) { "query 至少 2 个字符，用一句简短的能力描述" }
-        val limit = args.optInt("limit", DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
-        val results = rankConnectors(query, configuredServers(), limit)
+        val results = rankConnectors(query, configuredServers(), RESULT_LIMIT)
         val payload = JSONObject()
             .put("ok", true)
             .put("query", query)
@@ -53,8 +52,19 @@ internal class ConnectorRecommendationTool(
     }
 
     private fun suggest(args: JSONObject): String {
-        val connectorId = args.optString("connector_id").trim()
-        require(connectorId.isNotEmpty()) { "connector_id 不能为空；先用 action=search 查明 id" }
+        val requestedId = args.optString("connector_id").trim()
+        val query = args.optString("query").trim()
+        val servers by lazy { configuredServers() }
+        val connectorId = requestedId.ifEmpty {
+            if (query.length >= 2) {
+                rankConnectors(query, servers, 1).firstOrNull()?.first?.id.orEmpty()
+            } else {
+                ""
+            }
+        }
+        require(connectorId.isNotEmpty()) {
+            "connector_id 不能为空；可以传 connector_id，或传 query 让工具自动匹配（也可先用 action=search 查明 id）"
+        }
         val reason = args.optString("reason").trim()
         if (conversationId.isNullOrBlank()) {
             return JSONObject()
@@ -66,7 +76,7 @@ internal class ConnectorRecommendationTool(
                 .toString()
         }
         val store = ConnectorRecommendationStore(context)
-        val result = store.maybeRecommendFromModel(connectorId, reason, configuredServers())
+        val result = store.maybeRecommendFromModel(connectorId, reason, servers)
         val suggestion = result.suggestion
         if (suggestion == null) {
             return JSONObject()
@@ -156,8 +166,7 @@ internal class ConnectorRecommendationTool(
     private fun normalize(value: String): String = value.trim().lowercase(Locale.ROOT)
 
     private companion object {
-        const val DEFAULT_LIMIT = 5
-        const val MAX_LIMIT = 8
+        const val RESULT_LIMIT = 5
         const val MAX_DESCRIPTION_CHARS = 160
         val GENERIC_IDS = setOf("time", "fetch", "memory", "filesystem", "git")
     }

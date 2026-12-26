@@ -150,7 +150,7 @@ internal class AgentTraceFormatter {
             "knowledge_delete" -> "删除知识库资料"
             "evolution_status" -> "查看进化记录"
             "evolution_delete" -> "撤销进化记录"
-            "connector_recommend" -> if (toolCall.argumentsJson.contains("\"suggest\"")) "推荐连接器" else "搜索连接器目录"
+            "connector_recommend" -> "推荐连接器"
             "ask_user" -> "向用户提问"
             "scheduled_tasks" -> summarizeScheduledTaskArguments(toolCall.argumentsJson)
             in io.github.mangi.eta.agent.model.AgentCloudDriveToolCatalog.names ->
