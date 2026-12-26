@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -343,6 +347,7 @@ private fun PlanCapsule(
             anchor = anchor,
             anchorContent = content,
             backdrop = backdrop,
+            estimatedHeight = (plan.items.size.coerceIn(1, 7) * 29 + 96 + if (subagents.isNotEmpty()) 36 else 0).dp,
             content = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -444,14 +449,14 @@ private fun PlanCapsule(
                         .height(0.5.dp)
                         .background(if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)),
                 )
-                Column(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .heightIn(max = 220.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
-                    plan.items.forEach { item -> PlanRow(item) }
+                    items(plan.items, key = { it.id }) { item -> PlanRow(item) }
                 }
             },
         )
@@ -606,6 +611,7 @@ private fun SubagentCapsule(
             anchor = anchor,
             anchorContent = content,
             backdrop = backdrop,
+            estimatedHeight = (subagents.size.coerceIn(1, 6) * 44 + 52).dp,
             content = {
                 Text(
                     text = stringResource(R.string.agent_status_subagent_title),
@@ -698,8 +704,16 @@ private fun CapsulePopup(
     anchor: GlassPopupAnchor,
     anchorContent: @Composable () -> Unit,
     backdrop: Backdrop?,
+    estimatedHeight: Dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // GlassTransformPopup 的 gap 是“面板顶边相对锚点顶边”的位移：
+    // 面板在上方展开时，需要传 -(面板高度 + 与锚点的间距)，否则会从锚点顶边向下盖住输入框。
+    var measuredHeightPx by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val clearancePx = with(density) { 10.dp.toPx() }
+    val effectiveHeightPx = if (measuredHeightPx > 0f) measuredHeightPx else with(density) { estimatedHeight.toPx() }
+    val aboveGap = with(density) { -((effectiveHeightPx + clearancePx) / density.density).dp }
     val overlayBackdrop = currentGlassOverlayBackdrop() ?: backdrop
     if (overlayBackdrop != null) {
         TopLayer {
@@ -708,12 +722,13 @@ private fun CapsulePopup(
                 onDismissRequest = onDismiss,
                 anchor = anchor,
                 backdrop = overlayBackdrop,
-                gap = 10.dp,
+                gap = aboveGap,
                 sizing = GlassPopupSizing(
                     minWidth = 300.dp,
                     maxWidth = 340.dp,
                     maxHeight = 448.dp,
                 ),
+                onMeasured = { measuredHeightPx = it.height },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 anchorContent = anchorContent,

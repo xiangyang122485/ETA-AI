@@ -92,7 +92,7 @@ internal data class PlanSnapshot(
                 }
             }
             return PlanSnapshot(
-                items = items.take(TaskPlanStore.MAX_ITEMS),
+                items = items,
                 updatedAt = root.optLong("updated_at", updatedAt),
             )
         }
@@ -159,7 +159,6 @@ internal class TaskPlanStore(
     }
 
     companion object {
-        const val MAX_ITEMS = 12
         const val MAX_TITLE_CHARS = 80
     }
 }
@@ -184,9 +183,6 @@ internal class TaskPlanTool(private val store: TaskPlanStore) {
     private fun update(args: JSONObject): String {
         val raw = args.optJSONArray("items") ?: throw IllegalArgumentException("update 需要 items 数组")
         require(raw.length() > 0) { "items 不能为空；清空计划请用 action=clear" }
-        require(raw.length() <= TaskPlanStore.MAX_ITEMS) {
-            "计划最多 ${TaskPlanStore.MAX_ITEMS} 项，请合并或删减"
-        }
         val items = buildList {
             for (index in 0 until raw.length()) {
                 val entry = raw.optJSONObject(index) ?: throw IllegalArgumentException("items[$index] 必须是对象")
