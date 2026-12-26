@@ -909,8 +909,32 @@ internal object EtaKernel {
                     )
                 }
             }
-        return staticEntries + dynamicEntries
+        return staticEntries + dynamicEntries + sidecarHostSkillEntries(activeHost)
     }
+
+    /** 侧车插件通过宿主回调登记、已写回 Eta 技能索引的条目；内容读取走同一归属校验。 */
+    private fun sidecarHostSkillEntries(host: PluginHost): List<SkillIndexEntry> =
+        EtaSidecarHostRegistry.listSkills().mapNotNull { record ->
+            val generation = host.activationGeneration(record.ownerId) ?: return@mapNotNull null
+            if (PluginCapability.SIDECAR_PLUGIN !in host.grantedCapabilities(record.ownerId)) return@mapNotNull null
+            SkillIndexEntry(
+                id = record.skillId,
+                name = record.name,
+                description = record.description,
+                rootPath = "",
+                skillFilePath = "",
+                hasScripts = false,
+                hasReferences = record.references.isNotEmpty(),
+                hasAssets = false,
+                hasEvals = false,
+                enabled = true,
+                source = "plugin:${record.ownerId}",
+                installed = true,
+                pluginOwnerId = record.ownerId,
+                pluginGeneration = generation,
+                pluginProviderId = "sidecar:${record.pluginId}",
+            )
+        }
 
     fun pluginSkill(
         entry: SkillIndexEntry,
@@ -921,10 +945,24 @@ internal object EtaKernel {
         val generation = entry.pluginGeneration ?: return null
         if (entry.source != "plugin:$ownerId") return null
         val activeHost = source ?: return null
-        if (PluginCapability.SKILLS !in activeHost.grantedCapabilities(ownerId) ||
-            activeHost.activationGeneration(ownerId) != generation
-        ) return null
+        if (activeHost.activationGeneration(ownerId) != generation) return null
         val providerId = entry.pluginProviderId
+        if (providerId != null && providerId.startsWith("sidecar:")) {
+            if (PluginCapability.SIDECAR_PLUGIN !in activeHost.grantedCapabilities(ownerId)) return null
+            val pluginId = providerId.removePrefix("sidecar:")
+            val record = EtaSidecarHostRegistry.readSkill(ownerId, pluginId, entry.id) ?: return null
+            return ResolvedSkillContext(
+                skillId = entry.id,
+                frontmatter = mapOf(
+                    "name" to record.name,
+                    "description" to record.description,
+                ),
+                bodyMarkdown = record.body,
+                loadedReferences = record.references,
+                triggerReason = triggerReason,
+            )
+        }
+        if (PluginCapability.SKILLS !in activeHost.grantedCapabilities(ownerId)) return null
         if (providerId != null) {
             val provider = activeHost.activeExtensionsWithOwner(ExtensionPoints.SKILL_PROVIDERS)
                 .firstOrNull { (candidateOwner, contribution) ->

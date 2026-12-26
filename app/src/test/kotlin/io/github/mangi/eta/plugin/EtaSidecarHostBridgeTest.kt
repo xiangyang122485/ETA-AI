@@ -1,0 +1,275 @@
+package io.github.mangi.eta.plugin
+
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class EtaSidecarHostBridgeTest {
+    private class FakeCatalog : EtaSidecarHostCatalog {
+        override fun hostInfo(): JSONObject = JSONObject()
+            .put("applicationId", "io.github.mangi.eta")
+            .put("versionName", "4.0.0-test")
+            .put("versionCode", 400)
+
+        override fun listSkills(): List<JSONObject> = listOf(
+            JSONObject().put("id", "builtin.skill").put("name", "内置技能").put("description", "installed"),
+        )
+
+        override fun readSkill(id: String): JSONObject? = if (id == "builtin.skill") {
+            JSONObject()
+                .put("id", id)
+                .put("name", "内置技能")
+                .put("body", "# 内置技能正文")
+                .put("references", JSONArray().put("ref.md"))
+        } else null
+
+        override fun listAgents(): List<JSONObject> = listOf(
+            JSONObject().put("id", "explore").put("name", "探查").put("description", "built-in agent"),
+        )
+
+        override fun readAgent(id: String): JSONObject? = if (id == "explore") {
+            JSONObject().put("id", id).put("name", "探查").put("prompt", "你是探查代理")
+        } else null
+
+        override fun listSessions(): List<JSONObject> = listOf(
+            JSONObject().put("id", "sub-1").put("agentId", "explore").put("running", true),
+        )
+    }
+
+    private val dispatcher = EtaSidecarHostBridgeDispatcher(
+        catalog = FakeCatalog(),
+        authorize = { owner, plugin, capability ->
+            owner == "owner.demo" && plugin == "demo.plugin" && capability == PluginCapability.SIDECAR_PLUGIN
+        },
+    )
+
+    @After
+    fun cleanup() {
+        EtaSidecarHostRegistry.clear()
+    }
+
+    @Test
+    fun `snapshot exposes host catalogs and registration writes into registry`() {
+        val snapshot = JSONObject(dispatcher.handle("host.snapshot", JSONObject(), null, null))
+        assertTrue(snapshot.toString(), snapshot.getBoolean("ok"))
+        val result = snapshot.getJSONObject("result")
+        assertEquals("io.github.mangi.eta", result.getJSONObject("host").getString("applicationId"))
+        assertEquals("# 内置技能正文", result.getJSONArray("skills").getJSONObject(0).getString("body"))
+        assertEquals("你是探查代理", result.getJSONArray("agents").getJSONObject(0).getString("prompt"))
+        assertEquals("sub-1", result.getJSONArray("sessions").getJSONObject(0).getString("id"))
+
+        val registerSkill = JSONObject(
+            dispatcher.handle(
+                "skills.register",
+                JSONObject().put(
+                    "skill",
+                    JSONObject()
+                        .put("name", "Plugin Skill")
+                        .put("description", "from sidecar")
+                        .put("body", "sidecar skill body")
+                        .put("references", JSONArray().put("a.md")),
+                ),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(registerSkill.toString(), registerSkill.getBoolean("ok"))
+        assertEquals("demo.plugin.plugin-skill", registerSkill.getJSONObject("result").getString("id"))
+        val stored = EtaSidecarHostRegistry.readSkill("owner.demo", "demo.plugin", "demo.plugin.plugin-skill")
+        assertNotNull(stored)
+        assertEquals("sidecar skill body", stored?.body)
+        assertEquals(listOf("a.md"), stored?.references)
+
+        val registerAgent = JSONObject(
+            dispatcher.handle(
+                "agents.register",
+                JSONObject().put(
+                    "agent",
+                    JSONObject()
+                        .put("id", "Code Reviewer")
+                        .put("name", "代码审查员")
+                        .put("description", "review code")
+                        .put("prompt", "请审查代码")
+                        .put("tools", JSONArray().put("observe_screen")),
+                ),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(registerAgent.toString(), registerAgent.getBoolean("ok"))
+        val profileName = registerAgent.getJSONObject("result").getString("id")
+        assertTrue(profileName.startsWith("plugin-"))
+        val agents = EtaSidecarHostRegistry.listAgents("owner.demo")
+        assertEquals(1, agents.size)
+        val profile = agents.single().profile
+        assertEquals(profileName, profile.name)
+        assertEquals("代码审查员", profile.roleName)
+        assertEquals("请审查代码", profile.roleInstruction)
+        assertFalse(profile.builtin)
+        assertFalse(profile.guiAccess)
+        assertFalse(profile.isToolAllowed("observe_screen"))
+        assertEquals(setOf("observe_screen"), profile.explicitTools)
+        assertEquals("Code Reviewer", agents.single().rawId)
+
+        val forbidden = JSONObject(
+            dispatcher.handle(
+                "skills.register",
+                JSONObject().put("skill", JSONObject().put("name", "bad").put("body", "x")),
+                "demo.plugin",
+                "owner.other",
+            ),
+        )
+        assertFalse(forbidden.getBoolean("ok"))
+        assertEquals("HOST_CALL_FORBIDDEN", forbidden.getJSONObject("error").getString("code"))
+        val missingOrigin = JSONObject(
+            dispatcher.handle(
+                "agents.register",
+                JSONObject().put("agent", JSONObject().put("id", "a").put("prompt", "p")),
+                null,
+                null,
+            ),
+        )
+        assertEquals("HOST_CALL_FORBIDDEN", missingOrigin.getJSONObject("error").getString("code"))
+
+        val removedAgent = JSONObject(
+            dispatcher.handle(
+                "agents.unregister",
+                JSONObject().put("id", "Code Reviewer"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(removedAgent.getJSONObject("result").getBoolean("removed"))
+        val removedSkill = JSONObject(
+            dispatcher.handle(
+                "skills.unregister",
+                JSONObject().put("name", "Plugin Skill"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(removedSkill.getJSONObject("result").getBoolean("removed"))
+        assertTrue(EtaSidecarHostRegistry.listAgents().isEmpty())
+        assertTrue(EtaSidecarHostRegistry.listSkills().isEmpty())
+    }
+
+    @Test
+    fun `registry enforces payload limits and dispatcher rejects unknown methods`() {
+        val invalid = JSONObject(
+            dispatcher.handle(
+                "skills.register",
+                JSONObject().put("skill", JSONObject().put("name", "empty").put("body", "   ")),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertFalse(invalid.getBoolean("ok"))
+        assertEquals("HOST_PAYLOAD_INVALID", invalid.getJSONObject("error").getString("code"))
+
+        val oversized = JSONObject(
+            dispatcher.handle(
+                "skills.register",
+                JSONObject().put(
+                    "skill",
+                    JSONObject().put("name", "huge").put("body", "x".repeat(70 * 1024)),
+                ),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertEquals("HOST_SERVICE_LIMIT", oversized.getJSONObject("error").getString("code"))
+
+        val unknown = JSONObject(dispatcher.handle("host.unknown", JSONObject(), null, null))
+        assertEquals("HOST_METHOD_UNKNOWN", unknown.getJSONObject("error").getString("code"))
+    }
+
+    @Test
+    fun `loopback HTTP bridge enforces token path method and JSON envelope`() {
+        val token = "0123456789abcdef0123456789abcdef"
+        val server = EtaSidecarHostBridgeServer(dispatcher, token)
+        val port = server.start()
+        try {
+            val ok = post(port, "/host", token, """{"method":"host.snapshot","params":{}}""")
+            assertEquals(200, ok.first)
+            val okBody = JSONObject(ok.second)
+            assertTrue(okBody.toString(), okBody.getBoolean("ok"))
+            assertEquals(400, okBody.getJSONObject("result").getJSONObject("host").getInt("versionCode"))
+
+            val unauthorized = post(port, "/host", "wrong-token", """{"method":"host.info","params":{}}""")
+            assertEquals(401, unauthorized.first)
+            assertEquals("HOST_UNAUTHORIZED", JSONObject(unauthorized.second).getJSONObject("error").getString("code"))
+
+            val notFound = post(port, "/other", token, """{"method":"host.info","params":{}}""")
+            assertEquals(404, notFound.first)
+
+            val invalidJson = post(port, "/host", token, "not-json")
+            assertEquals(400, invalidJson.first)
+            assertEquals("HOST_PAYLOAD_INVALID", JSONObject(invalidJson.second).getJSONObject("error").getString("code"))
+
+            val forbidden = post(
+                port,
+                "/host",
+                token,
+                """{"method":"skills.register","params":{"skill":{"name":"x","body":"y"}}}""",
+                pluginId = "demo.plugin",
+                ownerId = "owner.other",
+            )
+            assertEquals(200, forbidden.first)
+            assertEquals("HOST_CALL_FORBIDDEN", JSONObject(forbidden.second).getJSONObject("error").getString("code"))
+
+            val registered = post(
+                port,
+                "/host",
+                token,
+                """{"method":"skills.register","params":{"skill":{"name":"http-skill","body":"from http"}}}""",
+                pluginId = "demo.plugin",
+                ownerId = "owner.demo",
+            )
+            assertEquals(200, registered.first)
+            assertTrue(JSONObject(registered.second).getBoolean("ok"))
+            assertNotNull(EtaSidecarHostRegistry.readSkill("owner.demo", "demo.plugin", "demo.plugin.http-skill"))
+        } finally {
+            server.close()
+        }
+    }
+
+    private fun post(
+        port: Int,
+        path: String,
+        token: String?,
+        body: String,
+        pluginId: String? = null,
+        ownerId: String? = null,
+    ): Pair<Int, String> {
+        val connection = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = 2000
+            connection.readTimeout = 2000
+            connection.setRequestProperty("Content-Type", "application/json")
+            if (token != null) connection.setRequestProperty("x-eta-host-token", token)
+            if (pluginId != null) connection.setRequestProperty("x-eta-plugin-id", pluginId)
+            if (ownerId != null) connection.setRequestProperty("x-eta-plugin-owner", ownerId)
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            return status to text
+        } finally {
+            connection.disconnect()
+        }
+    }
+}

@@ -39,6 +39,9 @@ internal object SubagentProfileCatalog {
         SubagentProfile.BUILTIN_PROFILES.forEach { profile ->
             merged[profile.name] = profile
         }
+        sidecarProfiles().forEach { profile ->
+            merged.putIfAbsent(profile.name, profile)
+        }
         discoverCustomProfiles(agentsDir).forEach { custom ->
             val existing = merged[custom.name]
             if (existing != null && existing.builtin && !custom.override) {
@@ -47,6 +50,23 @@ internal object SubagentProfileCatalog {
             merged[custom.name] = custom
         }
         return merged.values.toList()
+    }
+
+    /** 侧车插件通过宿主回调注册的代理只在所属插件仍启用且获授权时可见。 */
+    private fun sidecarProfiles(): List<SubagentProfile> {
+        val records = io.github.mangi.eta.plugin.EtaSidecarHostRegistry.listAgents()
+        if (records.isEmpty()) return emptyList()
+        val host = io.github.mangi.eta.plugin.EtaKernel.pluginHost() ?: return emptyList()
+        val activeOwners = runCatching {
+            host.status().asSequence()
+                .filter { it.external && it.state == io.github.mangi.eta.plugin.PluginHost.PluginState.ENABLED }
+                .map { it.ownerId }
+                .filter { owner ->
+                    io.github.mangi.eta.plugin.PluginCapability.SIDECAR_PLUGIN in host.grantedCapabilities(owner)
+                }
+                .toSet()
+        }.getOrDefault(emptySet())
+        return records.mapNotNull { if (it.ownerId in activeOwners) it.profile else null }
     }
 
     fun listCustom(agentsDir: File = defaultAgentsDir()): List<SubagentProfile> =

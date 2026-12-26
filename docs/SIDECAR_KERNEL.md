@@ -147,4 +147,12 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - `EtaSidecarRuntime.PUBLIC_METHODS` 放行 `node.diagnostics`（r89 侧车已有该方法，此前被 Kotlin 白名单拦截）。
   - 新增 `sidecar/node/cordis-scope.test.mjs` 覆盖隔离/扩展/拦截/嵌套 Fiber 生命周期、跨插件宿主服务共享与卸载清理、回环宿主回调；修复嵌套 Fiber 自引用 thenable 永不 resolve 与卸载子插件后服务经外层服务表泄漏两个问题。
   - 边界：Android 主内核侧回调端点与 `sessions/agents/skills` 写入 Eta Agent/技能/Prompt 主链路尚未接线（当前由 Node 测试中的假回环宿主验证协议）；`hostServices` 仍是侧车内存态。
-- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、Android 宿主回调端点接线与 Eta 主链路技能/代理互通；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
+- r93 Android 宿主回调端点与 Eta 主链路互通
+  - 新增 `EtaSidecarHostBridge`（`EtaSidecarHostBridge.kt`）：在主内核进程内启动只绑定 `127.0.0.1` 的极简 HTTP/1.1 端点 `POST /host`，每次启动生成 32 字节随机令牌；`EtaLinuxSidecarHost` 把回调地址传给 Node 侧车，令牌写入 rootfs `/opt/eta-sidecar/host-token`（权限 `0600`）并通过 `--host-token-file` 读取，避免令牌出现在命令行。
+  - 应用进程重启后，既有 Node 侧车进程通过新 RPC `host.configure` 热更新回调地址与令牌并重新同步宿主目录；配置失败或脚本/插件变化时才停旧进程重启。`EtaLinuxSidecarHost.stop()` 同时关闭回环端点并清空插件写回注册表。
+  - 回调协议方法白名单：`host.info`、`host.snapshot`、`skills.list/read`、`agents.list/read`、`sessions.list`（只读），以及 `skills.register/unregister`、`agents.register/unregister`（写回）。每次调用校验令牌与载荷/结果大小（256 KiB / 512 KiB）；写回还要求携带 `x-eta-plugin-id` / `x-eta-plugin-owner` 且所属外部插件处于启用态并获授 `sidecar_plugin`，否则返回 `HOST_CALL_FORBIDDEN`。
+  - 侧车启动与全量重载时调用 `host.snapshot` 预热共享宿主目录：`ctx.skills.list/get`、`ctx.agents.list/get`、`ctx.sessions.list` 可同时看到 Eta 已安装技能、代理与运行中子代理会话；`ctx.host.call()` 保留通用只读调用入口并附带插件身份头。
+  - 插件调用 `ctx.skills.register` / `ctx.agents.register` 时除写入侧车共享存储外，异步镜像到宿主注册表（卸载或 dispose 时同步注销）。Eta 技能索引（`EtaKernel.skillEntries`）会合并宿主注册的技能并通过 `pluginSkill` 读取正文；`SubagentProfileCatalog.listAll` 会合并注册代理为 `plugin-<slug>-<hash>` 只读代理（禁用写文件/终端与 GUI，仅随所属插件启用可见）。
+  - 宿主新增 `SubagentSessionStore.activeSummaries()` 与 `sessions.list` 快照；`EtaSidecarHostBridgeTest` 覆盖回调协议、令牌/路径/JSON 校验、写回权限与注册表限额，`cordis-scope.test.mjs` 扩展覆盖宿主目录预热、插件头与写回镜像。
+  - 边界：`sessions` 仍以侧车本地会话存储为主，Eta 运行中子代理会话目前为只读列表；`attachments` 保持只读空实现；宿主写回注册表是进程内内存态，不落盘，侧车停止或进程重启后由插件重新注册。
+- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、侧车附件/会话双向持久化与 DSH 远端任务编排服务；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

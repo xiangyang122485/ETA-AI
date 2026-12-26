@@ -1,0 +1,741 @@
+package io.github.mangi.eta.plugin
+
+import android.content.Context
+import io.github.mangi.eta.agent.subagent.SubagentProfile
+import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
+import io.github.mangi.eta.agent.subagent.SubagentSessionStore
+import io.github.mangi.eta.kernel.EtaCoreKernel
+import io.github.mangi.eta.kernel.EtaHostServiceKeys
+import io.github.mangi.eta.kernel.EtaSkillCatalog
+import java.io.BufferedInputStream
+import java.io.Closeable
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class EtaSidecarHostBridgeException(val code: String, message: String) : RuntimeException(message)
+
+/** 侧车通过回环回调读取 Eta 宿主目录的只读视图；不暴露文件路径与密钥。 */
+internal interface EtaSidecarHostCatalog {
+    fun hostInfo(): JSONObject
+    fun listSkills(): List<JSONObject>
+    fun readSkill(id: String): JSONObject?
+    fun listAgents(): List<JSONObject>
+    fun readAgent(id: String): JSONObject?
+    fun listSessions(): List<JSONObject>
+}
+
+internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatalog {
+    private val app = context.applicationContext
+
+    private fun skillCatalog(): EtaSkillCatalog =
+        runCatching { EtaCoreKernel.services.get(EtaHostServiceKeys.SKILLS) }.getOrNull()
+            ?: AndroidSkillCatalog(app)
+
+    override fun hostInfo(): JSONObject {
+        val fromService = runCatching { EtaCoreKernel.services.get(EtaHostServiceKeys.HOST_INFO).info() }.getOrNull()
+        if (fromService != null) {
+            return JSONObject()
+                .put("applicationId", fromService.applicationId)
+                .put("versionName", fromService.versionName)
+                .put("versionCode", fromService.versionCode)
+        }
+        val packageInfo = app.packageManager.getPackageInfo(app.packageName, 0)
+        return JSONObject()
+            .put("applicationId", app.packageName)
+            .put("versionName", packageInfo.versionName.orEmpty())
+            .put("versionCode", packageInfo.longVersionCode)
+    }
+
+    override fun listSkills(): List<JSONObject> = runCatching {
+        skillCatalog().list().take(MAX_CATALOG_ITEMS).map { skill ->
+            JSONObject()
+                .put("id", skill.id)
+                .put("name", skill.name)
+                .put("description", skill.description)
+                .put("source", "eta")
+        }
+    }.getOrDefault(emptyList())
+
+    override fun readSkill(id: String): JSONObject? = runCatching {
+        val skill = skillCatalog().read(id) ?: return@runCatching null
+        JSONObject()
+            .put("id", skill.id)
+            .put("name", skill.name)
+            .put("body", skill.bodyMarkdown)
+            .put("references", JSONArray(skill.references))
+            .put("source", "eta")
+    }.getOrNull()
+
+    override fun listAgents(): List<JSONObject> = runCatching {
+        SubagentProfileCatalog.listAll()
+            .take(MAX_CATALOG_ITEMS)
+            .map { profile ->
+                JSONObject()
+                    .put("id", profile.name)
+                    .put("name", profile.displayName)
+                    .put("description", profile.localizedSummary())
+                    .put("whenToUse", profile.whenToUse)
+                    .put("builtin", profile.builtin)
+                    .put("source", "eta")
+            }
+    }.getOrDefault(emptyList())
+
+    override fun readAgent(id: String): JSONObject? = runCatching {
+        val profile = SubagentProfileCatalog.get(id) ?: return@runCatching null
+        JSONObject()
+            .put("id", profile.name)
+            .put("name", profile.displayName)
+            .put("description", profile.localizedSummary())
+            .put("whenToUse", profile.whenToUse)
+            .put("prompt", profile.roleInstruction)
+            .put("builtin", profile.builtin)
+            .put("source", "eta")
+    }.getOrNull()
+
+    override fun listSessions(): List<JSONObject> = runCatching {
+        SubagentSessionStore.activeSummaries().take(MAX_CATALOG_ITEMS).map { session ->
+            JSONObject()
+                .put("id", session.subagentId)
+                .put("agentId", session.agentId ?: JSONObject.NULL)
+                .put("sessionScopeKey", session.sessionScopeKey)
+                .put("parentRunId", session.parentRunId)
+                .put("running", session.running)
+                .put("source", "eta-subagent")
+        }
+    }.getOrDefault(emptyList())
+
+    private companion object {
+        const val MAX_CATALOG_ITEMS = 128
+    }
+}
+
+/**
+ * 侧车插件通过宿主回调写回的技能与代理注册表。
+ * 条目按 owner + 侧车插件 id 归属，随插件卸载或侧车停止清理，不落盘。
+ */
+internal object EtaSidecarHostRegistry {
+    private const val MAX_SKILLS_PER_PLUGIN = 32
+    private const val MAX_AGENTS_PER_PLUGIN = 32
+    private const val MAX_TOTAL_SKILLS = 128
+    private const val MAX_TOTAL_AGENTS = 128
+    private const val MAX_SKILL_BODY_BYTES = 64 * 1024
+    private const val MAX_DESCRIPTION_CHARS = 600
+    private const val MAX_SKILL_NAME_CHARS = 120
+    private const val MAX_REFERENCES = 32
+    private const val MAX_REFERENCE_CHARS = 500
+    private const val MAX_AGENT_PROMPT_CHARS = 24_000
+    private const val MAX_AGENT_TOOLS = 64
+    private val ORIGIN_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    private val PLUGIN_ID_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
+    private val FORBIDDEN_AGENT_PROFILE_PATTERN = Regex("[^a-z0-9-]")
+
+    data class Key(val ownerId: String, val pluginId: String, val id: String)
+
+    data class SkillRecord(
+        val ownerId: String,
+        val pluginId: String,
+        val skillId: String,
+        val name: String,
+        val description: String,
+        val body: String,
+        val references: List<String>,
+    )
+
+    data class AgentRecord(
+        val ownerId: String,
+        val pluginId: String,
+        val rawId: String,
+        val profile: SubagentProfile,
+    )
+
+    private val lock = Any()
+    private val skills = LinkedHashMap<Key, SkillRecord>()
+    private val agents = LinkedHashMap<Key, AgentRecord>()
+
+    fun registerSkill(ownerId: String, pluginId: String, payload: JSONObject): SkillRecord {
+        requireOrigin(ownerId, pluginId)
+        val rawName = firstNonBlank(payload, "name", "id")
+            ?: throw IllegalArgumentException("skill name is required")
+        val name = rawName.take(MAX_SKILL_NAME_CHARS)
+        val slug = slugify(rawName, 40, allowDot = false)
+            ?: throw IllegalArgumentException("skill name cannot be normalized")
+        val skillId = "$pluginId.$slug".take(120)
+        val description = firstNonBlank(payload, "description", "summary", "whenToUse").orEmpty().take(MAX_DESCRIPTION_CHARS)
+        val rawBody = firstNonBlank(payload, "body", "content", "instructions", "prompt", "text", "markdown").orEmpty()
+        val body = rawBody.ifBlank { description }
+        if (body.isBlank()) throw IllegalArgumentException("skill body is required")
+        if (body.toByteArray(Charsets.UTF_8).size > MAX_SKILL_BODY_BYTES) {
+            throw EtaSidecarHostBridgeException("HOST_SERVICE_LIMIT", "skill body exceeds limit")
+        }
+        val references = parseStringArray(payload.optJSONArray("references"), MAX_REFERENCES, MAX_REFERENCE_CHARS)
+        val record = SkillRecord(ownerId, pluginId, skillId, name, description, body, references)
+        val key = Key(ownerId, pluginId, skillId)
+        synchronized(lock) {
+            val existing = skills[key]
+            if (existing == null) {
+                val perPlugin = skills.keys.count { it.ownerId == ownerId && it.pluginId == pluginId }
+                if (perPlugin >= MAX_SKILLS_PER_PLUGIN || skills.size >= MAX_TOTAL_SKILLS) {
+                    throw EtaSidecarHostBridgeException("HOST_SERVICE_LIMIT", "too many sidecar skills")
+                }
+            }
+            skills[key] = record
+        }
+        return record
+    }
+
+    fun unregisterSkill(ownerId: String, pluginId: String, nameOrId: String): Boolean {
+        val target = nameOrId.trim()
+        if (target.isEmpty()) return false
+        synchronized(lock) {
+            val key = skills.entries.firstOrNull { (key, value) ->
+                key.ownerId == ownerId && key.pluginId == pluginId &&
+                    (value.skillId == target || value.name == target || value.name.equals(target, ignoreCase = true))
+            }?.key ?: return false
+            skills.remove(key)
+            return true
+        }
+    }
+
+    fun listSkills(ownerId: String? = null): List<SkillRecord> = synchronized(lock) {
+        skills.values.filter { ownerId == null || it.ownerId == ownerId }
+    }
+
+    fun readSkill(ownerId: String, pluginId: String, skillId: String): SkillRecord? = synchronized(lock) {
+        skills[Key(ownerId, pluginId, skillId)]
+    }
+
+    fun registerAgent(ownerId: String, pluginId: String, payload: JSONObject): AgentRecord {
+        requireOrigin(ownerId, pluginId)
+        val rawId = firstNonBlank(payload, "id", "name")
+            ?: throw IllegalArgumentException("agent id is required")
+        val slug = slugify(rawId, 24, allowDot = false)
+            ?: throw IllegalArgumentException("agent id cannot be normalized")
+        val profileName = agentProfileName(pluginId, slug)
+        val displayName = firstNonBlank(payload, "name", "id") ?: rawId
+        val description = firstNonBlank(payload, "description", "summary", "whenToUse")
+            .orEmpty()
+            .ifBlank { displayName }
+            .take(MAX_DESCRIPTION_CHARS)
+        val whenToUse = firstNonBlank(payload, "whenToUse", "when_to_use", "description", "summary")
+            .orEmpty()
+            .ifBlank { description }
+            .take(MAX_DESCRIPTION_CHARS)
+        val prompt = firstNonBlank(payload, "prompt", "systemPrompt", "instructions", "roleInstruction", "body", "content")
+            .orEmpty()
+            .ifBlank { description }
+            .take(MAX_AGENT_PROMPT_CHARS)
+        val tools = parseStringArray(payload.optJSONArray("tools"), MAX_AGENT_TOOLS, 80)
+        val disallowed = parseStringArray(payload.optJSONArray("disallowedTools"), MAX_AGENT_TOOLS, 80)
+        val skillIds = parseStringArray(payload.optJSONArray("skills"), MAX_AGENT_TOOLS, 120)
+        val profile = SubagentProfile(
+            name = profileName,
+            summary = description,
+            whenToUse = whenToUse,
+            toolHighlights = emptyList(),
+            roleInstruction = prompt,
+            allowWriteFilesAndTerminal = false,
+            builtin = false,
+            override = false,
+            explicitTools = tools.takeIf { it.isNotEmpty() }?.toSet(),
+            disallowedTools = disallowed.toSet(),
+            guiAccess = false,
+            group = "插件",
+            roleName = displayName.take(60),
+            emoji = firstNonBlank(payload, "emoji")?.take(8),
+            modelId = firstNonBlank(payload, "modelId", "model")?.take(120),
+            skillIds = skillIds.takeIf { it.isNotEmpty() }?.toSet(),
+        )
+        val record = AgentRecord(ownerId, pluginId, rawId, profile)
+        val key = Key(ownerId, pluginId, profileName)
+        synchronized(lock) {
+            val existing = agents[key]
+            if (existing == null) {
+                val perPlugin = agents.keys.count { it.ownerId == ownerId && it.pluginId == pluginId }
+                if (perPlugin >= MAX_AGENTS_PER_PLUGIN || agents.size >= MAX_TOTAL_AGENTS) {
+                    throw EtaSidecarHostBridgeException("HOST_SERVICE_LIMIT", "too many sidecar agents")
+                }
+            }
+            agents[key] = record
+        }
+        return record
+    }
+
+    fun unregisterAgent(ownerId: String, pluginId: String, idOrName: String): Boolean {
+        val target = idOrName.trim()
+        if (target.isEmpty()) return false
+        synchronized(lock) {
+            val key = agents.entries.firstOrNull { (key, value) ->
+                key.ownerId == ownerId && key.pluginId == pluginId &&
+                    (value.profile.name == target || value.rawId == target || value.profile.roleName == target)
+            }?.key ?: return false
+            agents.remove(key)
+            return true
+        }
+    }
+
+    fun listAgents(ownerId: String? = null): List<AgentRecord> = synchronized(lock) {
+        agents.values.filter { ownerId == null || it.ownerId == ownerId }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            skills.clear()
+            agents.clear()
+        }
+    }
+
+    private fun requireOrigin(ownerId: String, pluginId: String) {
+        require(ORIGIN_PATTERN.matches(ownerId)) { "plugin owner is invalid" }
+        require(PLUGIN_ID_PATTERN.matches(pluginId)) { "plugin id is invalid" }
+    }
+
+    private fun slugify(raw: String, maxChars: Int, allowDot: Boolean): String? {
+        val lowered = raw.trim().lowercase()
+        if (lowered.isEmpty()) return null
+        val kept = buildString {
+            var lastWasDash = false
+            for (ch in lowered) {
+                if (ch in 'a'..'z' || ch in '0'..'9') {
+                    append(ch)
+                    lastWasDash = false
+                } else if (ch == '.' && allowDot) {
+                    if (isNotEmpty() && last() != '.') append('.')
+                    lastWasDash = false
+                } else if (!lastWasDash && isNotEmpty()) {
+                    append('-')
+                    lastWasDash = true
+                }
+            }
+        }.trim('-', '.')
+        if (kept.isEmpty()) return null
+        return kept.take(maxChars).trim('-', '.').ifEmpty { null }
+    }
+
+    private fun agentProfileName(pluginId: String, slug: String): String {
+        val hash = Integer.toHexString((pluginId + ":" + slug).hashCode())
+            .padStart(8, '0')
+            .takeLast(6)
+        val prefix = "plugin-"
+        val suffix = "-$hash"
+        val room = 48 - prefix.length - suffix.length
+        val base = slug.take(room).trim('-').ifEmpty { "agent" }
+        return (prefix + base + suffix).replace(FORBIDDEN_AGENT_PROFILE_PATTERN, "-").take(48)
+    }
+
+    private fun firstNonBlank(payload: JSONObject, vararg keys: String): String? {
+        for (key in keys) {
+            val value = payload.opt(key)
+            if (value is String && value.trim().isNotEmpty()) return value.trim()
+        }
+        return null
+    }
+
+    private fun parseStringArray(array: JSONArray?, maxItems: Int, maxChars: Int): List<String> {
+        if (array == null) return emptyList()
+        val result = ArrayList<String>()
+        for (index in 0 until array.length()) {
+            if (result.size >= maxItems) break
+            val raw = array.opt(index)
+            if (raw is String && raw.trim().isNotEmpty()) result += raw.trim().take(maxChars)
+        }
+        return result
+    }
+}
+
+internal object EtaSidecarHostBridgeAuthorization {
+    private val ORIGIN_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+    private val PLUGIN_ID_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
+
+    fun authorize(ownerId: String, pluginId: String, capability: String): Boolean {
+        if (!ORIGIN_PATTERN.matches(ownerId) || !PLUGIN_ID_PATTERN.matches(pluginId)) return false
+        val host = EtaKernel.pluginHost() ?: return false
+        if (runCatching { host.activationGeneration(ownerId) }.getOrNull() == null) return false
+        val grants = runCatching { host.grantedCapabilities(ownerId) }.getOrNull() ?: return false
+        return PluginCapability.SIDECAR_PLUGIN in grants && capability in grants
+    }
+}
+
+internal class EtaSidecarHostBridgeDispatcher(
+    private val catalog: EtaSidecarHostCatalog,
+    private val authorize: (ownerId: String, pluginId: String, capability: String) -> Boolean =
+        { ownerId, pluginId, capability -> EtaSidecarHostBridgeAuthorization.authorize(ownerId, pluginId, capability) },
+) {
+    fun handle(method: String, params: JSONObject, pluginId: String?, ownerId: String?): String {
+        if (!METHOD_PATTERN.matches(method)) return failure("HOST_METHOD_INVALID", "host method is invalid")
+        if (params.toString().toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
+            return failure("HOST_PAYLOAD_TOO_LARGE", "host payload exceeds limit")
+        }
+        val envelope = try {
+            JSONObject().put("ok", true).put("result", route(method, params, pluginId, ownerId))
+        } catch (error: EtaSidecarHostBridgeException) {
+            failureJson(error.code, error.message?.take(240) ?: "host call failed")
+        } catch (error: IllegalArgumentException) {
+            failureJson("HOST_PAYLOAD_INVALID", error.message?.take(240) ?: "host payload is invalid")
+        } catch (error: Throwable) {
+            failureJson("HOST_SERVICE_FAILED", error.message?.take(240) ?: "host service failed")
+        }
+        if (envelope.toString().toByteArray(Charsets.UTF_8).size > MAX_RESULT_BYTES) {
+            return failure("HOST_RESULT_TOO_LARGE", "host result exceeds limit")
+        }
+        return envelope.toString()
+    }
+
+    private fun route(method: String, params: JSONObject, pluginId: String?, ownerId: String?): Any {
+        return when (method) {
+            "host.info" -> catalog.hostInfo()
+            "skills.list" -> JSONArray(catalog.listSkills())
+            "skills.read" -> {
+                val id = requireParam(params, "id").take(120)
+                catalog.readSkill(id) ?: throw EtaSidecarHostBridgeException("SKILL_NOT_FOUND", "skill $id is not installed")
+            }
+            "agents.list" -> JSONArray(catalog.listAgents())
+            "agents.read" -> {
+                val id = requireParam(params, "id").take(120)
+                catalog.readAgent(id) ?: throw EtaSidecarHostBridgeException("AGENT_NOT_FOUND", "agent $id is not defined")
+            }
+            "sessions.list" -> JSONArray(catalog.listSessions())
+            "host.snapshot" -> buildSnapshot()
+            "skills.register" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val skill = params.optJSONObject("skill")
+                    ?: throw IllegalArgumentException("skill must be an object")
+                val record = EtaSidecarHostRegistry.registerSkill(owner.first, owner.second, skill)
+                JSONObject()
+                    .put("registered", true)
+                    .put("id", record.skillId)
+                    .put("name", record.name)
+                    .put("pluginId", record.pluginId)
+                    .put("owner", record.ownerId)
+            }
+            "skills.unregister" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val name = requireParam(params, "name").take(120)
+                JSONObject().put("removed", EtaSidecarHostRegistry.unregisterSkill(owner.first, owner.second, name))
+            }
+            "agents.register" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val agent = params.optJSONObject("agent")
+                    ?: throw IllegalArgumentException("agent must be an object")
+                val record = EtaSidecarHostRegistry.registerAgent(owner.first, owner.second, agent)
+                JSONObject()
+                    .put("registered", true)
+                    .put("id", record.profile.name)
+                    .put("name", record.profile.displayName)
+                    .put("pluginId", record.pluginId)
+                    .put("owner", record.ownerId)
+            }
+            "agents.unregister" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                JSONObject().put("removed", EtaSidecarHostRegistry.unregisterAgent(owner.first, owner.second, id))
+            }
+            else -> throw EtaSidecarHostBridgeException("HOST_METHOD_UNKNOWN", "unknown host method: $method")
+        }
+    }
+
+    private fun buildSnapshot(): JSONObject {
+        val skills = JSONArray()
+        for (meta in catalog.listSkills().take(MAX_SNAPSHOT_SKILLS)) {
+            val copy = JSONObject(meta.toString())
+            val id = meta.optString("id")
+            if (id.isNotBlank()) {
+                val detail = runCatching { catalog.readSkill(id) }.getOrNull()
+                if (detail != null) {
+                    val body = detail.optString("body")
+                    if (body.isNotBlank()) copy.put("body", body.take(MAX_SNAPSHOT_SKILL_BODY))
+                    val references = detail.optJSONArray("references")
+                    if (references != null) copy.put("references", references)
+                }
+            }
+            skills.put(copy)
+        }
+        val agents = JSONArray()
+        for (meta in catalog.listAgents().take(MAX_SNAPSHOT_AGENTS)) {
+            val copy = JSONObject(meta.toString())
+            val id = meta.optString("id")
+            if (id.isNotBlank()) {
+                val detail = runCatching { catalog.readAgent(id) }.getOrNull()
+                val prompt = detail?.optString("prompt").orEmpty()
+                if (prompt.isNotBlank()) copy.put("prompt", prompt.take(MAX_SNAPSHOT_AGENT_PROMPT))
+            }
+            agents.put(copy)
+        }
+        val sessions = JSONArray()
+        catalog.listSessions().take(MAX_SNAPSHOT_SESSIONS).forEach { sessions.put(it) }
+        return JSONObject()
+            .put("host", catalog.hostInfo())
+            .put("skills", skills)
+            .put("agents", agents)
+            .put("sessions", sessions)
+    }
+
+    private fun requireAuthorized(ownerId: String?, pluginId: String?, capability: String): Pair<String, String> {
+        val owner = ownerId?.trim().orEmpty()
+        val plugin = pluginId?.trim().orEmpty()
+        if (owner.isEmpty() || plugin.isEmpty()) {
+            throw EtaSidecarHostBridgeException("HOST_CALL_FORBIDDEN", "host write requires plugin identity")
+        }
+        if (!authorize(owner, plugin, capability)) {
+            throw EtaSidecarHostBridgeException("HOST_CALL_FORBIDDEN", "plugin $owner/$plugin lacks $capability")
+        }
+        return owner to plugin
+    }
+
+    private fun requireParam(params: JSONObject, key: String): String {
+        val value = params.optString(key).trim()
+        require(value.isNotEmpty()) { "$key is required" }
+        return value
+    }
+
+    companion object {
+        const val MAX_PAYLOAD_BYTES = 256 * 1024
+        const val MAX_RESULT_BYTES = 512 * 1024
+        private const val MAX_SNAPSHOT_SKILLS = 24
+        private const val MAX_SNAPSHOT_SKILL_BODY = 16_000
+        private const val MAX_SNAPSHOT_AGENTS = 32
+        private const val MAX_SNAPSHOT_AGENT_PROMPT = 4_000
+        private const val MAX_SNAPSHOT_SESSIONS = 64
+        private val METHOD_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9._-]{0,63}$")
+
+        private fun failureJson(code: String, message: String): JSONObject = JSONObject()
+            .put("ok", false)
+            .put("error", JSONObject().put("code", code).put("message", message))
+
+        private fun failure(code: String, message: String): String = failureJson(code, message).toString()
+    }
+}
+
+/** 极简回环 HTTP/1.1 服务：只接受带令牌的 POST /host，单请求即关闭连接，不引入 Android 外部依赖。 */
+internal class EtaSidecarHostBridgeServer(
+    private val dispatcher: EtaSidecarHostBridgeDispatcher,
+    private val token: String,
+) : Closeable {
+    private val running = AtomicBoolean(false)
+    @Volatile private var serverSocket: ServerSocket? = null
+    private var executor: ExecutorService? = null
+
+    val port: Int
+        get() = serverSocket?.localPort ?: -1
+
+    fun start(): Int {
+        require(token.length >= 16) { "host bridge token is too short" }
+        val socket = ServerSocket()
+        socket.reuseAddress = true
+        socket.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 16)
+        serverSocket = socket
+        running.set(true)
+        executor = Executors.newFixedThreadPool(4) { runnable ->
+            Thread(runnable, "eta-sidecar-host-bridge").apply { isDaemon = true }
+        }
+        Thread({ acceptLoop(socket) }, "eta-sidecar-host-bridge-accept").apply { isDaemon = true }.start()
+        return socket.localPort
+    }
+
+    private fun acceptLoop(socket: ServerSocket) {
+        while (running.get()) {
+            val client = try {
+                socket.accept()
+            } catch (error: SocketException) {
+                if (!running.get()) break
+                continue
+            } catch (_: Throwable) {
+                if (!running.get()) break
+                continue
+            }
+            val pool = executor
+            if (pool == null || pool.isShutdown) {
+                runCatching { client.close() }
+                break
+            }
+            runCatching { pool.execute { handleClient(client) } }.onFailure { runCatching { client.close() } }
+        }
+    }
+
+    private fun handleClient(client: Socket) {
+        client.use { socket ->
+            socket.soTimeout = SOCKET_TIMEOUT_MS
+            val input = BufferedInputStream(socket.getInputStream())
+            val headerText = readHeaders(input) ?: return
+            val lines = headerText.split("\r\n")
+            val requestLine = lines.firstOrNull()?.split(" ") ?: return
+            val method = requestLine.getOrNull(0).orEmpty()
+            val path = requestLine.getOrNull(1).orEmpty().substringBefore('?')
+            val headers = HashMap<String, String>()
+            for (line in lines.drop(1)) {
+                val colon = line.indexOf(':')
+                if (colon <= 0) continue
+                headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+            }
+            if (method != "POST" || path != "/host") {
+                writeJson(socket, 404, errorEnvelope("HOST_NOT_FOUND", "not found"))
+                return
+            }
+            val provided = headers["x-eta-host-token"].orEmpty()
+            if (!MessageDigest.isEqual(provided.toByteArray(Charsets.UTF_8), token.toByteArray(Charsets.UTF_8))) {
+                writeJson(socket, 401, errorEnvelope("HOST_UNAUTHORIZED", "invalid host callback token"))
+                return
+            }
+            val length = headers["content-length"]?.toIntOrNull()
+            if (length == null || length <= 0) {
+                writeJson(socket, 411, errorEnvelope("HOST_PAYLOAD_INVALID", "content-length is required"))
+                return
+            }
+            if (length > MAX_REQUEST_BYTES) {
+                writeJson(socket, 413, errorEnvelope("HOST_PAYLOAD_TOO_LARGE", "request body exceeds limit"))
+                return
+            }
+            val body = readFully(input, length) ?: return
+            val request = runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull()
+            if (request == null) {
+                writeJson(socket, 400, errorEnvelope("HOST_PAYLOAD_INVALID", "request must be a JSON object"))
+                return
+            }
+            val rpcMethod = request.optString("method").trim()
+            val params = when {
+                !request.has("params") || request.isNull("params") -> JSONObject()
+                request.optJSONObject("params") != null -> request.getJSONObject("params")
+                else -> {
+                    writeJson(socket, 400, errorEnvelope("HOST_PAYLOAD_INVALID", "params must be a JSON object"))
+                    return
+                }
+            }
+            val envelope = runCatching {
+                dispatcher.handle(
+                    method = rpcMethod,
+                    params = params,
+                    pluginId = headers["x-eta-plugin-id"],
+                    ownerId = headers["x-eta-plugin-owner"],
+                )
+            }.getOrElse { error ->
+                errorEnvelope("HOST_SERVICE_FAILED", error.message?.take(240) ?: "host bridge failed")
+            }
+            writeJson(socket, 200, envelope)
+        }
+    }
+
+    private fun readHeaders(input: InputStream): String? {
+        val bytes = ArrayList<Byte>(256)
+        var matched = 0
+        val terminator = byteArrayOf(13, 10, 13, 10)
+        while (bytes.size < MAX_HEADER_BYTES) {
+            val next = input.read()
+            if (next < 0) return null
+            bytes.add(next.toByte())
+            if (next.toByte() == terminator[matched]) {
+                matched += 1
+                if (matched == terminator.size) {
+                    val array = bytes.toByteArray()
+                    return String(array, 0, array.size - terminator.size, Charsets.ISO_8859_1)
+                }
+            } else {
+                matched = if (next.toByte() == terminator[0]) 1 else 0
+            }
+        }
+        return null
+    }
+
+    private fun readFully(input: InputStream, length: Int): ByteArray? {
+        val buffer = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(buffer, offset, length - offset)
+            if (read < 0) return null
+            offset += read
+        }
+        return buffer
+    }
+
+    private fun writeJson(socket: Socket, status: Int, body: String) {
+        val payload = body.toByteArray(Charsets.UTF_8)
+        val reason = when (status) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            404 -> "Not Found"
+            411 -> "Length Required"
+            413 -> "Payload Too Large"
+            else -> "Internal Server Error"
+        }
+        val header = buildString {
+            append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Content-Length: ").append(payload.size).append("\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("Connection: close\r\n")
+            append("\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+        val output = socket.getOutputStream()
+        output.write(header)
+        output.write(payload)
+        output.flush()
+    }
+
+    override fun close() {
+        running.set(false)
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        runCatching { executor?.shutdownNow() }
+        executor = null
+    }
+
+    private fun errorEnvelope(code: String, message: String): String = JSONObject()
+        .put("ok", false)
+        .put("error", JSONObject().put("code", code).put("message", message))
+        .toString()
+
+    private companion object {
+        const val MAX_HEADER_BYTES = 16 * 1024
+        const val MAX_REQUEST_BYTES = 256 * 1024
+        const val SOCKET_TIMEOUT_MS = 5_000
+    }
+}
+
+/** Android 主内核侧的回调端点持有者；与内置 Node 侧车同进程生命周期。 */
+internal object EtaSidecarHostBridge {
+    data class Endpoint(val callbackUrl: String, val port: Int, val token: String)
+
+    private val lock = Any()
+    private var server: EtaSidecarHostBridgeServer? = null
+    private var endpoint: Endpoint? = null
+
+    fun ensureStarted(context: Context): Endpoint = synchronized(lock) {
+        endpoint?.let { return it }
+        val app = context.applicationContext
+        val freshToken = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { byte -> "%02x".format(byte) }
+        val dispatcher = EtaSidecarHostBridgeDispatcher(AndroidSidecarHostCatalog(app))
+        EtaSidecarHostRegistry.clear()
+        val created = EtaSidecarHostBridgeServer(dispatcher, freshToken)
+        val port = created.start()
+        server = created
+        val ready = Endpoint(callbackUrl = "http://127.0.0.1:$port/host", port = port, token = freshToken)
+        endpoint = ready
+        ready
+    }
+
+    fun stop() {
+        synchronized(lock) {
+            runCatching { server?.close() }
+            server = null
+            endpoint = null
+            EtaSidecarHostRegistry.clear()
+        }
+    }
+
+    fun clearRegistrations() {
+        EtaSidecarHostRegistry.clear()
+    }
+
+    fun isRunning(): Boolean = synchronized(lock) { server != null }
+}

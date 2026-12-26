@@ -8,6 +8,7 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.kernel.EtaNodeSidecarKernel
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.EtaSidecarHostBridge
 import io.github.mangi.eta.plugin.EtaSidecarPluginDeployer
 import io.github.mangi.eta.plugin.EtapPackageLoader
 import io.github.mangi.eta.plugin.PluginCapability
@@ -55,6 +56,7 @@ internal object EtaLinuxSidecarHost {
     private const val HOST_DIR = "/opt/eta-sidecar"
     private const val GUEST_SCRIPT = "$HOST_DIR/eta-sidecar.mjs"
     private const val GUEST_TOKEN_FILE = "$HOST_DIR/token"
+    private const val GUEST_HOST_TOKEN_FILE = "$HOST_DIR/host-token"
     private const val GUEST_PLUGINS_DIR = "$HOST_DIR/plugins"
     private const val GUEST_DATA_DIR = "$HOST_DIR/plugin-data"
     private const val SAMPLE_MANIFEST_ASSET = "sidecar/plugins/eta.sample.text/plugin.json"
@@ -96,9 +98,17 @@ internal object EtaLinuxSidecarHost {
         )
         if (!envReady) return baseState.copy(error = "LINUX_ENVIRONMENT_NOT_READY", detail = rootfs.absolutePath)
         if (!nodeReady) return baseState.copy(error = "NODE_RUNTIME_MISSING", detail = distribution.wireName)
+        val hostBridge = try {
+            EtaSidecarHostBridge.ensureStarted(app)
+        } catch (bridgeError: Throwable) {
+            return baseState.copy(
+                error = "HOST_BRIDGE_FAILED",
+                detail = bridgeError.message?.take(160) ?: bridgeError.javaClass.simpleName,
+            )
+        }
 
         val deployment = try {
-            prepareRootfs(app, rootfs, token)
+            prepareRootfs(app, rootfs, token, hostBridge)
         } catch (prepError: Throwable) {
             return baseState.copy(
                 error = "HOST_WRITE_FAILED",
@@ -118,9 +128,22 @@ internal object EtaLinuxSidecarHost {
             val digestMatches = prefs.getString(KEY_PLUGINS_DIGEST, null) == deployment.digest
             val previousPlugins = decodePluginDigests(prefs.getString(KEY_PLUGIN_DIGESTS, null))
             val hotReloadable = !deployment.scriptChanged && !deployment.tokenChanged
-            if (status?.running == true && hotReloadable &&
-                waitForHealth(normalizedEndpoint, token, EXISTING_HEALTH_POLL_ATTEMPTS)
-            ) {
+            val bridgeReconfigured = status?.running == true && hotReloadable &&
+                waitForHealth(normalizedEndpoint, token, EXISTING_HEALTH_POLL_ATTEMPTS) &&
+                runCatching {
+                    EtaNodeSidecarKernel(
+                        endpoint = normalizedEndpoint,
+                        token = token,
+                        timeoutMs = 1200,
+                    ).call(
+                        "host.configure",
+                        JSONObject()
+                            .put("callbackUrl", hostBridge.callbackUrl)
+                            .put("token", hostBridge.token)
+                            .toString(),
+                    )
+                }.isSuccess
+            if (bridgeReconfigured) {
                 if (digestMatches && previousPlugins == deployment.pluginDigests) {
                     return baseState.copy(running = true, taskId = existingId)
                 }
@@ -159,7 +182,7 @@ internal object EtaLinuxSidecarHost {
             prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).remove(KEY_PLUGIN_DIGESTS).apply()
         }
 
-        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE --plugins $GUEST_PLUGINS_DIR --data-dir $GUEST_DATA_DIR"
+        val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE --plugins $GUEST_PLUGINS_DIR --data-dir $GUEST_DATA_DIR --host-callback ${hostBridge.callbackUrl} --host-token-file $GUEST_HOST_TOKEN_FILE"
         val identity = if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
             ExecutionIdentity.USER
         } else {
@@ -225,6 +248,7 @@ internal object EtaLinuxSidecarHost {
             runCatching { supervisor(app, rootfs).stop(taskId) }
         }
         prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).remove(KEY_PLUGIN_DIGESTS).apply()
+        runCatching { EtaSidecarHostBridge.stop() }
     }
 
     private fun supervisor(app: Context, rootfs: File): DetachedTaskSupervisor = DetachedTaskSupervisor(
@@ -234,7 +258,12 @@ internal object EtaLinuxSidecarHost {
     )
 
     /** 写入侧车脚本、令牌和插件目录，返回部署摘要与按插件划分的摘要。 */
-    private fun prepareRootfs(app: Context, rootfs: File, token: String): SidecarDeployment {
+    private fun prepareRootfs(
+        app: Context,
+        rootfs: File,
+        token: String,
+        hostBridge: EtaSidecarHostBridge.Endpoint,
+    ): SidecarDeployment {
         val dir = File(rootfs, "opt/eta-sidecar")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建侧车目录")
         val script = File(dir, "eta-sidecar.mjs")
@@ -250,13 +279,21 @@ internal object EtaLinuxSidecarHost {
         if (tokenChanged) {
             tokenFile.writeText(token)
         }
+        val hostTokenFile = File(dir, "host-token")
+        if (runCatching { hostTokenFile.readText().trim() }.getOrNull() != hostBridge.token) {
+            hostTokenFile.writeText(hostBridge.token)
+        }
         runCatching {
             Files.setPosixFilePermissions(script.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
             Files.setPosixFilePermissions(tokenFile.toPath(), PosixFilePermissions.fromString("rw-------"))
+            Files.setPosixFilePermissions(hostTokenFile.toPath(), PosixFilePermissions.fromString("rw-------"))
         }.onFailure {
             tokenFile.setReadable(false, false)
             tokenFile.setReadable(true, true)
             tokenFile.setWritable(true, true)
+            hostTokenFile.setReadable(false, false)
+            hostTokenFile.setReadable(true, true)
+            hostTokenFile.setWritable(true, true)
         }
         val bundles = collectEtapSidecarBundles(app)
         val desired = EtaSidecarPluginDeployer.desiredFiles(
