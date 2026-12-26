@@ -210,6 +210,8 @@ test('modern DSH schema DSL, registry execution, guards and Cordis context work 
     assert.equal(modern.parameters.properties.target.additionalProperties, false);
     assert.deepEqual(modern.parameters.properties.target.required, ['pattern']);
     assert.equal(modern.parameters.properties.options.items.oneOf.length, 2);
+    const promptSections = listed.result.plugins[0].promptSections;
+    assert.equal(promptSections.some((section) => section.text === 'modern prompt dsh'), true, JSON.stringify(promptSections));
 
     const ok = await rpc('plugins.invokeTool', {
       plugin: 'corpus.tool-modern',
@@ -257,6 +259,77 @@ test('modern DSH schema DSL, registry execution, guards and Cordis context work 
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('modern DSH skill providers, session ids and durable image attachments survive restart', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-dsh-hosts-'));
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  installPlugin(pluginsDir, 'corpus.tool-modern', path.join(corpusRoot, 'tool-modern'), 'lib/index.js', {});
+  const token = 'dsh-host-token';
+  const start = async () => {
+    const port = await freePort();
+    const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await waitForListening(child);
+    return { child, port };
+  };
+  const rpcFor = (port) => async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  let first;
+  let second;
+  try {
+    first = await start();
+    const rpc1 = rpcFor(first.port);
+    const services = await rpc1('plugins.invokeTool', { plugin: 'corpus.tool-modern', tool: 'corpus_host_services', args: {} });
+    assert.equal(services.ok, true, JSON.stringify(services));
+    assert.equal(services.result.snapshotCount, 1);
+    assert.equal(services.result.providerSkill.name, 'modern-provider-skill');
+    assert.equal(services.result.providerSkill.content, 'provider skill body');
+    assert.equal(services.result.providerSkill.body, 'provider skill body');
+    assert.equal(services.result.sessionId, 'modern-session-id');
+    assert.equal(services.result.sessionSeq, 1);
+    assert.match(services.result.attachmentId, /^att_[a-f0-9]{32}$/);
+    assert.equal(services.result.attachmentDedup, true);
+    assert.equal(services.result.attachmentSize, 68);
+    assert.deepEqual(services.result.attachmentDims, [1, 1]);
+    assert.equal(services.result.attachmentName, '.._unit.png');
+    assert.equal(services.result.attachmentBytes, 68);
+    assert.equal(fs.existsSync(path.join(root, 'plugin-data', 'attachments', `${services.result.attachmentId}.bin`)), true);
+
+    const listed = await rpc1('plugins.list', {});
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.equal(listed.result.hostServices.counts.skillProviders, 1);
+    assert.ok(listed.result.hostServices.counts.attachments >= 1);
+    assert.equal(listed.result.hostServices.skillProviders.includes('corpus.tool-modern:modern-provider'), true);
+
+    first.child.kill('SIGTERM');
+    await new Promise((resolve) => first.child.once('exit', resolve));
+    first = null;
+
+    second = await start();
+    const rpc2 = rpcFor(second.port);
+    const restored = await rpc2('plugins.invokeTool', {
+      plugin: 'corpus.tool-modern',
+      tool: 'corpus_attachment_read',
+      args: { id: services.result.attachmentId },
+    });
+    assert.equal(restored.ok, true, JSON.stringify(restored));
+    assert.equal(restored.result.id, services.result.attachmentId);
+    assert.equal(restored.result.bytes, 68);
+    assert.equal(restored.result.mediaType, 'image/png');
+  } finally {
+    if (first) { first.child.kill('SIGTERM'); await new Promise((resolve) => first.child.once('exit', resolve)); }
+    if (second) { second.child.kill('SIGTERM'); await new Promise((resolve) => second.child.once('exit', resolve)); }
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

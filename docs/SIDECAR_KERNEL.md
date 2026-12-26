@@ -162,4 +162,9 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - `ctx.systemPrompt` 增加 `tools/variable/assemble/renderPrompt` 兼容入口；新增 DSH 核心包兼容模块：`@deepseek-ai/dsh-llm`（`HarnessError`/`LlmError`、消息构造与常用常量）、`@deepseek-ai/dsh-system-prompt`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/dsh-invariants`、`@deepseek-ai/dsh-skill`（`renderSkillContent` 等）与 `@deepseek-ai/dsh-attachment`。
   - 影子目录中的上述核心兼容包改为强制注入 Eta 兼容实现，即使插件包自带旧/新 peer 副本也不会因缺少 DSH 私有 peer 而加载失败；其他依赖仍保留真实包优先。
   - 新增真实新版 API 样本 `integrations/dsh-corpus/tool-modern/`，覆盖嵌套 schema 校验失败、`ctx.tools.execute`、guard 拒绝、`ctx.reflect`、`Service`、`HarnessError`、`renderPrompt` 与 skill 渲染；`dsh-corpus.test.mjs` 在插件内放置故意损坏的 `@deepseek-ai/dsh-tools` 副本验证强制替换，Node 测试 11/11 通过。
+- r95 DSH 宿主服务深化与附件持久化
+  - `ctx.skills.registerProvider(create)` 兼容真实 DSH 提供方约定：支持 `{signal,invalidate}` 控制、异步 `list/get`、候选 `{candidates,complete}` 简写、调用策略 `invocation`、候选排序/来源字段；`ctx.skills.snapshot()` 会等待所有活跃提供方刷新并返回 `{skills,complete:true}`。提供方技能合并进 `ctx.skills.list/get/has`，并异步镜像到 Eta 宿主技能注册表（失效或卸载时同步注销）；`ctx.skills.register` 统一补齐 `content/body/invocation` 字段。
+  - `ctx.sessions.create('id')` 兼容真实 DSH 字符串 id 调用；Session 实例新增 `seq`、`events`、`deriveMessages/requestHeader/requestContext` 兼容面。`ctx.agents`、`ctx.subagents` 保持既有共享实现。
+  - `ctx.attachments` 从只读空实现升级为真实内容寻址图片存储：支持 `validateImage/saveImage/readImage`（PNG/JPEG/WebP/GIF 魔数与尺寸校验、单图 8 MiB 上限、SHA-256 去重、`att_<hash>` 引用、展示名清洗），同时保留 `get/has/list/put/delete`。附件写入 `plugin-data/attachments/<id>.bin/.json`，侧车重启后可恢复读取，删除时清理磁盘文件。
+  - `hostServices` 快照新增 `skillProviders`、`attachments` 与对应计数；新增 `corpus.tool-modern` 扩展用例覆盖提供方技能、字符串会话 id、1×1 PNG 去重保存、磁盘落盘、重启后读取与宿主服务计数，Node 测试 12/12 通过。
 - 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、侧车附件/会话双向持久化与 DSH 远端任务编排服务；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
