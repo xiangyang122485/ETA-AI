@@ -5,6 +5,8 @@ import io.github.mangi.eta.data.model.CustomWebFetchConfig
 import io.github.mangi.eta.data.model.CustomWebSearchConfig
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.plugin.PluginWebSearchResult
+import io.github.mangi.eta.plugin.WebSearchProviderContribution
 import java.time.Instant
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -108,6 +110,84 @@ class AgentWebToolsTest {
                 call(tools, "fetch_url", JSONObject().put("url", "https://example.test/target")).getString("retrieved_at"),
                 "自定义 fetch_url 的 retrieved_at",
             )
+        }
+    }
+
+    @Test fun pluginSearchProviderTakesOverCoreWebSearch() {
+        var receivedQuery = ""
+        var receivedLimit = 0
+        val contribution = WebSearchProviderContribution("brave", "Brave Search") { request, _ ->
+            receivedQuery = request.query
+            receivedLimit = request.maxResults
+            listOf(
+                PluginWebSearchResult(
+                    title = "插件结果标题",
+                    url = "https://example.test/plugin-result",
+                    snippet = "插件返回的摘要",
+                    siteName = "Example",
+                ),
+                PluginWebSearchResult(
+                    title = "超出的结果",
+                    url = "https://example.test/extra",
+                    snippet = "不应返回给模型",
+                ),
+            )
+        }
+        val config = WebToolsRuntimeConfig(searchPluginKey = "demo/brave")
+        AgentWebTools(
+            WebHttpTransport(OkHttpClient()),
+            runtimeConfig = { config },
+            pluginSearchProvider = { key -> if (key == "demo/brave") "demo" to contribution else null },
+            now = { Instant.parse("2026-10-05T08:00:00Z") },
+        ).use { tools ->
+            val result = call(tools, "web_search", JSONObject().put("query", "eta plugin").put("max_results", 1))
+            assertTrue(result.toString(), result.getBoolean("ok"))
+            assertEquals("plugin:demo/brave", result.getString("provider"))
+            assertEquals("plugin://demo/brave", result.getString("search_url"))
+            assertEquals("plugin", result.getString("scope"))
+            assertEquals(1, result.getInt("count"))
+            assertTrue(result.getBoolean("truncated"))
+            assertEquals("插件结果标题", result.getJSONArray("results").getJSONObject(0).getString("title"))
+            assertEquals("eta plugin", receivedQuery)
+            assertEquals(1, receivedLimit)
+        }
+    }
+
+    @Test fun failedPluginSearchFallsBackToConfiguredSearchAndReportsReason() {
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val request = chain.request()
+            val body = JSONObject().put(
+                "results",
+                JSONArray().put(
+                    JSONObject()
+                        .put("title", "回退结果")
+                        .put("url", "https://example.test/fallback")
+                        .put("snippet", "来自内置配置的搜索"),
+                ),
+            ).toString()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type", "application/json").body(body.toResponseBody()).build()
+        }).build()
+        val failing = WebSearchProviderContribution("brave", "Brave Search") { _, _ ->
+            throw WebSearchException("SEARCH_RATE_LIMITED", "plugin upstream limited")
+        }
+        val config = WebToolsRuntimeConfig(
+            searchBackend = WebToolBackend.DEEPSEEK,
+            searchPluginKey = "demo/brave",
+            deepSeekBaseUrl = "https://api.deepseek.com",
+            deepSeekApiKey = "sk-deepseek-test",
+        )
+        AgentWebTools(
+            WebHttpTransport(client),
+            runtimeConfig = { config },
+            pluginSearchProvider = { key -> if (key == "demo/brave") "demo" to failing else null },
+        ).use { tools ->
+            val result = call(tools, "web_search", JSONObject().put("query", "fallback").put("max_results", 3))
+            assertTrue(result.toString(), result.getBoolean("ok"))
+            assertEquals("deepseek", result.getString("provider"))
+            assertEquals("plugin:demo/brave", result.getString("fallback_from"))
+            assertTrue(result.getString("fallback_reason"), result.getString("fallback_reason").contains("SEARCH_RATE_LIMITED"))
+            assertEquals("回退结果", result.getJSONArray("results").getJSONObject(0).getString("title"))
         }
     }
 

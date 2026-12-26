@@ -1525,6 +1525,11 @@
   <string name="tool_generate_image_description">Create images from a text description with the configured image model, or edit and restyle based on reference images.</string>
   <string name="web_tools_group_service">Service</string>
   <string name="web_tools_search_service">Web search</string>
+  <string name="web_tools_search_plugin">Plugin search takeover</string>
+  <string name="web_tools_search_plugin_none">Off (use service above)</string>
+  <string name="web_tools_search_plugin_note">The core web_search tool runs this plugin first. If the plugin fails, is disabled, or is uninstalled, searches fall back to the service above automatically.</string>
+  <string name="web_tools_search_plugin_empty">No plugin search services are active. Plugins declaring the web_search capability appear here.</string>
+  <string name="web_tools_search_plugin_missing">The selected plugin search service is unavailable; searches will fall back to the service above until it is enabled again.</string>
   <string name="web_tools_fetch_service">Web reading</string>
   <string name="web_tools_backend_builtin">Built-in default</string>
   <string name="web_tools_backend_deepseek">DeepSeek</string>

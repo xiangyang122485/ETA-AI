@@ -1506,6 +1506,11 @@
   <string name="tool_generate_image_description">使用已配置的生图模型根据文字描述创作图片，或基于参考图进行图像编辑与风格迁移。</string>
   <string name="web_tools_group_service">服务</string>
   <string name="web_tools_search_service">网页搜索</string>
+  <string name="web_tools_search_plugin">插件搜索接管</string>
+  <string name="web_tools_search_plugin_none">关闭（使用上方搜索服务）</string>
+  <string name="web_tools_search_plugin_note">开启后，核心 web_search 会优先执行该插件；插件失败、停用或卸载时自动回退到上方搜索服务。</string>
+  <string name="web_tools_search_plugin_empty">当前没有已激活的插件搜索服务。声明 web_search 能力的插件会出现在这里。</string>
+  <string name="web_tools_search_plugin_missing">所选插件搜索服务当前不可用，搜索会自动回退到上方搜索服务；重新启用插件后恢复接管。</string>
   <string name="web_tools_fetch_service">网页读取</string>
   <string name="web_tools_backend_builtin">内置默认</string>
   <string name="web_tools_backend_deepseek">DeepSeek</string>

@@ -15,6 +15,8 @@ import org.json.JSONTokener
 internal data class WebToolsRuntimeConfig(
     val searchBackend: WebToolBackend = WebToolBackend.BUILTIN,
     val fetchBackend: WebToolBackend = WebToolBackend.BUILTIN,
+    /** 非空时由该插件搜索服务优先接管核心 web_search，形如 "owner/providerId"。 */
+    val searchPluginKey: String = "",
     val deepSeekBaseUrl: String = DeepSeekWebConfig.DEFAULT_BASE_URL,
     val deepSeekApiKey: String = "",
     val customSearch: CustomWebSearchConfig = CustomWebSearchConfig(),

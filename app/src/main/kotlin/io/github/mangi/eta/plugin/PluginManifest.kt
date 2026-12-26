@@ -36,6 +36,8 @@ object PluginCapability {
      */
     const val BACKGROUND_EVENTS = "background_events"
     const val TTS = "tts"
+    /** 外部插件向核心 web_search 提供搜索服务；必须与 network 配对声明。 */
+    const val WEB_SEARCH = "web_search"
     /** Static, package-embedded text context sources; they receive no user/session data. */
     const val CONTEXT = "context"
     const val AGENT_TOOLS = "agent_tools"
@@ -53,7 +55,7 @@ object PluginCapability {
     val all: Set<String> = setOf(
         NETWORK, FILES, TERMINAL, MCP, MODEL, UI_AUTOMATION, DEVICE, IMAGE_GENERATION, MULTIMODAL_GENERATION, STORAGE, UI, PROMPT, PROMPT_OVERRIDE, SKILLS, SERVICES,
         AGENT_TOOLS, AGENT_HOOKS, AGENT_OBSERVER, AGENT_WORKFLOW, EXECUTION_ENVIRONMENT, SCHEDULER, EVENT, BACKGROUND_EVENTS, CONTEXT,
-        TTS, EXECUTION_BACKEND, SECRETS, SIDECAR, SIDECAR_PLUGIN, RUNTIME_FAMILIES,
+        TTS, WEB_SEARCH, EXECUTION_BACKEND, SECRETS, SIDECAR, SIDECAR_PLUGIN, RUNTIME_FAMILIES,
     )
 }
 

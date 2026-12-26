@@ -195,6 +195,7 @@ internal data class LoadedEtapPackage(
     val runtimeFamilies: List<RuntimeFamily> = emptyList(),
     val connectorCatalog: List<ConnectorCatalogContribution> = emptyList(),
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
+    val webSearchProviders: List<EtapWebSearchProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
@@ -297,6 +298,11 @@ internal data class LoadedEtapPackage(
             ttsProviders.forEach { definition ->
                 val registrar = context as? EtapTtsProviderRegistrar
                     ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP TTS host registrar is unavailable")
+                registrar.register(definition)
+            }
+            webSearchProviders.forEach { definition ->
+                val registrar = context as? EtapWebSearchProviderRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP web search host registrar is unavailable")
                 registrar.register(definition)
             }
             multimodalProviders.forEach { definition ->
@@ -524,6 +530,7 @@ internal object EtapPackageLoader {
     const val MAX_HOOKS = 32
     const val MAX_PROVIDER_ADAPTERS = 8
     const val MAX_MULTIMODAL_PROVIDERS = 8
+    const val MAX_WEB_SEARCH_PROVIDERS = 4
     const val MAX_SKILLS = 16
     const val MAX_SKILL_PROVIDERS = 4
     const val MAX_WEB_ROUTES = 16
@@ -571,6 +578,7 @@ internal object EtapPackageLoader {
 
     private const val MANIFEST_ENTRY = "manifest.json"
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
+    private val WEB_SEARCH_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val MULTIMODAL_PROVIDER_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
     private val SIDECAR_DIRECTORY_PATH = Regex("^sidecar/([a-zA-Z0-9][a-zA-Z0-9._-]{0,59}/)*$")
@@ -668,6 +676,7 @@ internal object EtapPackageLoader {
             require(manifest.maxCrashes == 1) { "ETAP_CRASH_THRESHOLD_INVALID" }
             val packageCapabilities = setOf(
                 PluginCapability.TTS,
+                PluginCapability.WEB_SEARCH,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.AGENT_TOOLS,
                 PluginCapability.AGENT_OBSERVER,
@@ -711,11 +720,15 @@ internal object EtapPackageLoader {
             require(PluginCapability.NETWORK !in manifest.capabilities ||
                 PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
                     PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
-                    PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities
+                    PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
+                    PluginCapability.WEB_SEARCH in manifest.capabilities
             ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
             require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
                 PluginCapability.NETWORK in manifest.capabilities
             ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
+            require(PluginCapability.WEB_SEARCH !in manifest.capabilities ||
+                PluginCapability.NETWORK in manifest.capabilities
+            ) { "ETAP_WEB_SEARCH_CAPABILITY_PAIR_INVALID" }
             require(!manifest.essential && manifest.entry == null) {
                 "ETAP_MANIFEST_POLICY_INVALID"
             }
@@ -973,6 +986,41 @@ internal object EtapPackageLoader {
                 }
             }
             require((PluginCapability.TTS in manifest.capabilities) == ttsProviders.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val webSearchProvidersJson = packageJson.optJSONArray("webSearchProviders")
+            require(!packageJson.has("webSearchProviders") || webSearchProvidersJson != null) {
+                "ETAP_WEB_SEARCH_PROVIDERS_INVALID"
+            }
+            require((webSearchProvidersJson?.length() ?: 0) <= MAX_WEB_SEARCH_PROVIDERS) {
+                "ETAP_WEB_SEARCH_PROVIDER_COUNT_INVALID"
+            }
+            val webSearchProviderIds = mutableSetOf<String>()
+            val webSearchProviders = (0 until (webSearchProvidersJson?.length() ?: 0)).map { providerIndex ->
+                val provider = webSearchProvidersJson!!.opt(providerIndex) as? JSONObject
+                    ?: error("ETAP_WEB_SEARCH_PROVIDER_INVALID")
+                requireKeys(provider, setOf("id", "name", "script"), setOf("id", "name", "script"))
+                require(provider.opt("id") is String && provider.opt("name") is String && provider.opt("script") is String) {
+                    "ETAP_WEB_SEARCH_PROVIDER_INVALID"
+                }
+                val id = provider.getString("id")
+                val name = provider.getString("name")
+                val scriptPath = provider.getString("script")
+                require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id) && webSearchProviderIds.add(id)) {
+                    "ETAP_WEB_SEARCH_PROVIDER_ID_INVALID"
+                }
+                require(name.isNotBlank() && name.length <= 48 &&
+                    name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+                ) { "ETAP_WEB_SEARCH_PROVIDER_NAME_INVALID" }
+                require(WEB_SEARCH_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_WEB_SEARCH_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_WEB_SEARCH_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), scriptLimit, expanded))
+                require(script.isNotBlank() && script.length <= scriptLimit) { "ETAP_WEB_SEARCH_SCRIPT_INVALID" }
+                EtapWebSearchProviderDefinition(id, name, script)
+            }
+            require((PluginCapability.WEB_SEARCH in manifest.capabilities) == webSearchProviders.isNotEmpty()) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             val multimodalProvidersJson = packageJson.optJSONArray("multimodalProviders")
@@ -2295,6 +2343,7 @@ internal object EtapPackageLoader {
                 runtimeFamilies = runtimeFamilies,
                 connectorCatalog = connectorCatalog,
                 ttsProviders = ttsProviders,
+                webSearchProviders = webSearchProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
@@ -2579,6 +2628,7 @@ internal object EtapPackageLoader {
         val scriptLimit = EtapRuntimeQuotas.forRuntime(manifest.runtime).maxScriptBytes
         val packageCapabilities = setOf(
             PluginCapability.TTS,
+            PluginCapability.WEB_SEARCH,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.AGENT_TOOLS,
             PluginCapability.AGENT_HOOKS,
@@ -2627,11 +2677,15 @@ internal object EtapPackageLoader {
         require(PluginCapability.NETWORK !in manifest.capabilities ||
             PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
-                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities
+                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
+                PluginCapability.WEB_SEARCH in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
         ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.WEB_SEARCH !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_WEB_SEARCH_CAPABILITY_PAIR_INVALID" }
         require(packageDefinition.schedulerTasks.isEmpty() ||
             PluginCapability.BACKGROUND_EVENTS in manifest.capabilities
         ) { "ETAP_SCHEDULER_CAPABILITY_PAIR_INVALID" }
@@ -2642,6 +2696,16 @@ internal object EtapPackageLoader {
             require(PAYLOAD_ID.matches(provider.id) && provider.script.isNotBlank() &&
                 provider.script.length <= scriptLimit
             ) { "ETAP_TTS_PROVIDER_INVALID" }
+        }
+        require(packageDefinition.webSearchProviders.size <= MAX_WEB_SEARCH_PROVIDERS &&
+            (PluginCapability.WEB_SEARCH in manifest.capabilities) == packageDefinition.webSearchProviders.isNotEmpty() &&
+            (packageDefinition.webSearchProviders.isEmpty() || PluginCapability.NETWORK in manifest.capabilities)
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        packageDefinition.webSearchProviders.forEach { provider ->
+            require(PAYLOAD_ID.matches(provider.id) && provider.name.isNotBlank() && provider.name.length <= 48 &&
+                provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+                provider.script.isNotBlank() && provider.script.length <= scriptLimit
+            ) { "ETAP_WEB_SEARCH_PROVIDER_INVALID" }
         }
         require(packageDefinition.multimodalProviders.size <= MAX_MULTIMODAL_PROVIDERS) {
             "ETAP_MULTIMODAL_PROVIDER_COUNT_INVALID"
@@ -2993,7 +3057,8 @@ internal object EtapPackageLoader {
                 (PluginCapability.NETWORK in manifest.capabilities) ==
                     (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
                         PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
-                        PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities) &&
+                        PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
+                        PluginCapability.WEB_SEARCH in manifest.capabilities) &&
                 (PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
                 (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
                 packageDefinition.providerAdapters.size <= MAX_PROVIDER_ADAPTERS &&

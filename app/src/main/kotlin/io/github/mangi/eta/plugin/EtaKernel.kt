@@ -1159,6 +1159,7 @@ internal object EtaKernel {
                 PluginCapability.IMAGE_GENERATION,
                 PluginCapability.MULTIMODAL_GENERATION,
                 PluginCapability.TTS,
+                PluginCapability.WEB_SEARCH,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1200,6 +1201,25 @@ internal object EtaKernel {
             },
             networkRequestBroker = { payload, isCancelled ->
                 io.github.mangi.eta.agent.multimodal.MultimodalHttpBroker.request(payload, isCancelled)
+            },
+            webSearchContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.web.EtapWebSearchProviderFactory.contribution(
+                    id = id,
+                    name = name,
+                    ownerId = ownerId,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("WEB_SEARCH_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapWebSearchProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
             },
             multimodalProviderContributionFactory = { ownerId, generation, definition ->
                 io.github.mangi.eta.agent.multimodal.EtapMultimodalProviderFactory.contributions(

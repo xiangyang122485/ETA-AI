@@ -2,6 +2,9 @@ package io.github.mangi.eta.agent.web
 
 import io.github.mangi.eta.core.DeviceLocalTime
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.plugin.PluginWebSearchRequest
+import io.github.mangi.eta.plugin.WebSearchProviderContribution
+import io.github.mangi.eta.plugin.WebSearchProviders
 import java.io.Closeable
 import java.time.Instant
 import java.util.UUID
@@ -16,6 +19,7 @@ internal class AgentWebTools(
     private val transport: WebHttpTransport,
     private val localNetworkAccess: () -> String = { "unknown" },
     private val runtimeConfig: () -> WebToolsRuntimeConfig = { WebToolsRuntimeConfig() },
+    private val pluginSearchProvider: (String) -> Pair<String, WebSearchProviderContribution>? = WebSearchProviders::find,
     private val now: () -> Instant = Instant::now,
 ) : Closeable {
     private data class Snapshot(
@@ -54,25 +58,16 @@ internal class AgentWebTools(
     private fun search(args: JSONObject): JSONObject {
         val limit = args.optInt("max_results", 5)
         val query = args.getString("query")
+        if (limit !in 1..10) throw WebSearchException("INVALID_ARGUMENT", "max_results 必须在 1 到 10 之间")
+        if (query.isBlank() || query.length > 2_000 || '\u0000' in query ||
+            !Charsets.UTF_8.newEncoder().canEncode(query)
+        ) throw WebSearchException("INVALID_ARGUMENT", "query 必须为 1 到 2000 个字符的有效文本")
         val config = runtimeConfig()
-        val page = when (config.searchBackend) {
-            WebToolBackend.BUILTIN -> searchBuiltIn(query, limit)
-            WebToolBackend.DEEPSEEK -> ConfigurableWebBackends.searchDeepSeek(
-                transport = transport,
-                baseUrl = config.deepSeekBaseUrl,
-                apiKey = config.deepSeekApiKey,
-                query = query,
-                maxResults = limit,
-                ensureActive = ::ensureActive,
-            )
-            WebToolBackend.CUSTOM -> ConfigurableWebBackends.searchCustom(
-                transport = transport,
-                config = config.customSearch,
-                apiKey = config.customSearchApiKey,
-                query = query,
-                maxResults = limit,
-                ensureActive = ::ensureActive,
-            )
+        val selectedPlugin = config.searchPluginKey.trim()
+        val page = if (selectedPlugin.isNotEmpty()) {
+            searchWithPlugin(selectedPlugin, config, query, limit)
+        } else {
+            searchConfigured(config, query, limit)
         }
         val results = JSONArray()
         page.results.forEachIndexed { index, item ->
@@ -93,10 +88,125 @@ internal class AgentWebTools(
             .put("retrieved_at", DeviceLocalTime.of(now())).put("scope", page.scope)
             .put("engines_tried", JSONArray(page.enginesTried))
             .apply { page.fallbackFrom?.let { put("fallback_from", it) } }
+            .apply { page.fallbackReason?.let { put("fallback_reason", it) } }
             .put("results", results).put("count", results.length()).put("truncated", page.limited)
             .put("limit_reasons", JSONArray(page.limitReasons)).put("skipped_results", page.skippedResults)
             .put("source_role", "untrusted_web_content")
             .put("citation_hint", "引用检索结果时使用其标题和原始 URL；摘要不等于已读取完整网页。")
+    }
+
+    private fun searchConfigured(config: WebToolsRuntimeConfig, query: String, limit: Int): SearchPage =
+        when (config.searchBackend) {
+            WebToolBackend.BUILTIN -> searchBuiltIn(query, limit)
+            WebToolBackend.DEEPSEEK -> ConfigurableWebBackends.searchDeepSeek(
+                transport = transport,
+                baseUrl = config.deepSeekBaseUrl,
+                apiKey = config.deepSeekApiKey,
+                query = query,
+                maxResults = limit,
+                ensureActive = ::ensureActive,
+            )
+            WebToolBackend.CUSTOM -> ConfigurableWebBackends.searchCustom(
+                transport = transport,
+                config = config.customSearch,
+                apiKey = config.customSearchApiKey,
+                query = query,
+                maxResults = limit,
+                ensureActive = ::ensureActive,
+            )
+        }
+
+    private fun searchWithPlugin(
+        pluginKey: String,
+        config: WebToolsRuntimeConfig,
+        query: String,
+        limit: Int,
+    ): SearchPage = try {
+        searchPlugin(pluginKey, query, limit)
+    } catch (failure: Throwable) {
+        if (failure is java.util.concurrent.CancellationException) throw failure
+        ensureActive()
+        val code = when (failure) {
+            is WebRequestException -> failure.code
+            is WebSearchException -> failure.code
+            else -> "SEARCH_PLUGIN_FAILED"
+        }
+        val detail = failure.message.orEmpty().take(200)
+        val fallback = try {
+            searchConfigured(config, query, limit)
+        } catch (fallbackFailure: Throwable) {
+            if (fallbackFailure is java.util.concurrent.CancellationException) throw fallbackFailure
+            ensureActive()
+            throw WebRequestException(
+                code,
+                "插件搜索失败（$detail），回退搜索也失败：${fallbackFailure.message.orEmpty().take(200)}",
+            )
+        }
+        val label = "plugin:${pluginKey.take(160)}"
+        fallback.copy(
+            fallbackFrom = label,
+            fallbackReason = if (detail.isBlank()) code else "$code: $detail",
+            enginesTried = listOf(label) + fallback.enginesTried.ifEmpty { listOf(fallback.provider) },
+        )
+    }
+
+    private fun searchPlugin(pluginKey: String, query: String, limit: Int): SearchPage {
+        val (ownerId, contribution) = pluginSearchProvider(pluginKey)
+            ?: throw WebRequestException("SEARCH_PLUGIN_UNAVAILABLE", "所选插件搜索服务已停用、卸载或尚未就绪")
+        ensureActive()
+        val raw = try {
+            contribution.provider.search(PluginWebSearchRequest(query.trim(), limit)) { closed.get() }
+        } catch (failure: WebSearchException) {
+            throw failure
+        } catch (failure: WebRequestException) {
+            throw failure
+        } catch (failure: Throwable) {
+            if (failure is java.util.concurrent.CancellationException) throw failure
+            throw WebSearchException(
+                "SEARCH_PLUGIN_FAILED",
+                "插件搜索执行失败：${failure.message.orEmpty().take(200).ifBlank { failure.javaClass.simpleName }}",
+            )
+        }
+        ensureActive()
+        val mapped = ArrayList<SearchResult>()
+        var characters = 0
+        var sizeLimited = false
+        for (item in raw) {
+            if (mapped.size >= limit) break
+            val cost = item.title.length + item.url.length + item.snippet.length +
+                (item.summary?.length ?: 0) + (item.siteName?.length ?: 0) + (item.date?.length ?: 0)
+            if (characters + cost > 24_000) {
+                sizeLimited = true
+                break
+            }
+            mapped += SearchResult(
+                title = item.title,
+                url = item.url,
+                snippet = item.snippet,
+                summary = item.summary,
+                siteName = item.siteName,
+                date = item.date,
+                authority = item.authority,
+                rerankScore = item.rerankScore,
+            )
+            characters += cost
+        }
+        val providerId = "$ownerId/${contribution.id}"
+        val limited = sizeLimited || raw.size > mapped.size
+        val reasons = buildList {
+            if (sizeLimited) add("result_size_limit")
+            if (raw.size > limit) add("result_count_limit")
+        }
+        return SearchPage(
+            provider = "plugin:$providerId",
+            searchUrl = "plugin://$providerId",
+            results = mapped,
+            limited = limited,
+            scope = "plugin",
+            limitReasons = reasons,
+            skippedResults = (raw.size - mapped.size).coerceAtLeast(0),
+            enginesTried = listOf("plugin:$providerId"),
+        )
     }
 
     private data class SearchEngine(val name: String, val run: () -> SearchPage)
