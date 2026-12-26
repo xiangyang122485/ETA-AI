@@ -680,35 +680,13 @@ private fun CapsulePopup(
     backdrop: Backdrop?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val popupWidth = (LocalConfiguration.current.screenWidthDp * 0.88f).coerceIn(296f, 430f).dp
-    if (backdrop != null) {
-        // 复用 Miuix 自带的胶囊→面板弹性形变动画，锚点即胶囊本身。
-        TopLayer {
-            GlassTransformPopup(
-                show = show,
-                onDismissRequest = onDismiss,
-                anchor = anchor,
-                backdrop = backdrop,
-                sizing = GlassPopupSizing(
-                    minWidth = popupWidth,
-                    maxWidth = popupWidth,
-                    maxHeight = 480.dp,
-                    // 留足底部安全边距，迫使面板从胶囊向上展开，而不是压到输入框上。
-                    safeMargin = 96.dp,
-                ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
-                anchorContent = anchorContent,
-                content = content,
-            )
-        }
-        return
-    }
-    // 没有玻璃背景时的兜底：向上展开的普通浮层，保留基本弹性。
+    // 不使用随内容收缩的变形玻璃弹层：它会把面板压到内容固有宽度，任务文字被挤成多行。
+    // 这里按屏幕宽度显式定宽，并始终从胶囊上方展开，保证展开后的阅读宽度稳定。
     val visibleState = remember { MutableTransitionState(false) }
     visibleState.targetState = show
     if (!show && !visibleState.currentState) return
     val density = LocalDensity.current
+    val popupWidth = (LocalConfiguration.current.screenWidthDp - 24).coerceIn(296, 420).dp
     Popup(
         popupPositionProvider = remember(density) { CapsulePositionProvider(density) },
         onDismissRequest = onDismiss,
@@ -719,10 +697,10 @@ private fun CapsulePopup(
             enter = fadeIn(animationSpec = tween(90)) +
                 scaleIn(
                     animationSpec = spring(
-                        dampingRatio = 0.62f,
-                        stiffness = 600f,
+                        dampingRatio = 0.7f,
+                        stiffness = 500f,
                     ),
-                    initialScale = 0.5f,
+                    initialScale = 0.86f,
                     transformOrigin = TransformOrigin(0.5f, 1f),
                 ),
             exit = fadeOut(animationSpec = tween(90)) +
@@ -737,13 +715,12 @@ private fun CapsulePopup(
                     .width(popupWidth)
                     .heightIn(max = 448.dp)
                     .dropShadow(
-                        shape = RoundedCornerShape(18.dp),
-                        shadow = Shadow(radius = 16.dp, color = Color.Black, alpha = 0.12f),
+                        shape = RoundedCornerShape(22.dp),
+                        shadow = Shadow(radius = 22.dp, color = Color.Black, alpha = 0.14f),
                     )
-                    .squircleSurface(color = MiuixTheme.colorScheme.surfaceContainer, cornerRadius = 18.dp)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .squircleSurface(color = MiuixTheme.colorScheme.surfaceContainerHigh, cornerRadius = 22.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
         }
