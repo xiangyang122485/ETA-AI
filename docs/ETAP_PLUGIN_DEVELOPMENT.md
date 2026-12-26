@@ -57,6 +57,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 空聊天页快捷建议 | `ui` | `chatSuggestions` | 最多 8 项，声明 `id/title/prompt`，可选 `icon/priority`；宿主与内置建议合并后最多展示 4 张卡片，纯文案不执行脚本 |
 | MCP server | `mcp` + `network` | `mcpServers` | 远端 HTTP 定义；不是在插件中启动任意本地服务 |
 | MCP 连接器目录 | `mcp` + `network` | `connectorCatalog` | 向连接器市场追加预填条目（名称、分类、认证方式、端点、提示与令牌入口）；只展示与预填，不自动创建连接 |
+| 连接器目录接管 | `connectors` + `network` | `connectorCatalogProviders` + `providers/*.js` | 外部插件脚本动态返回整份连接器目录，在「连接应用」页选择后接管内置目录；失败/停用/卸载自动回退内置目录 |
 | 静态上下文 | `context` | `context` | 包作者提供的固定文本，不会自动获得会话/历史数据 |
 | Prompt | `prompt` / `prompt_override` | `promptSegments` / `promptPresets` | 分别为片段与预设；谨慎避免覆盖用户意图 |
 | Hooks/observer/workflow | 对应 `agent_hooks`、`agent_observer`、`agent_workflow` | 对应 payload | 事件与脚本须遵循 loader 白名单及运行时合同 |
@@ -114,6 +115,33 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - `keywords`：最多 8 个触发词（2–24 字、不含控制字符、大小写不敏感去重）。聊天页仅在用户消息明确命中服务名称、id、内置别名或 `keywords` 且该连接器未连接时，在输入框上方显示一条轻量推荐；全局最多 24 小时一次，同一连接器 7 天一次，点“去连接”直接进入对应连接流程，点忽略后该连接器永久不再推荐。角色扮演会话不触发。
 - 目录条目只负责展示和预填表单，不会自动创建 MCP 服务器、不会执行脚本、也不会替用户连接；真正保存仍走 MCP 设置页统一的发现/授权流程。
 - 内置目录仍然优先；插件条目停用后立即从市场消失。`oauth` 条目若服务端不支持动态注册，保存失败后会回退到令牌/自定义表单。
+- 静态 `connectorCatalog` 条目仍只追加、不覆盖内置 ID；如需整份接管目录，请使用下方的 `connectorCatalogProviders`。
+
+## 核心连接器目录接管（connectorCatalogProviders）
+
+外部插件可以通过脚本动态返回整份 MCP 连接器目录，在「连接应用」页选择后真正接管内置目录来源：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["connectors", "network"]
+  },
+  "connectorCatalogProviders": [
+    {
+      "id": "remote",
+      "name": "远程连接器目录",
+      "script": "providers/catalog.js"
+    }
+  ]
+}
+```
+
+- 每个插件最多 4 个目录提供者；`id` 匹配 `^[a-z][a-z0-9._-]{1,63}$` 且包内唯一；`name` 1–48 字符；脚本路径必须匹配 `providers/<名称>.js`。插件必须同时声明并获授 `connectors` 与 `network`。
+- 脚本入参：`args.locale` 为系统语言，声明 `secrets` 时 `args.settings` 包含插件配置；脚本可通过 `hostCall("http.request", ...)` 拉取远端目录（仍沿用公网 HTTPS + 443 + 公网 IP 校验与响应体积上限）。
+- 脚本返回 `{"ok":true,"entries":[...]}`，或直接返回条目数组；每个条目使用与 `connectorCatalog` 同一套字段校验规则，单次最多 64 条且至少 1 条；失败返回 `{"ok":false,"message":"可读原因"}`。
+- 在「连接应用」页顶部「连接器目录来源」选择 `owner/id` 后，目录改由该插件返回的整份列表提供，允许插件条目复用/覆盖内置 ID，仅保留内置“自定义”入口与静态追加条目；未选择、加载中、加载失败、插件停用或卸载时自动回退内置目录。
+- `samples/plugins/eta-connector-catalog-demo` 提供可选 HTTPS 远端目录的示例。
+
 
 ## 第三方运行时契约（runtimeFamilies）
 

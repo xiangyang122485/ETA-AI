@@ -2397,6 +2397,12 @@
     <string name="mcp_catalog_oauth_verifying">正在驗證登入…</string>
     <string name="mcp_catalog_search">搜尋應用</string>
     <string name="mcp_catalog_title">連接應用</string>
+    <string name="mcp_catalog_provider_title">連接器目錄來源</string>
+    <string name="mcp_catalog_provider_none">內建目錄</string>
+    <string name="mcp_catalog_provider_empty">尚未啟用外掛目錄提供者</string>
+    <string name="mcp_catalog_provider_missing">所選外掛目錄不可用，已顯示內建目錄</string>
+    <string name="mcp_catalog_provider_fallback">外掛目錄載入失敗，已回退內建目錄</string>
+    <string name="mcp_catalog_provider_active">目前目錄由所選外掛動態提供</string>
     <string name="mcp_catalog_use_local">改用「%1$s」</string>
     <string name="mcp_catalog_use_token">改用存取權杖</string>
     <string name="mcp_command_invalid">啟動命令不合法</string>

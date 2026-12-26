@@ -78,6 +78,7 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         VirtualScreenCoordinator.initialize(this)
         MemoryArchiveRepository.init(this)
         KnowledgeRepository.init(this)
+        io.github.mangi.eta.data.repository.ConnectorCatalogRepository.init(this)
         DeviceSpaceRepository.init(this)
         HomeDeviceRepository.init(this)
         QqBotRepository.init(this)

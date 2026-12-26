@@ -2684,18 +2684,55 @@ internal object McpConnectorCatalog {
         ),
     )
 
+    @Volatile
+    private var providerCacheKey: String = ""
+    @Volatile
+    private var providerCacheRevision: Long = -1L
+    @Volatile
+    private var providerCacheEntries: List<ConnectorCatalogContribution>? = null
+
     /**
-     * 内置目录 + 当前已启用插件贡献的目录条目。插件条目只追加，不覆盖内置 ID；
-     * 停用插件后 contribution 立即撤回，目录下次读取就会消失。
+     * 选定插件目录提供者后，目录由插件脚本返回的整份列表接管，仅保留内置“自定义”入口；
+     * 未选择、插件停用、加载失败或尚未加载完成时自动回退到内置目录 + 静态追加条目。
      */
     val ALL: List<McpConnectorEntry>
         get() {
-            val external = EtaKernel.pluginHost()
-                ?.activeExtensions(ExtensionPoints.CONNECTOR_CATALOG)
-                .orEmpty()
-                .map { it.toCatalogEntry() }
-            return (BUILTIN + external).distinctBy { it.id }
+            val selected = io.github.mangi.eta.data.repository.ConnectorCatalogRepository.providerKey()
+            val takeover = if (selected.isNotBlank()) {
+                val revision = EtaKernel.pluginHost()?.surfaceRevision?.value ?: 0L
+                synchronized(this) {
+                    if (providerCacheKey == selected && providerCacheRevision == revision) providerCacheEntries else null
+                }
+            } else {
+                null
+            }
+            return catalogWith(takeover)
         }
+
+    internal fun catalogWith(providerContributions: List<ConnectorCatalogContribution>?): List<McpConnectorEntry> {
+        val external = EtaKernel.pluginHost()
+            ?.activeExtensions(ExtensionPoints.CONNECTOR_CATALOG)
+            .orEmpty()
+            .map { it.toCatalogEntry() }
+        val base = if (providerContributions != null) {
+            providerContributions.map { it.toCatalogEntry() } + BUILTIN.filter { it.id == "custom" }
+        } else {
+            BUILTIN
+        }
+        return (base + external).distinctBy { it.id }
+    }
+
+    internal fun publishProviderCatalog(
+        key: String,
+        revision: Long,
+        contributions: List<ConnectorCatalogContribution>?,
+    ) {
+        synchronized(this) {
+            providerCacheKey = key
+            providerCacheRevision = revision
+            providerCacheEntries = contributions
+        }
+    }
 
     private fun ConnectorCatalogContribution.toCatalogEntry(): McpConnectorEntry = McpConnectorEntry(
         id = id,

@@ -2519,6 +2519,12 @@
     <string name="mcp_catalog_oauth_verifying">Verifying the sign-in…</string>
     <string name="mcp_catalog_search">Search apps</string>
     <string name="mcp_catalog_title">Connect apps</string>
+    <string name="mcp_catalog_provider_title">Connector directory source</string>
+    <string name="mcp_catalog_provider_none">Built-in directory</string>
+    <string name="mcp_catalog_provider_empty">No plugin directory providers are enabled yet.</string>
+    <string name="mcp_catalog_provider_missing">Selected plugin directory is unavailable; showing built-in directory.</string>
+    <string name="mcp_catalog_provider_fallback">Plugin directory failed to load; showing built-in directory.</string>
+    <string name="mcp_catalog_provider_active">Directory is currently provided by the selected plugin.</string>
     <string name="mcp_catalog_use_local">Switch to %1$s</string>
     <string name="mcp_catalog_use_token">Use an access token instead</string>
     <string name="mcp_command_invalid">The launch command is invalid</string>
