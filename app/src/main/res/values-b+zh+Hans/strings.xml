@@ -2055,6 +2055,11 @@
     <string name="knowledge_notice_imported">已导入「%1$s」。</string>
     <string name="knowledge_notice_load_failed">读不到知识库。</string>
     <string name="knowledge_notice_switch_save_failed">开关没能保存，请重试。</string>
+    <string name="knowledge_parser_title">插件文档解析接管</string>
+    <string name="knowledge_parser_none">关闭（使用内置解析）</string>
+    <string name="knowledge_parser_note">新导入的资料先由所选插件解析；失败、停用或卸载时自动回退内置解析。</string>
+    <string name="knowledge_parser_empty">还没有启用提供文档解析的外部插件。</string>
+    <string name="knowledge_parser_missing">所选插件解析器当前不可用，将回退内置解析。</string>
     <string name="knowledge_pending_title">待确认</string>
     <string name="knowledge_refresh">刷新</string>
     <string name="knowledge_usage_summary">%1$d 份资料 · %2$s / %3$s</string>

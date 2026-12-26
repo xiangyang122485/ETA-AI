@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "id": "demo.ocr.knowledge",
+    "name": "OCR.Space Knowledge Parser Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["knowledge", "network", "secrets"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "settings": {
+    "version": 1,
+    "fields": [
+      {
+        "key": "api_key",
+        "label": "OCR.Space API Key",
+        "description": "用于扫描版 PDF / 图片文字识别的 OCR.Space API Key，由宿主安全保存。",
+        "type": "secret",
+        "default": "",
+        "required": true,
+        "maxLength": 4096
+      },
+      {
+        "key": "language",
+        "label": "识别语言",
+        "description": "OCR.Space language 参数，例如 chi_sim+eng。",
+        "type": "text",
+        "default": "chi_sim+eng",
+        "required": false,
+        "maxLength": 60
+      }
+    ]
+  },
+  "knowledgeParsers": [
+    {
+      "id": "ocrspace",
+      "name": "OCR.Space",
+      "script": "providers/parse.js"
+    }
+  ]
+}

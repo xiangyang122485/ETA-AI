@@ -1162,6 +1162,7 @@ internal object EtaKernel {
                 PluginCapability.WEB_SEARCH,
                 PluginCapability.WEB_FETCH,
                 PluginCapability.ASR,
+                PluginCapability.KNOWLEDGE,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1260,6 +1261,25 @@ internal object EtaKernel {
                             script = scriptBody,
                             argumentsJson = argumentsJson,
                             audio = audio,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
+            },
+            knowledgeContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.knowledge.EtapKnowledgeParserFactory.contribution(
+                    id = id,
+                    name = name,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, document, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("KNOWLEDGE_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapKnowledgeParserScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
+                            document = document,
                             isCancelled = cancelled,
                         )
                     },

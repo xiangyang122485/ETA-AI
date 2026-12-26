@@ -13,6 +13,7 @@ internal data class AgentKnowledgeUiState(
     val usageBytes: Long = 0L,
     val maxBytes: Long = KnowledgeStore.MAX_TOTAL_BYTES,
     val isImporting: Boolean = false,
+    val parserKey: String = "",
     val notice: String? = null,
 ) {
     val activeDocuments: List<KnowledgeDocument> get() = documents.filter { it.status == KnowledgeStatus.Active }
@@ -23,6 +24,7 @@ internal sealed interface AgentKnowledgeAction {
     data object NavigateBack : AgentKnowledgeAction
     data object Refresh : AgentKnowledgeAction
     data class ToggleEnabled(val enabled: Boolean) : AgentKnowledgeAction
+    data class SetParserKey(val key: String) : AgentKnowledgeAction
     data class ImportFile(val uri: String, val displayName: String, val mime: String?) : AgentKnowledgeAction
     data class Confirm(val id: String) : AgentKnowledgeAction
     data class Delete(val id: String) : AgentKnowledgeAction

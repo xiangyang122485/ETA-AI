@@ -65,6 +65,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | 执行环境/backend | 对应 `execution_environment`、`execution_backend` 等 | 对应 payload | 部分能力受宿主功能、profile 和用户授权限制；backend 不接受 command=true |
 | TTS | `tts` | `tts` | 外部插件可接管核心朗读：设置 → 语音 → 播报服务 → 插件朗读接管中选择；失败/停用/卸载自动回退到已配置播报服务（或系统朗读） |
 | ASR | `asr` + `network` | `asrProviders` + `providers/*.js` | 外部插件可接管核心语音识别：设置 → 语音 → 语音识别 → 插件识别接管中选择；通过宿主一次性音频句柄 multipart 上传，失败/停用/卸载自动回退支持文件识别的内置服务 |
+| 知识库文档解析 | `knowledge` + `network` | `knowledgeParsers` + `providers/*.js` | 外部插件可接管核心知识库导入解析：知识库页选择插件解析器；通过宿主一次性文档句柄 multipart 上传，支持扫描版 PDF/OCR；失败/停用/卸载自动回退内置解析链 |
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
 | 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 V8 `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
@@ -374,6 +375,37 @@ TTS 扩展点上的外部插件不再只是“第一个激活的自动生效”�
   `audio` 与 `body` 互斥；音频大小上限 16 MiB，`fields` 最多 16 个字段；URL 仍沿用公网 HTTPS + 443 + 公网 IP 校验，响应上限 192 KiB。音频句柄按 `owner + generation + 本次执行` 校验，执行结束即失效，不能复用旧录音。
 - 脚本返回 `{"ok":true,"text":"识别文本"}`；失败返回 `{"ok":false,"code":"...","message":"可读原因"}`。文本最长 50,000 字符。
 - 在「设置 → 语音 → 语音识别 → 插件识别接管」选择 `owner/id` 后，录音走所选插件。插件失败、停用、卸载或未返回文本时回退到上方内置识别服务（仅 QWEN_FILE、MIMO、DeepSeek、SiliconFlow、Cloudflare、Groq、OpenAI 兼容、本地模型等支持文件识别的服务；若内置是流式或系统识别，则直接返回配置/插件错误）。插件必须同时声明并获授 `asr` 与 `network`。
+
+## 核心知识库文档解析接管（knowledgeParsers）
+
+外部插件可以接管知识库导入文件的正文解析：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["knowledge", "network"]
+  },
+  "knowledgeParsers": [
+    {
+      "id": "my.ocr",
+      "name": "我的文档 OCR",
+      "script": "providers/my.ocr.js"
+    }
+  ]
+}
+```
+
+- 每个插件最多 4 个解析器；`id` 匹配 `^[a-z][a-z0-9._-]{1,63}$` 且包内唯一；`name` 1–48 字符；脚本路径必须匹配 `providers/<名称>.js`。
+- 脚本入参：`args.document`（由宿主补入一次性 `handle`，并附带 `displayName`、`mimeType`、`formatHint`、`sizeBytes`）、`args.locale` 以及 `args.settings`（声明 `secrets` 时包含密钥）。`formatHint` 为 `pdf/word/presentation/spreadsheet/text` 之一。
+- 脚本可本地解析，也可通过 `hostCall("http.request", ...)` 调用外部 OCR/文档解析服务。请求中加入 `document` 对象时，宿主把对应句柄的文件以 `multipart/form-data` 发送：
+  ```json
+  {"method":"POST","url":"https://api.example.com/ocr","headers":{"Authorization":"Bearer ..."},
+   "document":{"handle":"args.document.handle","field":"file","filename":"document.pdf",
+               "contentType":"application/pdf","fields":{"language":"chi_sim+eng"}}}
+  ```
+  `document` 与 `body` 互斥；文件大小上限 32 MiB，`fields` 最多 16 个字段；URL 仍沿用公网 HTTPS + 443 + 公网 IP 校验，响应上限 192 KiB。文档句柄按 `owner + generation + 本次执行` 校验，执行结束即失效，不能复用旧文件。
+- 脚本返回 `{"ok":true,"format":"pdf","segments":[{"locator":"第1页","text":"正文"}],"notes":["可选说明"]}`；也可返回 `{"ok":true,"text":"整段正文"}`（宿主按空行分段）。正文合计最长 1,500,000 字符，最多 2,000 段；失败返回 `{"ok":false,"code":"...","message":"可读原因"}`。
+- 在「设置 → 知识库 → 插件文档解析接管」选择 `owner/id` 后，新导入的文件会优先交给所选插件解析。插件失败、停用、卸载或超过大小限制时自动回退到内置解析链；插件必须同时声明并获授 `knowledge` 与 `network`。`samples/plugins/eta-knowledge-ocr-demo` 提供 OCR.Space 接管示例。
 
 ## 运行时模型与安全边界
 
