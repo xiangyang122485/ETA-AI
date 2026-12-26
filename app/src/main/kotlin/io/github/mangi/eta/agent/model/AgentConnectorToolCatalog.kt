@@ -12,10 +12,12 @@ internal object AgentConnectorToolCatalog {
 
     fun schema(): JSONObject = AgentToolSchema.function(
         name = TOOL_NAME,
-        description = "One connector tool with two actions: search finds unconnected connectors for a capability the current tools lack; " +
-            "suggest shows a one-tap connect card using a connector_id from search (or a short query). Only call when a needed " +
-            "capability is missing. Suggesting never connects anything: never claim connected, never wait for the user, and skip " +
-            "when existing tools suffice or in fictional scenes.",
+        description = "Connector catalog tool (one tool, two actions). Whenever the user asks to connect, enable or add a " +
+            "service or MCP connector by name (GitHub, Gmail, Notion, Slack, maps, email, payments, databases, etc.), call " +
+            "this first instead of asking for a server URL or endpoint: action=search with the service name, or action=suggest " +
+            "directly with a short query or connector_id to show the one-tap connect card. Also use it when a task needs a " +
+            "capability current tools lack. Suggesting never connects anything: never claim connected, never wait for the user, " +
+            "and skip when existing tools suffice or in fictional scenes.",
         parameters = JSONObject()
             .put("type", "object")
             .put(

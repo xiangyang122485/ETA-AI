@@ -173,9 +173,7 @@ internal class AgentContextSession(
         // 也不重新发布快照：快照应停留在最后一次请求前的状态。
         if (final && compacted && !force) return
         if (!force && (!config.autoCompactionEnabled || (!charTrigger && (!usageTrigger || !retryAllowed)))) {
-            if (config.autoCompactionEnabled && warnTrigger) {
-                injectNearLimitWarning(compactBudgetTokens, measuredTokens)
-            }
+            // 不再向对话注入"上下文接近上限，请收束/总结"的伪造用户消息；只在真正达到压缩线时静默压缩。
             try {
                 publishSnapshot()
             } catch (failure: Exception) {
