@@ -24,8 +24,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 对话流末端的轻量连接器提示：只在用户明确点名连接器时出现，
- * 不再挂在输入框上方抢注意力；忽略后同一连接器不再出现。
+ * 对话流末端的轻量连接器提示：用户明确点名连接器，或模型检测到能力缺口推荐时出现，
+ * 不挂在输入框上方抢注意力；忽略后同一连接器不再出现。
  */
 @Composable
 internal fun ConnectorSuggestionBanner(
@@ -51,7 +51,11 @@ internal fun ConnectorSuggestionBanner(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "连接后，Eta 就能在对话里直接调用它来完成任务。",
+                text = if (suggestion.reason.isNotBlank()) {
+                    "${suggestion.reason}；连接后 Eta 就能在对话里直接调用它。"
+                } else {
+                    "连接后，Eta 就能在对话里直接调用它来完成任务。"
+                },
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 2,

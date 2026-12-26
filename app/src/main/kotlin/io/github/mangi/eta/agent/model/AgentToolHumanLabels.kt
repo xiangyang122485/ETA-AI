@@ -33,6 +33,7 @@ internal object AgentToolHumanLabels {
         "device_status" to "查看设备状态",
         "capability_status" to "查看权限与能力状态",
         "task_plan" to "更新任务计划",
+        "connector_recommend" to "推荐连接器",
         "network_info" to "查看网络信息",
         "top_memory_apps" to "查看内存占用排行",
         "top_storage_apps" to "查看存储占用排行",

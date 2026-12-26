@@ -5,4 +5,6 @@ internal data class ConnectorSuggestionUi(
     val id: String,
     val name: String,
     val matchedTerm: String,
+    /** 模型按能力缺口推荐时给出的一句话原因；关键词触发时为空。 */
+    val reason: String = "",
 )

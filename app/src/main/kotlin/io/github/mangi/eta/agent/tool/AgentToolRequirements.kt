@@ -64,6 +64,8 @@ internal object AgentToolRequirements {
             "evolution_status", "evolution_delete",
             // 计划账同样只读写 Eta 自己的 Room 库或本次运行的内存。
             "task_plan",
+            // 连接器推荐只查目录、读已启用服务器与写推荐冷却记录，不建立连接也不动系统设置。
+            "connector_recommend",
             "generate_image", "generate_video", "generate_audio",
             // 设备空间：涂鸦云 / Home Assistant / SSH 都走应用自己的网络与 Keystore，不需要系统特权。
             "home_list_devices", "home_get_state", "home_control",
