@@ -808,6 +808,7 @@ internal object EtapPackageLoader {
             ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
             require(PluginCapability.NETWORK !in manifest.capabilities ||
                 PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                    PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
                     PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                     PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                     PluginCapability.WEB_SEARCH in manifest.capabilities ||
@@ -3015,6 +3016,7 @@ internal object EtapPackageLoader {
         }
         require(PluginCapability.NETWORK !in manifest.capabilities ||
             PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
@@ -3471,6 +3473,7 @@ internal object EtapPackageLoader {
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
                 (PluginCapability.NETWORK !in manifest.capabilities ||
                     (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                        PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
                         PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                         PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                         PluginCapability.WEB_SEARCH in manifest.capabilities ||

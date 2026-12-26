@@ -449,6 +449,7 @@ class PluginHost internal constructor(
         ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.NETWORK !in manifest.capabilities ||
             PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
@@ -1265,12 +1266,16 @@ class PluginHost internal constructor(
             if (method == MultimodalHttpBroker.METHOD_NAME) {
                 val capabilities = entry.manifest.capabilities
                 val grants = effectiveGrants(ownerId)
-                val networkProvider = PluginCapability.MULTIMODAL_GENERATION in capabilities ||
+                val networkProvider = PluginCapability.AGENT_TOOLS in capabilities ||
+                    PluginCapability.AGENT_WORKFLOW in capabilities ||
+                    PluginCapability.MULTIMODAL_GENERATION in capabilities ||
                     PluginCapability.WEB_SEARCH in capabilities || PluginCapability.WEB_FETCH in capabilities ||
                     PluginCapability.ASR in capabilities || PluginCapability.KNOWLEDGE in capabilities ||
                     PluginCapability.MEMORY in capabilities || PluginCapability.CONNECTORS in capabilities ||
                     PluginCapability.COMPACTION in capabilities
-                val networkProviderGranted = PluginCapability.MULTIMODAL_GENERATION in grants ||
+                val networkProviderGranted = PluginCapability.AGENT_TOOLS in grants ||
+                    PluginCapability.AGENT_WORKFLOW in grants ||
+                    PluginCapability.MULTIMODAL_GENERATION in grants ||
                     PluginCapability.WEB_SEARCH in grants || PluginCapability.WEB_FETCH in grants ||
                     PluginCapability.ASR in grants || PluginCapability.KNOWLEDGE in grants ||
                     PluginCapability.MEMORY in grants || PluginCapability.CONNECTORS in grants ||
@@ -1280,7 +1285,7 @@ class PluginHost internal constructor(
                 ) {
                     return EtaHostRpc.failure(
                         "CAPABILITY_DENIED",
-                        "plugin $ownerId needs network with multimodal_generation, web_search, web_fetch, asr, knowledge, memory, or connectors grants for ${MultimodalHttpBroker.METHOD_NAME}",
+                        "plugin $ownerId needs network with agent_tools, agent_workflow, multimodal_generation, web_search, web_fetch, asr, knowledge, memory, connectors, or compaction grants for ${MultimodalHttpBroker.METHOD_NAME}",
                     )
                 }
                 if (!isActive(ownerId, generation)) {
