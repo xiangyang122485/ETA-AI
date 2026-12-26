@@ -61,16 +61,17 @@ class EtaSidecarRuntimeTest {
         assertEquals("""{"a":1}""", runtime.call("plugin.one", "sidecar.echo", """{"a":1}"""))
         assertEquals("{}", runtime.call("plugin.one", "plugins.list", "{}"))
         assertEquals("{}", runtime.call("plugin.one", "plugins.invoke", "{}"))
+        assertEquals("{}", runtime.call("plugin.one", "node.diagnostics", "{}"))
 
         val blocked = assertThrows(EtaSidecarException::class.java) { runtime.call("plugin.one", "js.eval", "{}") }
         assertEquals("SIDECAR_METHOD_NOT_ALLOWED", blocked.code)
         val unknown = assertThrows(EtaSidecarException::class.java) { runtime.call("plugin.one", "fs.read", "{}") }
         assertEquals("SIDECAR_METHOD_NOT_ALLOWED", unknown.code)
-        assertEquals(4, kernel.callCount)
+        assertEquals(5, kernel.callCount)
 
         assertTrue(runtime.configure(config.copy(allowScriptEval = true), "secret") { _, _ -> kernel })
         assertEquals("{}", runtime.call("plugin.one", "js.eval", "{}"))
-        assertEquals(5, kernel.callCount)
+        assertEquals(6, kernel.callCount)
     }
 
     @Test
