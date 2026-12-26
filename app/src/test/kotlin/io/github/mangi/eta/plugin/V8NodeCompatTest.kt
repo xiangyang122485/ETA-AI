@@ -1,0 +1,46 @@
+package io.github.mangi.eta.plugin
+
+import org.json.JSONObject
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class V8NodeCompatTest {
+    @Test
+    fun preludeProvidesNodeGlobalsBuiltinsAndExplicitUnsupportedHints() {
+        val prelude = V8NodeCompat.PRELUDE
+        listOf(
+            "root.process = process;",
+            "root.Buffer = Buffer;",
+            "root.require = require;",
+            "__etaNodeCompat",
+            "string_decoder",
+            "URLSearchParams",
+            "ERR_NODE_BUILTIN_UNSUPPORTED",
+            "MODULE_NOT_FOUND",
+            "syncOnly: true",
+        ).forEach { marker -> assertTrue("missing $marker", prelude.contains(marker)) }
+        assertFalse(prelude.contains("child_process: function"))
+    }
+
+    @Test
+    fun wrapperAddsCommonJsExportsAndKeepsLegacyReturnScripts() {
+        val raw = "return JSON.stringify({ ok: true })"
+        val wrapped = V8NodeCompat.wrapScript(raw)
+        assertTrue(wrapped.contains("var module={exports:{}};"))
+        assertTrue(wrapped.contains("var exports=module.exports;"))
+        assertTrue(wrapped.contains("var __etaResult=eval(" + JSONObject.quote(raw) + ");"))
+        assertTrue(wrapped.contains("__etaResult=module.exports;"))
+        assertTrue(wrapped.contains("__etaResult=__etaResult(typeof args==='undefined'?{}:args)"))
+        assertTrue(wrapped.contains("NODE_ASYNC_NOT_SUPPORTED"))
+        assertTrue(wrapped.contains("JSON.stringify(__etaResult===undefined?null:__etaResult)"))
+    }
+
+    @Test
+    fun wrapperEscapesQuotesAndNewlinesInScripts() {
+        val raw = "var s = \"a\\n'b\"; module.exports = { s: s };"
+        val wrapped = V8NodeCompat.wrapScript(raw)
+        assertTrue(wrapped.contains("eval(" + JSONObject.quote(raw) + ")"))
+        assertFalse(wrapped.contains("eval(\"var s = \"a"))
+    }
+}
