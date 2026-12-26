@@ -176,3 +176,87 @@ test('real DSH corpus and dsh-eta-bridge load and run end to end', async () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('modern DSH schema DSL, registry execution, guards and Cordis context work end to end', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-dsh-modern-'));
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  installPlugin(pluginsDir, 'corpus.tool-modern', path.join(corpusRoot, 'tool-modern'), 'lib/index.js', {});
+  const vendor = path.join(pluginsDir, 'corpus.tool-modern', 'node_modules', '@deepseek-ai', 'dsh-tools');
+  fs.mkdirSync(vendor, { recursive: true });
+  fs.writeFileSync(path.join(vendor, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-tools', version: '9.9.9-vendor', main: 'index.js', type: 'module' }));
+  fs.writeFileSync(path.join(vendor, 'index.js'), 'throw new Error("vendor DSH package must be replaced by Eta compatibility shim");\n');
+  const port = await freePort();
+  const token = 'dsh-modern-token';
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const listed = await rpc('plugins.list', {});
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.equal(listed.result.plugins[0].state, 'loaded', JSON.stringify(listed.result.plugins[0]));
+    const modern = listed.result.plugins[0].tools.find((tool) => tool.name === 'corpus_modern');
+    assert.ok(modern, 'modern tool should be listed');
+    assert.equal(modern.parameters.properties.target.type, 'object');
+    assert.equal(modern.parameters.properties.target.additionalProperties, false);
+    assert.deepEqual(modern.parameters.properties.target.required, ['pattern']);
+    assert.equal(modern.parameters.properties.options.items.oneOf.length, 2);
+
+    const ok = await rpc('plugins.invokeTool', {
+      plugin: 'corpus.tool-modern',
+      tool: 'corpus_modern',
+      args: { target: { pattern: 'ok', recursive: false }, options: ['x', 1], payload: { nested: [1, 2] } },
+    });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    assert.deepEqual(ok.result, { matched: ['ok', 'flat', '2', 'signal'] });
+
+    const invalid = await rpc('plugins.invokeTool', {
+      plugin: 'corpus.tool-modern',
+      tool: 'corpus_modern',
+      args: { target: {} },
+    });
+    assert.equal(invalid.ok, false, JSON.stringify(invalid));
+    assert.equal(invalid.error.code, 'INVALID_ARGS');
+    assert.match(invalid.error.message, /pattern.*required/);
+
+    const denied = await rpc('plugins.invokeTool', { plugin: 'corpus.tool-modern', tool: 'corpus_guarded', args: {} });
+    assert.equal(denied.ok, false, JSON.stringify(denied));
+    assert.equal(denied.error.code, 'PLUGIN_TOOL_DENIED');
+
+    const dshError = await rpc('plugins.invokeTool', { plugin: 'corpus.tool-modern', tool: 'corpus_error', args: {} });
+    assert.equal(dshError.ok, false, JSON.stringify(dshError));
+    assert.equal(dshError.error.code, 'CORPUS_DENIED');
+
+    const probe = await rpc('plugins.invokeTool', { plugin: 'corpus.tool-modern', tool: 'corpus_modern_probe', args: {} });
+    assert.equal(probe.ok, true, JSON.stringify(probe));
+    assert.equal(probe.result.service, 42);
+    assert.equal(probe.result.contextIs, true);
+    assert.equal(probe.result.reflectValue, 41);
+    assert.deepEqual(probe.result.compiledRequired, ['text']);
+    assert.equal(probe.result.outputClosed, false);
+    assert.ok(probe.result.invalidCount >= 1);
+    assert.equal(probe.result.argsErrorClass, 'INVALID_ARGS');
+    assert.equal(probe.result.direct.isError, false);
+    assert.deepEqual(probe.result.direct.value, { matched: ['nested', 'flat', '2', 'signal'] });
+    assert.equal(probe.result.direct.content[0].text, 'nested,flat,2,signal');
+    assert.equal(probe.result.guardMode, 'exclusive');
+    assert.ok(probe.result.schemaCount >= 4);
+    assert.equal(probe.result.renderedPrompt, 'hello eta');
+    assert.equal(probe.result.skillInvocable, true);
+    assert.match(probe.result.skillRendered, /<skill_content name="x&amp;y">/);
+    assert.equal(probe.result.attachmentErrorCode, 'BAD_IMAGE');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

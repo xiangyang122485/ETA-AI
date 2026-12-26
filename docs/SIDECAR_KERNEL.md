@@ -155,4 +155,11 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - 插件调用 `ctx.skills.register` / `ctx.agents.register` 时除写入侧车共享存储外，异步镜像到宿主注册表（卸载或 dispose 时同步注销）。Eta 技能索引（`EtaKernel.skillEntries`）会合并宿主注册的技能并通过 `pluginSkill` 读取正文；`SubagentProfileCatalog.listAll` 会合并注册代理为 `plugin-<slug>-<hash>` 只读代理（禁用写文件/终端与 GUI，仅随所属插件启用可见）。
   - 宿主新增 `SubagentSessionStore.activeSummaries()` 与 `sessions.list` 快照；`EtaSidecarHostBridgeTest` 覆盖回调协议、令牌/路径/JSON 校验、写回权限与注册表限额，`cordis-scope.test.mjs` 扩展覆盖宿主目录预热、插件头与写回镜像。
   - 边界：`sessions` 仍以侧车本地会话存储为主，Eta 运行中子代理会话目前为只读列表；`attachments` 保持只读空实现；宿主写回注册表是进程内内存态，不落盘，侧车停止或进程重启后由插件重新注册。
+- r94 对齐真实 DSH/Cordis npm 运行时 API
+  - 以真实 npm 包 `@deepseek-ai/dsh-tools@0.0.1-rc.1`、`@deepseek-ai/cordis@4.3.0` 及 DSH 核心服务类型为基线重写兼容包：`@deepseek-ai/dsh-tools` 支持新版 schema DSL（嵌套 `object`、`additionalProperties`、`oneOf`、`array/items`、`json`、枚举/数值/字符串约束与 `required` 注解）、参数/输出 schema 编译、路径化的 `validateJsonSchemaValue`/`validateArgs`、`ToolArgsError`（`INVALID_ARGS`）、带参数校验的 `defineTool` 与全部常用导出。
+  - `ctx.tools` 兼容层补齐真实 ToolRegistry 常用面：`get/has/schemas/list`、`register/unregister`、单调 `guard`（宿主调用工具前执行，拒绝返回 `PLUGIN_TOOL_DENIED`）、`restrict/presentAs/executionMode`，以及插件内可调用的 `execute`（校验→守卫→执行→按 `output.render` 汇总，错误统一为 `{isError,error,content}`）。`tools/pre-execute`、`tools/execute`、`tools/post-execute`、`tools/result` 等带斜杠事件名允许注册。
+  - Cordis 兼容层补齐 `ctx.reflect`（`provide/get/has/namespace`，真实 `Service` 构造可自动注册）、`ctx.events`（`on/once/emit/parallel/serial/bail/waterfall`）、`ctx.registry`、可调用 `ctx.logger(name)`、`ctx.once`；`ctx.waterfall` 按监听顺序链式传递 `next(value)` 并返回末级值，`ctx.on` 支持 `{prepend}`。`Context.is(ctx)` 可识别代理上下文。
+  - `ctx.systemPrompt` 增加 `tools/variable/assemble/renderPrompt` 兼容入口；新增 DSH 核心包兼容模块：`@deepseek-ai/dsh-llm`（`HarnessError`/`LlmError`、消息构造与常用常量）、`@deepseek-ai/dsh-system-prompt`、`@deepseek-ai/dsh-user-approval`、`@deepseek-ai/dsh-invariants`、`@deepseek-ai/dsh-skill`（`renderSkillContent` 等）与 `@deepseek-ai/dsh-attachment`。
+  - 影子目录中的上述核心兼容包改为强制注入 Eta 兼容实现，即使插件包自带旧/新 peer 副本也不会因缺少 DSH 私有 peer 而加载失败；其他依赖仍保留真实包优先。
+  - 新增真实新版 API 样本 `integrations/dsh-corpus/tool-modern/`，覆盖嵌套 schema 校验失败、`ctx.tools.execute`、guard 拒绝、`ctx.reflect`、`Service`、`HarnessError`、`renderPrompt` 与 skill 渲染；`dsh-corpus.test.mjs` 在插件内放置故意损坏的 `@deepseek-ai/dsh-tools` 副本验证强制替换，Node 测试 11/11 通过。
 - 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、侧车附件/会话双向持久化与 DSH 远端任务编排服务；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
