@@ -288,8 +288,13 @@ test('incremental reload updates target and dependents while preserving unrelate
       id, name: id, version: '1.0.0', entry: 'index.mjs', compat: 'cordis', ...extra,
     }));
   };
-  const providerSource = `import { label } from './label.mjs';\nexport function apply(ctx) {\n  ctx.provide('demo.value', { value: label });\n  ctx.tools.register({ name: 'value', description: 'provider value', execute: () => ctx.get('demo.value').value });\n}\n`;
+  const providerSource = `import { label } from './label.mjs';\nimport { suffix } from '@acme/helper';\nexport function apply(ctx) {\n  ctx.provide('demo.value', { value: label + '-' + suffix });\n  ctx.tools.register({ name: 'value', description: 'provider value', execute: () => ctx.get('demo.value').value });\n}\n`;
   writePlugin(pluginsDir, 'demo.provider', { 'index.mjs': providerSource, 'label.mjs': `export const label = 'v1';\n` });
+  fs.mkdirSync(path.join(pluginsDir, 'demo.provider', 'node_modules', '@acme', 'helper'), { recursive: true });
+  fs.writeFileSync(path.join(pluginsDir, 'demo.provider', 'node_modules', '@acme', 'helper', 'package.json'), JSON.stringify({
+    name: '@acme/helper', version: '1.0.0', type: 'module', main: 'index.js',
+  }));
+  fs.writeFileSync(path.join(pluginsDir, 'demo.provider', 'node_modules', '@acme', 'helper', 'index.js'), `export const suffix = 'v1';\n`);
   writeManifest('demo.provider', { provides: ['demo.value'] });
   writePlugin(pluginsDir, 'demo.consumer', {
     'index.mjs': `export function apply(ctx) {\n  ctx.inject(['demo.value'], (child) => {\n    ctx.tools.register({ name: 'read-value', description: 'consumer read', execute: () => child['demo.value'].value });\n  });\n}\n`,
@@ -312,17 +317,18 @@ test('incremental reload updates target and dependents while preserving unrelate
   };
   try {
     await waitForListening(child);
-    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.provider', tool: 'value', args: {} })).result, 'v1');
-    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.consumer', tool: 'read-value', args: {} })).result, 'v1');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.provider', tool: 'value', args: {} })).result, 'v1-v1');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.consumer', tool: 'read-value', args: {} })).result, 'v1-v1');
     assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.other', tool: 'count', args: {} })).result, 1);
 
     fs.writeFileSync(path.join(pluginsDir, 'demo.provider', 'label.mjs'), `export const label = 'v2';\n`);
+    fs.writeFileSync(path.join(pluginsDir, 'demo.provider', 'node_modules', '@acme', 'helper', 'index.js'), `export const suffix = 'v2';\n`);
     const reloaded = await rpc('plugins.reload', { plugins: ['demo.provider'] });
     assert.equal(reloaded.ok, true);
     assert.equal(reloaded.result.mode, 'incremental');
     assert.deepEqual(reloaded.result.reloaded, ['demo.consumer', 'demo.provider']);
-    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.provider', tool: 'value', args: {} })).result, 'v2');
-    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.consumer', tool: 'read-value', args: {} })).result, 'v2');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.provider', tool: 'value', args: {} })).result, 'v2-v2');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.consumer', tool: 'read-value', args: {} })).result, 'v2-v2');
     assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.other', tool: 'count', args: {} })).result, 2);
     assert.equal(fs.readdirSync(path.join(dataDir, '.reload')).length, 3);
 
@@ -387,6 +393,48 @@ test('deferred cordis inject resolves when a later plugin provides the service',
     assert.equal(diagnostics.ok, true);
     assert.equal(typeof diagnostics.result.runtime.arch, 'string');
     assert.equal(typeof diagnostics.result.runtime.toolchain, 'object');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('dsh-tools and cordis shims resolve peer imports, support Service classes and normalize flat tool schemas', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-sidecar-shim-'));
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  const token = 'shim-test-token';
+  writePlugin(pluginsDir, 'demo.dshshim', {
+    'index.mjs': `import { defineTool } from '@deepseek-ai/dsh-tools';\nimport { Service } from '@deepseek-ai/cordis';\nclass DemoService extends Service {\n  constructor(ctx) { super(ctx, 'demo.shim'); this.value = 'shimmed'; }\n}\nexport function apply(ctx) {\n  ctx.plugin(DemoService);\n  ctx.tools.register(defineTool({\n    name: 'shim-info',\n    description: 'use DSH shim and flat parameters',\n    parameters: { query: { type: 'string', description: 'query text', required: true } },\n    handler: (args) => ({ value: ctx.get('demo.shim').value, query: args.query }),\n  }));\n}\n`,
+  });
+  const port = await freePort();
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const listed = await rpc('plugins.list', {});
+    const plugin = listed.result.plugins.find((item) => item.id === 'demo.dshshim');
+    assert.ok(plugin);
+    assert.equal(plugin.state, 'loaded', plugin.error || 'expected loaded');
+    assert.deepEqual(plugin.provides, ['demo.shim']);
+    const schema = plugin.tools[0].parameters;
+    assert.equal(schema.type, 'object');
+    assert.deepEqual(schema.required, ['query']);
+    assert.equal(schema.properties.query.type, 'string');
+    const result = await rpc('plugins.invokeTool', { plugin: 'demo.dshshim', tool: 'shim-info', args: { query: 'hi' } });
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    assert.deepEqual(result.result, { value: 'shimmed', query: 'hi' });
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));

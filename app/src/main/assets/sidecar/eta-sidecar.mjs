@@ -352,6 +352,28 @@ function readManifest(dir, directoryName) {
   };
 }
 
+function normalizeToolParameters(parameters) {
+  if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return parameters;
+  if (typeof parameters.type === 'string' && parameters.properties &&
+      typeof parameters.properties === 'object' && !Array.isArray(parameters.properties)) {
+    return parameters;
+  }
+  const entries = Object.entries(parameters);
+  if (entries.length === 0) return { type: 'object', properties: {} };
+  const looksFlat = entries.every(([, value]) =>
+    value && typeof value === 'object' && !Array.isArray(value) &&
+    (typeof value.type === 'string' || typeof value.enum !== 'undefined' || typeof value.description === 'string'));
+  if (!looksFlat) return parameters;
+  const properties = {};
+  const required = [];
+  for (const [key, raw] of entries) {
+    const { required: isRequired, ...rest } = raw;
+    properties[key] = rest;
+    if (isRequired === true) required.push(key);
+  }
+  return required.length > 0 ? { type: 'object', properties, required } : { type: 'object', properties };
+}
+
 function validateCordisTool(tool) {
   if (!tool || typeof tool !== 'object' || Array.isArray(tool)) {
     throw codedError('PLUGIN_TOOL_INVALID', 'tool must be an object');
@@ -368,6 +390,7 @@ function validateCordisTool(tool) {
   if (typeof parameters !== 'object' || Array.isArray(parameters)) {
     throw codedError('PLUGIN_TOOL_INVALID', 'tool parameters must be an object');
   }
+  parameters = normalizeToolParameters(parameters);
   let serializedParameters;
   try {
     serializedParameters = JSON.parse(JSON.stringify(parameters));
@@ -725,11 +748,16 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.section requires text');
       }
       if (promptSections.length >= 8) throw codedError('PLUGIN_PROMPT_LIMIT', 'too many prompt sections');
-      promptSections.push({
+      const entry = {
         name: typeof section.name === 'string' ? section.name.slice(0, 80) : meta.id,
         order: Number.isFinite(Number(section.order)) ? Number(section.order) : 0,
         text: section.text.slice(0, 8000),
-      });
+      };
+      promptSections.push(entry);
+      return () => {
+        const index = promptSections.indexOf(entry);
+        if (index >= 0) promptSections.splice(index, 1);
+      };
     },
   };
   const builtinServices = { tools: toolsFacade, systemPrompt: systemPromptFacade, logger };
@@ -864,7 +892,8 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       if (!fn) throw codedError('PLUGIN_ENTRY_INVALID', 'ctx.plugin requires a function or module with apply/setup');
       const child = Object.create(ctx);
       child.config = nestedConfig === undefined ? config : JSON.parse(JSON.stringify(nestedConfig));
-      const result = fn(child, child.config);
+      const isClass = typeof target === 'function' && /^class\s/.test(Function.prototype.toString.call(target));
+      const result = isClass ? new target(child, child.config) : fn(child, child.config);
       if (result && typeof result.then === 'function') pendingTasks.push(result);
       return child;
     },
@@ -979,6 +1008,126 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   };
 }
 
+const DSH_TOOLS_SHIM_ESM = `export function defineTool(options) {
+  if (!options || typeof options !== 'object') throw new TypeError('defineTool expects an object');
+  const tool = { ...options };
+  if (typeof tool.execute !== 'function' && typeof tool.handler === 'function') tool.execute = tool.handler;
+  if (tool.parameters === undefined || tool.parameters === null) tool.parameters = {};
+  return tool;
+}
+export const registerTool = defineTool;
+export function tool(options) { return defineTool(options); }
+export default { defineTool, registerTool, tool };
+`;
+const DSH_TOOLS_SHIM_CJS = `'use strict';
+function defineTool(options) {
+  if (!options || typeof options !== 'object') throw new TypeError('defineTool expects an object');
+  const tool = { ...options };
+  if (typeof tool.execute !== 'function' && typeof tool.handler === 'function') tool.execute = tool.handler;
+  if (tool.parameters === undefined || tool.parameters === null) tool.parameters = {};
+  return tool;
+}
+module.exports = { defineTool, registerTool: defineTool, tool: defineTool };
+`;
+
+const CORDIS_SHIM_ESM = `export class Service {
+  constructor(ctx, name) {
+    this.ctx = ctx;
+    this.name = name;
+    if (ctx && typeof ctx.provide === 'function' && typeof name === 'string' && name) {
+      try { ctx.provide(name, this); } catch (error) {
+        if (!error || error.code !== 'PLUGIN_SERVICE_DUPLICATE') throw error;
+      }
+    }
+  }
+}
+export class Context {}
+export function definePlugin(plugin) { return plugin; }
+export default { Service, Context, definePlugin };
+`;
+const CORDIS_SHIM_CJS = `'use strict';
+class Service {
+  constructor(ctx, name) {
+    this.ctx = ctx;
+    this.name = name;
+    if (ctx && typeof ctx.provide === 'function' && typeof name === 'string' && name) {
+      try { ctx.provide(name, this); } catch (error) {
+        if (!error || error.code !== 'PLUGIN_SERVICE_DUPLICATE') throw error;
+      }
+    }
+  }
+}
+class Context {}
+function definePlugin(plugin) { return plugin; }
+module.exports = { Service, Context, definePlugin };
+`;
+
+const SCHEMASTERY_SHIM_ESM = `function createSchema() {
+  const target = function Schema(value) { return value; };
+  const proxy = new Proxy(target, {
+    get(_target, prop) {
+      if (prop === 'then') return undefined;
+      if (prop === 'default') return proxy;
+      if (prop === Symbol.toPrimitive) return () => 'Schema';
+      return (..._args) => createSchema();
+    },
+    apply(_target, _thisArg, args) { return args.length > 0 ? args[0] : {}; },
+    construct() { return createSchema(); },
+  });
+  return proxy;
+}
+export const Schema = createSchema();
+export default Schema;
+`;
+const SCHEMASTERY_SHIM_CJS = `'use strict';
+function createSchema() {
+  const target = function Schema(value) { return value; };
+  return new Proxy(target, {
+    get(_target, prop) {
+      if (prop === 'then') return undefined;
+      if (prop === 'default') return target;
+      if (prop === Symbol.toPrimitive) return () => 'Schema';
+      return (..._args) => createSchema();
+    },
+    apply(_target, _thisArg, args) { return args.length > 0 ? args[0] : {}; },
+    construct() { return createSchema(); },
+  });
+}
+const Schema = createSchema();
+module.exports = { Schema, default: Schema };
+`;
+
+const DSH_SHIM_PACKAGES = [
+  { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS },
+  { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
+  { name: 'cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
+  { name: '@cordisjs/core', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
+  { name: 'schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS },
+];
+
+function installShimPackages(shadowDir) {
+  const modulesDir = path.join(shadowDir, 'node_modules');
+  for (const shim of DSH_SHIM_PACKAGES) {
+    const dir = path.join(modulesDir, ...shim.name.split('/'));
+    if (fs.existsSync(path.join(dir, 'package.json'))) continue;
+    fs.mkdirSync(dir, { recursive: true });
+    const packageJson = {
+      name: shim.name,
+      version: '0.0.0-eta-shim',
+      type: 'module',
+      main: './index.cjs',
+      module: './index.mjs',
+      exports: {
+        '.': { import: './index.mjs', require: './index.cjs', default: './index.mjs' },
+        './package.json': './package.json',
+      },
+    };
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(packageJson));
+    fs.writeFileSync(path.join(dir, 'index.mjs'), shim.esm);
+    fs.writeFileSync(path.join(dir, 'index.cjs'), shim.cjs);
+  }
+}
+
 function createPluginShadow(meta) {
   const sourceDir = meta.dir || path.dirname(meta.entryPath);
   const shadowRoot = path.join(dataDir, '.reload');
@@ -987,19 +1136,22 @@ function createPluginShadow(meta) {
   const copyTree = (fromDir, toDir) => {
     fs.mkdirSync(toDir, { recursive: true });
     for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
-      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      if (entry.name === '.git') continue;
       const from = path.join(fromDir, entry.name);
       const to = path.join(toDir, entry.name);
-      if (entry.isDirectory()) copyTree(from, to);
-      else if (entry.isFile()) fs.copyFileSync(from, to);
+      if (entry.isDirectory()) {
+        copyTree(from, to);
+      } else if (entry.isSymbolicLink()) {
+        const linkTarget = fs.readlinkSync(from);
+        fs.symlinkSync(linkTarget, to);
+      } else if (entry.isFile()) {
+        try { fs.linkSync(from, to); } catch { fs.copyFileSync(from, to); }
+      }
     }
   };
   try {
     copyTree(sourceDir, shadowDir);
-    const originalNodeModules = path.join(sourceDir, 'node_modules');
-    if (fs.existsSync(originalNodeModules)) {
-      fs.symlinkSync(originalNodeModules, path.join(shadowDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-    }
+    installShimPackages(shadowDir);
   } catch (error) {
     try { fs.rmSync(shadowDir, { recursive: true, force: true }); } catch {}
     throw codedError('PLUGIN_SHADOW_FAILED', String(error && error.message ? error.message : error));

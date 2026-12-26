@@ -120,10 +120,15 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
 - r89 单插件热重载与 Cordis 运行时补齐
   - `plugins.reload` 新增可选参数 `plugins: [pluginId...]`：只重载目标插件，并按服务提供/依赖关系（`meta.requires`、模块顶层 `inject` 与运行时 `ctx.inject` 记录）级联重载受影响插件；依赖目标所提供服务的插件会重建，其他已加载插件保留实例、事件监听器、内存状态与调用统计；省略参数仍为全量重载，返回结构新增 `mode`（`incremental`/`full`）与 `reloaded` 列表。
   - 目标插件被移除时，`plugins.reload` 会释放其运行时并重建插件图状态；新增或修复的服务提供者加载后会通知已加载插件重试等待中的 `ctx.inject`。重载请求串行执行，避免并发重建竞争。
-  - 插件模块每次加载/重载都复制到 `dataDir/.reload/` 的独立影子目录（跳过 `node_modules` 并以符号链接指向插件原目录），入口用递增查询参数 import；相对 ESM/CJS 模块在重载后也能拿到新代码，释放时清理影子目录。边界：`node_modules` 仍共享符号链接，npm 安装的依赖模块本身不做逐文件热替换。
+  - 插件模块每次加载/重载都复制到 `dataDir/.reload/` 的独立影子目录（普通文件优先硬链接，跨文件系统回退复制，包含 `node_modules/`），入口用递增查询参数 import；相对 ESM/CJS 模块与包内 `node_modules` 依赖在重载后也能拿到新代码，释放时清理影子目录。边界：硬链接不额外占用内容空间，但每个影子目录仍有独立目录项；发布包内未带、由 npm 安装的依赖由下次 `npm install`/重新部署刷新。
   - Cordis `ctx.inject(deps, callback)`：必需服务暂时缺失时不再直接失败，而是登记等待；服务由同插件 `ctx.provide` 或后续插件提供后自动执行回调。可选依赖缺失不会阻断回调；模块顶层 `inject` 的必需服务缺失会在加载时返回 `PLUGIN_SERVICE_UNAVAILABLE`，DSH 转换器会静态提取顶层 `inject` 必需服务写入 `sidecarPlugins[].requires` 供插件图排序。
   - Cordis 事件新增 `ctx.parallel(event, ...args)`（等待全部监听器返回结果数组，单个异常隔离为 `undefined`）与 `ctx.bail(event, ...args)`（按监听顺序等待，首个非 `null`/`undefined` 结果立即返回）；原 `ctx.emit` 与事件限额保持不变。
   - 依赖安装失败后会尝试使用 `dataDir/.npm-cache` 以 `--offline --prefer-offline` 重试一次；`.node` 加载失败会返回 `PLUGIN_NATIVE_ABI_MISMATCH`，附带当前 `platform/arch/libc` 与 npm/make/g++/gcc 工具链是否可用的诊断信息；`node.diagnostics` 提供同样的运行时与工具链探测。
   - 内置宿主 `EtaLinuxSidecarHost` 保存每个插件的独立摘要；部署内容变化但侧车脚本与 token 未变时，用 `plugins.reload {plugins:[变化插件 id]}` 完成热重载并刷新摘要，避免无谓重启 Node 进程。`EtaSidecarKernel` 为 `plugins.reload` 提供与插件调用一致的 310 秒调用超时。
   - `eta-sidecar.test.mjs` 新增用例覆盖目标插件与依赖方级联重载、无关插件状态保持、插件移除、影子目录相对 ESM 模块刷新、延迟 `ctx.inject`、`parallel`/`bail` 与诊断接口。
+- r90 DSH/Cordis 依赖补齐与完整影子隔离
+  - 影子目录改为完整复制插件目录（含 `node_modules/`）：普通文件用硬链接复用内容，跨文件系统或硬链接失败回退复制，符号链接按原目标重建；重载时包内依赖文件也能刷新。
+  - 侧车会在影子目录的 `node_modules/` 注入缺失的 DSH/Cordis 兼容包（真实包优先，不覆盖已有依赖）：`@deepseek-ai/dsh-tools`（`defineTool`/`registerTool`/`tool`）、`@deepseek-ai/cordis`、`cordis`、`@cordisjs/core`（`Service`/`Context`/`definePlugin`）与 `schemastery`（可调用链式 `Schema` 占位），同时提供 ESM/CJS 入口与 `exports` 条件；DSH 插件无需先安装 peerDependencies 即可解析这些模块。
+  - `ctx.plugin` 支持类构造函数（`class X extends Service` 会以 `new X(childCtx, config)` 实例化），`Service` 兼容包构造时自动调用 `ctx.provide(name, this)`；`ctx.tools.register` 支持 `handler` 别名，并把扁平参数对象归一化为 `{type:"object",properties,required}`；`ctx.systemPrompt.section` 返回可移除该提示段的 disposer。
+  - 边界：这些兼容包只补齐 DSH/Cordis 常用运行时入口，不实现完整 DSH 宿主专有服务（如远端任务编排、宿主 UI 扩展等）；插件仍拥有 Node 进程文件/网络权限。
 - 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、完整 Cordis 服务作用域与 DSH 宿主专有 API 适配；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
