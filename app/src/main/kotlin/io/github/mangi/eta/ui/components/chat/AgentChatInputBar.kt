@@ -272,6 +272,7 @@ internal fun AgentChatInputBar(
     onAttachFilePath: (String) -> Unit,
     onInviteRole: (() -> Unit)? = null,
     leadingSlot: (@Composable () -> Unit)? = null,
+    trailingSlot: (@Composable () -> Unit)? = null,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
     onDictationActiveChange: (Boolean) -> Unit = {},
@@ -759,6 +760,11 @@ internal fun AgentChatInputBar(
                         }
 
                         Spacer(modifier = Modifier.weight(1f))
+
+                        if (trailingSlot != null) {
+                            trailingSlot()
+                            Spacer(modifier = Modifier.width(2.dp))
+                        }
 
                         if (showContextUsage && contextUsage.contextTokens != null) {
                             AgentContextUsageButton(

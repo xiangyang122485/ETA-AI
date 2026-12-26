@@ -66,14 +66,14 @@ Agent 主循环 / 中间件
 
 `EtaUiSlotRegistry` 提供展示位租约表，`EtaUiSlotContribution` 用声明式节点描述内容，宿主负责映射为原生 Miuix 组件：
 
-- 槽位：`chat.top`、`chat.composer.above`、`chat.composer.leading`、`chat.message.footer`、`chat.message.overlay`、`settings.section`。
+- 槽位：`chat.top`、`chat.composer.above`、`chat.composer.leading`、`chat.composer.trailing`、`chat.message.footer`、`chat.message.overlay`、`settings.section`。
 - 共享槽位按优先级排序并有数量上限；独占槽位通过 `EtaResourceArbiter` 取得租约，同一时间只有一个持有者。
 - 节点限制：最大深度 8、最多 64 个节点、单容器 12 个子节点、文本 500 字上限。
 - 图片与 WebView 岛只接受 https 公网地址，拒绝 localhost、`.local` 与私有网段；WebView 岛由宿主固定关闭文件访问与 JS 桥。
 - 插件只能提交声明式节点，不能注入 Compose 树、View 或脚本；按钮只返回 `actionId` 给宿主处理。
 - ETAP 外部包可在 `package.json` 声明 `chatSlots`（最多 8 个），格式为 `{id, slot, priority?, exclusive?, messageRole?, messageId?, nodes}`；节点类型为 `row/column/text/badge/button/icon/spacer/image/webview`，按钮的 `feature` 必须引用已声明 feature。
 - 消息级槽位支持按 `messageRole`（`any/user/assistant/system`，缺省按 `assistant`）与可选 `messageId` 精确匹配，用于在指定消息底部或右上角挂载声明式内容。
-- 聊天页已接入全部六个槽位的 Compose 渲染：`chat.top`、`chat.composer.above`、`chat.composer.leading`（紧凑内联）、`chat.message.footer`、`chat.message.overlay`，以及设置页顶部的 `settings.section`；插件贡献随宿主 `surfaceRevision` 刷新。
+- 聊天页已接入全部七个槽位的 Compose 渲染：`chat.top`、`chat.composer.above`、`chat.composer.leading`（输入栏左侧紧凑内联）、`chat.composer.trailing`（输入栏右侧、发送前的紧凑动作位）、`chat.message.footer`、`chat.message.overlay`，以及设置页顶部的 `settings.section`；插件贡献随宿主 `surfaceRevision` 刷新。
 
 ### Agent 中间件链
 
@@ -146,7 +146,7 @@ ETAP 外部包可在 `package.json` 声明 `webRoutes: [{id, method, path, scrip
 | 外部插件贡献空聊天页快捷建议（`chatSuggestions`，与内置建议合并、最多 4 张） | 已落地（构建验证，待真机验收） |
 | 插件贡献配额总览（已用类别 + 展开查看全部配额类别） | 已落地（构建验证，待真机验收） |
 | 聊天 UI Slots：声明式节点/槽位校验/租约表 | 已落地 |
-| 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（全部 6 个槽位） |
+| 聊天 UI Slots 的 Compose 渲染与动作回传 | 已落地（全部 7 个槽位，含输入栏尾部动作位） |
 | Agent 中间件链原语（6 阶段 / Replace / Deny / Retry） | 已落地 |
 | Agent 中间件接入运行时模型/工具边界 | 已落地 |
 | 外部 ETAP 包声明并注册 Agent 中间件 | 已落地 |
