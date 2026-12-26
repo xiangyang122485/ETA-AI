@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "id": "demo.groq.asr",
+    "name": "Groq Whisper ASR Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["asr", "network", "secrets"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "settings": {
+    "version": 1,
+    "fields": [
+      {
+        "key": "api_key",
+        "label": "Groq API Key",
+        "description": "用于音频转写的 Groq API Key，由宿主安全保存。",
+        "type": "secret",
+        "default": "",
+        "required": true,
+        "maxLength": 4096
+      },
+      {
+        "key": "model",
+        "label": "转写模型",
+        "description": "Groq 语音转写模型名称。",
+        "type": "text",
+        "default": "whisper-large-v3-turbo",
+        "required": false,
+        "maxLength": 120
+      }
+    ]
+  },
+  "asrProviders": [
+    {
+      "id": "groq",
+      "name": "Groq Whisper",
+      "script": "providers/transcribe.js"
+    }
+  ]
+}

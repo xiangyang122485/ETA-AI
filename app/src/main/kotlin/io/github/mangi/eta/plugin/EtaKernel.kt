@@ -1161,6 +1161,7 @@ internal object EtaKernel {
                 PluginCapability.TTS,
                 PluginCapability.WEB_SEARCH,
                 PluginCapability.WEB_FETCH,
+                PluginCapability.ASR,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.SECRETS,
                 PluginCapability.SIDECAR,
@@ -1200,8 +1201,12 @@ internal object EtaKernel {
                     executor = EtapTtsScriptProviderFactory.isolatedExecutor(appContext),
                 )
             },
-            networkRequestBroker = { payload, isCancelled ->
-                io.github.mangi.eta.agent.multimodal.MultimodalHttpBroker.request(payload, isCancelled)
+            networkRequestBroker = { payload, isCancelled, audioResolver ->
+                io.github.mangi.eta.agent.multimodal.MultimodalHttpBroker.request(
+                    payloadJson = payload,
+                    isCancelled = isCancelled,
+                    audioResolver = audioResolver,
+                )
             },
             webSearchContributionFactory = { id, name, ownerId, script, generation ->
                 io.github.mangi.eta.agent.web.EtapWebSearchProviderFactory.contribution(
@@ -1236,6 +1241,25 @@ internal object EtaKernel {
                             generation = generation,
                             script = scriptBody,
                             argumentsJson = argumentsJson,
+                            isCancelled = cancelled,
+                        )
+                    },
+                )
+            },
+            asrContributionFactory = { id, name, ownerId, script, generation ->
+                io.github.mangi.eta.agent.voice.asr.EtapAsrProviderFactory.contribution(
+                    id = id,
+                    name = name,
+                    script = script,
+                    execute = { scriptBody, argumentsJson, audio, cancelled ->
+                        val host = pluginHostRef
+                            ?: throw PluginException("ASR_UNAVAILABLE", "插件宿主尚未就绪")
+                        host.executeEtapAsrProviderScript(
+                            ownerId = ownerId,
+                            generation = generation,
+                            script = scriptBody,
+                            argumentsJson = argumentsJson,
+                            audio = audio,
                             isCancelled = cancelled,
                         )
                     },

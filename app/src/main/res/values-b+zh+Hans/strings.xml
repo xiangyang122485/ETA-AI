@@ -1241,6 +1241,11 @@
   <string name="speech_auto_speak_summary">仅在助手浮窗可见时播报语音提问的最终回答</string>
   <string name="speech_overview_note">轻点麦克风转文字，按住说话松手发送。</string>
   <string name="speech_service_and_model">服务与模型</string>
+  <string name="speech_asr_plugin">插件识别接管</string>
+  <string name="speech_asr_plugin_none">关闭（使用上方识别服务）</string>
+  <string name="speech_asr_plugin_note">开启后，录音转写会优先执行该插件；插件失败、停用或卸载时自动回退到上方支持文件识别的服务。</string>
+  <string name="speech_asr_plugin_empty">当前没有已激活的插件识别服务。声明 asr 能力的插件会出现在这里。</string>
+  <string name="speech_asr_plugin_missing">所选插件识别服务当前不可用，录音转写会自动回退到上方支持文件识别的服务；重新启用插件后恢复接管。</string>
   <string name="speech_asr_qwen_realtime">千问 · 实时识别</string>
   <string name="speech_asr_qwen_flash">千问 · 短音频识别</string>
   <string name="speech_asr_qwen_file">千问 · 文件转写</string>

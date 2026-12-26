@@ -56,7 +56,7 @@ class EtapWebFetchProviderPackageTest {
     fun webFetchUsesNetworkBrokerOnlyWithBothGrantsAndActiveGeneration() {
         var calls = 0
         val host = host(
-            broker = { _, isCancelled ->
+            broker = { _, isCancelled, _ ->
                 assertTrue(!isCancelled())
                 calls++
                 EtaHostRpc.success(JSONObject().put("status", 200).put("contentType", "text/markdown").put("body", "# ok"))
@@ -85,7 +85,7 @@ class EtapWebFetchProviderPackageTest {
     }
 
     private fun host(
-        broker: ((String, () -> Boolean) -> String)? = null,
+        broker: ((String, () -> Boolean, (String) -> ByteArray?) -> String)? = null,
     ): PluginHost = PluginHost(
         store = MemoryPluginStateStore(),
         grantedCapabilities = setOf(PluginCapability.WEB_FETCH, PluginCapability.NETWORK),

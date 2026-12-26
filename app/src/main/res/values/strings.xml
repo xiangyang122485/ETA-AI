@@ -1260,6 +1260,11 @@
   <string name="speech_auto_speak_summary">Only speaks final answers to voice questions while the assistant overlay is visible</string>
   <string name="speech_overview_note">Tap mic to dictate, or hold to speak and release to send.</string>
   <string name="speech_service_and_model">Service &amp; model</string>
+  <string name="speech_asr_plugin">Plugin recognition takeover</string>
+  <string name="speech_asr_plugin_none">Off (use service above)</string>
+  <string name="speech_asr_plugin_note">The selected plugin transcribes recordings first. If it fails, is disabled, or is uninstalled, recognition falls back to the service above when supported.</string>
+  <string name="speech_asr_plugin_empty">No plugin recognition services are active. Plugins declaring the asr capability appear here.</string>
+  <string name="speech_asr_plugin_missing">The selected plugin recognition service is unavailable; recognition falls back to the service above when supported until it is enabled again.</string>
   <string name="speech_asr_qwen_realtime">Qwen · Realtime</string>
   <string name="speech_asr_qwen_flash">Qwen · Short audio</string>
   <string name="speech_asr_qwen_file">Qwen · File transcription</string>

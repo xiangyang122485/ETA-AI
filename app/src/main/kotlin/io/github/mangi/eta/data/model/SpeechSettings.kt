@@ -275,6 +275,8 @@ data class SpeechOssConfig(
 @Serializable
 data class SpeechSettings(
     val asr: AsrProvider = AsrProvider.QWEN_REALTIME,
+    /** 已选中的插件语音识别服务（owner/id）；非空时优先接管录音转写，失败回退到 [asr]。 */
+    val asrPluginKey: String = "",
     val tts: TtsProvider = TtsProvider.NONE,
     /** 已选中的插件朗读服务（owner/id）；非空时优先接管朗读，失败回退到 [tts]。 */
     val ttsPluginKey: String = "",

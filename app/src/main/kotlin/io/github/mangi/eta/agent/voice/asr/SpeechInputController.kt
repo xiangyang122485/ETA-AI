@@ -172,7 +172,8 @@ internal class SpeechInputController(
                         Unit
                     }
                     try {
-                        if (config.asr == AsrProvider.SYSTEM_NATIVE) {
+                        val pluginSelected = config.asrPluginKey.isNotBlank()
+                        if (!pluginSelected && config.asr == AsrProvider.SYSTEM_NATIVE) {
                             beforeCapture()
                             capturing = true
                             try {
@@ -186,7 +187,7 @@ internal class SpeechInputController(
                             } finally {
                                 releaseCapture()
                             }
-                        } else if (config.asr == AsrProvider.QWEN_REALTIME || config.asr == AsrProvider.DOUBAO) {
+                        } else if (!pluginSelected && (config.asr == AsrProvider.QWEN_REALTIME || config.asr == AsrProvider.DOUBAO)) {
                             recognizeStream(
                                 config,
                                 secrets,

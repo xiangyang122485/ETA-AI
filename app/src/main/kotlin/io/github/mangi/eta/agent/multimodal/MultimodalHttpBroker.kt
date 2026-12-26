@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.multimodal
 
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.kernel.EtaHostRpc
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.Inet4Address
@@ -9,6 +10,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import okhttp3.Dns
 import okhttp3.HttpUrl
@@ -64,12 +66,15 @@ internal object MultimodalHttpBroker {
     const val MAX_HEADER_VALUE_BYTES = 2048
     const val MAX_HEADER_TOTAL_BYTES = 8192
     const val MAX_REQUEST_BODY_BYTES = 128 * 1024
+    const val MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024
     const val MAX_RESPONSE_BYTES = 192 * 1024
     const val MAX_RESULT_BYTES = 512 * 1024
     const val MAX_DELAY_MS = 10_000
     const val MAX_RESPONSE_PREVIEW = 300
 
     private val ALLOWED_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
+    private val FIELD_NAME_PATTERN = Regex("^[A-Za-z0-9._-]{1,64}$")
+    private val CONTENT_TYPE_PATTERN = Regex("^[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,80}$")
     private val HEADER_NAME_PATTERN = Regex("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
     private val BLOCKED_HEADERS = setOf(
         "host",
@@ -106,6 +111,7 @@ internal object MultimodalHttpBroker {
         resolver: (String) -> List<InetAddress> = ::resolveHostAddresses,
         transport: MultimodalHttpTransport = OkHttpTransport,
         sleeper: (Long, () -> Boolean) -> Unit = ::sleepCancellable,
+        audioResolver: (String) -> ByteArray? = { null },
     ): String = try {
         if (payloadJson.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
             throw BrokerException("HTTP_PAYLOAD_TOO_LARGE", "HTTP 请求参数超过 256 KiB 限制")
@@ -134,8 +140,15 @@ internal object MultimodalHttpBroker {
         if (addresses.isEmpty() || addresses.any { !isPublicAddress(it) }) {
             throw BrokerException("HTTP_URL_BLOCKED", "目标地址不是公网地址，已拒绝访问")
         }
-        val headers = parseHeaders(payload.optJSONObject("headers"))
-        val body = parseBody(payload, method)
+        var headers = parseHeaders(payload.optJSONObject("headers"))
+        val audioBody = parseAudioBody(payload, audioResolver)
+        val body = if (audioBody != null) {
+            headers = headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) } +
+                ("Content-Type" to audioBody.second)
+            audioBody.first
+        } else {
+            parseBody(payload, method)
+        }
         val delayMs = parseDelay(payload)
         if (delayMs > 0) sleeper(delayMs.toLong(), isCancelled)
         if (isCancelled()) throw BrokerHttpCancelledException()
@@ -230,6 +243,72 @@ internal object MultimodalHttpBroker {
             result += name to value
         }
         return result
+    }
+
+    /**
+     * 语音识别插件的音频多部分请求：`audio` 对象引用宿主发放的一次性音频句柄，
+     * 由宿主把 WAV 作为 multipart 文件字段上传，避免大音频走 JSON/base64 与 128 KiB 限制。
+     */
+    private fun parseAudioBody(payload: JSONObject, audioResolver: (String) -> ByteArray?): Pair<ByteArray, String>? {
+        if (!payload.has("audio") || payload.isNull("audio")) return null
+        if (payload.has("body") && !payload.isNull("body")) {
+            throw BrokerException("HTTP_AUDIO_INVALID", "audio 与 body 不能同时使用")
+        }
+        val raw = payload.opt("audio") as? JSONObject
+            ?: throw BrokerException("HTTP_AUDIO_INVALID", "audio 必须是 JSON 对象")
+        val handle = raw.optString("handle").trim()
+        if (handle.isEmpty() || handle.length > 128) {
+            throw BrokerException("HTTP_AUDIO_INVALID", "音频句柄无效")
+        }
+        val bytes = audioResolver(handle)
+            ?: throw BrokerException("HTTP_AUDIO_INVALID", "音频句柄无效或已过期")
+        if (bytes.isEmpty() || bytes.size > MAX_AUDIO_UPLOAD_BYTES) {
+            throw BrokerException("HTTP_AUDIO_TOO_LARGE", "音频大小超过限制")
+        }
+        val field = raw.optString("field", "file").trim()
+        if (!FIELD_NAME_PATTERN.matches(field)) {
+            throw BrokerException("HTTP_AUDIO_INVALID", "音频字段名不合法")
+        }
+        val filename = raw.optString("filename", "speech.wav").trim()
+        if (!FIELD_NAME_PATTERN.matches(filename)) {
+            throw BrokerException("HTTP_AUDIO_INVALID", "音频文件名不合法")
+        }
+        val contentType = raw.optString("contentType", "audio/wav").trim().lowercase()
+        if (!CONTENT_TYPE_PATTERN.matches(contentType)) {
+            throw BrokerException("HTTP_AUDIO_INVALID", "音频 MIME 类型不合法")
+        }
+        val fields = raw.optJSONObject("fields")
+        if (fields != null && fields.length() > 16) {
+            throw BrokerException("HTTP_AUDIO_INVALID", "附加上传字段超过 16 个")
+        }
+        val boundary = "----EtaAudio" + UUID.randomUUID().toString().replace("-", "")
+        val out = ByteArrayOutputStream()
+        fun writeText(text: String) {
+            out.write(text.toByteArray(Charsets.UTF_8))
+        }
+        if (fields != null) {
+            val keys = fields.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (!FIELD_NAME_PATTERN.matches(key)) {
+                    throw BrokerException("HTTP_AUDIO_INVALID", "上传字段名不合法：${key.take(40)}")
+                }
+                val value = when (val item = fields.opt(key)) {
+                    is String -> item
+                    is Number, is Boolean -> item.toString()
+                    else -> throw BrokerException("HTTP_AUDIO_INVALID", "上传字段 $key 必须是字符串或数字")
+                }
+                if (value.length > 2048 || value.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+                    throw BrokerException("HTTP_AUDIO_INVALID", "上传字段 $key 内容不合法")
+                }
+                writeText("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n$value\r\n")
+            }
+        }
+        writeText("--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"$filename\"\r\n")
+        writeText("Content-Type: $contentType\r\n\r\n")
+        out.write(bytes)
+        writeText("\r\n--$boundary--\r\n")
+        return out.toByteArray() to "multipart/form-data; boundary=$boundary"
     }
 
     private fun parseBody(payload: JSONObject, method: String): ByteArray? {

@@ -1237,6 +1237,11 @@
   <string name="speech_auto_speak_summary">僅在助手浮窗可見時播報語音提問的最終回答</string>
   <string name="speech_overview_note">輕點麥克風轉文字，按住說話放開傳送。</string>
   <string name="speech_service_and_model">服務與模型</string>
+  <string name="speech_asr_plugin">外掛辨識接管</string>
+  <string name="speech_asr_plugin_none">關閉（使用上方辨識服務）</string>
+  <string name="speech_asr_plugin_note">開啟後，錄音轉寫會優先執行該外掛；外掛失敗、停用或解除安裝時自動回退到上方支援檔案辨識的服務。</string>
+  <string name="speech_asr_plugin_empty">目前沒有已啟用的外掛辨識服務。宣告 asr 能力的外掛會出現在這裡。</string>
+  <string name="speech_asr_plugin_missing">所選外掛辨識服務目前無法使用，錄音轉寫會自動回退到上方支援檔案辨識的服務；重新啟用外掛後恢復接管。</string>
   <string name="speech_asr_qwen_realtime">千問 · 即時識別</string>
   <string name="speech_asr_qwen_flash">千問 · 短音訊識別</string>
   <string name="speech_asr_qwen_file">千問 · 檔案轉寫</string>
