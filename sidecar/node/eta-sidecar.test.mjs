@@ -192,3 +192,87 @@ test('plugin storage persists across reload, isolates plugins and enforces bound
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('full cordis package tree loads package.json, cjs entry, node_modules and dynamic services', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-sidecar-package-'));
+  const pluginsDir = path.join(root, 'plugins');
+  const pluginDir = path.join(pluginsDir, 'demo.pkg');
+  fs.mkdirSync(path.join(pluginDir, 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(pluginDir, 'node_modules', '@acme', 'helper'), { recursive: true });
+  fs.writeFileSync(path.join(pluginDir, 'plugin.json'), JSON.stringify({
+    id: 'demo.pkg',
+    name: 'Package Demo',
+    version: '1.0.0',
+    entry: 'lib/index.cjs',
+    compat: 'cordis',
+    timeoutMs: 3000,
+  }));
+  fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({
+    name: 'demo-package',
+    version: '1.0.0',
+    main: 'lib/index.cjs',
+    type: 'commonjs',
+    dsh: {},
+    dependencies: { '@acme/helper': '1.0.0' },
+  }));
+  fs.writeFileSync(path.join(pluginDir, 'node_modules', '@acme', 'helper', 'package.json'), JSON.stringify({
+    name: '@acme/helper', version: '1.0.0', main: 'index.js',
+  }));
+  fs.writeFileSync(path.join(pluginDir, 'node_modules', '@acme', 'helper', 'index.js'), 'module.exports = { value: 42 };');
+  fs.writeFileSync(path.join(pluginDir, 'lib', 'sub.cjs'), 'module.exports = { bonus: 8 };');
+  fs.writeFileSync(path.join(pluginDir, 'lib', 'index.cjs'), `
+const helper = require('@acme/helper');
+const sub = require('./sub.cjs');
+module.exports = {
+  apply(ctx) {
+    ctx.provide('demo.dynamic', { value: helper.value + sub.bonus });
+    ctx.inject(['demo.dynamic'], (child) => {
+      ctx.tools.register({
+        name: 'pkg-value',
+        description: 'read package dependency and injected service',
+        execute: () => child['demo.dynamic'].value,
+      });
+    });
+    ctx.plugin(function childPlugin(childCtx) {
+      childCtx.tools.register({
+        name: 'child-tool',
+        description: 'tool registered by ctx.plugin',
+        execute: () => 'child',
+      });
+    });
+  },
+};
+`);
+  const token = 'package-tree-token';
+  const port = await freePort();
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const listed = await rpc('plugins.list', {});
+    assert.equal(listed.ok, true);
+    const plugin = listed.result.plugins.find((item) => item.id === 'demo.pkg');
+    assert.ok(plugin);
+    assert.equal(plugin.state, 'loaded', plugin.error || 'expected loaded');
+    assert.deepEqual(plugin.provides, ['demo.dynamic']);
+    const value = await rpc('plugins.invokeTool', { plugin: 'demo.pkg', tool: 'pkg-value', args: {} });
+    assert.equal(value.ok, true);
+    assert.equal(value.result, 50);
+    const childTool = await rpc('plugins.invokeTool', { plugin: 'demo.pkg', tool: 'child-tool', args: {} });
+    assert.equal(childTool.ok, true);
+    assert.equal(childTool.result, 'child');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

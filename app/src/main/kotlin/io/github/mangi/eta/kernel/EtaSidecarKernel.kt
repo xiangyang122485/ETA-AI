@@ -146,8 +146,11 @@ class EtaNodeSidecarKernel(
         val headers = buildMap {
             token?.takeIf(String::isNotBlank)?.let { put("X-Eta-Sidecar-Token", it) }
         }
+        val callTimeoutMs = if (method == "plugins.invoke" || method == "plugins.invokeTool") {
+            maxOf(timeoutMs, PLUGIN_CALL_TIMEOUT_MS)
+        } else timeoutMs
         val response = try {
-            transport.post("$baseUrl/rpc", headers, request, timeoutMs)
+            transport.post("$baseUrl/rpc", headers, request, callTimeoutMs)
         } catch (failure: Throwable) {
             throw EtaSidecarException("SIDECAR_UNAVAILABLE", "node sidecar is unreachable")
         }
@@ -173,6 +176,7 @@ class EtaNodeSidecarKernel(
 
     companion object {
         const val MAX_REQUEST_BYTES = 256 * 1024
+        const val PLUGIN_CALL_TIMEOUT_MS = 310_000
         private val METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
 
         /** 校验并规范化侧车地址；只允许本机回环 HTTP + 显式端口。 */

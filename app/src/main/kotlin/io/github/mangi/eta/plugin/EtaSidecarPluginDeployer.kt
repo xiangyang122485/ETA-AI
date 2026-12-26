@@ -16,7 +16,8 @@ internal object EtaSidecarPluginDeployer {
 
     private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9._-]{1,79}$")
-    private val ENTRY_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}(/[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}){0,4}\\.(mjs|js)$")
+    private val ENTRY_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
+    private val FILE_PATTERN = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
 
     data class Bundle(
         val ownerId: String,
@@ -31,6 +32,8 @@ internal object EtaSidecarPluginDeployer {
         val entry: String = "index.mjs",
         val files: Map<String, String> = emptyMap(),
         val config: String = "{}",
+        val installDependencies: Boolean = false,
+        val allowInstallScripts: Boolean = false,
     ) {
         val modules: Map<String, String>
             get() = files.ifEmpty { mapOf("index.mjs" to script) }
@@ -58,9 +61,12 @@ internal object EtaSidecarPluginDeployer {
         accepted.forEach { bundle ->
             val folder = folderFor(bundle.ownerId, bundle.pluginId)
             files["$folder/plugin.json"] = manifestJson(bundle)
-            files["$folder/package.json"] = PACKAGE_JSON
+            val packageJson = bundle.modules["package.json"]
+                ?.takeIf { it.isNotBlank() && runCatching { JSONObject(it) }.isSuccess }
+                ?: PACKAGE_JSON
+            files["$folder/package.json"] = packageJson
             bundle.modules.toSortedMap().forEach { (relative, source) ->
-                files["$folder/$relative"] = source
+                if (relative != "package.json") files["$folder/$relative"] = source
             }
         }
         return files
@@ -93,6 +99,10 @@ internal object EtaSidecarPluginDeployer {
             .put("compat", bundle.compat)
             .put("config", config)
             .put("timeoutMs", bundle.timeoutMs.coerceIn(100, EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS))
+            .apply {
+                if (bundle.installDependencies) put("installDependencies", true)
+                if (bundle.allowInstallScripts) put("allowInstallScripts", true)
+            }
             .toString()
     }
 
@@ -102,15 +112,17 @@ internal object EtaSidecarPluginDeployer {
             ID_PATTERN.matches(pluginId) &&
             script.isNotBlank() &&
             script.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES &&
-            ENTRY_PATTERN.matches(entry) &&
+            ENTRY_PATTERN.matches(entry) && isSafeRelativePath(entry) &&
             entry in moduleFiles &&
             moduleFiles.size <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_FILES &&
             moduleFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <= EtapPackageLoader.MAX_SIDECAR_BUNDLE_BYTES &&
             moduleFiles.all { (path, source) ->
-                ENTRY_PATTERN.matches(path) && source.isNotBlank() &&
-                    source.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES
+                FILE_PATTERN.matches(path) && isSafeRelativePath(path) && source.isNotBlank() &&
+                    source.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_SCRIPT_BYTES &&
+                    (!path.endsWith(".json") || runCatching { org.json.JSONTokener(source).nextValue() }.isSuccess)
             } &&
             script == moduleFiles[entry] &&
+            (!allowInstallScripts || installDependencies) &&
             config.toByteArray(Charsets.UTF_8).size <= EtapPackageLoader.MAX_SIDECAR_CONFIG_BYTES &&
             runCatching { JSONObject(config.ifBlank { "{}" }) }.isSuccess &&
             provides.size <= EtapPackageLoader.MAX_SIDECAR_SERVICES &&
@@ -122,6 +134,9 @@ internal object EtaSidecarPluginDeployer {
             timeoutMs in 100..EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS &&
             compat in setOf("eta", "cordis")
     }
+
+    private fun isSafeRelativePath(path: String): Boolean =
+        path.isNotEmpty() && path.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
 
     private const val PACKAGE_JSON = "{\"type\":\"module\"}"
 }

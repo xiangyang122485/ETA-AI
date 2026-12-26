@@ -142,7 +142,7 @@ class DshPackageCompatTest {
             val loaded = EtapPackageLoader.load(file)
             val loadedPlugin = loaded.sidecarPlugins.single()
             assertEquals("lib/index.js", loadedPlugin.entry)
-            assertEquals(setOf("lib/index.js", "lib/tools.js"), loadedPlugin.files.keys)
+            assertEquals(setOf("lib/index.js", "lib/tools.js", "package.json"), loadedPlugin.files.keys)
             assertEquals("multi_hello", loaded.sidecarTools.single().name)
             assertTrue(loaded.sidecarTools.single().script.orEmpty().contains("multi.hello"))
             assertEquals(PluginToolRisk.ACTION, loaded.sidecarTools.single().risk)
@@ -168,6 +168,72 @@ class DshPackageCompatTest {
         assertTrue(parsed[1].promptSections.isEmpty())
         assertFalse(parsed[1].loaded)
         assertEquals("PLUGIN_SYNTAX", parsed[1].error)
+    }
+
+    @Test
+    fun `full dsh package tree keeps package json and node modules for cordis sidecar`() {
+        val source = zip(
+            "package/package.json" to """{"name":"tree-dsh","version":"1.0.0","main":"lib/index.cjs","type":"commonjs","dsh":{},"dependencies":{"@acme/helper":"1.0.0"}}""",
+            "package/lib/index.cjs" to "const helper = require('@acme/helper');\nmodule.exports = { apply(ctx) { ctx.provide('tree.service', { ok: true }); ctx.tools.register({ name: 'tree_tool', execute: () => ({ value: helper.value }) }); } };",
+            "package/node_modules/@acme/helper/package.json" to """{"name":"@acme/helper","version":"1.0.0","main":"index.js"}""",
+            "package/node_modules/@acme/helper/index.js" to "module.exports = { value: 42 };",
+            "package/data/config.json" to """{"ok":true}""",
+        )
+        val conversion = DshPackageCompat.convertIfNeeded(source)
+        assertTrue(conversion.converted)
+        assertTrue(conversion.sidecarEmbedded)
+        val entries = LinkedHashMap<String, String>()
+        ZipInputStream(ByteArrayInputStream(conversion.bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+            }
+        }
+        assertTrue(entries.keys.contains("sidecar/module/package.json"))
+        assertTrue(entries.keys.contains("sidecar/module/node_modules/@acme/helper/index.js"))
+        assertTrue(entries.keys.contains("sidecar/module/data/config.json"))
+        val pluginJson = JSONObject(entries.getValue("manifest.json")).getJSONArray("sidecarPlugins").getJSONObject(0)
+        assertEquals("sidecar/module/lib/index.cjs", pluginJson.getString("entry"))
+        assertEquals("tree.service", pluginJson.getJSONArray("provides").getString(0))
+        assertTrue(pluginJson.getBoolean("installDependencies"))
+        assertTrue(pluginJson.getBoolean("allowInstallScripts"))
+        val file = java.io.File.createTempFile("dsh-tree-", ".etap")
+        try {
+            file.writeBytes(conversion.bytes)
+            val loaded = EtapPackageLoader.load(file)
+            val plugin = loaded.sidecarPlugins.single()
+            assertEquals("lib/index.cjs", plugin.entry)
+            assertTrue(plugin.files.keys.contains("package.json"))
+            assertTrue(plugin.files.keys.contains("node_modules/@acme/helper/index.js"))
+            assertTrue(plugin.installDependencies)
+            val deployed = EtaSidecarPluginDeployer.desiredFiles(
+                listOf(
+                    EtaSidecarPluginDeployer.Bundle(
+                        ownerId = "com.test.tree",
+                        pluginId = plugin.id,
+                        name = "Tree",
+                        version = "1.0.0",
+                        script = plugin.script,
+                        compat = plugin.compat,
+                        entry = plugin.entry,
+                        files = plugin.files,
+                        installDependencies = plugin.installDependencies,
+                        allowInstallScripts = plugin.allowInstallScripts,
+                    ),
+                ),
+                "{}",
+                "export default function setup() {}",
+            )
+            val folder = "pkg__com.test.tree__${plugin.id}"
+            assertTrue(deployed.getValue("$folder/package.json").contains("\"type\":\"commonjs\""))
+            assertTrue(deployed.getValue("$folder/package.json").contains("\"@acme/helper\""))
+            assertEquals("module.exports = { value: 42 };", deployed["$folder/node_modules/@acme/helper/index.js"])
+            val manifest = JSONObject(deployed.getValue("$folder/plugin.json"))
+            assertTrue(manifest.getBoolean("installDependencies"))
+            assertTrue(manifest.getBoolean("allowInstallScripts"))
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
