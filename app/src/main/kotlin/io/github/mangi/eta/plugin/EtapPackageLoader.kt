@@ -205,6 +205,7 @@ internal data class LoadedEtapPackage(
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
+    val v8Modules: Map<String, String> = emptyMap(),
 ) {
     fun asPlugin(): EtaPlugin = object : EtaPlugin {
         override fun enable(context: PluginContext) {
@@ -618,6 +619,11 @@ internal object EtapPackageLoader {
     const val MAX_THEME_ASSET_BYTES = 2 * 1024 * 1024
     const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
     const val MAX_THEME_ASSET_DIMENSION = 2048
+    const val MAX_V8_MODULE_ROOTS = 4
+    const val MAX_V8_MODULES = 64
+    const val MAX_V8_MODULE_BYTES = 512 * 1024
+    const val MAX_V8_MODULES_TOTAL_BYTES = 2 * 1024 * 1024
+    val V8_MODULE_ROOTS = setOf("lib", "modules", "node_modules")
 
     private const val MANIFEST_ENTRY = "manifest.json"
     private val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
@@ -631,6 +637,8 @@ internal object EtapPackageLoader {
     private val SIDECAR_TOOL_AGENT_NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
     private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
+    private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|json)$")
+    private val V8_MODULE_DIRECTORY_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*$")
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val BROWSER_PROVIDER_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
@@ -666,12 +674,13 @@ internal object EtapPackageLoader {
                 if (entry.isDirectory) {
                     require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" || entry.name == "providers/" ||
                         SIDECAR_DIRECTORY_PATH.matches(entry.name) ||
-                        entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/"
+                        entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/" ||
+                        isSafeV8ModuleDirectory(entry.name)
                     ) { "ETAP_ENTRY_PATH_INVALID" }
                     continue
                 }
                 require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || MULTIMODAL_PROVIDER_SCRIPT_PATH.matches(entry.name) || SIDECAR_SCRIPT_PATH.matches(entry.name) ||
-                    THEME_ASSET_PATH.matches(entry.name)) {
+                    THEME_ASSET_PATH.matches(entry.name) || isSafeV8ModuleFile(entry.name)) {
                     "ETAP_ENTRY_PATH_INVALID"
                 }
                 entries[entry.name] = entry
@@ -717,6 +726,37 @@ internal object EtapPackageLoader {
             require(manifest.runtime == PluginRuntime.V8) { "ETAP_RUNTIME_UNSUPPORTED" }
             require(!manifest.defaultEnabled) { "ETAP_DEFAULT_ENABLED_FORBIDDEN" }
             require(manifest.maxCrashes == 1) { "ETAP_CRASH_THRESHOLD_INVALID" }
+            val moduleRootsValue = packageJson.opt("v8ModuleRoots")
+            require(moduleRootsValue == null || moduleRootsValue is org.json.JSONArray) { "ETAP_V8_MODULE_ROOTS_INVALID" }
+            val v8ModuleRoots = (moduleRootsValue as? org.json.JSONArray)?.let { array ->
+                require(array.length() <= MAX_V8_MODULE_ROOTS) { "ETAP_V8_MODULE_ROOTS_INVALID" }
+                val roots = LinkedHashSet<String>()
+                for (index in 0 until array.length()) {
+                    val root = array.opt(index) as? String
+                    require(root != null && root in V8_MODULE_ROOTS && roots.add(root)) { "ETAP_V8_MODULE_ROOTS_INVALID" }
+                }
+                roots
+            }.orEmpty().toSet()
+            val v8Modules = LinkedHashMap<String, String>()
+            if (v8ModuleRoots.isNotEmpty()) {
+                var moduleBytes = 0
+                for ((name, entry) in entries) {
+                    if (!isSafeV8ModuleFile(name)) continue
+                    if (v8ModuleRoots.none { name.startsWith("$it/") }) continue
+                    require(v8Modules.size < MAX_V8_MODULES) { "ETAP_V8_MODULES_TOO_MANY" }
+                    val bytes = readBounded(zip.getInputStream(entry), MAX_V8_MODULE_BYTES, expanded)
+                    moduleBytes += bytes.size
+                    require(moduleBytes <= MAX_V8_MODULES_TOTAL_BYTES) { "ETAP_V8_MODULES_TOO_LARGE" }
+                    val text = decodeUtf8(bytes)
+                    if (name.endsWith(".json")) {
+                        val parsed = runCatching { org.json.JSONTokener(text).nextValue() }.getOrNull()
+                        require(parsed is JSONObject || parsed is org.json.JSONArray || parsed is String || parsed is Number || parsed is Boolean) {
+                            "ETAP_V8_MODULE_JSON_INVALID"
+                        }
+                    }
+                    v8Modules[name] = text
+                }
+            }
             val packageCapabilities = setOf(
                 PluginCapability.TTS,
                 PluginCapability.WEB_SEARCH,
@@ -2585,6 +2625,7 @@ internal object EtapPackageLoader {
                         .put("slotOperations", validatedOperations),
                 )
             }
+            usedEntries += v8Modules.keys
             require(usedEntries == entries.keys) { "ETAP_UNREFERENCED_ENTRY" }
             return LoadedEtapPackage(
                 manifest = manifest,
@@ -2629,6 +2670,7 @@ internal object EtapPackageLoader {
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
+                v8Modules = v8Modules,
             )
         }
     }
@@ -3743,6 +3785,16 @@ internal object EtapPackageLoader {
   }
   return parsed.result;
 })()"""
+    }
+
+    private fun isSafeV8ModuleDirectory(name: String): Boolean {
+        if (!V8_MODULE_DIRECTORY_PATH.matches(name) || name.length > 200) return false
+        return name.dropLast(1).split('/').none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    private fun isSafeV8ModuleFile(name: String): Boolean {
+        if (!V8_MODULE_FILE_PATH.matches(name) || name.length > 200) return false
+        return name.split('/').none { it.isEmpty() || it == "." || it == ".." }
     }
 
     private fun readBounded(

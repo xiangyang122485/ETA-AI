@@ -1133,6 +1133,26 @@ internal object EtaKernel {
             BuiltinPlugins.defaultComposition.also(PluginCompositionCodec::validate)
         }
         var pluginHostRef: PluginHost? = null
+        fun runIsolatedPlugin(
+            pluginId: String,
+            generation: Long,
+            script: String,
+            argumentsJson: String,
+            modules: Map<String, String>,
+            isCancelled: () -> Boolean,
+        ): String = IsolatedV8Runner.evaluate(
+            appContext,
+            pluginId,
+            generation,
+            script,
+            argumentsJson,
+            isCancelled = isCancelled,
+            hostCallHandler = { method, payload ->
+                val host = pluginHostRef ?: throw IllegalStateException("PLUGIN_HOST_UNAVAILABLE")
+                host.handleIsolatedHostCall(pluginId, generation, method, payload, isCancelled = isCancelled)
+            },
+            modules = modules,
+        )
         val pluginHost = PluginHost(
             store = stateStore,
             grantedCapabilities = setOf(
@@ -1177,18 +1197,10 @@ internal object EtaKernel {
             pluginFilesDir = appContext.filesDir,
             secretStore = EncryptedEtapPluginSecretStore(appContext),
             isolatedScriptExecutor = { pluginId, generation, script, argumentsJson, isCancelled ->
-                IsolatedV8Runner.evaluate(
-                    appContext,
-                    pluginId,
-                    generation,
-                    script,
-                    argumentsJson,
-                    isCancelled = isCancelled,
-                    hostCallHandler = { method, payload ->
-                        val host = pluginHostRef ?: throw IllegalStateException("PLUGIN_HOST_UNAVAILABLE")
-                        host.handleIsolatedHostCall(pluginId, generation, method, payload, isCancelled = isCancelled)
-                    },
-                )
+                runIsolatedPlugin(pluginId, generation, script, argumentsJson, emptyMap(), isCancelled)
+            },
+            isolatedModuleScriptExecutor = { pluginId, generation, script, argumentsJson, modules, isCancelled ->
+                runIsolatedPlugin(pluginId, generation, script, argumentsJson, modules, isCancelled)
             },
             pluginTaskSchedulerFactory = { ownerId, generation, grants, isCurrent ->
                 PluginTaskSchedulerAccess(appContext, ownerId, generation, grants, isCurrent)

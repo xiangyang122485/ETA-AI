@@ -29,13 +29,13 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 - `manifest.id`：稳定、唯一、反向域名风格 ID；限定小写字母、数字、点、下划线、连字符。
 - `manifest.version`：插件版本字符串。升级时递增版本，但当前本地重复导入需要先卸载旧包。
 - 脚本包 `runtime` 必须为 `V8`，不再接受 `JS` / `QUICKJS` 等旧运行时名；`defaultEnabled`、`essential` 必须为 `false`；`maxCrashes` 必须为 `1`；不要添加 `entry`。
-- V8 打包配额按层限制：`.etap` 压缩包 ≤ 32 MB、解压总大小 ≤ 64 MB、单个脚本 ≤ 4 MB、包内条目 ≤ 256 个。语法为 ES5/SES 风格受限脚本；V8 内置 Node 兼容层 v1（见后文）提供常用同步内置模块与 CommonJS 壳，但不提供 DOM、Compose、异步 Node 运行时或任意 npm 原生包。
+- V8 打包配额按层限制：`.etap` 压缩包 ≤ 32 MB、解压总大小 ≤ 64 MB、单个脚本 ≤ 4 MB、包内条目 ≤ 256 个。语法为 ES5/SES 风格受限脚本；V8 内置 Node 兼容层（见后文）提供常用同步内置模块、CommonJS 壳与包内/`node_modules` 纯 JS 模块解析，但不提供 DOM、Compose、异步 Node 运行时或原生扩展。
 - `capabilities` 是插件申请的能力，不是自动授予。工具的 `requiredCapabilities` 也必须包含在清单能力里。
 - 工具 schema 的 function 名称必须与工具 `name` 相同；必须声明唯一执行器：`script`、受限 `browserAction` 或受限 `fileOperation`。
 
 ### `tools/*.js`
 
-脚本作为隔离执行器运行，输入通过 `args` 提供，返回值交给宿主。模板只做纯输入/输出处理，不接触 Android API、文件、网络或用户数据。可使用 Node 兼容层 v1 的同步内置模块（如 `path`、`buffer`、`util`）与 `module.exports` 写法，但不要假设完整 Node.js、DOM、Compose 或任意 npm 包存在。
+脚本作为隔离执行器运行，输入通过 `args` 提供，返回值交给宿主。模板只做纯输入/输出处理，不接触 Android API、文件、网络或用户数据。可使用 Node 兼容层的同步内置模块（如 `path`、`buffer`、`util`）、`module.exports` 写法与 `v8ModuleRoots` 声明的包内模块，但不要假设完整 Node.js、DOM、Compose 或含原生扩展的 npm 包存在。
 
 ## 本地检查与打包
 
@@ -486,7 +486,7 @@ TTS 扩展点上的外部插件不再只是“第一个激活的自动生效”�
 
 - 标准 ETAP 脚本统一在独立隔离进程中由 **V8** 执行，脚本和结果通过文件描述符传递，宿主调用走 `hostCall(method, payload)` JSON 桥。V8 隔离进程拥有 128 MB 旧生代堆上限、30 秒单次执行预算、2 MB 结果上限、32 次宿主调用上限，以及 256 KB 请求 / 512 KB 返回的单次载荷上限。
 - V8 只加载 JavaScript，不加载 DEX、Kotlin/Java 字节码或原生库；需要额外原生能力时应由宿主扩展点提供受控接口，而不是把原生代码塞进 `.etap`。
-- V8 隔离运行时内置 **Node 兼容层 v1**（`V8NodeCompat`）：脚本可以使用 CommonJS 壳 `module`/`exports`/`require`/`__filename`/`__dirname`、原有 IIFE 返回值写法，以及同步内置模块 `assert`、`buffer`、`events`、`module`、`os`、`path`、`process`、`querystring`、`stream`（基础流）、`string_decoder`、`url`、`util`；同时提供全局 `process` 最小同步子集、`Buffer`、`TextEncoder`/`TextDecoder`、`atob`/`btoa` 和静默 `console`。`module.exports = function (args) { ... }` 会被入口直接调用；返回 Promise/async 结果会明确报 `NODE_ASYNC_NOT_SUPPORTED`。暂不开放包内多文件模块解析与 `fs`/`http`/`https`/`net`/`child_process`/`crypto` 等原生模块，网络与存储继续走获授权的宿主 RPC；示例见 `samples/plugins/eta-node-compat-demo/`。
+- V8 隔离运行时内置 **Node 兼容层 v1.1**（`V8NodeCompat`）：脚本可以使用 CommonJS 壳 `module`/`exports`/`require`/`__filename`/`__dirname`、原有 IIFE 返回值写法，以及同步内置模块 `assert`、`buffer`、`events`、`module`、`os`、`path`、`process`、`querystring`、`stream`（基础流）、`string_decoder`、`url`、`util`；同时提供全局 `process` 最小同步子集、`Buffer`、`TextEncoder`/`TextDecoder`、`atob`/`btoa` 和静默 `console`。`module.exports = function (args) { ... }` 会被入口直接调用；返回 Promise/async 结果会明确报 `NODE_ASYNC_NOT_SUPPORTED`。包可在顶层声明 `v8ModuleRoots`（`lib` / `modules` / `node_modules` 的子集，最多 64 个 `.js/.cjs/.json` 模块、单文件 ≤ 512 KiB、总计 ≤ 2 MiB），在 V8 内虚拟解析相对路径、裸包名、`package.json` 的 `main` 与目录 `index`；不开放 `fs`/`http`/`https`/`net`/`child_process`/`crypto` 等原生模块，网络与存储继续走获授权的宿主 RPC；示例见 `samples/plugins/eta-node-compat-demo/` 与 `samples/plugins/eta-node-modules-demo/`。
 - 需要 Node.js/Cordis 包时优先使用上面的 V8 Node 兼容层；只有确需原生扩展、`child_process` 或完整 Node 运行时且 V8 兼容层确实无法承载时，才使用默认关闭的 **Node 侧车兼容层**，在用户明确授予 `sidecar_plugin` 后作为外部进程运行；它不是主插件运行时，也不应依赖它承载所有插件。
 
 ## 空聊天页快捷建议契约（chatSuggestions）
@@ -509,15 +509,17 @@ TTS 扩展点上的外部插件不再只是“第一个激活的自动生效”�
 
 示例见 `samples/plugins/eta-chat-suggestions-demo/`。
 
-## V8 Node 兼容层（v1）
+## V8 Node 兼容层（v1.1：包内多文件模块）
 
 Eta 的外部 ETAP 插件不引入第二套主运行时：Node 生态优先在 V8 隔离进程内通过兼容层承接，辅内核只作为确需完整 Node 运行时的兜底。
 
-- **CommonJS 入口**：脚本顶部可直接 `require("node:path")` 等；支持 `module.exports = ...`、`exports.x = ...` 与 `module.exports = function (args) { ... }`（入口函数会以 `args` 调用，返回对象自动序列化）。原有 IIFE 返回 JSON 字符串的 ETAP 脚本保持不变。
+- **CommonJS 入口**：入口脚本虚拟路径为 `__entry__.js`，可直接 `require("./lib/format")`、`require("node:path")`、`require("some-pure-js-pkg")`；支持 `module.exports = ...`、`exports.x = ...` 与 `module.exports = function (args) { ... }`（入口函数会以 `args` 调用，返回对象自动序列化）。原有 IIFE 返回 JSON 字符串的 ETAP 脚本保持不变。
+- **包内模块与纯 JS npm 包**：在清单顶层用 `v8ModuleRoots` 声明模块根，只允许 `lib`、`modules`、`node_modules`（最多 4 项、不可重复），加载器会把根目录下的 `.js` / `.cjs` / `.json` 文件读入虚拟模块表（最多 64 个文件、单文件 ≤ 512 KiB、总计 ≤ 2 MiB），随包保存并在 V8 执行时注入；未在已声明根目录下的散落模块文件会被 `ETAP_UNREFERENCED_ENTRY` 拒绝，声明根内文件全部计入模块表。
+- **解析规则**：支持相对路径 `./`、`../`、根路径 `/`，以及裸模块名（先当前路径再逐级向上查找 `node_modules/<name>`）；每个候选依次尝试原路径、`.js`、`.cjs`、`.json`、`package.json` 的 `main`、目录 `index.js`/`index.cjs`/`index.json`；支持 `require.resolve`、循环依赖与模块缓存。支持打包在 `node_modules/` 下的纯 JS 包及其相互依赖（含 `@scope/pkg` 路径）；不扫描真实文件系统，也不从网络下载 npm 包，打包 ETAP 前需自行把纯 JS 依赖收进 `node_modules/`。
 - **同步内置模块**：`assert`、`buffer`（`Buffer.from/alloc/concat/isBuffer`、UTF-8/UTF-16LE/hex/base64/latin1 编解码与常用读写方法）、`events`（`EventEmitter`、`events.once`）、`module`、`os`（只读占位）、`path`（posix 常用方法）、`process`（`platform`/`arch`/`env`/`nextTick`/`hrtime` 等同步子集）、`querystring`、`stream`（基础 `Readable`/`Writable`/`Duplex`/`Transform`/`PassThrough` 与 `pipe`）、`string_decoder`、`url`（`URL`/`URLSearchParams` 与旧式 `parse`/`format`/`resolve`）、`util`（`format`/`inspect`/`inherits`/`promisify`/`isDeepStrictEqual`）。
-- **明确失败而不是假装成功**：`require("fs")`、`require("http")`、`require("child_process")`、`require("crypto")` 等会抛出 `ERR_NODE_BUILTIN_UNSUPPORTED`；未知或相对模块抛出 `MODULE_NOT_FOUND`；异步 Promise 结果抛出 `NODE_ASYNC_NOT_SUPPORTED`。这些错误会作为插件执行错误返回给调用方/回退链路。
-- **安全边界不变**：兼容层只是 JS 标准库垫片，不授予文件、网络、设备或进程权限；需要外部能力仍须声明能力并经 `hostCall` 走宿主授权。脚本仍受 128 MB 堆、30 秒执行、2 MB 结果、32 次宿主调用限制。
-- **后续扩展**：包内多文件模块/纯 JS npm 依赖解析将在兼容层下一阶段接入；当前可先由打包器把纯 JS 依赖打成单脚本后放入 ETAP 包。
+- **明确失败而不是假装成功**：`require("fs")`、`require("http")`、`require("child_process")`、`require("crypto")` 等会抛出 `ERR_NODE_BUILTIN_UNSUPPORTED`；找不到相对/裸模块抛出 `MODULE_NOT_FOUND` 并提示检查 `v8ModuleRoots` 或 `node_modules`；JSON 模块非法会在加载期报 `ETAP_V8_MODULE_JSON_INVALID`；异步 Promise 结果抛出 `NODE_ASYNC_NOT_SUPPORTED`。这些错误会作为插件执行错误返回给调用方/回退链路。
+- **安全边界不变**：模块表只承载包内纯文本源码，不授予文件、网络、设备或进程权限；需要外部能力仍须声明能力并经 `hostCall` 走宿主授权。脚本仍受 128 MB 堆、30 秒执行、2 MB 结果、32 次宿主调用限制，单次执行随模块表注入最多额外传输 2 MiB 包内模块。
+- **尚未覆盖**：异步调度（`setTimeout`/Promise/`async`）、ESM `.mjs`、原生 `.node` 扩展与需要 `fs`/`crypto`/`child_process` 的包不在 V8 兼容范围；这类依赖仍通过获授权宿主 RPC 或默认关闭的 Node 侧车兼容层兜底。示例见 `samples/plugins/eta-node-modules-demo/`。
 
 ## 安全与发布清单
 

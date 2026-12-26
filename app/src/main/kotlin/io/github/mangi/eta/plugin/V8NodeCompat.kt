@@ -3,11 +3,11 @@ package io.github.mangi.eta.plugin
 import org.json.JSONObject
 
 /**
- * V8 隔离运行时内置的 Node 兼容层 v1：CommonJS 壳、常用同步内置模块与全局对象。
- * 只补齐纯 JS 工具库的高频依赖，不绕过能力授权，也不提供网络、文件或进程能力。
+ * V8 隔离运行时内置的 Node 兼容层：CommonJS 壳、常用同步内置模块、包内虚拟模块解析与全局对象。
+ * 只补齐纯 JS 工具库与包内模块的高频依赖，不绕过能力授权，也不提供网络、文件或进程能力。
  */
 internal object V8NodeCompat {
-    const val VERSION = "0.1.0"
+    const val VERSION = "0.2.0"
 
     val PRELUDE: String = """(function (root) {
   if (!root) return;
@@ -1122,7 +1122,6 @@ internal object V8NodeCompat {
 
   var moduleModule = {
     builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "url", "util"],
-    createRequire: function () { return require; },
     isBuiltin: function (name) {
       var clean = String(name || "").replace(/^node:/, "");
       return moduleModule.builtinModules.indexOf(clean) >= 0;
@@ -1144,32 +1143,152 @@ internal object V8NodeCompat {
     util: utilModule
   };
 
-  function require(id) {
-    if (typeof id !== "string" || !id) throw new TypeError("require() id must be a non-empty string");
-    var name = id.indexOf("node:") === 0 ? id.slice(5) : id;
-    if (Object.prototype.hasOwnProperty.call(builtins, name)) return builtins[name];
-    if (name === "fs" || name === "fs/promises" || name === "child_process" || name === "net" || name === "http" ||
-        name === "https" || name === "http2" || name === "tls" || name === "dgram" || name === "cluster" ||
-        name === "worker_threads" || name === "crypto" || name === "zlib" || name === "vm") {
-      throw unsupported("require('" + name + "')",
-        "Eta V8 Node-compat v1 exposes sync builtin shims only; use hostCall with granted capabilities for network/storage");
-    }
-    var error = new Error("MODULE_NOT_FOUND: Cannot find module '" + id + "'." +
-      (name.charAt(0) === "." ? " Package-local modules are not loaded in Eta V8 Node-compat v1; bundle pure-JS dependencies into the script." :
-        " Eta V8 Node-compat supports builtins: " + Object.keys(builtins).join(", ")));
-    error.code = "MODULE_NOT_FOUND";
-    throw error;
+  var moduleSources = {};
+  var moduleCache = {};
+  var mainModule = { id: "__entry__.js", filename: "__entry__.js", exports: {}, loaded: false, children: [], paths: [] };
+
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
   }
-  require.resolve = function (id) {
-    var name = String(id || "").replace(/^node:/, "");
-    if (Object.prototype.hasOwnProperty.call(builtins, name)) return name;
-    var error = new Error("MODULE_NOT_FOUND: Cannot resolve module '" + id + "'");
-    error.code = "MODULE_NOT_FOUND";
-    throw error;
+  function normalizeModulePath(value) {
+    var parts = String(value || "").replace(/\\/g, "/").split("/");
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part || part === ".") continue;
+      if (part === "..") { if (out.length) out.pop(); continue; }
+      out.push(part);
+    }
+    return out.join("/");
+  }
+  function dirnameOf(value) {
+    var path = String(value || "");
+    var idx = path.lastIndexOf("/");
+    return idx <= 0 ? "" : path.slice(0, idx);
+  }
+  function joinModulePath(base, request) {
+    return normalizeModulePath((base ? base + "/" : "") + request);
+  }
+  function hasModuleSource(path) {
+    return hasOwn(moduleSources, path);
+  }
+  function findModuleCandidate(candidate) {
+    if (!candidate) return null;
+    if (hasModuleSource(candidate)) return candidate;
+    if (hasModuleSource(candidate + ".js")) return candidate + ".js";
+    if (hasModuleSource(candidate + ".cjs")) return candidate + ".cjs";
+    if (hasModuleSource(candidate + ".json")) return candidate + ".json";
+    var packagePath = candidate + "/package.json";
+    if (hasModuleSource(packagePath)) {
+      try {
+        var pkg = JSON.parse(moduleSources[packagePath]);
+        var main = pkg && typeof pkg.main === "string" && pkg.main ? pkg.main : "index.js";
+        var resolved = findModuleCandidate(joinModulePath(candidate, main));
+        if (resolved) return resolved;
+      } catch (e) {}
+    }
+    if (hasModuleSource(candidate + "/index.js")) return candidate + "/index.js";
+    if (hasModuleSource(candidate + "/index.cjs")) return candidate + "/index.cjs";
+    if (hasModuleSource(candidate + "/index.json")) return candidate + "/index.json";
+    return null;
+  }
+  function resolveModuleId(request, fromPath) {
+    if (request.charAt(0) === "/") {
+      return findModuleCandidate(normalizeModulePath(request));
+    }
+    if (request === "." || request === ".." || request.indexOf("./") === 0 || request.indexOf("../") === 0) {
+      return findModuleCandidate(joinModulePath(dirnameOf(fromPath), request));
+    }
+    var direct = findModuleCandidate(normalizeModulePath(request));
+    if (direct) return direct;
+    var dir = dirnameOf(fromPath);
+    while (true) {
+      var candidate = joinModulePath(dir, "node_modules/" + request);
+      var hit = findModuleCandidate(candidate);
+      if (hit) return hit;
+      if (!dir) break;
+      var parent = dirnameOf(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return null;
+  }
+  function loadModule(path) {
+    if (moduleCache[path]) return moduleCache[path].exports;
+    var source = moduleSources[path];
+    var module = { id: path, filename: path, exports: {}, loaded: false, children: [], paths: [] };
+    moduleCache[path] = module;
+    try {
+      if (path.slice(-5) === ".json") {
+        module.exports = JSON.parse(String(source));
+      } else {
+        var localRequire = createRequire(path);
+        var dir = dirnameOf(path);
+        var fn = new Function("exports", "require", "module", "__filename", "__dirname",
+          String(source) + "\n//# sourceURL=" + path);
+        fn.call(module.exports, module.exports, localRequire, module, path, dir || ".");
+      }
+      module.loaded = true;
+      return module.exports;
+    } catch (error) {
+      delete moduleCache[path];
+      throw error;
+    }
+  }
+  function createRequire(fromPath) {
+    var basePath = normalizeModulePath(fromPath || "__entry__.js");
+    function localRequire(id) {
+      if (typeof id !== "string" || !id) throw new TypeError("require() id must be a non-empty string");
+      var name = id.indexOf("node:") === 0 ? id.slice(5) : id;
+      if (hasOwn(builtins, name)) return builtins[name];
+      if (name === "fs" || name === "fs/promises" || name === "child_process" || name === "net" || name === "http" ||
+          name === "https" || name === "http2" || name === "tls" || name === "dgram" || name === "cluster" ||
+          name === "worker_threads" || name === "crypto" || name === "zlib" || name === "vm") {
+        throw unsupported("require('" + name + "')",
+          "Eta V8 Node-compat exposes sync builtin shims only; use hostCall with granted capabilities for network/storage");
+      }
+      var resolved = resolveModuleId(name, basePath);
+      if (resolved) return loadModule(resolved);
+      var relative = name === "." || name === ".." || name.charAt(0) === "/" ||
+        name.indexOf("./") === 0 || name.indexOf("../") === 0;
+      var error = new Error("MODULE_NOT_FOUND: Cannot find module '" + id + "' from '" + basePath + "'." +
+        (relative ? " Add package files under a declared v8ModuleRoots directory (lib, modules, or node_modules)." :
+          " Install the pure-JS package under node_modules and declare v8ModuleRoots; supported builtins: " +
+            Object.keys(builtins).join(", ")));
+      error.code = "MODULE_NOT_FOUND";
+      throw error;
+    }
+    localRequire.resolve = function (id) {
+      var name = String(id || "").replace(/^node:/, "");
+      if (hasOwn(builtins, name)) return name;
+      var resolved = resolveModuleId(name, basePath);
+      if (resolved) return resolved;
+      var error = new Error("MODULE_NOT_FOUND: Cannot resolve module '" + id + "' from '" + basePath + "'");
+      error.code = "MODULE_NOT_FOUND";
+      throw error;
+    };
+    localRequire.cache = moduleCache;
+    localRequire.builtinModules = Object.keys(builtins);
+    localRequire.main = mainModule;
+    return localRequire;
+  }
+  root.__etaSetModules = function (map) {
+    for (var key in moduleSources) {
+      if (hasOwn(moduleSources, key)) delete moduleSources[key];
+    }
+    for (var cacheKey in moduleCache) {
+      if (hasOwn(moduleCache, cacheKey)) delete moduleCache[cacheKey];
+    }
+    if (map && typeof map === "object") {
+      var keys = Object.keys(map);
+      for (var i = 0; i < keys.length; i++) {
+        if (typeof map[keys[i]] === "string") moduleSources[normalizeModulePath(keys[i])] = map[keys[i]];
+      }
+    }
   };
-  require.cache = {};
-  require.builtinModules = Object.keys(builtins);
-  moduleModule.require = require;
+  root.require = createRequire("__entry__.js");
+  moduleModule.require = root.require;
+  moduleModule.createRequire = function (filename) { return createRequire(filename || "__entry__.js"); };
 
   if (typeof root.TextEncoder === "undefined") {
     root.TextEncoder = function TextEncoder() {};
@@ -1200,7 +1319,6 @@ internal object V8NodeCompat {
 
   root.process = process;
   root.Buffer = Buffer;
-  root.require = require;
   root.__etaNodeCompat = { version: "0.1.0", builtins: Object.keys(builtins), syncOnly: true };
 })(typeof globalThis !== "undefined" ? globalThis : this);"""
 
@@ -1208,7 +1326,7 @@ internal object V8NodeCompat {
         append("(function(){")
         append("var module={exports:{}};")
         append("var exports=module.exports;")
-        append("var __filename='<etap-script>';")
+        append("var __filename='__entry__.js';")
         append("var __dirname='.';")
         append("var __etaInitialExports=module.exports;")
         append("var __etaResult=eval(").append(JSONObject.quote(script)).append(");")

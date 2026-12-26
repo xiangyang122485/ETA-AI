@@ -53,6 +53,7 @@ internal object IsolatedV8Protocol {
 
     const val SCRIPT_FD = "script_fd"
     const val RESULT_FD = "result_fd"
+    const val MODULES_FD = "modules_fd"
     const val STREAM_TOKEN = "stream_token"
     const val STREAM_OWNER = "stream_owner"
     const val STREAM_GENERATION = "stream_generation"
@@ -76,6 +77,7 @@ internal object IsolatedV8Protocol {
     const val MAX_HOST_CALL_RESULT_BYTES = 512 * 1024
     const val MAX_ARGUMENT_BYTES = 512 * 1024
     const val MAX_RESULT_BYTES = 2 * 1024 * 1024
+    const val MAX_MODULES_BYTES = 4 * 1024 * 1024
     const val HEAP_LIMIT_MB = 128
 
     fun validateRequest(scriptBytes: ByteArray, arguments: String): String? = when {
@@ -195,8 +197,10 @@ internal class IsolatedV8Service : Service() {
             val data = message.data
             val scriptFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.SCRIPT_FD)
             val resultFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.RESULT_FD)
+            val modulesFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.MODULES_FD)
             val arguments = data.getString(IsolatedV8Protocol.ARGUMENTS).orEmpty()
             if (scriptFd == null || resultFd == null) {
+                closeQuietly(modulesFd)
                 closeQuietly(resultFd)
                 closeQuietly(scriptFd)
                 sendResult(replyTo, false, "SCRIPT_TRANSFER_INVALID")
@@ -216,16 +220,23 @@ internal class IsolatedV8Service : Service() {
                 val validation = if (script == null) "SCRIPT_TRANSFER_INVALID" else {
                     IsolatedV8Protocol.validateRequest(script, arguments)
                 }
-                if (validation != null || script == null) {
+                val modulesBytes = if (modulesFd == null) null else {
+                    runCatching { readBounded(modulesFd, IsolatedV8Protocol.MAX_MODULES_BYTES + 1) }
+                        .getOrNull()
+                        .also { closeQuietly(modulesFd) }
+                }
+                val modules = if (modulesFd == null) emptyMap() else parseModules(modulesBytes)
+                val transferError: String? = validation ?: if (script == null) "SCRIPT_TRANSFER_INVALID" else null
+                if (transferError != null || script == null || modules == null) {
                     closeQuietly(resultFd)
                     mainHandler.post {
                         mainHandler.removeCallbacks(executionWatchdog)
-                        sendResult(replyTo, false, validation ?: "SCRIPT_TRANSFER_INVALID")
+                        sendResult(replyTo, false, transferError ?: "MODULES_INVALID")
                     }
                     return@execute
                 }
                 val response = runCatching {
-                    evaluate(String(script, Charsets.UTF_8), arguments, hostBridge)
+                    evaluate(String(script, Charsets.UTF_8), arguments, hostBridge, modules)
                 }
                 val value = response.getOrNull()
                 val encoded = value?.takeIf { it.toByteArray(Charsets.UTF_8).size <= IsolatedV8Protocol.MAX_RESULT_BYTES }
@@ -408,7 +419,27 @@ internal class IsolatedV8Service : Service() {
         else -> null
     }
 
-    private fun evaluate(script: String, arguments: String, hostBridge: HostCallBridge?): String {
+    private fun parseModules(bytes: ByteArray?): Map<String, String>? {
+        if (bytes == null || bytes.size > IsolatedV8Protocol.MAX_MODULES_BYTES) return null
+        val json = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull() ?: return null
+        if (json.length() > 256) return null
+        val modules = LinkedHashMap<String, String>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = json.opt(key)
+            if (key.isEmpty() || key.length > 200 || value !is String) return null
+            modules[key] = value
+        }
+        return modules
+    }
+
+    private fun evaluate(
+        script: String,
+        arguments: String,
+        hostBridge: HostCallBridge?,
+        modules: Map<String, String> = emptyMap(),
+    ): String {
         V8.setFlags("--max-old-space-size=${IsolatedV8Protocol.HEAP_LIMIT_MB}")
         val runtime = V8.createV8Runtime()
         try {
@@ -425,6 +456,10 @@ internal class IsolatedV8Service : Service() {
                     ?: throw IllegalStateException("HOST_CALL_UNAVAILABLE")
             }, "hostCall")
             runtime.executeScript(V8NodeCompat.PRELUDE)
+            val modulesJson = JSONObject().apply {
+                modules.forEach { (path, source) -> put(path, source) }
+            }.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+            runtime.executeScript("__etaSetModules(" + modulesJson + ");")
             runtime.executeScript("var args = JSON.parse(" + JSONObject.quote(arguments) + ");")
             val encoded = runtime.executeScript(V8NodeCompat.wrapScript(script))
             return when (encoded) {
@@ -486,6 +521,7 @@ internal class IsolatedV8Service : Service() {
             "NODE_ASYNC_NOT_SUPPORTED",
             "ERR_NODE_BUILTIN_UNSUPPORTED",
             "MODULE_NOT_FOUND",
+            "MODULES_INVALID",
             "HOST_CALL_LIMIT",
             "HOST_CALL_TIMEOUT",
             "HOST_CALL_UNAVAILABLE",
@@ -509,19 +545,26 @@ internal object IsolatedV8Runner {
         argumentsJson: String,
         isCancelled: () -> Boolean = { false },
         hostCallHandler: ((String, String) -> String)? = null,
+        modules: Map<String, String> = emptyMap(),
     ): String {
         check(Looper.myLooper() != Looper.getMainLooper()) { "V8 execution must not block the main thread" }
         require(Regex("^[a-z0-9][a-z0-9._-]{1,63}$").matches(pluginId))
         val scriptBytes = script.toByteArray(Charsets.UTF_8)
         val invalid = IsolatedV8Protocol.validateRequest(scriptBytes, argumentsJson)
         require(invalid == null) { invalid ?: "V8_REQUEST_INVALID" }
+        val modulesBytes = if (modules.isEmpty()) null else JSONObject().apply {
+            modules.forEach { (path, source) -> put(path, source) }
+        }.toString().toByteArray(Charsets.UTF_8)
+        require(modulesBytes == null || modulesBytes.size <= IsolatedV8Protocol.MAX_MODULES_BYTES) { "MODULES_TOO_LARGE" }
 
         val rpcDir = File(context.cacheDir, "etap-v8-rpc").apply { mkdirs() }
         val token = UUID.randomUUID().toString().replace("-", "")
         val scriptFile = File(rpcDir, "$token.js")
         val resultFile = File(rpcDir, "$token.result")
+        val modulesFile = File(rpcDir, "$token.modules.json")
         var scriptFd: ParcelFileDescriptor? = null
         var resultFd: ParcelFileDescriptor? = null
+        var modulesFd: ParcelFileDescriptor? = null
         val completed = CountDownLatch(1)
         val hasResult = AtomicBoolean(false)
         val failure = AtomicReference<String?>()
@@ -622,6 +665,7 @@ internal object IsolatedV8Runner {
                 request.data = Bundle().apply {
                     putParcelable(IsolatedV8Protocol.SCRIPT_FD, scriptFd)
                     putParcelable(IsolatedV8Protocol.RESULT_FD, resultFd)
+                    modulesFd?.let { putParcelable(IsolatedV8Protocol.MODULES_FD, it) }
                     putString(IsolatedV8Protocol.ARGUMENTS, argumentsJson)
                     putBoolean(IsolatedV8Protocol.HOST_RPC_ENABLED, hostCallHandler != null)
                 }
@@ -663,6 +707,10 @@ internal object IsolatedV8Runner {
             if (!resultFile.exists()) resultFile.createNewFile()
             scriptFd = ParcelFileDescriptor.open(scriptFile, ParcelFileDescriptor.MODE_READ_ONLY)
             resultFd = ParcelFileDescriptor.open(resultFile, ParcelFileDescriptor.MODE_READ_WRITE)
+            if (modulesBytes != null) {
+                modulesFile.writeBytes(modulesBytes)
+                modulesFd = ParcelFileDescriptor.open(modulesFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
             bound = context.bindIsolatedService(
                 Intent(context, IsolatedV8Service::class.java),
                 Context.BIND_AUTO_CREATE,
@@ -719,8 +767,10 @@ internal object IsolatedV8Runner {
             if (bound) runCatching { context.unbindService(connection) }
             runCatching { scriptFd?.close() }
             runCatching { resultFd?.close() }
+            runCatching { modulesFd?.close() }
             runCatching { scriptFile.delete() }
             runCatching { resultFile.delete() }
+            runCatching { modulesFile.delete() }
             hostExecutor?.shutdownNow()
         }
     }
