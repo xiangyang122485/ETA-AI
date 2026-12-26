@@ -424,10 +424,9 @@ internal class IsolatedV8Service : Service() {
                 hostBridge?.call(method, payload)
                     ?: throw IllegalStateException("HOST_CALL_UNAVAILABLE")
             }, "hostCall")
+            runtime.executeScript(V8NodeCompat.PRELUDE)
             runtime.executeScript("var args = JSON.parse(" + JSONObject.quote(arguments) + ");")
-            val wrapped = "(function(){ var __etaResult = eval(" + JSONObject.quote(script) +
-                "); return JSON.stringify(__etaResult === undefined ? null : __etaResult); })()"
-            val encoded = runtime.executeScript(wrapped)
+            val encoded = runtime.executeScript(V8NodeCompat.wrapScript(script))
             return when (encoded) {
                 null -> "null"
                 is String -> encoded.ifBlank { "null" }
@@ -484,6 +483,9 @@ internal class IsolatedV8Service : Service() {
 
     private companion object {
         val KNOWN_ERRORS = listOf(
+            "NODE_ASYNC_NOT_SUPPORTED",
+            "ERR_NODE_BUILTIN_UNSUPPORTED",
+            "MODULE_NOT_FOUND",
             "HOST_CALL_LIMIT",
             "HOST_CALL_TIMEOUT",
             "HOST_CALL_UNAVAILABLE",

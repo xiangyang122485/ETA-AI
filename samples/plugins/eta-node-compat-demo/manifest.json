@@ -1,0 +1,38 @@
+{
+  "manifest": {
+    "id": "demo.node.compat",
+    "name": "V8 Node Compat Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "tools": [
+    {
+      "name": "node_path_brief",
+      "script": "tools/brief.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "node_path_brief",
+          "description": "Normalize a path with Node-compatible path/Buffer/util builtins inside the V8 sandbox.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Path text to normalize and summarize."
+              }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}
