@@ -26,7 +26,13 @@ class V8NodeCompatTest {
             "URLSearchParams",
             "ERR_NODE_BUILTIN_UNSUPPORTED",
             "MODULE_NOT_FOUND",
-            "syncOnly: true",
+            "syncOnly: false",
+            "asyncPump: true",
+            "__etaAsyncStep",
+            "queueMicrotask",
+            "setTimeout",
+            "__etaFormatError",
+            "__etaSafeStringify",
         ).forEach { marker -> assertTrue("missing $marker", prelude.contains(marker)) }
         assertFalse(prelude.contains("child_process: function"))
     }
@@ -42,8 +48,7 @@ class V8NodeCompatTest {
         assertTrue(wrapped.contains("var __etaResult=eval(" + JSONObject.quote(raw) + ");"))
         assertTrue(wrapped.contains("__etaResult=module.exports;"))
         assertTrue(wrapped.contains("__etaResult=__etaResult(typeof args==='undefined'?{}:args)"))
-        assertTrue(wrapped.contains("NODE_ASYNC_NOT_SUPPORTED"))
-        assertTrue(wrapped.contains("JSON.stringify(__etaResult===undefined?null:__etaResult)"))
+        assertTrue(wrapped.contains("return __etaFinish(__etaResult);"))
     }
 
     @Test

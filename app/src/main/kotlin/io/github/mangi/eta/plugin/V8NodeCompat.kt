@@ -3,11 +3,11 @@ package io.github.mangi.eta.plugin
 import org.json.JSONObject
 
 /**
- * V8 隔离运行时内置的 Node 兼容层：CommonJS 壳、常用同步内置模块、包内虚拟模块解析与全局对象。
+ * V8 隔离运行时内置的 Node 兼容层：CommonJS/ESM 壳、常用同步内置模块、虚拟模块解析、定时器与异步 Promise 泵。
  * 只补齐纯 JS 工具库与包内模块的高频依赖，不绕过能力授权，也不提供网络、文件或进程能力。
  */
 internal object V8NodeCompat {
-    const val VERSION = "0.3.0"
+    const val VERSION = "0.4.0"
 
     val PRELUDE: String = """(function (root) {
   if (!root) return;
@@ -1082,11 +1082,178 @@ internal object V8NodeCompat {
   };
   streamModule.Readable.prototype.pipe = Stream.prototype.pipe;
 
+  var __etaTimers = [];
+  var __etaTimerSeq = 1;
+  var __etaVirtualNow = Date.now();
+  var __etaMicrotasks = [];
+  var __etaAsyncState = null;
+  var __etaAsyncSteps = 0;
+
+  function __etaFormatError(error) {
+    if (error && typeof error === "object") {
+      var message = typeof error.message === "string" && error.message ? error.message : String(error);
+      if (error.code && message.indexOf(String(error.code)) < 0) {
+        message = String(error.code) + ": " + message;
+      }
+      return message;
+    }
+    return String(error);
+  }
+  function __etaSafeStringify(value) {
+    var encoded = JSON.stringify(value === undefined ? null : value);
+    return encoded === undefined ? "null" : encoded;
+  }
+  function __etaAddTimer(fn, delay, args, repeat) {
+    if (typeof fn !== "function") throw new TypeError("timer callback must be a function");
+    var ms = Number(delay);
+    if (!isFinite(ms) || ms < 0) ms = 0;
+    var id = __etaTimerSeq++;
+    __etaTimers.push({
+      id: id,
+      fn: fn,
+      args: args,
+      interval: repeat ? Math.max(ms, 1) : null,
+      due: __etaVirtualNow + (repeat ? Math.max(ms, 1) : ms),
+      cancelled: false
+    });
+    return id;
+  }
+  function setTimeout(fn, delay) {
+    return __etaAddTimer(fn, delay, Array.prototype.slice.call(arguments, 2), false);
+  }
+  function setInterval(fn, delay) {
+    return __etaAddTimer(fn, delay, Array.prototype.slice.call(arguments, 2), true);
+  }
+  function setImmediate(fn) {
+    return __etaAddTimer(fn, 0, Array.prototype.slice.call(arguments, 1), false);
+  }
+  function clearTimeout(id) {
+    for (var i = 0; i < __etaTimers.length; i++) {
+      if (__etaTimers[i].id === id) { __etaTimers[i].cancelled = true; return; }
+    }
+  }
+  var clearInterval = clearTimeout;
+  var clearImmediate = clearTimeout;
+  function queueMicrotask(fn) {
+    if (typeof fn !== "function") throw new TypeError("queueMicrotask callback must be a function");
+    __etaMicrotasks.push(fn);
+  }
+  function __etaDrainMicrotasks(limit) {
+    var count = 0;
+    while (__etaMicrotasks.length > 0 && count < limit) {
+      var fn = __etaMicrotasks.shift();
+      count++;
+      fn();
+    }
+    return count;
+  }
+  function __etaFlushMicrotasksSync() {
+    try {
+      __etaDrainMicrotasks(256);
+    } catch (error) {
+      throw error;
+    }
+  }
+  function __etaAsyncReject(error) {
+    if (__etaAsyncState && __etaAsyncState.state === "pending") {
+      __etaAsyncState.state = "rejected";
+      __etaAsyncState.error = __etaFormatError(error);
+    }
+  }
+  function __etaNextTimer() {
+    var best = -1;
+    for (var i = 0; i < __etaTimers.length; i++) {
+      var item = __etaTimers[i];
+      if (item.cancelled) continue;
+      if (best < 0 || item.due < __etaTimers[best].due) best = i;
+    }
+    if (best < 0) return null;
+    var timer = __etaTimers[best];
+    if (timer.interval !== null) {
+      __etaVirtualNow = Math.max(__etaVirtualNow, timer.due);
+      timer.due = __etaVirtualNow + timer.interval;
+    } else {
+      __etaVirtualNow = Math.max(__etaVirtualNow, timer.due);
+      __etaTimers.splice(best, 1);
+    }
+    return timer;
+  }
+  function __etaFinish(value) {
+    __etaAsyncState = null;
+    if (value && (typeof value === "object" || typeof value === "function") && typeof value.then === "function") {
+      __etaAsyncState = { state: "pending", value: undefined, error: "" };
+      try {
+        value.then(function (resolved) {
+          if (__etaAsyncState && __etaAsyncState.state === "pending") {
+            __etaAsyncState.state = "fulfilled";
+            __etaAsyncState.value = resolved;
+          }
+        }, function (rejected) {
+          __etaAsyncReject(rejected);
+        });
+      } catch (error) {
+        __etaAsyncReject(error);
+      }
+      return "__ETA_ASYNC_PENDING__";
+    }
+    __etaFlushMicrotasksSync();
+    return __etaSafeStringify(value);
+  }
+  function __etaAsyncStep() {
+    __etaAsyncSteps++;
+    var state = __etaAsyncState;
+    if (!state) return "I";
+    if (state.state === "fulfilled") {
+      try { return "F" + __etaSafeStringify(state.value); }
+      catch (error) { state.state = "rejected"; state.error = __etaFormatError(error); }
+    }
+    if (state.state === "rejected") return "R" + (state.error || "async task rejected");
+    var progressed = false;
+    if (__etaMicrotasks.length > 0) {
+      try {
+        var count = __etaDrainMicrotasks(256);
+        if (count > 0) progressed = true;
+      } catch (error) {
+        __etaAsyncReject(error);
+        return "R" + (state.error || "async microtask failed");
+      }
+    }
+    if (state.state === "fulfilled") {
+      try { return "F" + __etaSafeStringify(state.value); }
+      catch (error) { return "R" + __etaFormatError(error); }
+    }
+    if (state.state === "rejected") return "R" + (state.error || "async task rejected");
+    if (__etaMicrotasks.length > 0) return "W";
+    var timer = __etaNextTimer();
+    if (timer) {
+      progressed = true;
+      try {
+        timer.fn.apply(null, timer.args || []);
+      } catch (error) {
+        __etaAsyncReject(error);
+      }
+      if (state.state === "fulfilled") {
+        try { return "F" + __etaSafeStringify(state.value); }
+        catch (error) { return "R" + __etaFormatError(error); }
+      }
+      if (state.state === "rejected") return "R" + (state.error || "async task rejected");
+    }
+    if (progressed || __etaMicrotasks.length > 0) return "W";
+    return "I";
+  }
+  function __etaAsyncReset() {
+    __etaTimers = [];
+    __etaMicrotasks = [];
+    __etaAsyncState = null;
+    __etaAsyncSteps = 0;
+    __etaVirtualNow = Date.now();
+  }
+
   var process = {
     platform: "android",
     arch: "arm64",
     version: "v22.0.0-eta",
-    versions: { node: "22.0.0-eta", etaNodeCompat: "0.1.0", v8: "native" },
+    versions: { node: "22.0.0-eta", etaNodeCompat: "0.4.0", v8: "native" },
     env: {},
     argv: ["eta"],
     execArgv: [],
@@ -1120,8 +1287,18 @@ internal object V8NodeCompat {
     binding: function (name) { throw unsupported("process.binding('" + name + "')", "internal Node bindings are not available"); }
   };
 
+  var timersModule = {
+    setTimeout: setTimeout,
+    clearTimeout: clearTimeout,
+    setInterval: setInterval,
+    clearInterval: clearInterval,
+    setImmediate: setImmediate,
+    clearImmediate: clearImmediate,
+    queueMicrotask: queueMicrotask
+  };
+
   var moduleModule = {
-    builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "url", "util"],
+    builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "timers", "url", "util"],
     isBuiltin: function (name) {
       var clean = String(name || "").replace(/^node:/, "");
       return moduleModule.builtinModules.indexOf(clean) >= 0;
@@ -1139,6 +1316,7 @@ internal object V8NodeCompat {
     querystring: querystring,
     stream: streamModule,
     string_decoder: stringDecoderModule,
+    timers: timersModule,
     url: urlModule,
     util: utilModule
   };
@@ -1742,7 +1920,17 @@ internal object V8NodeCompat {
 
   root.process = process;
   root.Buffer = Buffer;
-  root.__etaNodeCompat = { version: "0.3.0", builtins: Object.keys(builtins), syncOnly: true, esm: true };
+  root.setTimeout = setTimeout;
+  root.clearTimeout = clearTimeout;
+  root.setInterval = setInterval;
+  root.clearInterval = clearInterval;
+  root.setImmediate = setImmediate;
+  root.clearImmediate = clearImmediate;
+  root.queueMicrotask = queueMicrotask;
+  root.__etaFinish = __etaFinish;
+  root.__etaAsyncStep = __etaAsyncStep;
+  root.__etaAsyncReset = __etaAsyncReset;
+  root.__etaNodeCompat = { version: "0.4.0", builtins: Object.keys(builtins), syncOnly: false, esm: true, asyncPump: true };
 })(typeof globalThis !== "undefined" ? globalThis : this);"""
 
     fun wrapScript(script: String): String = buildString {
@@ -1757,9 +1945,7 @@ internal object V8NodeCompat {
         append("(module.exports&&typeof module.exports==='object'&&Object.keys(module.exports).length>0);")
         append("if(__etaHasExports)__etaResult=module.exports;")
         append("if(typeof __etaResult==='function')__etaResult=__etaResult(typeof args==='undefined'?{}:args);")
-        append("if(__etaResult&&typeof __etaResult.then==='function')")
-        append("throw new Error('NODE_ASYNC_NOT_SUPPORTED: asynchronous Promise results are not supported by Eta V8 sync execution');")
-        append("return JSON.stringify(__etaResult===undefined?null:__etaResult);")
+        append("return __etaFinish(__etaResult);")
         append("})()")
     }
 }
