@@ -21,9 +21,13 @@ class EtapV8ModulePackageTest {
     @Test
     fun packageLoadsDeclaredModuleRootsAndPassesThemToModuleAwareExecutor() {
         val definition = EtapPackageLoader.load(archive())
-        assertEquals(setOf("lib/helper.js", "lib/data.json", "node_modules/tiny-pkg/package.json", "node_modules/tiny-pkg/index.js"), definition.v8Modules.keys)
+        assertEquals(
+            setOf("lib/helper.js", "lib/data.json", "lib/esm-entry.mjs", "node_modules/tiny-pkg/package.json", "node_modules/tiny-pkg/index.js"),
+            definition.v8Modules.keys,
+        )
         assertTrue(definition.v8Modules.getValue("lib/helper.js").contains("module.exports"))
         assertTrue(definition.v8Modules.getValue("lib/data.json").contains("prefix"))
+        assertTrue(definition.v8Modules.getValue("lib/esm-entry.mjs").contains("export default"))
 
         var captured: Map<String, String>? = null
         var capturedScript = ""
@@ -138,6 +142,7 @@ class EtapV8ModulePackageTest {
     private fun defaultModules(): Map<String, String> = linkedMapOf(
         "lib/helper.js" to "var data = require('./data.json'); module.exports = function(){ return data.prefix; };",
         "lib/data.json" to "{\"prefix\":\"hello\"}",
+        "lib/esm-entry.mjs" to "export const x = 1; export default x;",
         "node_modules/tiny-pkg/package.json" to "{\"name\":\"tiny-pkg\",\"main\":\"index.js\"}",
         "node_modules/tiny-pkg/index.js" to "module.exports = require('../../lib/helper');",
     )

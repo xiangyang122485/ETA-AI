@@ -7,7 +7,7 @@ import org.json.JSONObject
  * 只补齐纯 JS 工具库与包内模块的高频依赖，不绕过能力授权，也不提供网络、文件或进程能力。
  */
 internal object V8NodeCompat {
-    const val VERSION = "0.2.0"
+    const val VERSION = "0.3.0"
 
     val PRELUDE: String = """(function (root) {
   if (!root) return;
@@ -1177,6 +1177,7 @@ internal object V8NodeCompat {
     if (hasModuleSource(candidate)) return candidate;
     if (hasModuleSource(candidate + ".js")) return candidate + ".js";
     if (hasModuleSource(candidate + ".cjs")) return candidate + ".cjs";
+    if (hasModuleSource(candidate + ".mjs")) return candidate + ".mjs";
     if (hasModuleSource(candidate + ".json")) return candidate + ".json";
     var packagePath = candidate + "/package.json";
     if (hasModuleSource(packagePath)) {
@@ -1189,6 +1190,7 @@ internal object V8NodeCompat {
     }
     if (hasModuleSource(candidate + "/index.js")) return candidate + "/index.js";
     if (hasModuleSource(candidate + "/index.cjs")) return candidate + "/index.cjs";
+    if (hasModuleSource(candidate + "/index.mjs")) return candidate + "/index.mjs";
     if (hasModuleSource(candidate + "/index.json")) return candidate + "/index.json";
     return null;
   }
@@ -1213,6 +1215,404 @@ internal object V8NodeCompat {
     }
     return null;
   }
+  function etaEsmError(path, message) {
+    var error = new Error("ERR_ESM_TRANSFORM_FAILED: " + path + ": " + message);
+    error.code = "ERR_ESM_TRANSFORM_FAILED";
+    return error;
+  }
+  function etaSkipString(source, index) {
+    var quote = source.charAt(index);
+    var i = index + 1;
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === quote) return i + 1;
+      i++;
+    }
+    return source.length;
+  }
+  function etaSkipTemplate(source, index) {
+    var i = index + 1;
+    while (i < source.length) {
+      var ch = source.charAt(i);
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === "`") return i + 1;
+      if (ch === String.fromCharCode(36) && source.charAt(i + 1) === "{") {
+        i += 2;
+        var depth = 1;
+        while (i < source.length && depth > 0) {
+          var c = source.charAt(i);
+          if (c === "'" || c === "\"") { i = etaSkipString(source, i); continue; }
+          if (c === "`") { i = etaSkipTemplate(source, i); continue; }
+          if (c === "{") depth++;
+          else if (c === "}") depth--;
+          i++;
+        }
+        continue;
+      }
+      i++;
+    }
+    return source.length;
+  }
+  function etaSkipComment(source, index) {
+    if (source.charAt(index) !== "/") return index;
+    var next = source.charAt(index + 1);
+    if (next === "/") {
+      var i = index + 2;
+      while (i < source.length && source.charAt(i) !== "\n") i++;
+      return i;
+    }
+    if (next === "*") {
+      var end = source.indexOf("*/", index + 2);
+      return end < 0 ? source.length : end + 2;
+    }
+    return index;
+  }
+  function etaScanStatementEnd(source, index, allowNewline) {
+    var len = source.length;
+    var i = index;
+    var brace = 0, paren = 0, bracket = 0;
+    var lastToken = "";
+    while (i < len) {
+      var ch = source.charAt(i);
+      if (ch === "'" || ch === "\"") { i = etaSkipString(source, i); lastToken = "str"; continue; }
+      if (ch === "`") { i = etaSkipTemplate(source, i); lastToken = "str"; continue; }
+      if (ch === "/" && (source.charAt(i + 1) === "/" || source.charAt(i + 1) === "*")) {
+        i = etaSkipComment(source, i); continue;
+      }
+      if (ch === "{") { brace++; lastToken = "{"; i++; continue; }
+      if (ch === "}") { brace--; lastToken = "}"; i++; continue; }
+      if (ch === "(") { paren++; lastToken = "("; i++; continue; }
+      if (ch === ")") { paren--; lastToken = ")"; i++; continue; }
+      if (ch === "[") { bracket++; lastToken = "["; i++; continue; }
+      if (ch === "]") { bracket--; lastToken = "]"; i++; continue; }
+      if (brace === 0 && paren === 0 && bracket === 0) {
+        if (ch === ";") return i + 1;
+        if (allowNewline && ch === "\n") {
+          var t = lastToken;
+          if (!(t === "=" || t === "+" || t === "-" || t === "*" || t === "/" || t === "," || t === "(" ||
+                t === "[" || t === "{" || t === "?" || t === ":" || t === "|" || t === "&" || t === "!" ||
+                t === "." || t === "\"&\"" || t === "||" || t === "&&" || t === "=>")) {
+            return i + 1;
+          }
+        }
+      }
+      if (!/\s/.test(ch)) lastToken = ch;
+      i++;
+    }
+    return len;
+  }
+  function etaScanDeclarationEnd(source, index) {
+    var len = source.length;
+    var i = index;
+    var paren = 0, bracket = 0;
+    while (i < len) {
+      var ch = source.charAt(i);
+      if (ch === "'" || ch === "\"") { i = etaSkipString(source, i); continue; }
+      if (ch === "`") { i = etaSkipTemplate(source, i); continue; }
+      if (ch === "/" && (source.charAt(i + 1) === "/" || source.charAt(i + 1) === "*")) { i = etaSkipComment(source, i); continue; }
+      if (ch === "(") paren++;
+      else if (ch === ")") paren--;
+      else if (ch === "[") bracket++;
+      else if (ch === "]") bracket--;
+      else if (ch === "{" && paren === 0 && bracket === 0) break;
+      i++;
+    }
+    if (i >= len) return len;
+    var depth = 0;
+    while (i < len) {
+      var c = source.charAt(i);
+      if (c === "'" || c === "\"") { i = etaSkipString(source, i); continue; }
+      if (c === "`") { i = etaSkipTemplate(source, i); continue; }
+      if (c === "/" && (source.charAt(i + 1) === "/" || source.charAt(i + 1) === "*")) { i = etaSkipComment(source, i); continue; }
+      if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) { i++; if (source.charAt(i) === ";") i++; return i; } }
+      i++;
+    }
+    return len;
+  }
+  function etaSplitTopLevel(text, separator) {
+    var parts = [];
+    var current = "";
+    var brace = 0, paren = 0, bracket = 0;
+    var i = 0;
+    while (i < text.length) {
+      var ch = text.charAt(i);
+      if (ch === "'" || ch === "\"") {
+        var end = etaSkipString(text, i);
+        current += text.slice(i, end); i = end; continue;
+      }
+      if (ch === "`") { var endT = etaSkipTemplate(text, i); current += text.slice(i, endT); i = endT; continue; }
+      if (ch === "{") brace++; else if (ch === "}") brace--;
+      else if (ch === "(") paren++; else if (ch === ")") paren--;
+      else if (ch === "[") bracket++; else if (ch === "]") bracket--;
+      if (ch === separator && brace === 0 && paren === 0 && bracket === 0) { parts.push(current); current = ""; i++; continue; }
+      current += ch; i++;
+    }
+    parts.push(current);
+    return parts;
+  }
+  function etaValidIdentifier(name) {
+    if (!name) return false;
+    var first = name.charAt(0);
+    if (!/[A-Za-z_]/.test(first)) return false;
+    return /^[A-Za-z_][A-Za-z0-9_]*/.test(name) && name.length === name.match(/^[A-Za-z_][A-Za-z0-9_]*/)[0].length;
+  }
+  function etaNamedImports(clause, holder, lines) {
+    var inside = clause.trim();
+    if (inside.charAt(0) !== "{" || inside.slice(-1) !== "}") throw etaEsmError(holder.path, "unsupported import clause: " + clause);
+    var items = etaSplitTopLevel(inside.slice(1, -1), ",");
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i].trim();
+      if (!item) continue;
+      var asIndex = item.indexOf(" as ");
+      var orig = (asIndex >= 0 ? item.slice(0, asIndex) : item).trim();
+      var local = (asIndex >= 0 ? item.slice(asIndex + 4) : item).trim();
+      if (!etaValidIdentifier(orig) || !etaValidIdentifier(local)) throw etaEsmError(holder.path, "invalid named import: " + item);
+      lines.push("var " + local + " = " + holder.varName + "[" + JSON.stringify(orig) + "];");
+    }
+  }
+  function etaImportStatement(stmt, holder) {
+    var text = stmt.trim();
+    if (text.charAt(text.length - 1) === ";") text = text.slice(0, -1).trim();
+    var side = /^import\s*(['"])([^'"]+)\1/.exec(text);
+    if (side) {
+      return "require(" + JSON.stringify(side[2]) + ");";
+    }
+    var match = /^import\s+([\s\S]+?)\s+from\s+(['"])([^'"]+)\2/.exec(text);
+    if (!match) throw etaEsmError(holder.path, "unsupported import statement: " + text.slice(0, 80));
+    var clause = match[1].trim();
+    var varName = "__etaImport" + (holder.counter++);
+    var lines = ["var " + varName + " = require(" + JSON.stringify(match[3]) + ");"];
+    var sub = { path: holder.path, varName: varName, counter: holder.counter };
+    if (clause.indexOf("*") === 0) {
+      var ns = /^\*\s+as\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(clause);
+      if (!ns) throw etaEsmError(holder.path, "unsupported namespace import: " + clause);
+      lines.push("var " + ns[1] + " = " + varName + ";");
+    } else if (clause.charAt(0) === "{") {
+      etaNamedImports(clause, sub, lines);
+    } else {
+      var comma = clause.indexOf(",");
+      var defaultName = (comma >= 0 ? clause.slice(0, comma) : clause).trim();
+      if (!etaValidIdentifier(defaultName)) throw etaEsmError(holder.path, "invalid default import: " + defaultName);
+      lines.push("var " + defaultName + " = __etaDefault(" + varName + ");");
+      if (comma >= 0) {
+        var rest = clause.slice(comma + 1).trim();
+        if (rest.charAt(0) === "{") etaNamedImports(rest, sub, lines);
+        else {
+          var ns2 = /^\*\s+as\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
+          if (!ns2) throw etaEsmError(holder.path, "unsupported import clause: " + clause);
+          lines.push("var " + ns2[1] + " = " + varName + ";");
+        }
+      }
+    }
+    holder.counter = sub.counter;
+    return lines.join("\n");
+  }
+  function etaExportFromList(clause, request, holder) {
+    var match = /^\{([\s\S]*?)\}\s*from\s+(['"])([^'"]+)\2/.exec(clause);
+    if (!match) return null;
+    var varName = "__etaRe" + (holder.counter++);
+    var lines = ["var " + varName + " = require(" + JSON.stringify(match[3]) + ");"];
+    var items = etaSplitTopLevel(match[1], ",");
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i].trim();
+      if (!item) continue;
+      var asIndex = item.indexOf(" as ");
+      var orig = (asIndex >= 0 ? item.slice(0, asIndex) : item).trim();
+      var alias = (asIndex >= 0 ? item.slice(asIndex + 4) : item).trim();
+      if (!etaValidIdentifier(orig) || !etaValidIdentifier(alias)) throw etaEsmError(holder.path, "invalid re-export: " + item);
+      lines.push("exports[" + JSON.stringify(alias) + "] = " + varName + "[" + JSON.stringify(orig) + "];");
+    }
+    return lines.join("\n");
+  }
+  function etaExportStatement(stmt, holder) {
+    var text = stmt.trim();
+    if (text.lastIndexOf("export default", 0) === 0) {
+      var body = text.slice("export default".length).trim();
+      if (body.charAt(body.length - 1) === ";") body = body.slice(0, -1).trim();
+      var declPrefix = "";
+      var rest = body;
+      var asyncPrefix = false;
+      if (rest.indexOf("async ") === 0) { asyncPrefix = true; rest = rest.slice(6).trim(); }
+      if (rest.indexOf("function") === 0 || rest.indexOf("class") === 0) {
+        var kind = rest.indexOf("function") === 0 ? "function" : "class";
+        var nameMatch = /^(?:function\s*\*?|class)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
+        var decl = (asyncPrefix ? "async " : "") + body;
+        if (nameMatch) {
+          return "var __etaDef" + (holder.counter++) + ";\n" + decl + "\nexports[\"default\"] = " + nameMatch[1] + ";";
+        }
+        return "exports[\"default\"] = " + decl + ";";
+      }
+      return "exports[\"default\"] = (" + body + ");";
+    }
+    if (text.indexOf("export function") === 0 || text.indexOf("export async function") === 0 || text.indexOf("export class") === 0) {
+      var declaration = text.slice("export ".length).trim();
+      var dname = /(?:function\s*\*?|class)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(declaration);
+      if (!dname) throw etaEsmError(holder.path, "unsupported exported declaration");
+      return declaration + "\nexports[" + JSON.stringify(dname[1]) + "] = " + dname[1] + ";";
+    }
+    if (text.indexOf("export const ") === 0 || text.indexOf("export let ") === 0 || text.indexOf("export var ") === 0) {
+      var statement = text.slice("export ".length).trim();
+      var declarationText = statement.charAt(statement.length - 1) === ";" ? statement.slice(0, -1) : statement;
+      var keyword = declarationText.split(/\s+/)[0];
+      var restDecl = declarationText.slice(keyword.length).trim();
+      var declarators = etaSplitTopLevel(restDecl, ",");
+      var lines = [declarationText + ";"];
+      for (var i = 0; i < declarators.length; i++) {
+        var item = declarators[i].trim();
+        if (!item) continue;
+        var eq = item.indexOf("=");
+        var name = (eq >= 0 ? item.slice(0, eq) : item).trim();
+        if (!etaValidIdentifier(name)) throw etaEsmError(holder.path, "unsupported export declaration: " + item.slice(0, 40));
+        lines.push("exports[" + JSON.stringify(name) + "] = " + name + ";");
+      }
+      return lines.join("\n");
+    }
+    if (text.indexOf("export *") === 0) {
+      var starAs = /^export\s*\*\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+(['"])([^'"]+)\2/.exec(text);
+      if (starAs) return "exports[" + JSON.stringify(starAs[1]) + "] = require(" + JSON.stringify(starAs[3]) + ");";
+      var star = /^export\s*\*\s+from\s+(['"])([^'"]+)\1/.exec(text);
+      if (!star) throw etaEsmError(holder.path, "unsupported export star: " + text.slice(0, 60));
+      return "__etaExportStar(exports, require(" + JSON.stringify(star[2]) + "));";
+    }
+    if (text.indexOf("export {") === 0) {
+      var fromClause = etaExportFromList(text.slice("export".length).trim(), null, holder);
+      if (fromClause) return fromClause;
+      var local = /^\{([\s\S]*?)\}/.exec(text.slice("export".length).trim());
+      if (!local) throw etaEsmError(holder.path, "unsupported export list");
+      var items = etaSplitTopLevel(local[1], ",");
+      var lines2 = [];
+      for (var j = 0; j < items.length; j++) {
+        var entry = items[j].trim();
+        if (!entry) continue;
+        var asIdx = entry.indexOf(" as ");
+        var localName = (asIdx >= 0 ? entry.slice(0, asIdx) : entry).trim();
+        var exportName = (asIdx >= 0 ? entry.slice(asIdx + 4) : entry).trim();
+        if (!etaValidIdentifier(localName) || !etaValidIdentifier(exportName)) throw etaEsmError(holder.path, "invalid export list item: " + entry);
+        lines2.push("exports[" + JSON.stringify(exportName) + "] = " + localName + ";");
+      }
+      return lines2.join("\n");
+    }
+    throw etaEsmError(holder.path, "unsupported export statement: " + text.slice(0, 80));
+  }
+  function etaCheckDynamicImport(source, path) {
+    var i = 0;
+    var len = source.length;
+    while (i < len) {
+      var ch = source.charAt(i);
+      if (ch === "'" || ch === "\"") { i = etaSkipString(source, i); continue; }
+      if (ch === "`") { i = etaSkipTemplate(source, i); continue; }
+      if (ch === "/" && (source.charAt(i + 1) === "/" || source.charAt(i + 1) === "*")) { i = etaSkipComment(source, i); continue; }
+      if (ch === "i" && source.slice(i, i + 6) === "import" && !/[A-Za-z0-9_]/.test(source.charAt(i + 6)) &&
+          (i === 0 || !/[A-Za-z0-9_.]/.test(source.charAt(i - 1)))) {
+        var probe = i + 6;
+        while (probe < len && /\s/.test(source.charAt(probe))) probe++;
+        var next = source.charAt(probe);
+        if (next === "(" || next === ".") {
+          throw etaEsmError(path, "dynamic import() and import.meta are not supported by the synchronous V8 loader");
+        }
+      }
+      i++;
+    }
+  }
+  function etaTransformEsm(source, path) {
+    etaCheckDynamicImport(source, path);
+    var len = source.length;
+    var out = [];
+    var cursor = 0;
+    var i = 0;
+    var brace = 0, paren = 0, bracket = 0;
+    var holder = { path: path, counter: 0, varName: "" };
+    while (i < len) {
+      var ch = source.charAt(i);
+      if (ch === "'" || ch === "\"") { i = etaSkipString(source, i); continue; }
+      if (ch === "`") { i = etaSkipTemplate(source, i); continue; }
+      if (ch === "/" && (source.charAt(i + 1) === "/" || source.charAt(i + 1) === "*")) { i = etaSkipComment(source, i); continue; }
+      if (ch === "{") { brace++; i++; continue; }
+      if (ch === "}") { brace--; i++; continue; }
+      if (ch === "(") { paren++; i++; continue; }
+      if (ch === ")") { paren--; i++; continue; }
+      if (ch === "[") { bracket++; i++; continue; }
+      if (ch === "]") { bracket--; i++; continue; }
+      if (ch === "i" && source.slice(i, i + 6) === "import" && !/[A-Za-z0-9_]/.test(source.charAt(i + 6)) &&
+          source.charAt(i - 1) !== ".") {
+        var dynProbe = i + 6;
+        while (dynProbe < len && /\s/.test(source.charAt(dynProbe))) dynProbe++;
+        var dynNext = source.charAt(dynProbe);
+        if (dynNext === "(" || dynNext === ".") {
+          throw etaEsmError(path, "dynamic import() and import.meta are not supported by the synchronous V8 loader");
+        }
+      }
+      if (brace === 0 && paren === 0 && bracket === 0 &&
+          (ch === "i" || ch === "e") && (i === 0 || /\s|;|\n/.test(source.charAt(i - 1)))) {
+        var lineStart = true;
+        for (var j = i - 1; j >= 0; j--) {
+          var prev = source.charAt(j);
+          if (prev === " " || prev === "\t" || prev === "\r") continue;
+          lineStart = prev === "\n" || prev === ";";
+          break;
+        }
+        if (lineStart && source.slice(i, i + 6) === "import" && !/[A-Za-z0-9_]/.test(source.charAt(i + 6))) {
+          var nextChar = source.charAt(i + 6);
+          if (nextChar === "(" || nextChar === ".") { i += 6; continue; }
+          var impEnd = etaScanStatementEnd(source, i, true);
+          var impText = source.slice(i, impEnd);
+          out.push(source.slice(cursor, i));
+          out.push(etaImportStatement(impText, holder));
+          cursor = impEnd;
+          i = impEnd;
+          continue;
+        }
+        if (lineStart && source.slice(i, i + 6) === "export" && !/[A-Za-z0-9_]/.test(source.charAt(i + 6))) {
+          var expEnd;
+          var probe = i + 6;
+          while (probe < len && (source.charAt(probe) === " " || source.charAt(probe) === "\t")) probe++;
+          var after = source.slice(probe, probe + 40);
+          if (after.indexOf("function") === 0 || after.indexOf("async function") === 0 || after.indexOf("class") === 0) {
+            expEnd = etaScanDeclarationEnd(source, probe);
+          } else {
+            var defaultProbe = after.indexOf("default") === 0 ? after.slice(7).trim() : null;
+            if (defaultProbe !== null && (defaultProbe.indexOf("function") === 0 || defaultProbe.indexOf("async function") === 0 || defaultProbe.indexOf("class") === 0)) {
+              expEnd = etaScanDeclarationEnd(source, probe);
+            } else {
+              expEnd = etaScanStatementEnd(source, i, true);
+            }
+          }
+          var expText = source.slice(i, expEnd);
+          out.push(source.slice(cursor, i));
+          out.push(etaExportStatement(expText, holder));
+          cursor = expEnd;
+          i = expEnd;
+          continue;
+        }
+      }
+      i++;
+    }
+    out.push(source.slice(cursor));
+    return "\"use strict\";\nObject.defineProperty(exports, \"__esModule\", { value: true });\n" + out.join("");
+  }
+  function isEsmModulePath(path) {
+    if (path.slice(-4) === ".mjs") return true;
+    if (path.slice(-3) !== ".js") return false;
+    var dir = dirnameOf(path);
+    while (true) {
+      var packagePath = dir ? dir + "/package.json" : "package.json";
+      if (hasModuleSource(packagePath)) {
+        try {
+          var pkg = JSON.parse(moduleSources[packagePath]);
+          return !!(pkg && pkg.type === "module");
+        } catch (e) {
+          return false;
+        }
+      }
+      if (!dir) break;
+      var parent = dirnameOf(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return false;
+  }
   function loadModule(path) {
     if (moduleCache[path]) return moduleCache[path].exports;
     var source = moduleSources[path];
@@ -1224,9 +1624,18 @@ internal object V8NodeCompat {
       } else {
         var localRequire = createRequire(path);
         var dir = dirnameOf(path);
-        var fn = new Function("exports", "require", "module", "__filename", "__dirname",
-          String(source) + "\n//# sourceURL=" + path);
-        fn.call(module.exports, module.exports, localRequire, module, path, dir || ".");
+        var moduleCode = String(source);
+        if (isEsmModulePath(path)) moduleCode = etaTransformEsm(moduleCode, path) + "\n//# sourceURL=" + path;
+        else moduleCode = moduleCode + "\n//# sourceURL=" + path;
+        try {
+          var fn = new Function("exports", "require", "module", "__filename", "__dirname", moduleCode);
+          fn.call(module.exports, module.exports, localRequire, module, path, dir || ".");
+        } catch (moduleError) {
+          if (moduleError && typeof moduleError.message === "string" && moduleError.message.indexOf("[" + path + "]") < 0) {
+            moduleError.message = "[" + path + "] " + moduleError.message;
+          }
+          throw moduleError;
+        }
       }
       module.loaded = true;
       return module.exports;
@@ -1286,6 +1695,20 @@ internal object V8NodeCompat {
       }
     }
   };
+  function __etaDefault(mod) {
+    return mod && mod.__esModule ? mod["default"] : mod;
+  }
+  function __etaExportStar(target, source) {
+    if (!source) return;
+    var keys = Object.keys(source);
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      if (key !== "default" && key !== "__esModule" && !hasOwn(target, key)) target[key] = source[key];
+    }
+  }
+  root.__etaTransformEsm = etaTransformEsm;
+  root.__etaDefault = __etaDefault;
+  root.__etaExportStar = __etaExportStar;
   root.require = createRequire("__entry__.js");
   moduleModule.require = root.require;
   moduleModule.createRequire = function (filename) { return createRequire(filename || "__entry__.js"); };
@@ -1319,7 +1742,7 @@ internal object V8NodeCompat {
 
   root.process = process;
   root.Buffer = Buffer;
-  root.__etaNodeCompat = { version: "0.1.0", builtins: Object.keys(builtins), syncOnly: true };
+  root.__etaNodeCompat = { version: "0.3.0", builtins: Object.keys(builtins), syncOnly: true, esm: true };
 })(typeof globalThis !== "undefined" ? globalThis : this);"""
 
     fun wrapScript(script: String): String = buildString {
