@@ -11,6 +11,7 @@ import io.github.mangi.eta.agent.memory.MemoryResource
 import io.github.mangi.eta.agent.memory.MemoryResourceType
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.plugin.MemoryProviders
+import io.github.mangi.eta.plugin.PluginProviderHub
 import java.io.InputStream
 import org.json.JSONObject
 
@@ -74,8 +75,15 @@ internal object MemoryArchiveRepository {
         if (key.isBlank()) return null
         val binding = MemoryProviders.find(key) ?: return null
         return try {
-            binding.second.provider.execute(action, args.toString(), { false })
+            binding.second.provider.execute(action, args.toString(), { false }).also {
+                PluginProviderHub.recordSuccess(PluginProviderHub.Domain.MEMORY, key)
+            }
         } catch (failure: Throwable) {
+            PluginProviderHub.recordFailure(
+                PluginProviderHub.Domain.MEMORY,
+                key,
+                "${failure.javaClass.simpleName}: ${failure.message.orEmpty().take(160)}",
+            )
             AndroidAgentLogger.warn(
                 "memory plugin provider failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty().take(160)}",
             )

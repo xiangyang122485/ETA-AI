@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.web
 
 import io.github.mangi.eta.core.DeviceLocalTime
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.plugin.PluginProviderHub
 import io.github.mangi.eta.plugin.PluginWebFetchRequest
 import io.github.mangi.eta.plugin.PluginWebSearchRequest
 import io.github.mangi.eta.plugin.WebFetchProviderContribution
@@ -127,7 +128,9 @@ internal class AgentWebTools(
         query: String,
         limit: Int,
     ): SearchPage = try {
-        searchPlugin(pluginKey, query, limit)
+        searchPlugin(pluginKey, query, limit).also {
+            PluginProviderHub.recordSuccess(PluginProviderHub.Domain.WEB_SEARCH, pluginKey)
+        }
     } catch (failure: Throwable) {
         if (failure is java.util.concurrent.CancellationException) throw failure
         ensureActive()
@@ -137,6 +140,7 @@ internal class AgentWebTools(
             else -> "SEARCH_PLUGIN_FAILED"
         }
         val detail = failure.message.orEmpty().take(200)
+        PluginProviderHub.recordFailure(PluginProviderHub.Domain.WEB_SEARCH, pluginKey, if (detail.isBlank()) code else "$code: $detail")
         val fallback = try {
             searchConfigured(config, query, limit)
         } catch (fallbackFailure: Throwable) {
@@ -460,7 +464,9 @@ internal class AgentWebTools(
         validatedUrl: String,
         config: WebToolsRuntimeConfig,
     ): Snapshot = try {
-        fetchPluginSnapshot(pluginKey, validatedUrl)
+        fetchPluginSnapshot(pluginKey, validatedUrl).also {
+            PluginProviderHub.recordSuccess(PluginProviderHub.Domain.WEB_FETCH, pluginKey)
+        }
     } catch (failure: Throwable) {
         if (failure is java.util.concurrent.CancellationException) throw failure
         ensureActive()
@@ -470,6 +476,7 @@ internal class AgentWebTools(
             else -> "WEB_FETCH_PLUGIN_FAILED"
         }
         val detail = failure.message.orEmpty().take(200)
+        PluginProviderHub.recordFailure(PluginProviderHub.Domain.WEB_FETCH, pluginKey, if (detail.isBlank()) code else "$code: $detail")
         val fallback = try {
             fetchConfiguredSnapshot(validatedUrl, config)
         } catch (fallbackFailure: Throwable) {
