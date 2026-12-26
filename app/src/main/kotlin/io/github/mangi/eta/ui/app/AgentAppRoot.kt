@@ -1271,6 +1271,7 @@ fun AgentAppRoot(
                                 when (action) {
                                     AgentMemoryAction.NavigateBack -> popRoute()
                                     is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
+                                    is AgentMemoryAction.SetPluginKey -> memory.setMemoryPluginKey(action.key)
                                     is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
                                     AgentMemoryAction.Save -> memory.saveMemory()
                                     AgentMemoryAction.Clear -> memory.clearMemory()

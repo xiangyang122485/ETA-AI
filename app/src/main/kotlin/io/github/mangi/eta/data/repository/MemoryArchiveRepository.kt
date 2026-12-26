@@ -9,7 +9,10 @@ import io.github.mangi.eta.agent.memory.MemoryArchiveStore
 import io.github.mangi.eta.agent.memory.MemoryArchiveTools
 import io.github.mangi.eta.agent.memory.MemoryResource
 import io.github.mangi.eta.agent.memory.MemoryResourceType
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.plugin.MemoryProviders
 import java.io.InputStream
+import org.json.JSONObject
 
 /**
  * 档案层的进程内入口，和精选层 `AgentMemoryRepository` 并排放。
@@ -23,6 +26,8 @@ internal object MemoryArchiveRepository {
     @Volatile
     private var appContext: Context? = null
     private val cleanupScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private const val PREFS = "eta_memory_settings"
+    private const val KEY_PLUGIN = "memory_plugin_key"
 
     fun init(context: Context) {
         if (!::store.isInitialized) {
@@ -38,10 +43,45 @@ internal object MemoryArchiveRepository {
     }
 
     /** 薄壳，每次调用新建：状态全在 store 的文件缓存里，工具对象没有生命周期。 */
-    fun tools(): MemoryArchiveTools = MemoryArchiveTools(storeRef(), queryWords = { query ->
-        val app = appContext
-        if (app == null) null else io.github.mangi.eta.agent.nlp.VivoNlpSegmenter.queryWords(app, query)
-    })
+    fun tools(): MemoryArchiveTools = MemoryArchiveTools(
+        storeRef(),
+        queryWords = { query ->
+            val app = appContext
+            if (app == null) null else io.github.mangi.eta.agent.nlp.VivoNlpSegmenter.queryWords(app, query)
+        },
+        pluginInterceptor = ::invokePlugin,
+    )
+
+    /** 记忆页选择的插件记忆服务 key（`ownerId/providerId`）；空串表示只用本地档案存储。 */
+    fun memoryPluginKey(): String {
+        val app = appContext ?: return ""
+        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PLUGIN, "").orEmpty()
+    }
+
+    fun setMemoryPluginKey(key: String): Boolean {
+        val app = appContext ?: return false
+        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PLUGIN, key.trim())
+            .commit()
+    }
+
+    /**
+     * 优先让所选外部插件接管档案工具；插件不可用、停用、执行失败或返回非法 JSON 时返回 null，
+     * 调用方回退本地档案存储，保证记忆工具始终可用。
+     */
+    private fun invokePlugin(action: String, args: JSONObject): String? {
+        val key = memoryPluginKey()
+        if (key.isBlank()) return null
+        val binding = MemoryProviders.find(key) ?: return null
+        return try {
+            binding.second.provider.execute(action, args.toString(), { false })
+        } catch (failure: Throwable) {
+            AndroidAgentLogger.warn(
+                "memory plugin provider failed: ${failure.javaClass.simpleName}: ${failure.message.orEmpty().take(160)}",
+            )
+            null
+        }
+    }
 
     fun entries(): List<MemoryArchiveEntry> = storeRef().entries()
 

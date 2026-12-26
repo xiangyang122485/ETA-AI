@@ -20,9 +20,12 @@ internal class MemoryArchiveTools(
     private val store: MemoryArchiveStore,
     /** 系统分词给的整词表；给不出回 null，检索退回二字组原路径。默认关，测试不碰 Binder。 */
     private val queryWords: (String) -> List<String>? = { null },
+    /** 外部记忆插件接管入口：返回非 null 即作为最终工具结果，返回 null 回退本地档案存储。 */
+    private val pluginInterceptor: ((action: String, args: JSONObject) -> String?)? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     fun remember(args: JSONObject): String {
+        pluginInterceptor?.invoke("remember", args)?.let { return it }
         val kindError = kindOf(args)
         if (kindError != null) return kindError
         val tagsError = stringList(args, "tags")
@@ -105,6 +108,7 @@ internal class MemoryArchiveTools(
     }
 
     fun recall(args: JSONObject): String {
+        pluginInterceptor?.invoke("recall", args)?.let { return it }
         DeviceListPaging.rejectOutOfRange(
             args,
             Bound("limit", 1, MAX_RECALL_LIMIT),
@@ -234,6 +238,7 @@ internal class MemoryArchiveTools(
     }
 
     fun forget(args: JSONObject): String {
+        pluginInterceptor?.invoke("forget", args)?.let { return it }
         val id = args.optString("id").trim()
         if (id.isEmpty()) return invalidArguments("forget 需要条目 id；不带 query 调一次 memory_recall 可以列出全部现存条目")
         return try {

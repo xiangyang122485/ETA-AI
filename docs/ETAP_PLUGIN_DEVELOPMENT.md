@@ -66,6 +66,7 @@ python tools/etap-devkit/etap.py pack hello-eta --out hello-eta.etap
 | TTS | `tts` | `tts` | 外部插件可接管核心朗读：设置 → 语音 → 播报服务 → 插件朗读接管中选择；失败/停用/卸载自动回退到已配置播报服务（或系统朗读） |
 | ASR | `asr` + `network` | `asrProviders` + `providers/*.js` | 外部插件可接管核心语音识别：设置 → 语音 → 语音识别 → 插件识别接管中选择；通过宿主一次性音频句柄 multipart 上传，失败/停用/卸载自动回退支持文件识别的内置服务 |
 | 知识库文档解析 | `knowledge` + `network` | `knowledgeParsers` + `providers/*.js` | 外部插件可接管核心知识库导入解析：知识库页选择插件解析器；通过宿主一次性文档句柄 multipart 上传，支持扫描版 PDF/OCR；失败/停用/卸载自动回退内置解析链 |
+| 档案记忆工具 | `memory` + `network` | `memoryProviders` + `providers/*.js` | 外部插件可接管核心 `memory_remember` / `memory_recall` / `memory_forget`：记忆页选择插件记忆服务；失败/停用/卸载自动回退本地档案存储 |
 | Secret 设置 | `secrets` | `settings.fields` 中 `type=secret` | secret 默认值必须为空，由宿主存储与授权处理 |
 | 侧车插件模块 | `sidecar_plugin` | `sidecarPlugins` | 包内 `sidecar/*.mjs` 单文件或 `sidecar/<目录>/...` 多文件 ESM 包，在 Node 侧车进程中运行（支持 `setup(ctx)` 或 `compat:"cordis"` 的 `apply(ctx)`）；需用户明确授予，未授予/未启用不会部署到 rootfs |
 | 侧车工具桥接 | `agent_tools` + `sidecar_plugin` | `sidecarTools` | 把本包侧车模块注册的工具映射为 Agent 工具，加载器生成 V8 `hostCall("sidecar.invokePluginTool")` 代理；`plugin` 必须指向本包 `sidecarPlugins` |
@@ -406,6 +407,31 @@ TTS 扩展点上的外部插件不再只是“第一个激活的自动生效”�
   `document` 与 `body` 互斥；文件大小上限 32 MiB，`fields` 最多 16 个字段；URL 仍沿用公网 HTTPS + 443 + 公网 IP 校验，响应上限 192 KiB。文档句柄按 `owner + generation + 本次执行` 校验，执行结束即失效，不能复用旧文件。
 - 脚本返回 `{"ok":true,"format":"pdf","segments":[{"locator":"第1页","text":"正文"}],"notes":["可选说明"]}`；也可返回 `{"ok":true,"text":"整段正文"}`（宿主按空行分段）。正文合计最长 1,500,000 字符，最多 2,000 段；失败返回 `{"ok":false,"code":"...","message":"可读原因"}`。
 - 在「设置 → 知识库 → 插件文档解析接管」选择 `owner/id` 后，新导入的文件会优先交给所选插件解析。插件失败、停用、卸载或超过大小限制时自动回退到内置解析链；插件必须同时声明并获授 `knowledge` 与 `network`。`samples/plugins/eta-knowledge-ocr-demo` 提供 OCR.Space 接管示例。
+
+## 核心档案记忆接管（memoryProviders）
+
+外部插件可以接管核心档案记忆工具，把读写与检索转到外部记忆服务：
+
+```json
+{
+  "manifest": {
+    "capabilities": ["memory", "network"]
+  },
+  "memoryProviders": [
+    {
+      "id": "my.memory",
+      "name": "我的记忆服务",
+      "script": "providers/my.memory.js"
+    }
+  ]
+}
+```
+
+- 每个插件最多 4 个记忆服务；`id` 匹配 `^[a-z][a-z0-9._-]{1,63}$` 且包内唯一；`name` 1–48 字符；脚本路径必须匹配 `providers/<名称>.js`。
+- 脚本入参：`args.action` 为 `remember` / `recall` / `forget`，`args.arguments` 是对应工具收到的原始参数对象，`args.locale` 为系统语言，声明 `secrets` 时 `args.settings` 包含插件配置。
+- 脚本可调用 `hostCall("http.request", ...)` 访问外部记忆服务；`http.request` 沿用公网 HTTPS + 443 + 公网 IP 校验、128 KiB 请求体与 192 KiB 响应上限。
+- 脚本返回 `{"ok":true,"result":{...}}`：`result` 必须是完整工具结果对象（与内置 `memory_remember` / `memory_recall` / `memory_forget` 的返回字段一致，如 `ok`、`entry`、`entries`、`matched_total`、`count` 等），宿主将其直接作为工具结果返回给模型；失败返回 `{"ok":false,"message":"可读原因"}`。
+- 在「设置 → 记忆 → 插件档案记忆接管」选择 `owner/id` 后，三个档案记忆工具优先交给所选插件；插件失败、停用、卸载或返回非法结果时自动回退本地档案存储。插件必须同时声明并获授 `memory` 与 `network`。`samples/plugins/eta-memory-webhook-demo` 提供通用 webhook 示例。
 
 ## 运行时模型与安全边界
 

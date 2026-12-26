@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.MemoryProviders
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.TopBarActionButton
@@ -60,6 +63,7 @@ import io.github.mangi.eta.ui.markdown.MarkdownTone
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
 import java.text.NumberFormat
+import kotlinx.coroutines.flow.MutableStateFlow
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -71,6 +75,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Delete
@@ -222,6 +227,31 @@ private fun MemorySettingsGroup(
         BasicComponent(
             title = stringResource(R.string.ui_core_memory_injection_budget_48b5d5),
             summary = stringResource(R.string.memory_budget_summary, formatNumber(state.coreBudgetChars)),
+        )
+        val host = remember { EtaKernel.pluginHost() }
+        val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+        val revision by revisionFlow.collectAsState()
+        val providers = remember(host, revision) { MemoryProviders.active() }
+        val labels = buildList {
+            add(stringResource(R.string.memory_plugin_none))
+            providers.forEach { add(it.label) }
+        }
+        val selectedIndex = providers.indexOfFirst { it.key == state.memoryPluginKey }
+            .let { if (it >= 0) it + 1 else 0 }
+        GlassDropdownPreference(
+            title = stringResource(R.string.memory_plugin_title),
+            items = labels,
+            selectedIndex = selectedIndex,
+            backdrop = currentGlassOverlayBackdrop(),
+            onSelectedIndexChange = { index ->
+                if (index == 0) {
+                    onAction(AgentMemoryAction.SetPluginKey(""))
+                } else {
+                    providers.getOrNull(index - 1)?.let { provider ->
+                        onAction(AgentMemoryAction.SetPluginKey(provider.key))
+                    }
+                }
+            },
         )
     }
 }

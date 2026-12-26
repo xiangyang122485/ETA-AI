@@ -173,6 +173,13 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.KNOWLEDGE),
         externalRequiredCapabilities = setOf(PluginCapability.KNOWLEDGE, PluginCapability.NETWORK),
     )
+
+    /** 核心档案记忆工具扩展点；外部插件可接管 memory_remember/recall/forget 并自动回退本地存储。 */
+    internal val MEMORY_PROVIDERS = ExtensionPoint<MemoryProviderContribution>(
+        "memory.providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.MEMORY),
+        externalRequiredCapabilities = setOf(PluginCapability.MEMORY, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {
@@ -197,6 +204,7 @@ internal data class EtapWebSearchProviderDefinition(val id: String, val name: St
 internal data class EtapWebFetchProviderDefinition(val id: String, val name: String, val script: String)
 internal data class EtapAsrProviderDefinition(val id: String, val name: String, val script: String)
 internal data class EtapKnowledgeParserDefinition(val id: String, val name: String, val script: String)
+internal data class EtapMemoryProviderDefinition(val id: String, val name: String, val script: String)
 
 internal fun interface EtapTtsProviderRegistrar {
     fun register(definition: EtapTtsProviderDefinition)
@@ -216,6 +224,10 @@ internal fun interface EtapAsrProviderRegistrar {
 
 internal fun interface EtapKnowledgeParserRegistrar {
     fun register(definition: EtapKnowledgeParserDefinition)
+}
+
+internal fun interface EtapMemoryProviderRegistrar {
+    fun register(definition: EtapMemoryProviderDefinition)
 }
 
 internal fun interface EtapExecutionBackendRegistrar {

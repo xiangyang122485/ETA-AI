@@ -1,0 +1,43 @@
+{
+  "manifest": {
+    "id": "demo.webhook.memory",
+    "name": "Webhook Memory Provider Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["memory", "network", "secrets"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "settings": {
+    "version": 1,
+    "fields": [
+      {
+        "key": "endpoint",
+        "label": "Webhook Endpoint",
+        "description": "接收记忆工具动作与参数并返回工具结果对象的外部 HTTPS 服务地址。",
+        "type": "text",
+        "default": "",
+        "required": false,
+        "maxLength": 512
+      },
+      {
+        "key": "api_key",
+        "label": "Bearer Token",
+        "description": "可选；填写后以 Authorization: Bearer 方式发送给外部记忆服务。",
+        "type": "secret",
+        "default": "",
+        "required": false,
+        "maxLength": 4096
+      }
+    ]
+  },
+  "memoryProviders": [
+    {
+      "id": "webhook",
+      "name": "Webhook 记忆服务",
+      "script": "providers/memory.js"
+    }
+  ]
+}

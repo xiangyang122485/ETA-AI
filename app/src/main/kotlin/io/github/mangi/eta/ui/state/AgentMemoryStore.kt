@@ -51,9 +51,17 @@ internal class AgentMemoryStore(
                 val snapshot = AgentMemoryRepository.snapshot()
                 val enabled = AgentMemoryRepository.isEnabled()
                 val contextWindow = RuntimeConfigRepository.currentRuntimeConfig()?.contextWindow
-                Triple(snapshot, enabled, AgentMemoryContextBuilder.coreBudgetChars(contextWindow))
+                MemoryLoadSnapshot(
+                    snapshot = snapshot,
+                    enabled = enabled,
+                    coreBudget = AgentMemoryContextBuilder.coreBudgetChars(contextWindow),
+                    pluginKey = MemoryArchiveRepository.memoryPluginKey(),
+                )
             }.fold(
-                onSuccess = { (snapshot, enabled, coreBudget) ->
+                onSuccess = { loaded ->
+                    val snapshot = loaded.snapshot
+                    val enabled = loaded.enabled
+                    val coreBudget = loaded.coreBudget
                     withContext(Dispatchers.Main) {
                         val keepDraft = hasLoadedOnce && memoryState.hasUnsavedChanges
                         val nextDraft = if (keepDraft) memoryState.draft else snapshot.content
@@ -66,7 +74,7 @@ internal class AgentMemoryStore(
                             draftBytes = nextBytes,
                             coreBudgetChars = coreBudget,
                             loadedRevision = snapshot.revision,
-                        )
+                        ).copy(memoryPluginKey = loaded.pluginKey)
                     }
                 },
                 onFailure = { throwable ->
@@ -86,6 +94,17 @@ internal class AgentMemoryStore(
                 },
             )
         }
+    }
+
+    fun setMemoryPluginKey(key: String) {
+        val saved = runCatching { MemoryArchiveRepository.setMemoryPluginKey(key) }.getOrDefault(false)
+        if (!saved) {
+            memoryState = memoryState.copy(
+                notice = appContext.getString(R.string.state_ui_memory_switch_failed_to_save_83b5d6),
+            )
+            return
+        }
+        memoryState = memoryState.copy(memoryPluginKey = key.trim(), notice = null)
     }
 
     fun updateMemoryDraft(content: String) {
@@ -407,3 +426,10 @@ internal class AgentMemoryStore(
         memoryState = memoryState.copy(notice = null)
     }
 }
+
+private data class MemoryLoadSnapshot(
+    val snapshot: io.github.mangi.eta.data.repository.AgentMemorySnapshot,
+    val enabled: Boolean,
+    val coreBudget: Int,
+    val pluginKey: String,
+)

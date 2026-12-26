@@ -3635,4 +3635,6 @@
   <string name="plugins_unreadable_summary">已安裝封存已固定校驗值但無法載入；請明確移除</string>
   <string name="plugins_unverified_publisher">發佈者未驗證</string>
   <string name="plugins_verified_publisher">發佈者已驗證</string>
+    <string name="memory_plugin_title">外掛檔案記憶接管</string>
+    <string name="memory_plugin_none">關閉（使用本地檔案記憶）</string>
 </resources>
