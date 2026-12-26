@@ -60,6 +60,8 @@ internal fun validateSpeechSettings(
         }
     }
     if (synthesis) {
+        // 选中插件朗读接管时，凭据与模型由插件自身设置负责；插件失败由播放控制器回退到内置播报。
+        if (settings.ttsPluginKey.isNotBlank()) return
         val resolved = SpeechModelCatalog.resolveTts(settings)
         when (settings.tts) {
             TtsProvider.NONE -> throw SpeechFailure(

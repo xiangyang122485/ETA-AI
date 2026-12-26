@@ -513,6 +513,55 @@ class SpeechPlaybackTest {
         assertEquals(0, host.status().single().crashCount)
     }
 
+    @Test fun preferredPluginTtsKeySelectsMatchingProvider() = kotlinx.coroutines.runBlocking {
+        val output = RecordingOutput()
+        val nativeTexts = mutableListOf<String>()
+        val host = ttsHost(PluginTtsProvider {
+            object : PluginTtsSession {
+                override suspend fun synthesize(request: PluginTtsRequest, onPcm24KhzMonoS16Le: suspend (ByteArray) -> Unit) {
+                    onPcm24KhzMonoS16Le(byteArrayOf(1, 2))
+                }
+
+                override fun close() = Unit
+            }
+        })
+        PluginTtsPlayback.speak(
+            settings = SpeechSettings(tts = TtsProvider.SYSTEM),
+            produceText = { emit -> emit("selected plugin") },
+            nativeFallback = { nativeTexts += it },
+            createOutput = { output },
+            host = host,
+            preferredKey = "tts.fallback/fixture.tts",
+        )
+        assertTrue("selected plugin should write audio", output.writes.isNotEmpty())
+        assertTrue("matching plugin should not fall back", nativeTexts.isEmpty())
+        assertTrue(output.finished)
+    }
+
+    @Test fun preferredPluginTtsKeyMismatchFallsBackToNative() = kotlinx.coroutines.runBlocking {
+        val output = RecordingOutput()
+        val nativeTexts = mutableListOf<String>()
+        val host = ttsHost(PluginTtsProvider {
+            object : PluginTtsSession {
+                override suspend fun synthesize(request: PluginTtsRequest, onPcm24KhzMonoS16Le: suspend (ByteArray) -> Unit) {
+                    fail("unselected plugin must not synthesize")
+                }
+
+                override fun close() = Unit
+            }
+        })
+        PluginTtsPlayback.speak(
+            settings = SpeechSettings(tts = TtsProvider.SYSTEM),
+            produceText = { emit -> emit("fallback text") },
+            nativeFallback = { nativeTexts += it },
+            createOutput = { output },
+            host = host,
+            preferredKey = "other.plugin/not-selected",
+        )
+        assertEquals(listOf("fallback text"), nativeTexts)
+        assertTrue(output.writes.isEmpty())
+    }
+
     private fun ttsHost(provider: PluginTtsProvider, maxCrashes: Int = 1): PluginHost {
         val owner = "tts.fallback"
         val host = PluginHost(MemoryPluginStateStore(), setOf(PluginCapability.SERVICES), requireExplicitCapabilityGrants = true)

@@ -276,6 +276,8 @@ data class SpeechOssConfig(
 data class SpeechSettings(
     val asr: AsrProvider = AsrProvider.QWEN_REALTIME,
     val tts: TtsProvider = TtsProvider.NONE,
+    /** 已选中的插件朗读服务（owner/id）；非空时优先接管朗读，失败回退到 [tts]。 */
+    val ttsPluginKey: String = "",
     val autoSpeak: Boolean = false,
     /** 聊天页回答完成后自动朗读最终回答；与助手浮窗的自动播报分开保存。 */
     val chatAutoSpeak: Boolean = false,

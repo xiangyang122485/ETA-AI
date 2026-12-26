@@ -1457,6 +1457,12 @@
   <string name="speech_language_english">英文</string>
   <string name="speech_tts_minimax">MiniMax</string>
   <string name="speech_tts_service">播报服务</string>
+  <string name="speech_tts_plugin">插件朗读接管</string>
+  <string name="speech_tts_plugin_none">语音插件</string>
+  <string name="speech_tts_plugin_note">关闭（使用上方播报服务）</string>
+  <string name="speech_tts_plugin_empty">开启后，朗读会优先执行该插件；插件失败、停用或卸载时自动回退到上方播报服务。</string>
+  <string name="speech_tts_plugin_missing">当前没有已激活的插件朗读服务。声明 tts 能力的插件会出现在这里。</string>
+  <string name="speech_group_plugin">所选插件朗读服务当前不可用，朗读会自动回退到上方播报服务；重新启用插件后恢复接管。</string>
   <string name="speech_tts_model">语音模型</string>
   <string name="speech_gemini_flash">Gemini 3.8 Flash · 品质优先</string>
   <string name="speech_gemini_flash_lite">Gemini 3.8 Flash-Lite · 更低延迟</string>
