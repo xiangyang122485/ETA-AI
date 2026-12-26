@@ -20,8 +20,16 @@ const port = Number(argValue('--port', '17890'));
 const tokenFile = argValue('--token-file', '');
 const pluginsDir = path.resolve(argValue('--plugins', path.join(scriptDir, 'plugins')));
 const dataDir = path.resolve(argValue('--data-dir', path.join(path.dirname(pluginsDir), 'plugin-data')));
-const hostCallbackArg = argValue('--host-callback', process.env.ETA_SIDECAR_HOST_CALLBACK || '').trim();
-const hostCallbackToken = argValue('--host-token', process.env.ETA_SIDECAR_HOST_TOKEN || '');
+let hostCallbackArg = argValue('--host-callback', process.env.ETA_SIDECAR_HOST_CALLBACK || '').trim();
+const hostTokenFile = argValue('--host-token-file', process.env.ETA_SIDECAR_HOST_TOKEN_FILE || '').trim();
+let hostCallbackToken = argValue('--host-token', process.env.ETA_SIDECAR_HOST_TOKEN || '');
+if (!hostCallbackToken && hostTokenFile) {
+  try {
+    hostCallbackToken = fs.readFileSync(hostTokenFile, 'utf8').trim();
+  } catch {
+    console.warn('[eta-sidecar] 无法读取宿主回调 token 文件');
+  }
+}
 let token = argValue('--token', process.env.ETA_SIDECAR_TOKEN || '');
 if (!token && tokenFile) {
   try {
@@ -686,7 +694,16 @@ function createPluginEventBus() {
 }
 
 function createHostStore() {
-  return { sessions: new Map(), agents: new Map(), skills: new Map(), providers: new Map(), counter: 0 };
+  return {
+    sessions: new Map(),
+    agents: new Map(),
+    skills: new Map(),
+    providers: new Map(),
+    hostSkills: new Map(),
+    hostAgents: new Map(),
+    hostSessions: new Map(),
+    counter: 0,
+  };
 }
 const pluginHostStore = createHostStore();
 function resetHostStore() {
@@ -694,6 +711,9 @@ function resetHostStore() {
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
+  pluginHostStore.hostSkills.clear();
+  pluginHostStore.hostAgents.clear();
+  pluginHostStore.hostSessions.clear();
   pluginHostStore.counter = 0;
 }
 function createHostServiceSnapshot(store = pluginHostStore) {
@@ -709,6 +729,11 @@ function createHostServiceSnapshot(store = pluginHostStore) {
       skills: store.skills.size,
       subagentProviders: store.providers.size,
     },
+    hostCatalog: {
+      skills: store.hostSkills.size,
+      agents: store.hostAgents.size,
+      sessions: store.hostSessions.size,
+    },
   };
 }
 function createHostServiceAdapters(meta, store, trackDisposer) {
@@ -721,10 +746,22 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
   const cloneJson = (value) => {
     try { return JSON.parse(JSON.stringify(value === undefined ? null : value)); } catch { return null; }
   };
+  const mirrorHost = (method, params) => {
+    if (!hostCallbackUrl()) return;
+    callHostBridge(method, params, meta).catch((error) => {
+      console.warn(`[eta-sidecar:${meta.id}] host bridge ${method} failed (${error && error.code ? error.code : 'HOST_CALL_FAILED'}): ${String(error && error.message ? error.message : error).slice(0, 160)}`);
+    });
+  };
   const sessionsService = {
     get(id) { return shared.sessions.get(id) || undefined; },
     has(id) { return shared.sessions.has(id); },
-    list() { return Array.from(shared.sessions.values()).map((session) => session.snapshot()); },
+    list() {
+      const result = Array.from(shared.sessions.values()).map((session) => session.snapshot());
+      for (const [id, session] of shared.hostSessions.entries()) {
+        if (!shared.sessions.has(id)) result.push(cloneJson(session));
+      }
+      return result;
+    },
     create(options = {}) {
       if (shared.sessions.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar sessions');
       const id = safeId(options && options.id, `session-${++shared.counter}`);
@@ -760,9 +797,18 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     close(id) { return sessionsService.delete(id); },
   };
   const agentsService = {
-    list() { return Array.from(shared.agents.values()).map((agent) => cloneJson(agent)); },
-    get(id) { return shared.agents.has(id) ? cloneJson(shared.agents.get(id)) : undefined; },
-    has(id) { return shared.agents.has(id); },
+    list() {
+      const result = Array.from(shared.agents.values()).map((agent) => cloneJson(agent));
+      for (const [id, agent] of shared.hostAgents.entries()) {
+        if (!shared.agents.has(id)) result.push(cloneJson(agent));
+      }
+      return result;
+    },
+    get(id) {
+      if (shared.agents.has(id)) return cloneJson(shared.agents.get(id));
+      return shared.hostAgents.has(id) ? cloneJson(shared.hostAgents.get(id)) : undefined;
+    },
+    has(id) { return shared.agents.has(id) || shared.hostAgents.has(id); },
     register(agent) {
       if (!agent || typeof agent !== 'object') throw codedError('HOST_SERVICE_INVALID', 'agent must be an object');
       const id = safeId(agent.id || agent.name, '');
@@ -771,16 +817,24 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       const copy = cloneJson(agent) || {};
       copy.id = id;
       shared.agents.set(id, copy);
+      mirrorHost('agents.register', { agent: copy });
       let disposed = false;
       const dispose = track(() => {
         if (disposed) return;
         disposed = true;
-        if (shared.agents.get(id) === copy) shared.agents.delete(id);
+        if (shared.agents.get(id) === copy) {
+          shared.agents.delete(id);
+          mirrorHost('agents.unregister', { id });
+        }
       });
       return dispose;
     },
-    unregister(id) { return shared.agents.delete(id); },
-    delete(id) { return shared.agents.delete(id); },
+    unregister(id) {
+      const removed = shared.agents.delete(id);
+      if (removed) mirrorHost('agents.unregister', { id });
+      return removed;
+    },
+    delete(id) { return agentsService.unregister(id); },
   };
   const providersService = {
     list() { return Array.from(shared.providers.keys()).sort(); },
@@ -810,9 +864,18 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
   };
   const skillsService = {
-    list() { return Array.from(shared.skills.values()).map((skill) => cloneJson(skill)); },
-    get(name) { return shared.skills.has(name) ? cloneJson(shared.skills.get(name)) : undefined; },
-    has(name) { return shared.skills.has(name); },
+    list() {
+      const result = Array.from(shared.skills.values()).map((skill) => cloneJson(skill));
+      for (const [name, skill] of shared.hostSkills.entries()) {
+        if (!shared.skills.has(name)) result.push(cloneJson(skill));
+      }
+      return result;
+    },
+    get(name) {
+      if (shared.skills.has(name)) return cloneJson(shared.skills.get(name));
+      return shared.hostSkills.has(name) ? cloneJson(shared.hostSkills.get(name)) : undefined;
+    },
+    has(name) { return shared.skills.has(name) || shared.hostSkills.has(name); },
     register(skill) {
       if (!skill || typeof skill !== 'object') throw codedError('HOST_SERVICE_INVALID', 'skill must be an object');
       const name = safeId(skill.name || skill.id, '');
@@ -821,16 +884,24 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       const copy = cloneJson(skill) || {};
       copy.name = name;
       shared.skills.set(name, copy);
+      mirrorHost('skills.register', { skill: copy });
       let disposed = false;
       const dispose = track(() => {
         if (disposed) return;
         disposed = true;
-        if (shared.skills.get(name) === copy) shared.skills.delete(name);
+        if (shared.skills.get(name) === copy) {
+          shared.skills.delete(name);
+          mirrorHost('skills.unregister', { name });
+        }
       });
       return dispose;
     },
-    unregister(name) { return shared.skills.delete(name); },
-    delete(name) { return shared.skills.delete(name); },
+    unregister(name) {
+      const removed = shared.skills.delete(name);
+      if (removed) mirrorHost('skills.unregister', { name });
+      return removed;
+    },
+    delete(name) { return skillsService.unregister(name); },
   };
   const attachmentsService = {
     get() { return null; },
@@ -842,10 +913,10 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
   return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService };
 }
 
-function hostCallbackUrl() {
-  if (!hostCallbackArg) return null;
+function parseLoopbackHttpUrl(raw) {
+  if (!raw) return null;
   try {
-    const parsed = new URL(hostCallbackArg);
+    const parsed = new URL(raw);
     if (parsed.protocol !== 'http:') return null;
     if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) return null;
     return parsed;
@@ -853,7 +924,20 @@ function hostCallbackUrl() {
     return null;
   }
 }
-async function callHostBridge(method, params) {
+function hostCallbackUrl() {
+  return parseLoopbackHttpUrl(hostCallbackArg);
+}
+function hostOriginHeaders(originMeta) {
+  const headers = {};
+  if (originMeta && typeof originMeta.id === 'string' && PLUGIN_ID_PATTERN.test(originMeta.id)) {
+    headers['x-eta-plugin-id'] = originMeta.id;
+  }
+  if (originMeta && typeof originMeta.owner === 'string' && originMeta.owner.trim()) {
+    headers['x-eta-plugin-owner'] = originMeta.owner.trim().slice(0, 160);
+  }
+  return headers;
+}
+async function callHostBridge(method, params, originMeta) {
   const endpoint = hostCallbackUrl();
   if (!endpoint) throw codedError('HOST_CALL_UNAVAILABLE', 'host callback is not configured');
   if (typeof method !== 'string' || !PLUGIN_EVENT_PATTERN.test(method)) {
@@ -865,7 +949,11 @@ async function callHostBridge(method, params) {
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(hostCallbackToken ? { 'x-eta-host-token': hostCallbackToken } : {}) },
+      headers: {
+        'content-type': 'application/json',
+        ...(hostCallbackToken ? { 'x-eta-host-token': hostCallbackToken } : {}),
+        ...hostOriginHeaders(originMeta),
+      },
       body: JSON.stringify({ method, params: payload }),
       signal: controller.signal,
     });
@@ -883,6 +971,40 @@ async function callHostBridge(method, params) {
     throw codedError('HOST_CALL_FAILED', String(error && error.message ? error.message : error).slice(0, 200));
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function hydrateHostCatalog() {
+  if (!hostCallbackUrl()) return;
+  try {
+    const snapshot = await callHostBridge('host.snapshot', {});
+    const store = pluginHostStore;
+    store.hostSkills.clear();
+    store.hostAgents.clear();
+    store.hostSessions.clear();
+    const skills = snapshot && Array.isArray(snapshot.skills) ? snapshot.skills.slice(0, 64) : [];
+    for (const skill of skills) {
+      if (!skill || typeof skill !== 'object') continue;
+      const name = typeof skill.name === 'string' && skill.name.trim() ? skill.name.trim().slice(0, 120) : '';
+      if (!name) continue;
+      store.hostSkills.set(name, JSON.parse(JSON.stringify(skill)));
+    }
+    const agents = snapshot && Array.isArray(snapshot.agents) ? snapshot.agents.slice(0, 128) : [];
+    for (const agent of agents) {
+      if (!agent || typeof agent !== 'object') continue;
+      const id = typeof agent.id === 'string' && agent.id.trim() ? agent.id.trim().slice(0, 120) : '';
+      if (!id) continue;
+      store.hostAgents.set(id, JSON.parse(JSON.stringify(agent)));
+    }
+    const sessions = snapshot && Array.isArray(snapshot.sessions) ? snapshot.sessions.slice(0, 64) : [];
+    for (const session of sessions) {
+      if (!session || typeof session !== 'object') continue;
+      const id = typeof session.id === 'string' && session.id.trim() ? session.id.trim().slice(0, 120) : '';
+      if (!id) continue;
+      store.hostSessions.set(id, JSON.parse(JSON.stringify(session)));
+    }
+  } catch (error) {
+    console.warn(`[eta-sidecar] 宿主目录同步失败 (${error && error.code ? error.code : 'HOST_CALL_FAILED'}): ${String(error && error.message ? error.message : error).slice(0, 160)}`);
   }
 }
 
@@ -934,7 +1056,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   const hostService = {
     name: 'eta-host',
     available: () => Boolean(hostCallbackUrl()),
-    call: (method, params) => callHostBridge(method, params),
+    call: (method, params) => callHostBridge(method, params, meta),
   };
   let disposed = false;
   let rootNode = null;
@@ -2366,6 +2488,7 @@ async function loadPlugins(root, { reset = true } = {}) {
   if (reset) {
     await disposeAllRuntimes();
     resetHostStore();
+    await hydrateHostCatalog();
     pluginEventBus = createPluginEventBus();
     pluginStats.clear();
   }
@@ -2594,6 +2717,16 @@ const server = http.createServer((req, res) => {
         send(res, 200, { ok: true, result: await enqueueReload(() => reloadPlugins(params)) });
       } else if (method === 'node.diagnostics') {
         send(res, 200, { ok: true, result: { runtime: runtimeDiagnostics(), plugins: pluginStates.filter((state) => state.state === 'loaded').length } });
+      } else if (method === 'host.configure') {
+        const callbackUrl = typeof params.callbackUrl === 'string' ? params.callbackUrl.trim() : '';
+        if (!parseLoopbackHttpUrl(callbackUrl)) {
+          fail(res, 'HOST_CALLBACK_INVALID', 'host callback must be a loopback http URL');
+          return;
+        }
+        hostCallbackArg = callbackUrl;
+        hostCallbackToken = typeof params.token === 'string' ? params.token.trim().slice(0, 256) : '';
+        await hydrateHostCatalog();
+        send(res, 200, { ok: true, result: { configured: true, hostCatalog: createHostServiceSnapshot().hostCatalog } });
       } else {
         fail(res, 'SIDECAR_METHOD_UNKNOWN', `unknown method: ${method}`);
       }

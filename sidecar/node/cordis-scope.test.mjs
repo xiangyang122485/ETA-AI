@@ -189,7 +189,7 @@ test('shared DSH host services are visible across plugins and cleaned on dispose
   }
 });
 
-test('ctx.host.call posts to the configured loopback host callback', async () => {
+test('ctx.host.call, host catalog hydration and registration mirroring use the loopback bridge', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-cordis-hostcall-'));
   const requests = [];
   const callbackPort = await freePort();
@@ -198,8 +198,21 @@ test('ctx.host.call posts to the configured loopback host callback', async () =>
     req.on('data', (chunk) => { body += chunk.toString('utf8'); });
     req.on('end', () => {
       const payload = JSON.parse(body || '{}');
-      requests.push({ token: req.headers['x-eta-host-token'], payload });
+      requests.push({
+        token: req.headers['x-eta-host-token'],
+        pluginId: req.headers['x-eta-plugin-id'],
+        owner: req.headers['x-eta-plugin-owner'],
+        payload,
+      });
       res.writeHead(200, { 'content-type': 'application/json' });
+      if (payload.method === 'host.snapshot') {
+        res.end(JSON.stringify({ ok: true, result: {
+          skills: [{ name: 'eta-builtin', description: 'From Eta', body: 'Eta installed skill' }],
+          agents: [{ id: 'eta-agent', name: 'Eta Agent', description: 'From Eta profile' }],
+          sessions: [{ id: 'eta-session', description: 'Active subagent session' }],
+        } }));
+        return;
+      }
       res.end(JSON.stringify({ ok: true, result: { method: payload.method, value: payload.params.value } }));
     });
   });
@@ -209,17 +222,56 @@ test('ctx.host.call posts to the configured loopback host callback', async () =>
   ctx.tools.register({ name: 'host_probe', description: 'call host bridge', parameters: {}, execute: async () => ({
     available: ctx.host.available(),
     reply: await ctx.host.call('skills.lookup', { value: 'abc' }),
+    hostSkills: ctx.skills.list().map((skill) => skill.name),
+    hostSkillBody: ctx.skills.get('eta-builtin').body,
+    hostAgents: ctx.agents.list().map((agent) => agent.id),
+    hostSessions: ctx.sessions.list().map((session) => session.id),
   }) });
+  ctx.tools.register({ name: 'register_host_entities', description: 'mirror registrations', parameters: {}, execute: () => {
+    ctx.skills.register({ name: 'plugin-skill', description: 'From plugin', body: 'plugin skill body' });
+    ctx.agents.register({ id: 'plugin-agent', name: 'Plugin Agent', description: 'plugin agent prompt' });
+    return { registered: true };
+  } });
 }`,
-  });
+  }, { owner: 'owner.demo' });
   const sidecar = await startSidecar(root, ['--host-callback', `http://127.0.0.1:${callbackPort}/host`, '--host-token', 'host-secret']);
   try {
     const probe = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.host', tool: 'host_probe', args: {} });
     assert.equal(probe.ok, true, JSON.stringify(probe));
-    assert.deepEqual(probe.result, { available: true, reply: { method: 'skills.lookup', value: 'abc' } });
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].token, 'host-secret');
-    assert.deepEqual(requests[0].payload, { method: 'skills.lookup', params: { value: 'abc' } });
+    assert.deepEqual(probe.result, {
+      available: true,
+      reply: { method: 'skills.lookup', value: 'abc' },
+      hostSkills: ['eta-builtin'],
+      hostSkillBody: 'Eta installed skill',
+      hostAgents: ['eta-agent'],
+      hostSessions: ['eta-session'],
+    });
+    const registered = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.host', tool: 'register_host_entities', args: {} });
+    assert.equal(registered.ok, true, JSON.stringify(registered));
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && !requests.some((item) => item.payload.method === 'agents.register')) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const snapshotRequest = requests.find((item) => item.payload.method === 'host.snapshot');
+    assert.ok(snapshotRequest);
+    assert.equal(snapshotRequest.token, 'host-secret');
+    assert.equal(snapshotRequest.pluginId, undefined);
+    const lookup = requests.find((item) => item.payload.method === 'skills.lookup');
+    assert.equal(lookup.token, 'host-secret');
+    assert.equal(lookup.pluginId, 'demo.host');
+    assert.equal(lookup.owner, 'owner.demo');
+    assert.deepEqual(lookup.payload, { method: 'skills.lookup', params: { value: 'abc' } });
+    const skillRegister = requests.find((item) => item.payload.method === 'skills.register');
+    assert.equal(skillRegister.owner, 'owner.demo');
+    assert.equal(skillRegister.payload.params.skill.name, 'plugin-skill');
+    const agentRegister = requests.find((item) => item.payload.method === 'agents.register');
+    assert.equal(agentRegister.payload.params.agent.id, 'plugin-agent');
+    const reconfigured = await sidecar.rpc('host.configure', { callbackUrl: `http://127.0.0.1:${callbackPort}/host`, token: 'host-secret' });
+    assert.equal(reconfigured.ok, true, JSON.stringify(reconfigured));
+    assert.equal(reconfigured.result.configured, true);
+    const invalid = await sidecar.rpc('host.configure', { callbackUrl: 'http://192.168.1.5:1/host', token: 'x' });
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.error.code, 'HOST_CALLBACK_INVALID');
   } finally {
     await sidecar.stop();
     await new Promise((resolve) => callbackServer.close(resolve));

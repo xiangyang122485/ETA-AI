@@ -34,6 +34,20 @@ internal object SubagentSessionStore {
     fun isValidSubagentName(name: String): Boolean =
         name != RESERVED_ROOT_NAME && SUBAGENT_NAME_REGEX.matches(name)
 
+    /** 当前内存中运行中的子代理会话摘要；只读，不触发 Room 冷加载。 */
+    fun activeSummaries(): List<ActiveSessionSummary> = synchronized(lock) {
+        activeHandles.values.map { handle ->
+            ActiveSessionSummary(
+                subagentId = handle.subagentId,
+                sessionScopeKey = handle.sessionScopeKey,
+                parentRunId = handle.parentRunId,
+                parentToolCallId = handle.parentToolCallId,
+                agentId = handle.agentId,
+                running = true,
+            )
+        }
+    }
+
     data class SessionRecord(
         val subagentId: String,
         val sessionScopeKey: String,
@@ -59,6 +73,15 @@ internal object SubagentSessionStore {
         val controller: AgentRunController,
         val userCancelled: AtomicBoolean = AtomicBoolean(false),
         val agentId: String? = null,
+    )
+
+    data class ActiveSessionSummary(
+        val subagentId: String,
+        val sessionScopeKey: String,
+        val parentRunId: String,
+        val parentToolCallId: String,
+        val agentId: String?,
+        val running: Boolean,
     )
 
     sealed interface CreateOutcome {
