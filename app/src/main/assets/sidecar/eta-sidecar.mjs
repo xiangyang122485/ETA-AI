@@ -65,7 +65,7 @@ const PLUGIN_ENTRY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9@._+-]{0,79}(\/[a-zA-Z0-9][a
 const SERVICE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{0,79}$/;
 const PLUGIN_METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_TOOL_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/;
-const PLUGIN_EVENT_PATTERN = /^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/;
+const PLUGIN_EVENT_PATTERN = /^[a-zA-Z][a-zA-Z0-9._:/-]{0,79}$/;
 const PLUGIN_EVENT_LISTENER_LIMIT = 32;
 const PLUGIN_EVENT_LISTENERS_PER_EVENT_LIMIT = 64;
 const PLUGIN_EVENT_RECURSION_LIMIT = 8;
@@ -410,7 +410,11 @@ function validateCordisTool(tool) {
   if (Buffer.byteLength(JSON.stringify(serializedParameters), 'utf8') > 32 * 1024) {
     throw codedError('PLUGIN_TOOL_INVALID', 'tool parameters too large');
   }
-  return { name: tool.name, description, parameters: serializedParameters, execute: tool.execute };
+  const checkedTool = { name: tool.name, description, parameters: serializedParameters, execute: tool.execute };
+  if (tool.output && typeof tool.output === 'object') checkedTool.output = tool.output;
+  if (typeof tool.isConcurrencySafe === 'function') checkedTool.isConcurrencySafe = tool.isConcurrencySafe;
+  if (Number.isFinite(tool.timeoutMs) && tool.timeoutMs > 0) checkedTool.timeoutMs = tool.timeoutMs;
+  return checkedTool;
 }
 
 function packageDependenciesReady(dir) {
@@ -595,7 +599,7 @@ function createPluginEventBus() {
     activatePlugin(pluginId) {
       clearedPlugins.delete(pluginId);
     },
-    on(pluginId, event, handler) {
+    on(pluginId, event, handler, options) {
       validateEvent(event);
       if (clearedPlugins.has(pluginId)) throw codedError('PLUGIN_EVENT_INVALID', 'plugin is disposed');
       if (typeof handler !== 'function') throw codedError('PLUGIN_EVENT_INVALID', 'event handler must be a function');
@@ -606,7 +610,8 @@ function createPluginEventBus() {
         throw codedError('PLUGIN_EVENT_LIMIT', 'too many listeners for event');
       }
       const entry = { pluginId, handler, active: true };
-      entries.push(entry);
+      if (options && options.prepend) entries.unshift(entry);
+      else entries.push(entry);
       listeners.set(event, entries);
       perPlugin.set(pluginId, count + 1);
       return () => {
@@ -673,6 +678,48 @@ function createPluginEventBus() {
           }
         }
         return null;
+      } finally {
+        depth -= 1;
+      }
+    },
+    async serial(pluginId, event, args) {
+      const entries = prepare(pluginId, event, args);
+      depth += 1;
+      try {
+        const results = [];
+        for (const entry of entries) {
+          if (!entry.active) continue;
+          try {
+            results.push(await entry.handler(...args));
+          } catch (error) {
+            console.warn(`[eta-sidecar:${entry.pluginId}] event handler failed (${event})`, String(error));
+          }
+        }
+        return results;
+      } finally {
+        depth -= 1;
+      }
+    },
+    async waterfall(pluginId, event, args) {
+      const entries = prepare(pluginId, event, args);
+      depth += 1;
+      try {
+        const run = async (index, currentArgs) => {
+          if (index >= entries.length) return currentArgs.length > 0 ? currentArgs[0] : undefined;
+          const entry = entries[index];
+          if (!entry.active) return run(index + 1, currentArgs);
+          let called = false;
+          let nextResult;
+          const next = (...nextArgs) => {
+            called = true;
+            nextResult = run(index + 1, nextArgs.length > 0 ? nextArgs : currentArgs);
+            return nextResult;
+          };
+          const value = await entry.handler(...currentArgs, next);
+          if (value !== undefined) return value;
+          return called ? await nextResult : await next();
+        };
+        return await run(0, args);
       } finally {
         depth -= 1;
       }
@@ -1081,11 +1128,19 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     }
   }
   const logger = {
-    info: (...items) => console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
-    warn: (...items) => console.warn(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
-    error: (...items) => console.error(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
-    debug: (...items) => console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
+    info: (...items) => console.log(`[eta-sidecar:${meta.id}]`, ...items.map((item) => typeof item === 'string' ? item : String(item))),
+    warn: (...items) => console.warn(`[eta-sidecar:${meta.id}]`, ...items.map((item) => typeof item === 'string' ? item : String(item))),
+    error: (...items) => console.error(`[eta-sidecar:${meta.id}]`, ...items.map((item) => typeof item === 'string' ? item : String(item))),
+    debug: (...items) => console.log(`[eta-sidecar:${meta.id}]`, ...items.map((item) => typeof item === 'string' ? item : String(item))),
   };
+  const namedLogger = (name) => ({
+    name,
+    info: (...items) => logger.info(`[${name}]`, ...items),
+    warn: (...items) => logger.warn(`[${name}]`, ...items),
+    error: (...items) => logger.error(`[${name}]`, ...items),
+    debug: (...items) => logger.debug(`[${name}]`, ...items),
+  });
+  const loggerService = Object.assign((name) => name === undefined ? logger : namedLogger(String(name)), logger);
   const isAllowedService = (name) => typeof name === 'string' && SERVICE_ID_PATTERN.test(name);
 
   function serviceKeyForNode(node, name) {
@@ -1097,6 +1152,22 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
 
   function getNodeToolsFacade(node) {
     if (!node.builtinFacades.tools) {
+      const runGuards = (execution) => {
+        for (const guard of node.guards.slice()) {
+          let reason;
+          try { reason = guard(execution); } catch (error) { reason = String(error && error.message ? error.message : error); }
+          if (typeof reason === 'string' && reason) return reason;
+        }
+        return null;
+      };
+      const normalizeResult = (tool, value, args) => {
+        let content;
+        if (tool.output && typeof tool.output.render === 'function') {
+          try { content = tool.output.render(args, value); } catch {}
+        }
+        if (!Array.isArray(content)) content = [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value === undefined ? null : value) }];
+        return { isError: false, value, content };
+      };
       node.builtinFacades.tools = {
         register(tool) {
           const normalized = tool && typeof tool === 'object' && typeof tool.execute !== 'function' && typeof tool.handler === 'function'
@@ -1123,8 +1194,59 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           tools.delete(name);
           return true;
         },
+        get(name, _scope) { return tools.get(String(name)); },
+        has(name) { return tools.has(String(name)); },
         list() {
           return Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+        },
+        schemas(_scope) {
+          return Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+        },
+        guard(guard) {
+          if (typeof guard !== 'function') throw codedError('PLUGIN_TOOL_INVALID', 'tool guard must be a function');
+          let active = true;
+          node.guards.push(guard);
+          return () => {
+            if (!active) return;
+            active = false;
+            const index = node.guards.indexOf(guard);
+            if (index >= 0) node.guards.splice(index, 1);
+          };
+        },
+        restrict(filter) {
+          if (!filter || typeof filter !== 'object') throw codedError('PLUGIN_TOOL_INVALID', 'tool restriction must be an object');
+          let active = true;
+          return () => { active = false; };
+        },
+        presentAs(_mode) { return () => {}; },
+        executionMode(input) {
+          const tool = tools.get(String(input && input.name));
+          if (!tool || typeof tool.isConcurrencySafe !== 'function') return { kind: 'exclusive' };
+          try {
+            return tool.isConcurrencySafe(input && input.arguments) === true ? { kind: 'parallel' } : { kind: 'exclusive' };
+          } catch { return { kind: 'exclusive' }; }
+        },
+        async execute(input) {
+          const request = input && typeof input === 'object' ? input : {};
+          const name = String(request.name || '');
+          const args = request.arguments === undefined ? {} : request.arguments;
+          const tool = tools.get(name);
+          if (!tool) {
+            const message = `unknown tool: ${name}`;
+            return { isError: true, error: { message, info: { name: 'ToolNotFoundError', code: 'UNKNOWN_TOOL' } }, content: [{ type: 'text', text: message }] };
+          }
+          const signal = request.signal || new AbortController().signal;
+          const denied = runGuards({ callId: request.callId || 'sidecar-tool', name, arguments: args, signal });
+          if (denied) {
+            return { isError: true, error: { message: denied, info: { name: 'ToolGuardError', code: 'TOOL_DENIED' } }, content: [{ type: 'text', text: denied }] };
+          }
+          try {
+            const value = await tool.execute(args, { ...request, name, arguments: args, signal, deferContext() {}, concludeTurn() {} });
+            return normalizeResult(tool, value, args);
+          } catch (error) {
+            const message = String(error && error.message ? error.message : error);
+            return { isError: true, error: { message, info: { name: error && error.name ? error.name : 'Error', code: error && error.code ? error.code : 'TOOL_FAILED' } }, content: [{ type: 'text', text: message }] };
+          }
         },
       };
     }
@@ -1157,6 +1279,48 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           };
           node.disposers.push(dispose);
           return dispose;
+        },
+        tools(provider) {
+          if (typeof provider !== 'function') throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.tools requires a provider');
+          let active = true;
+          return () => { active = false; };
+        },
+        variable(name, provider) {
+          if (typeof name !== 'string' || !PLUGIN_STORAGE_KEY_PATTERN.test(name) || typeof provider !== 'function') {
+            throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.variable requires a name and provider');
+          }
+          let active = true;
+          const entry = { name, provider, active: true };
+          if (!node.variables) node.variables = [];
+          node.variables.push(entry);
+          const dispose = () => {
+            if (!active) return;
+            active = false;
+            entry.active = false;
+            if (node.variables) {
+              const index = node.variables.indexOf(entry);
+              if (index >= 0) node.variables.splice(index, 1);
+            }
+          };
+          node.disposers.push(dispose);
+          return dispose;
+        },
+        async assemble(context) {
+          const variables = {};
+          for (const entry of (node.variables || []).slice()) {
+            if (!entry.active) continue;
+            try { variables[entry.name] = entry.provider(context || {}); } catch { variables[entry.name] = undefined; }
+          }
+          const schemas = Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+          return {
+            sections: promptSections.slice().sort((a, b) => a.order - b.order).map((section) => ({ name: section.name, order: section.order, text: section.text })),
+            tools: schemas,
+            variables,
+          };
+        },
+        renderPrompt(assembly) {
+          if (!assembly || !Array.isArray(assembly.sections)) return '';
+          return assembly.sections.map((section) => String(section.text || '')).filter(Boolean).join('\n\n');
         },
       };
     }
@@ -1282,6 +1446,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       disposers: [],
       readyHandlers: [],
       pendingTasks: [],
+      guards: [],
       builtinFacades: {},
       hostServices: null,
       fiber: options.fiber || null,
@@ -1348,6 +1513,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   function disposeNode(node) {
     if (!node || node.disposed) return;
     node.disposed = true;
+    node.guards.length = 0;
     for (const child of Array.from(node.children)) {
       try { disposeNode(child); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] nested dispose failed`, String(error)); }
     }
@@ -1489,9 +1655,53 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   }
 
   function createContextProxy(node) {
+    const eventsFacade = {
+      on: (event, handler, options) => node.ctx.on(event, handler, options),
+      once: (event, handler, options) => node.ctx.once(event, handler, options),
+      emit: (...args) => node.ctx.emit(...args),
+      parallel: (...args) => node.ctx.parallel(...args),
+      serial: (...args) => node.ctx.serial(...args),
+      bail: (...args) => node.ctx.bail(...args),
+      waterfall: (...args) => node.ctx.waterfall(...args),
+      dispatch: () => [],
+    };
+    const reflectFacade = {
+      get(name, strict) {
+        if (!isAllowedService(name)) {
+          if (strict === false) return undefined;
+          throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${name}`);
+        }
+        const resolved = resolveServiceForNode(node, name, { strict: strict !== false });
+        return resolved.found ? resolved.value : undefined;
+      },
+      set(name, value) { return node.ctx.provide(name, value); },
+      provide(name, value) { return node.ctx.provide(name, value); },
+      has(name) { return canResolveServiceForNode(node, name); },
+      namespace(prefix) {
+        return new Proxy({}, {
+          get(_target, prop) {
+            if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') return undefined;
+            const resolved = resolveServiceForNode(node, `${prefix}:${prop}`, { strict: false });
+            return resolved.found ? resolved.value : undefined;
+          },
+          has(_target, prop) {
+            return typeof prop === 'string' && canResolveServiceForNode(node, `${prefix}:${prop}`);
+          },
+        });
+      },
+    };
+    const registryFacade = {
+      plugin: (plugin, config) => node.ctx.plugin(plugin, config),
+      inject: (deps, callback) => node.ctx.inject(deps, callback),
+      get: (name) => node.ctx.get(name),
+    };
     const target = {
       pluginId: meta.id,
-      logger,
+      logger: loggerService,
+      [Symbol.for('cordis.is')]: true,
+      events: eventsFacade,
+      reflect: reflectFacade,
+      registry: registryFacade,
       storage,
       log(...items) { logger.info(...items); },
       inject(deps, callback) {
@@ -1620,7 +1830,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           return undefined;
         };
       },
-      on(event, handler) {
+      on(event, handler, options) {
         if (typeof event !== 'string' || typeof handler !== 'function') {
           throw codedError('PLUGIN_LIFECYCLE_INVALID', 'on requires an event name and handler');
         }
@@ -1652,7 +1862,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           node.readyHandlers.push(handler);
           return dispose;
         }
-        const off = eventBus.on(meta.id, event, handler);
+        const off = eventBus.on(meta.id, event, handler, options);
         let active = true;
         const dispose = () => {
           if (!active) return;
@@ -1664,9 +1874,23 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         node.disposers.push(dispose);
         return dispose;
       },
+      once(event, handler, options) {
+        if (typeof event !== 'string' || typeof handler !== 'function') {
+          throw codedError('PLUGIN_LIFECYCLE_INVALID', 'once requires an event name and handler');
+        }
+        let off = null;
+        const wrapped = (...args) => {
+          if (off) { const current = off; off = null; try { current(); } catch {} }
+          return handler(...args);
+        };
+        off = node.ctx.on(event, wrapped, options);
+        return () => { if (off) { const current = off; off = null; current(); } };
+      },
       emit(event, ...args) { return eventBus.emit(meta.id, event, args); },
       parallel(event, ...args) { return eventBus.parallel(meta.id, event, args); },
+      serial(event, ...args) { return eventBus.serial(meta.id, event, args); },
       bail(event, ...args) { return eventBus.bail(meta.id, event, args); },
+      waterfall(event, ...args) { return eventBus.waterfall(meta.id, event, args); },
     };
     const proxy = new Proxy(target, {
       get(_target, prop, receiver) {
@@ -1754,6 +1978,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     compat: 'cordis',
     config,
     dependencies: runtimeDependencies,
+    guards: rootNode.guards,
     pendingDeferredTasks: deferredTasks,
     retryPending: flushDeferred,
     shadowDir: null,
@@ -1771,59 +1996,11 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   };
 }
 
-const DSH_TOOLS_SHIM_ESM = `export function defineTool(options) {
-  if (!options || typeof options !== 'object') throw new TypeError('defineTool expects an object');
-  const tool = { ...options };
-  if (typeof tool.execute !== 'function' && typeof tool.handler === 'function') tool.execute = tool.handler;
-  if (tool.parameters === undefined || tool.parameters === null) tool.parameters = {};
-  return tool;
-}
-export const registerTool = defineTool;
-export function tool(options) { return defineTool(options); }
-export default { defineTool, registerTool, tool };
-`;
-const DSH_TOOLS_SHIM_CJS = `'use strict';
-function defineTool(options) {
-  if (!options || typeof options !== 'object') throw new TypeError('defineTool expects an object');
-  const tool = { ...options };
-  if (typeof tool.execute !== 'function' && typeof tool.handler === 'function') tool.execute = tool.handler;
-  if (tool.parameters === undefined || tool.parameters === null) tool.parameters = {};
-  return tool;
-}
-module.exports = { defineTool, registerTool: defineTool, tool: defineTool };
-`;
+const DSH_TOOLS_SHIM_ESM = "\nfunction etaDshPlain(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }\nfunction etaDshCopyAnnotations(spec, out) {\n  for (const key of ['description', 'title', 'default', 'examples']) {\n    if (Object.prototype.hasOwnProperty.call(spec, key)) out[key] = spec[key];\n  }\n  return out;\n}\nfunction etaDshConvertParamMap(map, path) {\n  if (!etaDshPlain(map)) throw new Error(path + ' must be an object');\n  const properties = {};\n  const required = [];\n  for (const key of Object.keys(map)) {\n    const prop = map[key];\n    if (!etaDshPlain(prop)) throw new Error(path + '.' + key + ' must be an object');\n    const copy = Object.assign({}, prop);\n    const isRequired = copy.required === true;\n    delete copy.required;\n    properties[key] = etaDshConvertValue(copy, path + '.' + key);\n    if (isRequired) required.push(key);\n  }\n  const out = { type: 'object', properties };\n  if (required.length > 0) out.required = required;\n  out.additionalProperties = true;\n  return out;\n}\nfunction etaDshConvertValue(spec, path) {\n  if (!etaDshPlain(spec)) throw new Error(path + ' must be a schema object');\n  if (Array.isArray(spec.oneOf)) {\n    if (spec.oneOf.length < 2) throw new Error(path + '.oneOf requires at least two branches');\n    return etaDshCopyAnnotations(spec, { oneOf: spec.oneOf.map((branch, index) => etaDshConvertValue(branch, path + '.oneOf[' + index + ']')) });\n  }\n  let type = spec.type;\n  if (type === 'natural') type = 'integer';\n  if (type === 'float') type = 'number';\n  if (type === undefined || type === 'json') return etaDshCopyAnnotations(spec, {});\n  const out = etaDshCopyAnnotations(spec, { type });\n  if (type === 'object') {\n    const converted = spec.properties ? etaDshConvertParamMap(spec.properties, path + '.properties') : { type: 'object', properties: {}, additionalProperties: true };\n    out.properties = converted.properties;\n    if (converted.required) out.required = converted.required;\n    out.additionalProperties = spec.additionalProperties === false ? false : true;\n    return out;\n  }\n  if (type === 'array') {\n    if (spec.items !== undefined) out.items = etaDshConvertValue(spec.items, path + '[]');\n    return out;\n  }\n  for (const key of ['enum', 'const', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'pattern', 'format', 'minItems', 'maxItems', 'uniqueItems']) {\n    if (Object.prototype.hasOwnProperty.call(spec, key)) out[key] = spec[key];\n  }\n  return out;\n}\nfunction etaDshIsObjectJsonSchema(spec) {\n  return etaDshPlain(spec) && spec.type === 'object' && etaDshPlain(spec.properties) && !Object.prototype.hasOwnProperty.call(spec, 'requiredPerProperty');\n}\nfunction parameterSchemaSpecToJsonSchema(spec) {\n  if (spec === undefined || spec === null) return { type: 'object', properties: {}, additionalProperties: true };\n  if (!etaDshPlain(spec)) throw new Error('parameters must be an object');\n  if (etaDshIsObjectJsonSchema(spec)) return JSON.parse(JSON.stringify(spec));\n  return etaDshConvertParamMap(spec, 'parameters');\n}\nfunction valueSchemaSpecToJsonSchema(spec) {\n  return etaDshConvertValue(spec === undefined ? { type: 'json' } : spec, 'schema');\n}\nfunction assertSupportedJsonSchema(schema) {\n  if (!etaDshPlain(schema)) throw new Error('JSON schema must be an object');\n  return schema;\n}\nfunction assertObjectJsonSchema(schema) {\n  assertSupportedJsonSchema(schema);\n  if (schema.type !== 'object') throw new Error('JSON schema must be an object root');\n  return schema;\n}\nfunction etaDshJsonEqual(a, b) { try { return JSON.stringify(a) === JSON.stringify(b); } catch { return a === b; } }\nfunction etaDshCheckType(type, value) {\n  if (type === 'string') return typeof value === 'string';\n  if (type === 'number') return typeof value === 'number' && Number.isFinite(value);\n  if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);\n  if (type === 'boolean') return typeof value === 'boolean';\n  if (type === 'null') return value === null;\n  if (type === 'array') return Array.isArray(value);\n  if (type === 'object') return etaDshPlain(value);\n  return true;\n}\nfunction validateJsonSchemaValue(schema, value, path) {\n  const base = path === undefined ? '' : String(path);\n  const violations = [];\n  if (!etaDshPlain(schema)) return violations;\n  if (Array.isArray(schema.oneOf)) {\n    const matched = schema.oneOf.some((branch) => validateJsonSchemaValue(branch, value, base).length === 0);\n    if (!matched) violations.push((base || '$') + ': must match exactly one schema branch');\n    return violations;\n  }\n  if (Object.prototype.hasOwnProperty.call(schema, 'const') && !etaDshJsonEqual(value, schema.const)) {\n    violations.push((base || '$') + ': must equal declared const');\n  }\n  if (Array.isArray(schema.enum) && !schema.enum.some((item) => etaDshJsonEqual(value, item))) {\n    violations.push((base || '$') + ': must be one of the declared enum values');\n  }\n  if (typeof schema.type === 'string' && !etaDshCheckType(schema.type, value)) {\n    violations.push((base || '$') + ': expected ' + schema.type);\n    return violations;\n  }\n  if (typeof value === 'string') {\n    if (typeof schema.minLength === 'number' && value.length < schema.minLength) violations.push((base || '$') + ': string too short');\n    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) violations.push((base || '$') + ': string too long');\n    if (typeof schema.pattern === 'string') {\n      try { if (!(new RegExp(schema.pattern)).test(value)) violations.push((base || '$') + ': string does not match pattern'); } catch {}\n    }\n  }\n  if (typeof value === 'number') {\n    if (typeof schema.minimum === 'number' && value < schema.minimum) violations.push((base || '$') + ': number below minimum');\n    if (typeof schema.maximum === 'number' && value > schema.maximum) violations.push((base || '$') + ': number above maximum');\n  }\n  if (Array.isArray(value)) {\n    if (typeof schema.minItems === 'number' && value.length < schema.minItems) violations.push((base || '$') + ': array too short');\n    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) violations.push((base || '$') + ': array too long');\n    if (schema.items) value.forEach((item, index) => violations.push(...validateJsonSchemaValue(schema.items, item, (base || '$') + '[' + index + ']')));\n  }\n  if (etaDshPlain(value)) {\n    if (Array.isArray(schema.required)) {\n      for (const key of schema.required) if (!Object.prototype.hasOwnProperty.call(value, key)) violations.push((base ? base + '.' : '') + key + ': is required');\n    }\n    const props = etaDshPlain(schema.properties) ? schema.properties : {};\n    for (const key of Object.keys(value)) {\n      if (Object.prototype.hasOwnProperty.call(props, key)) {\n        violations.push(...validateJsonSchemaValue(props[key], value[key], base ? base + '.' + key : key));\n      } else if (schema.additionalProperties === false) {\n        violations.push((base ? base + '.' : '') + key + ': additional property is not allowed');\n      }\n    }\n  }\n  return violations;\n}\nfunction validateArgs(spec, args) {\n  return validateJsonSchemaValue(parameterSchemaSpecToJsonSchema(spec), args, '');\n}\nclass ToolArgsError extends Error {\n  constructor(violations) {\n    super('invalid arguments: ' + (Array.isArray(violations) ? violations.join('; ') : String(violations)));\n    this.name = 'ToolArgsError';\n    this.code = 'INVALID_ARGS';\n    this.violations = Array.isArray(violations) ? violations : [];\n  }\n}\nfunction defineTool(options) {\n  if (!etaDshPlain(options)) throw new TypeError('defineTool expects an object');\n  if (typeof options.name !== 'string' || !options.name.trim()) throw new TypeError('defineTool requires a non-empty name');\n  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) throw new Error('defineTool(' + options.name + '): timeoutMs must be a positive finite number');\n  const executeFn = typeof options.execute === 'function' ? options.execute : (typeof options.handler === 'function' ? options.handler : null);\n  if (!executeFn) throw new TypeError('defineTool(' + options.name + '): execute must be a function');\n  let outputSpec = options.output;\n  let outputSchema;\n  let render;\n  if (etaDshPlain(outputSpec) && outputSpec.schema !== undefined) {\n    outputSchema = etaDshConvertValue(outputSpec.schema, 'output.schema');\n    render = typeof outputSpec.render === 'function' ? outputSpec.render : function(_args, value) { return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value === undefined ? null : value) }]; };\n  } else {\n    outputSchema = {};\n    render = function(_args, value) { return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value === undefined ? null : value) }]; };\n  }\n  const parameters = parameterSchemaSpecToJsonSchema(options.parameters === undefined || options.parameters === null ? {} : options.parameters);\n  const tool = {\n    name: options.name,\n    description: typeof options.description === 'string' ? options.description : '',\n    parameters,\n    output: { schema: outputSchema, render },\n    async execute(args, exec) {\n      const violations = validateJsonSchemaValue(parameters, args, '');\n      if (violations.length > 0) throw new ToolArgsError(violations);\n      return executeFn(args, exec);\n    },\n  };\n  if (options.timeoutMs !== undefined) tool.timeoutMs = options.timeoutMs;\n  if (typeof options.finalizeContent === 'function') tool.finalizeContent = options.finalizeContent;\n  if (typeof options.presentCall === 'function') tool.presentCall = options.presentCall;\n  if (typeof options.presentResult === 'function') tool.presentResult = options.presentResult;\n  if (typeof options.isConcurrencySafe === 'function') tool.isConcurrencySafe = options.isConcurrencySafe;\n  if (etaDshPlain(outputSpec) && typeof outputSpec.presentationMeta === 'function') tool.output.presentationMeta = outputSpec.presentationMeta;\n  return tool;\n}\nfunction registerTool(options) { return defineTool(options); }\nfunction tool(options) { return defineTool(options); }\nfunction jsonSchemaToTs() { return ''; }\nfunction jsonSchemaToPy() { return ''; }\nfunction renderToolsSdk() { return ''; }\nfunction renderToolsSdkPy() { return ''; }\nclass JsonSchemaError extends Error { constructor(message) { super(message || 'invalid JSON schema'); this.name = 'JsonSchemaError'; } }\nclass CodeRunFailedError extends Error { constructor(message) { super(message || 'code run failed'); this.name = 'CodeRunFailedError'; this.code = 'CODE_RUN_FAILED'; } }\nconst RUN_CODE_NAME = 'run_code';\nconst TOOL_ABORTED = 'ABORTED';\nconst TOOL_ABORTED_BEFORE_DISPATCH = 'ABORTED_BEFORE_DISPATCH';\nconst TOOL_REGISTRY_SCHEDULER = Symbol.for('eta.dsh.tools.scheduler');\nfunction defineContentToolFixture(options) { return options && options.tool ? options.tool : defineTool(options); }\n\nexport { defineTool, registerTool, tool, parameterSchemaSpecToJsonSchema, valueSchemaSpecToJsonSchema, validateArgs, validateJsonSchemaValue, assertSupportedJsonSchema, assertObjectJsonSchema, ToolArgsError, JsonSchemaError, CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, TOOL_REGISTRY_SCHEDULER, jsonSchemaToTs, jsonSchemaToPy, renderToolsSdk, renderToolsSdkPy, defineContentToolFixture };\nexport default { defineTool, registerTool, tool, parameterSchemaSpecToJsonSchema, valueSchemaSpecToJsonSchema, validateArgs };\n";
+const DSH_TOOLS_SHIM_CJS = "'use strict';\n\nfunction etaDshPlain(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }\nfunction etaDshCopyAnnotations(spec, out) {\n  for (const key of ['description', 'title', 'default', 'examples']) {\n    if (Object.prototype.hasOwnProperty.call(spec, key)) out[key] = spec[key];\n  }\n  return out;\n}\nfunction etaDshConvertParamMap(map, path) {\n  if (!etaDshPlain(map)) throw new Error(path + ' must be an object');\n  const properties = {};\n  const required = [];\n  for (const key of Object.keys(map)) {\n    const prop = map[key];\n    if (!etaDshPlain(prop)) throw new Error(path + '.' + key + ' must be an object');\n    const copy = Object.assign({}, prop);\n    const isRequired = copy.required === true;\n    delete copy.required;\n    properties[key] = etaDshConvertValue(copy, path + '.' + key);\n    if (isRequired) required.push(key);\n  }\n  const out = { type: 'object', properties };\n  if (required.length > 0) out.required = required;\n  out.additionalProperties = true;\n  return out;\n}\nfunction etaDshConvertValue(spec, path) {\n  if (!etaDshPlain(spec)) throw new Error(path + ' must be a schema object');\n  if (Array.isArray(spec.oneOf)) {\n    if (spec.oneOf.length < 2) throw new Error(path + '.oneOf requires at least two branches');\n    return etaDshCopyAnnotations(spec, { oneOf: spec.oneOf.map((branch, index) => etaDshConvertValue(branch, path + '.oneOf[' + index + ']')) });\n  }\n  let type = spec.type;\n  if (type === 'natural') type = 'integer';\n  if (type === 'float') type = 'number';\n  if (type === undefined || type === 'json') return etaDshCopyAnnotations(spec, {});\n  const out = etaDshCopyAnnotations(spec, { type });\n  if (type === 'object') {\n    const converted = spec.properties ? etaDshConvertParamMap(spec.properties, path + '.properties') : { type: 'object', properties: {}, additionalProperties: true };\n    out.properties = converted.properties;\n    if (converted.required) out.required = converted.required;\n    out.additionalProperties = spec.additionalProperties === false ? false : true;\n    return out;\n  }\n  if (type === 'array') {\n    if (spec.items !== undefined) out.items = etaDshConvertValue(spec.items, path + '[]');\n    return out;\n  }\n  for (const key of ['enum', 'const', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'pattern', 'format', 'minItems', 'maxItems', 'uniqueItems']) {\n    if (Object.prototype.hasOwnProperty.call(spec, key)) out[key] = spec[key];\n  }\n  return out;\n}\nfunction etaDshIsObjectJsonSchema(spec) {\n  return etaDshPlain(spec) && spec.type === 'object' && etaDshPlain(spec.properties) && !Object.prototype.hasOwnProperty.call(spec, 'requiredPerProperty');\n}\nfunction parameterSchemaSpecToJsonSchema(spec) {\n  if (spec === undefined || spec === null) return { type: 'object', properties: {}, additionalProperties: true };\n  if (!etaDshPlain(spec)) throw new Error('parameters must be an object');\n  if (etaDshIsObjectJsonSchema(spec)) return JSON.parse(JSON.stringify(spec));\n  return etaDshConvertParamMap(spec, 'parameters');\n}\nfunction valueSchemaSpecToJsonSchema(spec) {\n  return etaDshConvertValue(spec === undefined ? { type: 'json' } : spec, 'schema');\n}\nfunction assertSupportedJsonSchema(schema) {\n  if (!etaDshPlain(schema)) throw new Error('JSON schema must be an object');\n  return schema;\n}\nfunction assertObjectJsonSchema(schema) {\n  assertSupportedJsonSchema(schema);\n  if (schema.type !== 'object') throw new Error('JSON schema must be an object root');\n  return schema;\n}\nfunction etaDshJsonEqual(a, b) { try { return JSON.stringify(a) === JSON.stringify(b); } catch { return a === b; } }\nfunction etaDshCheckType(type, value) {\n  if (type === 'string') return typeof value === 'string';\n  if (type === 'number') return typeof value === 'number' && Number.isFinite(value);\n  if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);\n  if (type === 'boolean') return typeof value === 'boolean';\n  if (type === 'null') return value === null;\n  if (type === 'array') return Array.isArray(value);\n  if (type === 'object') return etaDshPlain(value);\n  return true;\n}\nfunction validateJsonSchemaValue(schema, value, path) {\n  const base = path === undefined ? '' : String(path);\n  const violations = [];\n  if (!etaDshPlain(schema)) return violations;\n  if (Array.isArray(schema.oneOf)) {\n    const matched = schema.oneOf.some((branch) => validateJsonSchemaValue(branch, value, base).length === 0);\n    if (!matched) violations.push((base || '$') + ': must match exactly one schema branch');\n    return violations;\n  }\n  if (Object.prototype.hasOwnProperty.call(schema, 'const') && !etaDshJsonEqual(value, schema.const)) {\n    violations.push((base || '$') + ': must equal declared const');\n  }\n  if (Array.isArray(schema.enum) && !schema.enum.some((item) => etaDshJsonEqual(value, item))) {\n    violations.push((base || '$') + ': must be one of the declared enum values');\n  }\n  if (typeof schema.type === 'string' && !etaDshCheckType(schema.type, value)) {\n    violations.push((base || '$') + ': expected ' + schema.type);\n    return violations;\n  }\n  if (typeof value === 'string') {\n    if (typeof schema.minLength === 'number' && value.length < schema.minLength) violations.push((base || '$') + ': string too short');\n    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) violations.push((base || '$') + ': string too long');\n    if (typeof schema.pattern === 'string') {\n      try { if (!(new RegExp(schema.pattern)).test(value)) violations.push((base || '$') + ': string does not match pattern'); } catch {}\n    }\n  }\n  if (typeof value === 'number') {\n    if (typeof schema.minimum === 'number' && value < schema.minimum) violations.push((base || '$') + ': number below minimum');\n    if (typeof schema.maximum === 'number' && value > schema.maximum) violations.push((base || '$') + ': number above maximum');\n  }\n  if (Array.isArray(value)) {\n    if (typeof schema.minItems === 'number' && value.length < schema.minItems) violations.push((base || '$') + ': array too short');\n    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) violations.push((base || '$') + ': array too long');\n    if (schema.items) value.forEach((item, index) => violations.push(...validateJsonSchemaValue(schema.items, item, (base || '$') + '[' + index + ']')));\n  }\n  if (etaDshPlain(value)) {\n    if (Array.isArray(schema.required)) {\n      for (const key of schema.required) if (!Object.prototype.hasOwnProperty.call(value, key)) violations.push((base ? base + '.' : '') + key + ': is required');\n    }\n    const props = etaDshPlain(schema.properties) ? schema.properties : {};\n    for (const key of Object.keys(value)) {\n      if (Object.prototype.hasOwnProperty.call(props, key)) {\n        violations.push(...validateJsonSchemaValue(props[key], value[key], base ? base + '.' + key : key));\n      } else if (schema.additionalProperties === false) {\n        violations.push((base ? base + '.' : '') + key + ': additional property is not allowed');\n      }\n    }\n  }\n  return violations;\n}\nfunction validateArgs(spec, args) {\n  return validateJsonSchemaValue(parameterSchemaSpecToJsonSchema(spec), args, '');\n}\nclass ToolArgsError extends Error {\n  constructor(violations) {\n    super('invalid arguments: ' + (Array.isArray(violations) ? violations.join('; ') : String(violations)));\n    this.name = 'ToolArgsError';\n    this.code = 'INVALID_ARGS';\n    this.violations = Array.isArray(violations) ? violations : [];\n  }\n}\nfunction defineTool(options) {\n  if (!etaDshPlain(options)) throw new TypeError('defineTool expects an object');\n  if (typeof options.name !== 'string' || !options.name.trim()) throw new TypeError('defineTool requires a non-empty name');\n  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) throw new Error('defineTool(' + options.name + '): timeoutMs must be a positive finite number');\n  const executeFn = typeof options.execute === 'function' ? options.execute : (typeof options.handler === 'function' ? options.handler : null);\n  if (!executeFn) throw new TypeError('defineTool(' + options.name + '): execute must be a function');\n  let outputSpec = options.output;\n  let outputSchema;\n  let render;\n  if (etaDshPlain(outputSpec) && outputSpec.schema !== undefined) {\n    outputSchema = etaDshConvertValue(outputSpec.schema, 'output.schema');\n    render = typeof outputSpec.render === 'function' ? outputSpec.render : function(_args, value) { return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value === undefined ? null : value) }]; };\n  } else {\n    outputSchema = {};\n    render = function(_args, value) { return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value === undefined ? null : value) }]; };\n  }\n  const parameters = parameterSchemaSpecToJsonSchema(options.parameters === undefined || options.parameters === null ? {} : options.parameters);\n  const tool = {\n    name: options.name,\n    description: typeof options.description === 'string' ? options.description : '',\n    parameters,\n    output: { schema: outputSchema, render },\n    async execute(args, exec) {\n      const violations = validateJsonSchemaValue(parameters, args, '');\n      if (violations.length > 0) throw new ToolArgsError(violations);\n      return executeFn(args, exec);\n    },\n  };\n  if (options.timeoutMs !== undefined) tool.timeoutMs = options.timeoutMs;\n  if (typeof options.finalizeContent === 'function') tool.finalizeContent = options.finalizeContent;\n  if (typeof options.presentCall === 'function') tool.presentCall = options.presentCall;\n  if (typeof options.presentResult === 'function') tool.presentResult = options.presentResult;\n  if (typeof options.isConcurrencySafe === 'function') tool.isConcurrencySafe = options.isConcurrencySafe;\n  if (etaDshPlain(outputSpec) && typeof outputSpec.presentationMeta === 'function') tool.output.presentationMeta = outputSpec.presentationMeta;\n  return tool;\n}\nfunction registerTool(options) { return defineTool(options); }\nfunction tool(options) { return defineTool(options); }\nfunction jsonSchemaToTs() { return ''; }\nfunction jsonSchemaToPy() { return ''; }\nfunction renderToolsSdk() { return ''; }\nfunction renderToolsSdkPy() { return ''; }\nclass JsonSchemaError extends Error { constructor(message) { super(message || 'invalid JSON schema'); this.name = 'JsonSchemaError'; } }\nclass CodeRunFailedError extends Error { constructor(message) { super(message || 'code run failed'); this.name = 'CodeRunFailedError'; this.code = 'CODE_RUN_FAILED'; } }\nconst RUN_CODE_NAME = 'run_code';\nconst TOOL_ABORTED = 'ABORTED';\nconst TOOL_ABORTED_BEFORE_DISPATCH = 'ABORTED_BEFORE_DISPATCH';\nconst TOOL_REGISTRY_SCHEDULER = Symbol.for('eta.dsh.tools.scheduler');\nfunction defineContentToolFixture(options) { return options && options.tool ? options.tool : defineTool(options); }\n\nmodule.exports = { defineTool, registerTool, tool, parameterSchemaSpecToJsonSchema, valueSchemaSpecToJsonSchema, validateArgs, validateJsonSchemaValue, assertSupportedJsonSchema, assertObjectJsonSchema, ToolArgsError, JsonSchemaError, CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, TOOL_REGISTRY_SCHEDULER, jsonSchemaToTs, jsonSchemaToPy, renderToolsSdk, renderToolsSdkPy, defineContentToolFixture };\n";
 
-const CORDIS_SHIM_ESM = `export class Service {
-  constructor(ctx, name) {
-    this.ctx = ctx;
-    this.name = name;
-    if (ctx && typeof ctx.provide === 'function' && typeof name === 'string' && name) {
-      try { ctx.provide(name, this); } catch (error) {
-        if (!error || error.code !== 'PLUGIN_SERVICE_DUPLICATE') throw error;
-      }
-    }
-  }
-}
-export class Context {}
-export function definePlugin(plugin) { return plugin; }
-export default { Service, Context, definePlugin };
-`;
-const CORDIS_SHIM_CJS = `'use strict';
-class Service {
-  constructor(ctx, name) {
-    this.ctx = ctx;
-    this.name = name;
-    if (ctx && typeof ctx.provide === 'function' && typeof name === 'string' && name) {
-      try { ctx.provide(name, this); } catch (error) {
-        if (!error || error.code !== 'PLUGIN_SERVICE_DUPLICATE') throw error;
-      }
-    }
-  }
-}
-class Context {}
-function definePlugin(plugin) { return plugin; }
-module.exports = { Service, Context, definePlugin };
-`;
+const CORDIS_SHIM_ESM = "\nfunction etaCordisNormalizeName(name) { return typeof name === 'string' ? name.replace(/:/g, '.') : name; }\nclass Service {\n  constructor(ctx, name) {\n    name = name === undefined || name === null ? this.constructor.provide : name;\n    this.ctx = ctx;\n    if (typeof name === 'string' && name) {\n      this.name = etaCordisNormalizeName(name);\n      if (ctx && ctx.reflect && typeof ctx.reflect.provide === 'function') {\n        ctx.reflect.provide(this.name, this, this.constructor.check, ctx);\n      } else if (ctx && typeof ctx.provide === 'function') {\n        try { ctx.provide(this.name, this); } catch (error) { if (!error || error.code !== 'PLUGIN_SERVICE_DUPLICATE') throw error; }\n      }\n    }\n  }\n}\nService.init = Symbol.for('cordis.init');\nService.check = Symbol.for('cordis.check');\nService.invoke = Symbol.for('cordis.invoke');\nService.metadata = Symbol.for('cordis.metadata');\nService.extend = Symbol.for('cordis.extend');\nService.tracker = Symbol.for('cordis.tracker');\nService.mergeIntercept = Symbol.for('cordis.mergeIntercept');\nService.resolveIntercept = Symbol.for('cordis.resolveIntercept');\nclass Context {\n  static is(value) { return !!value && value[Context.is] === true; }\n  static extend(meta) { return this && typeof this.extend === 'function' ? this.extend(meta) : this; }\n}\nContext.root = Symbol.for('cordis.root');\nContext.effect = Symbol.for('cordis.effect');\nContext.filter = Symbol.for('cordis.filter');\nContext.isolate = Symbol.for('cordis.isolate');\nContext.intercept = Symbol.for('cordis.intercept');\nContext.is[Symbol.toPrimitive] = () => Symbol.for('cordis.is');\nContext.prototype[Context.is] = true;\nfunction definePlugin(plugin) { return plugin; }\nclass Inject {}\nclass Fiber {}\nclass CordisError extends Error {}\nclass ValidationError extends CordisError {}\nconst symbols = { root: Context.root, effect: Context.effect, filter: Context.filter, isolate: Context.isolate, intercept: Context.intercept, init: Service.init, check: Service.check, invoke: Service.invoke, metadata: Service.metadata, extend: Service.extend, tracker: Service.tracker, mergeIntercept: Service.mergeIntercept, resolveIntercept: Service.resolveIntercept };\nfunction normalizeServiceName(name) { return etaCordisNormalizeName(name); }\nfunction isBailed(value) { return value !== undefined && value !== null && value !== false; }\nfunction isConstructor(value) { return typeof value === 'function' && /^class\\s/.test(Function.prototype.toString.call(value)); }\nfunction isObject(value) { return !!value && (typeof value === 'object' || typeof value === 'function'); }\nfunction resolveConfig(_runtime, config) { return config; }\nfunction getTraceable(value) { return value; }\nfunction getPropertyDescriptor() { return undefined; }\nfunction joinPrototype() { return undefined; }\nfunction createCallable() { return function() {}; }\nfunction withProps(fn) { return fn; }\nfunction composeError() { return new Error('cordis error'); }\nfunction buildOuterStack() { return ''; }\nconst c16 = 16, c256 = 256;\nconst noop = function() {};\nclass DisposableList { constructor() { this.items = []; } push(item) { this.items.push(item); return () => { const i = this.items.indexOf(item); if (i >= 0) this.items.splice(i, 1); }; } clear() { this.items.length = 0; } dispose() { this.clear(); } }\nclass EventsService {\n  constructor(ctx) { this.ctx = ctx; }\n  on(name, listener, options) { return this.ctx.on(name, listener, options); }\n  once(name, listener, options) { return this.ctx.once(name, listener, options); }\n  emit(...args) { return this.ctx.emit(...args); }\n  parallel(...args) { return this.ctx.parallel(...args); }\n  serial(...args) { return this.ctx.serial(...args); }\n  bail(...args) { return this.ctx.bail(...args); }\n  waterfall(...args) { return this.ctx.waterfall(...args); }\n  dispatch() { return []; }\n}\nclass LoggerService {\n  constructor(ctx) { this.ctx = ctx; }\n  info(...items) { return this.ctx.logger.info(...items); }\n  warn(...items) { return this.ctx.logger.warn(...items); }\n  error(...items) { return this.ctx.logger.error(...items); }\n  debug(...items) { return this.ctx.logger.debug(...items); }\n}\nclass ReflectService { constructor(ctx) { this.ctx = ctx; } get(name, strict) { return this.ctx.reflect.get(name, strict); } provide(name, value, check, owner) { return this.ctx.reflect.provide(name, value, check, owner); } namespace(name) { return this.ctx.reflect.namespace(name); } }\nclass RegistryService { constructor(ctx) { this.ctx = ctx; } plugin(plugin, config) { return this.ctx.plugin(plugin, config); } inject(deps, callback) { return this.ctx.inject(deps, callback); } }\nclass Logger { constructor(name, base) { this.name = name; this.base = base || console; } info(...a) { return this.base.info(...a); } warn(...a) { return this.base.warn(...a); } error(...a) { return this.base.error(...a); } debug(...a) { return this.base.debug(...a); } }\nconst defaultFormatters = {};\n\nexport { Service, Context, definePlugin, Inject, Fiber, CordisError, ValidationError, symbols, normalizeServiceName, isBailed, isConstructor, isObject, resolveConfig, getTraceable, getPropertyDescriptor, joinPrototype, createCallable, withProps, composeError, buildOuterStack, c16, c256, EventsService, LoggerService, ReflectService, RegistryService, Logger, defaultFormatters, DisposableList };\nexport default { Service, Context, definePlugin, symbols };\n";
+const CORDIS_SHIM_CJS = "'use strict';\n\nfunction etaCordisNormalizeName(name) { return typeof name === 'string' ? name.replace(/:/g, '.') : name; }\nclass Service {\n  constructor(ctx, name) {\n    name = name === undefined || name === null ? this.constructor.provide : name;\n    this.ctx = ctx;\n    if (typeof name === 'string' && name) {\n      this.name = etaCordisNormalizeName(name);\n      if (ctx && ctx.reflect && typeof ctx.reflect.provide === 'function') {\n        ctx.reflect.provide(this.name, this, this.constructor.check, ctx);\n      } else if (ctx && typeof ctx.provide === 'function') {\n        try { ctx.provide(this.name, this); } catch (error) { if (!error || error.code !== 'PLUGIN_SERVICE_DUPLICATE') throw error; }\n      }\n    }\n  }\n}\nService.init = Symbol.for('cordis.init');\nService.check = Symbol.for('cordis.check');\nService.invoke = Symbol.for('cordis.invoke');\nService.metadata = Symbol.for('cordis.metadata');\nService.extend = Symbol.for('cordis.extend');\nService.tracker = Symbol.for('cordis.tracker');\nService.mergeIntercept = Symbol.for('cordis.mergeIntercept');\nService.resolveIntercept = Symbol.for('cordis.resolveIntercept');\nclass Context {\n  static is(value) { return !!value && value[Context.is] === true; }\n  static extend(meta) { return this && typeof this.extend === 'function' ? this.extend(meta) : this; }\n}\nContext.root = Symbol.for('cordis.root');\nContext.effect = Symbol.for('cordis.effect');\nContext.filter = Symbol.for('cordis.filter');\nContext.isolate = Symbol.for('cordis.isolate');\nContext.intercept = Symbol.for('cordis.intercept');\nContext.is[Symbol.toPrimitive] = () => Symbol.for('cordis.is');\nContext.prototype[Context.is] = true;\nfunction definePlugin(plugin) { return plugin; }\nclass Inject {}\nclass Fiber {}\nclass CordisError extends Error {}\nclass ValidationError extends CordisError {}\nconst symbols = { root: Context.root, effect: Context.effect, filter: Context.filter, isolate: Context.isolate, intercept: Context.intercept, init: Service.init, check: Service.check, invoke: Service.invoke, metadata: Service.metadata, extend: Service.extend, tracker: Service.tracker, mergeIntercept: Service.mergeIntercept, resolveIntercept: Service.resolveIntercept };\nfunction normalizeServiceName(name) { return etaCordisNormalizeName(name); }\nfunction isBailed(value) { return value !== undefined && value !== null && value !== false; }\nfunction isConstructor(value) { return typeof value === 'function' && /^class\\s/.test(Function.prototype.toString.call(value)); }\nfunction isObject(value) { return !!value && (typeof value === 'object' || typeof value === 'function'); }\nfunction resolveConfig(_runtime, config) { return config; }\nfunction getTraceable(value) { return value; }\nfunction getPropertyDescriptor() { return undefined; }\nfunction joinPrototype() { return undefined; }\nfunction createCallable() { return function() {}; }\nfunction withProps(fn) { return fn; }\nfunction composeError() { return new Error('cordis error'); }\nfunction buildOuterStack() { return ''; }\nconst c16 = 16, c256 = 256;\nconst noop = function() {};\nclass DisposableList { constructor() { this.items = []; } push(item) { this.items.push(item); return () => { const i = this.items.indexOf(item); if (i >= 0) this.items.splice(i, 1); }; } clear() { this.items.length = 0; } dispose() { this.clear(); } }\nclass EventsService {\n  constructor(ctx) { this.ctx = ctx; }\n  on(name, listener, options) { return this.ctx.on(name, listener, options); }\n  once(name, listener, options) { return this.ctx.once(name, listener, options); }\n  emit(...args) { return this.ctx.emit(...args); }\n  parallel(...args) { return this.ctx.parallel(...args); }\n  serial(...args) { return this.ctx.serial(...args); }\n  bail(...args) { return this.ctx.bail(...args); }\n  waterfall(...args) { return this.ctx.waterfall(...args); }\n  dispatch() { return []; }\n}\nclass LoggerService {\n  constructor(ctx) { this.ctx = ctx; }\n  info(...items) { return this.ctx.logger.info(...items); }\n  warn(...items) { return this.ctx.logger.warn(...items); }\n  error(...items) { return this.ctx.logger.error(...items); }\n  debug(...items) { return this.ctx.logger.debug(...items); }\n}\nclass ReflectService { constructor(ctx) { this.ctx = ctx; } get(name, strict) { return this.ctx.reflect.get(name, strict); } provide(name, value, check, owner) { return this.ctx.reflect.provide(name, value, check, owner); } namespace(name) { return this.ctx.reflect.namespace(name); } }\nclass RegistryService { constructor(ctx) { this.ctx = ctx; } plugin(plugin, config) { return this.ctx.plugin(plugin, config); } inject(deps, callback) { return this.ctx.inject(deps, callback); } }\nclass Logger { constructor(name, base) { this.name = name; this.base = base || console; } info(...a) { return this.base.info(...a); } warn(...a) { return this.base.warn(...a); } error(...a) { return this.base.error(...a); } debug(...a) { return this.base.debug(...a); } }\nconst defaultFormatters = {};\n\nmodule.exports = { Service, Context, definePlugin, Inject, Fiber, CordisError, ValidationError, symbols, normalizeServiceName, isBailed, isConstructor, isObject, resolveConfig, getTraceable, getPropertyDescriptor, joinPrototype, createCallable, withProps, composeError, buildOuterStack, c16, c256, EventsService, LoggerService, ReflectService, RegistryService, Logger, defaultFormatters, DisposableList };\n";
 
 const SCHEMASTERY_SHIM_ESM = `function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -2123,20 +2300,40 @@ function makeFactory(name, args) {
 const Schema = makeSchema('any');
 module.exports = Schema;
 `;
+const DSH_LLM_SHIM_ESM = "\nlet etaDshIdCounter = 0;\nfunction etaDshNextId(prefix) { etaDshIdCounter += 1; return prefix + '-' + Date.now().toString(36) + '-' + etaDshIdCounter; }\nclass HarnessError extends Error {\n  constructor(message, code) { super(message || 'harness error'); this.name = 'HarnessError'; this.code = code || 'HARNESS_ERROR'; }\n}\nclass LlmError extends HarnessError {\n  constructor(message, code) { super(message || 'llm error', code || 'LLM_ERROR'); this.name = 'LlmError'; }\n}\nfunction isHarnessError(error) { return !!error && typeof error === 'object' && typeof error.code === 'string' && (error instanceof HarnessError || error.name === 'HarnessError' || error.name === 'LlmError'); }\nfunction createMessage(input) { return Object.freeze(Object.assign({ id: etaDshNextId('msg') }, input || {})); }\nfunction createUserMessage(input) { return createMessage(Object.assign({ role: 'user' }, input || {})); }\nfunction createAssistantMessage(input) { return createMessage(Object.assign({ role: 'assistant' }, input || {})); }\nfunction createToolResultMessage(input) {\n  const source = input && input.source ? input.source : { kind: 'tool', callId: input && input.callId };\n  return createUserMessage({ source, content: input && input.content ? input.content : [] });\n}\nfunction freezeMessage(message) { return Object.freeze(message); }\nfunction deepFreeze(value) { return value; }\nfunction assertNever(value) { throw new Error('unexpected value: ' + String(value)); }\nfunction errorChain(error) { return [error]; }\nfunction isContextWindowExceededError(error) { return !!error && error.code === 'CONTEXT_WINDOW_EXCEEDED'; }\nfunction isQuotaExceededError(error) { return !!error && error.code === 'QUOTA_EXCEEDED'; }\nfunction contentHasImage(content) { return Array.isArray(content) && content.some((item) => item && (item.type === 'image' || item.type === 'image_url')); }\nfunction normalizeApiKey(value) { return typeof value === 'string' ? value.trim() : ''; }\nfunction assertUsableApiKey(value) { const key = normalizeApiKey(value); if (!key) throw new LlmError('API key is required', 'INVALID_CREDENTIAL'); return key; }\nfunction resolveRetryPolicy(value) { return value || {}; }\n\nexport { HarnessError, LlmError, isHarnessError, createMessage, createUserMessage, createAssistantMessage, createToolResultMessage, freezeMessage, deepFreeze, assertNever, errorChain, isContextWindowExceededError, isQuotaExceededError, contentHasImage, normalizeApiKey, assertUsableApiKey, resolveRetryPolicy };\nexport const APP_IDENTITY = 'eta';\nexport const CallId = (value) => value || etaDshNextId('call');\nexport const MessageId = (value) => value || etaDshNextId('msg');\nexport const SessionId = (value) => value || etaDshNextId('session');\nexport const ProviderRequestId = (value) => value || etaDshNextId('req');\nexport const ReasoningEffortId = (value) => value || etaDshNextId('effort');\nexport class LlmAdapter {}\nexport class LlmService {}\nexport const BlockAssembler = class BlockAssembler {};\nexport const RetryPolicySchema = {};\nexport const CONTEXT_SUMMARY_MAX_CHARS = 12000;\nexport const CONTEXT_WINDOW_EXCEEDED_CODE = 'CONTEXT_WINDOW_EXCEEDED';\nexport const EMPTY_RESPONSE_CODE = 'EMPTY_RESPONSE';\nexport const INVALID_CREDENTIAL_CODE = 'INVALID_CREDENTIAL';\nexport const QUOTA_EXCEEDED_CODE = 'QUOTA_EXCEEDED';\nexport const attributionHeaders = () => ({});\nexport const userAgent = 'eta-dsh-compat';\nexport const boundContextSummary = (value) => value;\nexport const callConfigEquals = () => false;\nexport const isAgentLoopRequest = () => false;\nexport const markAgentLoopRequest = (value) => value;\nexport default { HarnessError, LlmError, createUserMessage, createAssistantMessage, createToolResultMessage };\n";
+const DSH_LLM_SHIM_CJS = "'use strict';\n\nlet etaDshIdCounter = 0;\nfunction etaDshNextId(prefix) { etaDshIdCounter += 1; return prefix + '-' + Date.now().toString(36) + '-' + etaDshIdCounter; }\nclass HarnessError extends Error {\n  constructor(message, code) { super(message || 'harness error'); this.name = 'HarnessError'; this.code = code || 'HARNESS_ERROR'; }\n}\nclass LlmError extends HarnessError {\n  constructor(message, code) { super(message || 'llm error', code || 'LLM_ERROR'); this.name = 'LlmError'; }\n}\nfunction isHarnessError(error) { return !!error && typeof error === 'object' && typeof error.code === 'string' && (error instanceof HarnessError || error.name === 'HarnessError' || error.name === 'LlmError'); }\nfunction createMessage(input) { return Object.freeze(Object.assign({ id: etaDshNextId('msg') }, input || {})); }\nfunction createUserMessage(input) { return createMessage(Object.assign({ role: 'user' }, input || {})); }\nfunction createAssistantMessage(input) { return createMessage(Object.assign({ role: 'assistant' }, input || {})); }\nfunction createToolResultMessage(input) {\n  const source = input && input.source ? input.source : { kind: 'tool', callId: input && input.callId };\n  return createUserMessage({ source, content: input && input.content ? input.content : [] });\n}\nfunction freezeMessage(message) { return Object.freeze(message); }\nfunction deepFreeze(value) { return value; }\nfunction assertNever(value) { throw new Error('unexpected value: ' + String(value)); }\nfunction errorChain(error) { return [error]; }\nfunction isContextWindowExceededError(error) { return !!error && error.code === 'CONTEXT_WINDOW_EXCEEDED'; }\nfunction isQuotaExceededError(error) { return !!error && error.code === 'QUOTA_EXCEEDED'; }\nfunction contentHasImage(content) { return Array.isArray(content) && content.some((item) => item && (item.type === 'image' || item.type === 'image_url')); }\nfunction normalizeApiKey(value) { return typeof value === 'string' ? value.trim() : ''; }\nfunction assertUsableApiKey(value) { const key = normalizeApiKey(value); if (!key) throw new LlmError('API key is required', 'INVALID_CREDENTIAL'); return key; }\nfunction resolveRetryPolicy(value) { return value || {}; }\n\nconst api = { HarnessError, LlmError, isHarnessError, createMessage, createUserMessage, createAssistantMessage, createToolResultMessage, freezeMessage, deepFreeze, assertNever, errorChain, isContextWindowExceededError, isQuotaExceededError, contentHasImage, normalizeApiKey, assertUsableApiKey, resolveRetryPolicy, APP_IDENTITY: 'eta', CallId: (v) => v || etaDshNextId('call'), MessageId: (v) => v || etaDshNextId('msg'), SessionId: (v) => v || etaDshNextId('session'), ProviderRequestId: (v) => v || etaDshNextId('req'), ReasoningEffortId: (v) => v || etaDshNextId('effort'), LlmAdapter: class LlmAdapter {}, LlmService: class LlmService {}, BlockAssembler: class BlockAssembler {}, RetryPolicySchema: {}, CONTEXT_SUMMARY_MAX_CHARS: 12000, CONTEXT_WINDOW_EXCEEDED_CODE: 'CONTEXT_WINDOW_EXCEEDED', EMPTY_RESPONSE_CODE: 'EMPTY_RESPONSE', INVALID_CREDENTIAL_CODE: 'INVALID_CREDENTIAL', QUOTA_EXCEEDED_CODE: 'QUOTA_EXCEEDED', attributionHeaders: () => ({}), userAgent: 'eta-dsh-compat', boundContextSummary: (v) => v, callConfigEquals: () => false, isAgentLoopRequest: () => false, markAgentLoopRequest: (v) => v };\napi.default = { HarnessError, LlmError, createUserMessage, createAssistantMessage, createToolResultMessage };\nmodule.exports = api;\n";
+const DSH_SYSTEM_PROMPT_SHIM_ESM = "\nconst PERSONA_ORDER = 0;\nconst PERSONA_SECTION = 'deployment:persona';\nconst TOOL_ORDER_REST = '<unlisted-tools>';\nclass SystemPrompt {\n  constructor(ctx) { this.ctx = ctx; }\n  section(value) { return this.ctx.systemPrompt.section(value); }\n  tools(provider) { return this.ctx.systemPrompt.tools(provider); }\n  variable(name, provider) { return this.ctx.systemPrompt.variable(name, provider); }\n  assemble(context) { return this.ctx.systemPrompt.assemble(context); }\n  renderPrompt(assembly) { return this.ctx.systemPrompt.renderPrompt(assembly); }\n}\nfunction renderPrompt(assembly) {\n  if (!assembly || !Array.isArray(assembly.sections)) return '';\n  const variables = assembly.variables && typeof assembly.variables === 'object' ? assembly.variables : {};\n  return assembly.sections.map((section) => {\n    let text = String(section && section.text !== undefined ? section.text : '');\n    text = text.replace(/\\{\\{([A-Za-z][A-Za-z0-9_.-]{0,63})\\}\\}/g, (match, name) => {\n      if (!Object.prototype.hasOwnProperty.call(variables, name) || variables[name] === undefined) return '';\n      return String(variables[name]);\n    });\n    return text;\n  }).filter(Boolean).join('\\n\\n');\n}\nfunction joinContextSections(sections) { return Array.isArray(sections) ? sections.join('\\n\\n') : ''; }\nfunction renderContextSections(sections) { return joinContextSections(sections); }\nfunction renderContextSnapshot(snapshot) { return snapshot ? String(snapshot) : ''; }\n\nexport { SystemPrompt, renderPrompt, PERSONA_ORDER, PERSONA_SECTION, TOOL_ORDER_REST, joinContextSections, renderContextSections, renderContextSnapshot };\nexport default SystemPrompt;\n";
+const DSH_SYSTEM_PROMPT_SHIM_CJS = "'use strict';\n\nconst PERSONA_ORDER = 0;\nconst PERSONA_SECTION = 'deployment:persona';\nconst TOOL_ORDER_REST = '<unlisted-tools>';\nclass SystemPrompt {\n  constructor(ctx) { this.ctx = ctx; }\n  section(value) { return this.ctx.systemPrompt.section(value); }\n  tools(provider) { return this.ctx.systemPrompt.tools(provider); }\n  variable(name, provider) { return this.ctx.systemPrompt.variable(name, provider); }\n  assemble(context) { return this.ctx.systemPrompt.assemble(context); }\n  renderPrompt(assembly) { return this.ctx.systemPrompt.renderPrompt(assembly); }\n}\nfunction renderPrompt(assembly) {\n  if (!assembly || !Array.isArray(assembly.sections)) return '';\n  const variables = assembly.variables && typeof assembly.variables === 'object' ? assembly.variables : {};\n  return assembly.sections.map((section) => {\n    let text = String(section && section.text !== undefined ? section.text : '');\n    text = text.replace(/\\{\\{([A-Za-z][A-Za-z0-9_.-]{0,63})\\}\\}/g, (match, name) => {\n      if (!Object.prototype.hasOwnProperty.call(variables, name) || variables[name] === undefined) return '';\n      return String(variables[name]);\n    });\n    return text;\n  }).filter(Boolean).join('\\n\\n');\n}\nfunction joinContextSections(sections) { return Array.isArray(sections) ? sections.join('\\n\\n') : ''; }\nfunction renderContextSections(sections) { return joinContextSections(sections); }\nfunction renderContextSnapshot(snapshot) { return snapshot ? String(snapshot) : ''; }\n\nmodule.exports = { SystemPrompt, renderPrompt, PERSONA_ORDER, PERSONA_SECTION, TOOL_ORDER_REST, joinContextSections, renderContextSections, renderContextSnapshot };\nmodule.exports.default = SystemPrompt;\n";
+const DSH_APPROVAL_SHIM_ESM = "\nconst APPROVAL_POLICIES = ['ask', 'allow-once', 'always-allow', 'deny'];\nclass ApprovalService {\n  constructor(ctx) { this.ctx = ctx; if (ctx && typeof ctx.provide === 'function') { try { ctx.provide('approval', this); } catch {} } }\n  async request() { return 'denied'; }\n  async ask() { return 'denied'; }\n}\nconst ApprovalRequestId = (value) => value || ('approval-' + Date.now().toString(36));\nfunction effectiveApprovalPolicy(value) { return value || 'ask'; }\nfunction setApprovalPolicy(_ctx, value) { return value || 'ask'; }\n\nexport { ApprovalService, APPROVAL_POLICIES, ApprovalRequestId, effectiveApprovalPolicy, setApprovalPolicy };\nexport default ApprovalService;\n";
+const DSH_APPROVAL_SHIM_CJS = "'use strict';\n\nconst APPROVAL_POLICIES = ['ask', 'allow-once', 'always-allow', 'deny'];\nclass ApprovalService {\n  constructor(ctx) { this.ctx = ctx; if (ctx && typeof ctx.provide === 'function') { try { ctx.provide('approval', this); } catch {} } }\n  async request() { return 'denied'; }\n  async ask() { return 'denied'; }\n}\nconst ApprovalRequestId = (value) => value || ('approval-' + Date.now().toString(36));\nfunction effectiveApprovalPolicy(value) { return value || 'ask'; }\nfunction setApprovalPolicy(_ctx, value) { return value || 'ask'; }\n\nmodule.exports = { ApprovalService, APPROVAL_POLICIES, ApprovalRequestId, effectiveApprovalPolicy, setApprovalPolicy };\nmodule.exports.default = ApprovalService;\n";
+const DSH_INVARIANTS_SHIM_ESM = "\nclass InvariantError extends Error { constructor(message, code) { super(message || 'invariant violation'); this.name = 'InvariantError'; this.code = code || 'INVARIANT_VIOLATION'; } }\nclass InvariantService { constructor(ctx) { this.ctx = ctx; } check(condition, message) { if (!condition) throw new InvariantError(message); return true; } }\n\nexport { InvariantError, InvariantService };\nexport default InvariantService;\n";
+const DSH_INVARIANTS_SHIM_CJS = "'use strict';\n\nclass InvariantError extends Error { constructor(message, code) { super(message || 'invariant violation'); this.name = 'InvariantError'; this.code = code || 'INVARIANT_VIOLATION'; } }\nclass InvariantService { constructor(ctx) { this.ctx = ctx; } check(condition, message) { if (!condition) throw new InvariantError(message); return true; } }\n\nmodule.exports = { InvariantError, InvariantService };\nmodule.exports.default = InvariantService;\n";
+
+const DSH_SKILL_SHIM_ESM = "\nfunction isModelInvocable(skill) { return !skill || !skill.invocation || skill.invocation.modelInvocable !== false; }\nfunction isUserInvocable(skill) { return !skill || !skill.invocation || skill.invocation.userInvocable !== false; }\nfunction escapeText(value) { return String(value === undefined || value === null ? '' : value).replace(/&/g, '&amp;').replace(/\"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }\nfunction renderSkillContent(skill) {\n  const name = escapeText(skill && skill.name ? skill.name : 'skill');\n  const body = String(skill && skill.content !== undefined ? skill.content : '');\n  return '<skill_content name=\"' + name + '\">\\n' + body + '\\n</skill_content>';\n}\nclass SkillService {\n  constructor(ctx) { this.ctx = ctx; }\n  register(skill) { return this.ctx.skills.register(skill); }\n  registerProvider(create) { return this.ctx.skills.registerProvider ? this.ctx.skills.registerProvider(create) : () => {}; }\n  list(options) { return Promise.resolve(this.ctx.skills.list(options)); }\n  snapshot(options) { return this.ctx.skills.snapshot ? this.ctx.skills.snapshot(options) : Promise.resolve({ skills: this.ctx.skills.list(options), complete: true }); }\n  get(name, options) { return Promise.resolve(this.ctx.skills.get(name, options)); }\n}\n\nexport { SkillService, isModelInvocable, isUserInvocable, renderSkillContent, escapeText };\nexport default SkillService;\n";
+const DSH_SKILL_SHIM_CJS = "'use strict';\n\nfunction isModelInvocable(skill) { return !skill || !skill.invocation || skill.invocation.modelInvocable !== false; }\nfunction isUserInvocable(skill) { return !skill || !skill.invocation || skill.invocation.userInvocable !== false; }\nfunction escapeText(value) { return String(value === undefined || value === null ? '' : value).replace(/&/g, '&amp;').replace(/\"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }\nfunction renderSkillContent(skill) {\n  const name = escapeText(skill && skill.name ? skill.name : 'skill');\n  const body = String(skill && skill.content !== undefined ? skill.content : '');\n  return '<skill_content name=\"' + name + '\">\\n' + body + '\\n</skill_content>';\n}\nclass SkillService {\n  constructor(ctx) { this.ctx = ctx; }\n  register(skill) { return this.ctx.skills.register(skill); }\n  registerProvider(create) { return this.ctx.skills.registerProvider ? this.ctx.skills.registerProvider(create) : () => {}; }\n  list(options) { return Promise.resolve(this.ctx.skills.list(options)); }\n  snapshot(options) { return this.ctx.skills.snapshot ? this.ctx.skills.snapshot(options) : Promise.resolve({ skills: this.ctx.skills.list(options), complete: true }); }\n  get(name, options) { return Promise.resolve(this.ctx.skills.get(name, options)); }\n}\n\nmodule.exports = { SkillService, isModelInvocable, isUserInvocable, renderSkillContent, escapeText };\nmodule.exports.default = SkillService;\n";
+const DSH_ATTACHMENT_SHIM_ESM = "\nclass AttachmentError extends Error {\n  constructor(message, code) { super(message || 'attachment error'); this.name = 'AttachmentError'; this.code = code || 'ATTACHMENT_ERROR'; }\n}\nconst AttachmentId = (value) => value || ('attachment-' + Date.now().toString(36));\nclass AttachmentStore {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'attachments'; this.imageLimits = { maxImageBytes: 8 * 1024 * 1024, maxImagesPerMessage: 8, maxMessageImageBytes: 16 * 1024 * 1024, maxImagePixels: 16000000, mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }; }\n  async validateImage() {}\n  async saveImage(input) { throw new AttachmentError('attachment saving is unavailable in the sidecar', 'ATTACHMENT_UNAVAILABLE'); }\n  async readImage() { throw new AttachmentError('attachment reading is unavailable in the sidecar', 'ATTACHMENT_UNAVAILABLE'); }\n}\n\nexport { AttachmentStore, AttachmentError, AttachmentId };\nexport default AttachmentStore;\n";
+const DSH_ATTACHMENT_SHIM_CJS = "'use strict';\n\nclass AttachmentError extends Error {\n  constructor(message, code) { super(message || 'attachment error'); this.name = 'AttachmentError'; this.code = code || 'ATTACHMENT_ERROR'; }\n}\nconst AttachmentId = (value) => value || ('attachment-' + Date.now().toString(36));\nclass AttachmentStore {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'attachments'; this.imageLimits = { maxImageBytes: 8 * 1024 * 1024, maxImagesPerMessage: 8, maxMessageImageBytes: 16 * 1024 * 1024, maxImagePixels: 16000000, mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] }; }\n  async validateImage() {}\n  async saveImage(input) { throw new AttachmentError('attachment saving is unavailable in the sidecar', 'ATTACHMENT_UNAVAILABLE'); }\n  async readImage() { throw new AttachmentError('attachment reading is unavailable in the sidecar', 'ATTACHMENT_UNAVAILABLE'); }\n}\n\nmodule.exports = { AttachmentStore, AttachmentError, AttachmentId };\nmodule.exports.default = AttachmentStore;\n";
+
 const DSH_SHIM_PACKAGES = [
-  { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS },
-  { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
-  { name: 'cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
-  { name: '@cordisjs/core', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
-  { name: 'schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS },
-  { name: '@deepseek-ai/schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS },
+  { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true },
+  { name: 'cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true },
+  { name: '@cordisjs/core', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true },
+  { name: 'schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/dsh-llm', esm: DSH_LLM_SHIM_ESM, cjs: DSH_LLM_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/dsh-system-prompt', esm: DSH_SYSTEM_PROMPT_SHIM_ESM, cjs: DSH_SYSTEM_PROMPT_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/dsh-user-approval', esm: DSH_APPROVAL_SHIM_ESM, cjs: DSH_APPROVAL_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/dsh-invariants', esm: DSH_INVARIANTS_SHIM_ESM, cjs: DSH_INVARIANTS_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/dsh-skill', esm: DSH_SKILL_SHIM_ESM, cjs: DSH_SKILL_SHIM_CJS, force: true },
+  { name: '@deepseek-ai/dsh-attachment', esm: DSH_ATTACHMENT_SHIM_ESM, cjs: DSH_ATTACHMENT_SHIM_CJS, force: true },
 ];
 
 function installShimPackages(shadowDir) {
   const modulesDir = path.join(shadowDir, 'node_modules');
   for (const shim of DSH_SHIM_PACKAGES) {
     const dir = path.join(modulesDir, ...shim.name.split('/'));
-    if (fs.existsSync(path.join(dir, 'package.json'))) continue;
+    if (!shim.force && fs.existsSync(path.join(dir, 'package.json'))) continue;
     fs.mkdirSync(dir, { recursive: true });
     const packageJson = {
       name: shim.name,
@@ -2560,8 +2757,13 @@ async function invokePluginTool(params) {
   const timer = setTimeout(() => controller.abort(), runtime.meta.timeoutMs);
   const startedAt = beginPluginCall(pluginId);
   try {
+    for (const guard of (runtime.guards || []).slice()) {
+      let reason = null;
+      try { reason = guard({ callId: `sidecar-${Date.now()}`, name: toolName, arguments: args, signal: controller.signal }); } catch (error) { reason = String(error && error.message ? error.message : error); }
+      if (typeof reason === 'string' && reason) throw codedError('PLUGIN_TOOL_DENIED', reason.slice(0, 300));
+    }
     const result = await withTimeout(
-      Promise.resolve().then(() => tool.execute(args, { signal: controller.signal, pluginId, tool: toolName })),
+      Promise.resolve().then(() => tool.execute(args, { signal: controller.signal, pluginId, tool: toolName, callId: `sidecar-${Date.now()}`, deferContext() {}, concludeTurn() {} })),
       runtime.meta.timeoutMs,
       'PLUGIN_TIMEOUT',
     );
