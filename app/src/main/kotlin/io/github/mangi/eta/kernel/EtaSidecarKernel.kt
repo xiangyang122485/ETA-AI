@@ -146,7 +146,7 @@ class EtaNodeSidecarKernel(
         val headers = buildMap {
             token?.takeIf(String::isNotBlank)?.let { put("X-Eta-Sidecar-Token", it) }
         }
-        val callTimeoutMs = if (method == "plugins.invoke" || method == "plugins.invokeTool") {
+        val callTimeoutMs = if (method == "plugins.invoke" || method == "plugins.invokeTool" || method == "plugins.reload") {
             maxOf(timeoutMs, PLUGIN_CALL_TIMEOUT_MS)
         } else timeoutMs
         val response = try {

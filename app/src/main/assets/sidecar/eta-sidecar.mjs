@@ -65,10 +65,61 @@ const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger']);
-const PLUGIN_CAPABILITIES = ['node.info', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
+const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 function codedError(code, message) {
   return Object.assign(new Error(message), { code });
+}
+
+function commandPath(command) {
+  try {
+    const probe = process.platform === 'win32' ? 'where' : 'which';
+    const result = spawnSync(probe, [command], { encoding: 'utf8', timeout: 1500, maxBuffer: 32 * 1024 });
+    if (result.status !== 0) return null;
+    return String(result.stdout || '').split(/\r?\n/).map((line) => line.trim()).find(Boolean) || null;
+  } catch {
+    return null;
+  }
+}
+
+let runtimeInfoCache = null;
+function runtimeDiagnostics() {
+  if (runtimeInfoCache) return runtimeInfoCache;
+  let libc = process.platform === 'linux' ? 'unknown' : process.platform;
+  try {
+    const header = process.report && typeof process.report.getReport === 'function' ? process.report.getReport().header : null;
+    if (header && header.glibcVersionRuntime) libc = `glibc ${header.glibcVersionRuntime}`;
+    else if (header && header.uv && process.platform === 'linux') libc = 'linux (musl or unknown libc)';
+  } catch {}
+  runtimeInfoCache = {
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    libc,
+    toolchain: {
+      npm: commandPath(process.platform === 'win32' ? 'npm.cmd' : 'npm'),
+      make: commandPath('make'),
+      gxx: commandPath('g++'),
+      gcc: commandPath('gcc'),
+    },
+  };
+  return runtimeInfoCache;
+}
+
+function nativeLoadFailure(error) {
+  const detail = String(error && error.message ? error.message : error);
+  const code = String(error && error.code ? error.code : '');
+  if (!/\.node\b|ERR_DLOPEN_FAILED|NODE_MODULE_VERSION|invalid ELF header|wrong ELF class|GLIBC_|libstdc\+\+|cannot open shared object/i.test(`${code}\n${detail}`)) {
+    return null;
+  }
+  const info = runtimeDiagnostics();
+  const toolchain = Object.entries(info.toolchain)
+    .map(([name, value]) => `${name}=${value ? 'ok' : 'missing'}`)
+    .join(',');
+  return codedError(
+    'PLUGIN_NATIVE_ABI_MISMATCH',
+    `${detail.slice(0, 500)} (runtime ${info.platform}/${info.arch}, libc=${info.libc}, ${toolchain})`,
+  );
 }
 
 function send(res, status, payload) {
@@ -137,6 +188,7 @@ const pluginStates = [];
 const pluginRuntimes = new Map();
 const pluginStats = new Map();
 let moduleLoadEpoch = 0;
+let pluginEventBus = createPluginEventBus();
 
 function statsFor(pluginId) {
   let stats = pluginStats.get(pluginId);
@@ -288,6 +340,7 @@ function readManifest(dir, directoryName) {
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 120) : id,
     version: typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim().slice(0, 64) : '0.0.0',
     description: typeof raw.description === 'string' ? raw.description.slice(0, 240) : '',
+    dir,
     entryPath,
     timeoutMs,
     compat,
@@ -355,28 +408,44 @@ function ensurePluginDependencies(dir, meta) {
   const args = ['install', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error', '--no-update-notifier'];
   if (!meta.allowInstallScripts) args.push('--ignore-scripts');
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const result = spawnSync(npmCommand, args, {
+  const runNpm = (extraArgs = []) => spawnSync(npmCommand, [...args, ...extraArgs], {
     cwd: dir,
     env: { ...process.env, npm_config_cache: cacheDir, npm_config_fund: 'false', npm_config_audit: 'false' },
     encoding: 'utf8',
     timeout: 120000,
     maxBuffer: 1024 * 1024,
   });
+  let result = runNpm();
   if (result.error || result.status !== 0) {
-    const detail = String(result.error ? result.error.message : (result.stderr || result.stdout || 'npm install failed')).trim().split('\n').slice(-4).join(' | ');
+    const offline = runNpm(['--offline', '--prefer-offline']);
+    if (!offline.error && offline.status === 0) {
+      console.log(`[eta-sidecar] 已通过 npm 缓存离线为插件 ${meta.id} 安装依赖`);
+      return;
+    }
+    const detail = String(result.error ? result.error.message : (result.stderr || result.stdout || offline.stderr || offline.stdout || 'npm install failed')).trim().split('\n').slice(-4).join(' | ');
     throw codedError('PLUGIN_DEPENDENCY_INSTALL_FAILED', detail.slice(0, 300));
   }
   console.log(`[eta-sidecar] 已为插件 ${meta.id} 安装 npm 依赖`);
 }
 
-function cordisInjectNames(mod) {
+function cordisInjectSpec(mod) {
   const inject = mod && mod.inject;
-  if (inject === undefined) return [];
-  const required = Array.isArray(inject) ? inject : (inject && Array.isArray(inject.required) ? inject.required : []);
-  if (!Array.isArray(required) || required.some((name) => typeof name !== 'string')) {
+  if (inject === undefined) return { required: [], optional: [] };
+  let required = [];
+  let optional = [];
+  if (Array.isArray(inject)) {
+    required = inject;
+  } else if (inject && typeof inject === 'object') {
+    required = inject.required === undefined ? [] : inject.required;
+    optional = inject.optional === undefined ? [] : inject.optional;
+  } else {
     throw codedError('PLUGIN_MANIFEST_INVALID', 'inject must list service names');
   }
-  return required;
+  if (!Array.isArray(required) || !Array.isArray(optional) ||
+      [...required, ...optional].some((name) => typeof name !== 'string')) {
+    throw codedError('PLUGIN_MANIFEST_INVALID', 'inject must list service names');
+  }
+  return { required: required.slice(), optional: optional.slice() };
 }
 
 function createPluginStorage(pluginId) {
@@ -482,7 +551,17 @@ function createPluginEventBus() {
       throw codedError('PLUGIN_EVENT_INVALID', 'event name is invalid');
     }
   };
+  const prepare = (pluginId, event, args) => {
+    validateEvent(event);
+    if (clearedPlugins.has(pluginId)) throw codedError('PLUGIN_EVENT_INVALID', 'plugin is disposed');
+    if (!Array.isArray(args) || args.length > 16) throw codedError('PLUGIN_EVENT_INVALID', 'too many event arguments');
+    if (depth >= PLUGIN_EVENT_RECURSION_LIMIT) throw codedError('PLUGIN_EVENT_LIMIT', 'event recursion limit exceeded');
+    return (listeners.get(event) || []).filter((entry) => entry.active);
+  };
   return {
+    activatePlugin(pluginId) {
+      clearedPlugins.delete(pluginId);
+    },
     on(pluginId, event, handler) {
       validateEvent(event);
       if (clearedPlugins.has(pluginId)) throw codedError('PLUGIN_EVENT_INVALID', 'plugin is disposed');
@@ -509,11 +588,7 @@ function createPluginEventBus() {
       };
     },
     emit(pluginId, event, args) {
-      validateEvent(event);
-      if (clearedPlugins.has(pluginId)) throw codedError('PLUGIN_EVENT_INVALID', 'plugin is disposed');
-      if (!Array.isArray(args) || args.length > 16) throw codedError('PLUGIN_EVENT_INVALID', 'too many event arguments');
-      if (depth >= PLUGIN_EVENT_RECURSION_LIMIT) throw codedError('PLUGIN_EVENT_LIMIT', 'event recursion limit exceeded');
-      const entries = (listeners.get(event) || []).filter((entry) => entry.active);
+      const entries = prepare(pluginId, event, args);
       depth += 1;
       let delivered = 0;
       try {
@@ -534,6 +609,41 @@ function createPluginEventBus() {
       }
       return delivered;
     },
+    async parallel(pluginId, event, args) {
+      const entries = prepare(pluginId, event, args);
+      depth += 1;
+      try {
+        return await Promise.all(entries.map(async (entry) => {
+          if (!entry.active) return undefined;
+          try {
+            return await entry.handler(...args);
+          } catch (error) {
+            console.warn(`[eta-sidecar:${entry.pluginId}] event handler failed (${event})`, String(error));
+            return undefined;
+          }
+        }));
+      } finally {
+        depth -= 1;
+      }
+    },
+    async bail(pluginId, event, args) {
+      const entries = prepare(pluginId, event, args);
+      depth += 1;
+      try {
+        for (const entry of entries) {
+          if (!entry.active) continue;
+          try {
+            const value = await entry.handler(...args);
+            if (value !== undefined && value !== null) return value;
+          } catch (error) {
+            console.warn(`[eta-sidecar:${entry.pluginId}] event handler failed (${event})`, String(error));
+          }
+        }
+        return null;
+      } finally {
+        depth -= 1;
+      }
+    },
     clearPlugin(pluginId) {
       for (const [event, entries] of listeners.entries()) {
         for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -551,13 +661,18 @@ function createPluginEventBus() {
 }
 
 async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
+  eventBus.activatePlugin(meta.id);
   const defaultObject = mod && mod.default && typeof mod.default === 'object' && !Array.isArray(mod.default) ? mod.default : null;
   const root = defaultObject && typeof mod.apply !== 'function' && typeof mod.setup !== 'function' ? defaultObject : mod;
   const apply = root && typeof root.apply === 'function' ? root.apply.bind(root)
     : (mod && typeof mod.apply === 'function' ? mod.apply.bind(mod) : null);
   if (!apply) throw codedError('PLUGIN_ENTRY_INVALID', 'cordis entry must export apply(ctx, config)');
-  const injectNames = [...new Set([...cordisInjectNames(root), ...cordisInjectNames(mod)])];
-  for (const service of injectNames) {
+  const injectParts = [cordisInjectSpec(root), cordisInjectSpec(mod)];
+  const moduleInject = {
+    required: [...new Set(injectParts.flatMap((part) => part.required))],
+    optional: [...new Set(injectParts.flatMap((part) => part.optional))],
+  };
+  for (const service of [...moduleInject.required, ...moduleInject.optional]) {
     if (typeof service !== 'string' || !SERVICE_ID_PATTERN.test(service)) {
       throw codedError('PLUGIN_SERVICE_UNSUPPORTED', `invalid cordis service: ${String(service)}`);
     }
@@ -571,6 +686,12 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   const disposers = [];
   const readyHandlers = [];
   const pendingTasks = [];
+  const deferredTasks = new Set();
+  const deferredInjects = [];
+  const runtimeDependencies = new Set();
+  for (const name of [...moduleInject.required, ...moduleInject.optional]) {
+    if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
+  }
   let disposed = false;
   const config = JSON.parse(JSON.stringify(meta.config || {}));
   const logger = {
@@ -619,11 +740,13 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   const resolveService = (name) => {
     if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${name}`);
     if (Object.prototype.hasOwnProperty.call(builtinServices, name)) return builtinServices[name];
+    runtimeDependencies.add(name);
     if (provided.has(name)) return provided.get(name);
     if (serviceValues.has(name)) return serviceValues.get(name);
     throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${name}`);
   };
   const runDisposers = () => {
+    deferredInjects.length = 0;
     eventBus.clearPlugin(meta.id);
     for (const dispose of disposers.slice().reverse()) {
       try {
@@ -647,6 +770,51 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     }
     return { required: [], optional: [] };
   };
+  const executeInject = (required, optional, callback, availableNames, deferred) => {
+    if (typeof callback !== 'function' || disposed) return;
+    const child = Object.create(ctx);
+    for (const name of availableNames) {
+      try {
+        child[name] = resolveService(name);
+      } catch (error) {
+        if (!deferred) throw error;
+        return;
+      }
+    }
+    try {
+      const result = callback(child);
+      if (result && typeof result.then === 'function') {
+        const tracked = Promise.resolve(result);
+        if (deferred) {
+          const safe = tracked.catch((error) => console.warn(`[eta-sidecar:${meta.id}] inject callback failed`, String(error)));
+          deferredTasks.add(safe);
+          safe.finally(() => deferredTasks.delete(safe));
+        } else {
+          pendingTasks.push(tracked);
+        }
+      }
+    } catch (error) {
+      if (deferred) {
+        console.warn(`[eta-sidecar:${meta.id}] inject callback failed`, String(error));
+        return;
+      }
+      throw error;
+    }
+  };
+  const flushDeferred = () => {
+    if (disposed) return;
+    for (let index = 0; index < deferredInjects.length;) {
+      const entry = deferredInjects[index];
+      const missing = entry.required.filter((name) => !canResolveService(name));
+      if (missing.length > 0) {
+        index += 1;
+        continue;
+      }
+      deferredInjects.splice(index, 1);
+      const available = [...new Set([...entry.required, ...entry.optional])].filter(canResolveService);
+      executeInject(entry.required, entry.optional, entry.callback, available, true);
+    }
+  };
   const ctx = {
     pluginId: meta.id,
     name: typeof mod.name === 'string' && mod.name ? mod.name : meta.id,
@@ -657,19 +825,15 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       const { required, optional } = injectNamesOf(deps);
       for (const name of [...required, ...optional]) {
         if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNSUPPORTED', `invalid cordis service: ${String(name)}`);
+        if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
       }
       const missingRequired = required.filter((name) => !canResolveService(name));
       if (missingRequired.length > 0) {
-        throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `required service unavailable: ${missingRequired.join(',')}`);
+        if (typeof callback === 'function') deferredInjects.push({ required, optional, callback });
+        return ctx;
       }
-      const available = [...required, ...optional].filter((name) => canResolveService(name));
-      if (required.length === 0 && optional.length > 0 && available.length === 0) return ctx;
-      const child = Object.create(ctx);
-      for (const name of new Set(available)) child[name] = resolveService(name);
-      if (typeof callback === 'function') {
-        const result = callback(child);
-        if (result && typeof result.then === 'function') pendingTasks.push(result);
-      }
+      const available = [...new Set([...required, ...optional])].filter(canResolveService);
+      executeInject(required, optional, callback, available, false);
       return ctx;
     },
     provide(service, value) {
@@ -680,6 +844,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       if (provided.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service provided twice: ${service}`);
       const normalized = value === undefined ? null : value;
       provided.set(service, normalized);
+      flushDeferred();
       return normalized;
     },
     set(service, value) {
@@ -759,10 +924,21 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     emit(event, ...args) {
       return eventBus.emit(meta.id, event, args);
     },
+    parallel(event, ...args) {
+      return eventBus.parallel(meta.id, event, args);
+    },
+    bail(event, ...args) {
+      return eventBus.bail(meta.id, event, args);
+    },
     tools: toolsFacade,
     systemPrompt: systemPromptFacade,
     storage: createPluginStorage(meta.id),
   };
+  const missingModule = moduleInject.required.filter((name) => !canResolveService(name));
+  if (missingModule.length > 0) {
+    runDisposers();
+    throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `required service unavailable: ${missingModule.join(',')}`);
+  }
   try {
     await withTimeout(Promise.resolve().then(() => apply(ctx, config)).then(async () => {
       for (const handler of readyHandlers) await Promise.resolve().then(() => handler());
@@ -787,6 +963,10 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     promptSections,
     compat: 'cordis',
     config,
+    dependencies: runtimeDependencies,
+    pendingDeferredTasks: deferredTasks,
+    retryPending: flushDeferred,
+    shadowDir: null,
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -799,94 +979,207 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   };
 }
 
-async function instantiatePlugin(meta, serviceValues, eventBus) {
-  ensurePluginDependencies(path.dirname(meta.entryPath), meta);
-  let mod;
+function createPluginShadow(meta) {
+  const sourceDir = meta.dir || path.dirname(meta.entryPath);
+  const shadowRoot = path.join(dataDir, '.reload');
+  fs.mkdirSync(shadowRoot, { recursive: true });
+  const shadowDir = fs.mkdtempSync(path.join(shadowRoot, 'p-'));
+  const copyTree = (fromDir, toDir) => {
+    fs.mkdirSync(toDir, { recursive: true });
+    for (const entry of fs.readdirSync(fromDir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const from = path.join(fromDir, entry.name);
+      const to = path.join(toDir, entry.name);
+      if (entry.isDirectory()) copyTree(from, to);
+      else if (entry.isFile()) fs.copyFileSync(from, to);
+    }
+  };
   try {
-    mod = await import(`${pathToFileURL(meta.entryPath).href}?v=${++moduleLoadEpoch}`);
+    copyTree(sourceDir, shadowDir);
+    const originalNodeModules = path.join(sourceDir, 'node_modules');
+    if (fs.existsSync(originalNodeModules)) {
+      fs.symlinkSync(originalNodeModules, path.join(shadowDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    }
   } catch (error) {
-    throw codedError('PLUGIN_IMPORT_FAILED', String(error && error.message ? error.message : error));
+    try { fs.rmSync(shadowDir, { recursive: true, force: true }); } catch {}
+    throw codedError('PLUGIN_SHADOW_FAILED', String(error && error.message ? error.message : error));
   }
-  const defaultObject = mod && mod.default && typeof mod.default === 'object' ? mod.default : null;
-  const setup = typeof mod.default === 'function' ? mod.default
-    : (typeof mod.setup === 'function' ? mod.setup
-      : (defaultObject && typeof defaultObject.setup === 'function' ? defaultObject.setup.bind(defaultObject) : null));
-  const hasCordisApply = typeof mod.apply === 'function' || (defaultObject && typeof defaultObject.apply === 'function');
-  if (meta.compat === 'cordis' || (!setup && hasCordisApply)) {
-    return instantiateCordisPlugin(meta, mod, serviceValues, eventBus);
-  }
-  if (typeof setup !== 'function') {
-    throw codedError('PLUGIN_ENTRY_INVALID', 'entry must export a setup function');
-  }
-  const methods = new Map();
-  const provided = new Map();
-  const config = JSON.parse(JSON.stringify(meta.config || {}));
-  const storage = createPluginStorage(meta.id);
-  const ctx = Object.freeze({
-    pluginId: meta.id,
-    config,
-    storage,
-    registerMethod(name, handler) {
-      if (typeof name !== 'string' || !PLUGIN_METHOD_PATTERN.test(name)) {
-        throw codedError('PLUGIN_METHOD_INVALID', 'invalid method name');
-      }
-      if (typeof handler !== 'function') throw codedError('PLUGIN_METHOD_INVALID', 'method handler must be a function');
-      if (methods.has(name)) throw codedError('PLUGIN_METHOD_DUPLICATE', `method already registered: ${name}`);
-      if (methods.size >= PLUGIN_METHOD_LIMIT) throw codedError('PLUGIN_METHOD_LIMIT', 'too many methods');
-      methods.set(name, handler);
-    },
-    provide(service, value) {
-      if (!meta.provides.includes(service)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${service}`);
-      if (provided.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service provided twice: ${service}`);
-      provided.set(service, value === undefined ? null : value);
-    },
-    service(service) {
-      if (!meta.requires.includes(service) && !meta.provides.includes(service)) {
-        throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${service}`);
-      }
-      if (!serviceValues.has(service)) throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${service}`);
-      return serviceValues.get(service);
-    },
-    log(...items) {
-      console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String));
-    },
-  });
-  try {
-    await withTimeout(Promise.resolve().then(() => setup(ctx, config)), meta.timeoutMs, 'PLUGIN_SETUP_TIMEOUT');
-  } catch (error) {
-    if (error && error.code) throw error;
-    throw codedError('PLUGIN_SETUP_FAILED', String(error && error.message ? error.message : error));
-  }
-  for (const service of meta.provides) {
-    if (!provided.has(service)) throw codedError('PLUGIN_SERVICE_NOT_PROVIDED', `service not provided: ${service}`);
-  }
-  return { meta, methods, provided, tools: new Map(), promptSections: [], compat: 'eta', config, dispose() {} };
+  return shadowDir;
 }
 
-async function loadPlugins(root) {
-  if (!fs.existsSync(root)) {
-    console.log('[eta-sidecar] 插件目录不存在，跳过加载');
-    return;
-  }
-  let rootStat;
+function removeShadow(shadowDir) {
+  if (!shadowDir) return;
+  try { fs.rmSync(shadowDir, { recursive: true, force: true }); } catch {}
+}
+
+async function instantiatePlugin(meta, serviceValues, eventBus) {
+  ensurePluginDependencies(meta.dir || path.dirname(meta.entryPath), meta);
+  const shadowDir = createPluginShadow(meta);
+  const relativeEntry = path.relative(meta.dir || path.dirname(meta.entryPath), meta.entryPath).split(path.sep).join('/');
+  const shadowEntry = path.join(shadowDir, ...relativeEntry.split('/'));
+  let mod;
   try {
-    rootStat = fs.statSync(root);
-  } catch {
-    return;
+    mod = await import(`${pathToFileURL(shadowEntry).href}?v=${++moduleLoadEpoch}`);
+  } catch (error) {
+    removeShadow(shadowDir);
+    const nativeFailure = nativeLoadFailure(error);
+    if (nativeFailure) throw nativeFailure;
+    throw codedError('PLUGIN_IMPORT_FAILED', String(error && error.message ? error.message : error));
   }
-  if (!rootStat.isDirectory()) {
-    console.log('[eta-sidecar] 插件路径不是目录，跳过加载');
-    return;
+  try {
+    const defaultObject = mod && mod.default && typeof mod.default === 'object' ? mod.default : null;
+    const setup = typeof mod.default === 'function' ? mod.default
+      : (typeof mod.setup === 'function' ? mod.setup
+        : (defaultObject && typeof defaultObject.setup === 'function' ? defaultObject.setup.bind(defaultObject) : null));
+    const hasCordisApply = typeof mod.apply === 'function' || (defaultObject && typeof defaultObject.apply === 'function');
+    let runtime;
+    if (meta.compat === 'cordis' || (!setup && hasCordisApply)) {
+      runtime = await instantiateCordisPlugin(meta, mod, serviceValues, eventBus);
+    } else {
+      if (typeof setup !== 'function') {
+        throw codedError('PLUGIN_ENTRY_INVALID', 'entry must export a setup function');
+      }
+      const methods = new Map();
+      const provided = new Map();
+      const config = JSON.parse(JSON.stringify(meta.config || {}));
+      const storage = createPluginStorage(meta.id);
+      const ctx = Object.freeze({
+        pluginId: meta.id,
+        config,
+        storage,
+        registerMethod(name, handler) {
+          if (typeof name !== 'string' || !PLUGIN_METHOD_PATTERN.test(name)) {
+            throw codedError('PLUGIN_METHOD_INVALID', 'invalid method name');
+          }
+          if (typeof handler !== 'function') throw codedError('PLUGIN_METHOD_INVALID', 'method handler must be a function');
+          if (methods.has(name)) throw codedError('PLUGIN_METHOD_DUPLICATE', `method already registered: ${name}`);
+          if (methods.size >= PLUGIN_METHOD_LIMIT) throw codedError('PLUGIN_METHOD_LIMIT', 'too many methods');
+          methods.set(name, handler);
+        },
+        provide(service, value) {
+          if (!meta.provides.includes(service)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${service}`);
+          if (provided.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service provided twice: ${service}`);
+          provided.set(service, value === undefined ? null : value);
+        },
+        service(service) {
+          if (!meta.requires.includes(service) && !meta.provides.includes(service)) {
+            throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${service}`);
+          }
+          if (!serviceValues.has(service)) throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${service}`);
+          return serviceValues.get(service);
+        },
+        log(...items) {
+          console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String));
+        },
+      });
+      try {
+        await withTimeout(Promise.resolve().then(() => setup(ctx, config)), meta.timeoutMs, 'PLUGIN_SETUP_TIMEOUT');
+      } catch (error) {
+        if (error && error.code) throw error;
+        throw codedError('PLUGIN_SETUP_FAILED', String(error && error.message ? error.message : error));
+      }
+      for (const service of meta.provides) {
+        if (!provided.has(service)) throw codedError('PLUGIN_SERVICE_NOT_PROVIDED', `service not provided: ${service}`);
+      }
+      runtime = {
+        meta,
+        methods,
+        provided,
+        tools: new Map(),
+        promptSections: [],
+        compat: 'eta',
+        config,
+        dependencies: new Set(meta.requires),
+        retryPending: () => {},
+        shadowDir,
+        dispose() {},
+      };
+    }
+    if (!runtime.shadowDir) runtime.shadowDir = shadowDir;
+    const originalDispose = runtime.dispose.bind(runtime);
+    runtime.dispose = async () => {
+      try {
+        await originalDispose();
+      } finally {
+        removeShadow(shadowDir);
+      }
+    };
+    return runtime;
+  } catch (error) {
+    removeShadow(shadowDir);
+    throw error;
   }
+}
+
+function stateFromRuntime(meta, runtime) {
+  return {
+    id: meta.id,
+    owner: meta.owner,
+    name: meta.name,
+    version: meta.version,
+    state: 'loaded',
+    error: null,
+    provides: Array.from(new Set([...meta.provides, ...runtime.provided.keys()])).sort(),
+    requires: meta.requires.slice(),
+    methods: Array.from(runtime.methods.keys()).sort(),
+    tools: Array.from(runtime.tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
+    compat: runtime.compat,
+    timeoutMs: meta.timeoutMs,
+    promptSections: runtime.promptSections.slice(),
+    configKeys: Object.keys(meta.config || {}),
+  };
+}
+
+function failedState(meta, code, fallbackId = null) {
+  return {
+    id: meta ? meta.id : fallbackId,
+    owner: meta ? meta.owner : null,
+    name: meta ? meta.name : fallbackId,
+    version: meta ? meta.version : '0.0.0',
+    state: 'failed',
+    error: String(code || 'PLUGIN_MANIFEST_INVALID').slice(0, 240),
+    provides: [],
+    requires: meta ? meta.requires.slice() : [],
+    methods: [],
+    tools: [],
+    compat: meta ? meta.compat : 'eta',
+    timeoutMs: meta ? meta.timeoutMs : 3000,
+    promptSections: [],
+    configKeys: [],
+  };
+}
+
+async function disposeRuntime(pluginId) {
+  const runtime = pluginRuntimes.get(pluginId);
+  if (!runtime) return;
+  pluginRuntimes.delete(pluginId);
+  try {
+    if (typeof runtime.dispose === 'function') await runtime.dispose();
+  } catch (error) {
+    console.warn('[eta-sidecar] plugin dispose failed', String(error));
+  }
+}
+
+async function disposeAllRuntimes() {
+  for (const pluginId of Array.from(pluginRuntimes.keys())) {
+    await disposeRuntime(pluginId);
+  }
+}
+
+function scanPluginGraph(root) {
+  const candidates = [];
+  const manifestFailures = [];
+  const serviceProviders = new Map();
+  if (!fs.existsSync(root)) return { candidates, manifestFailures, serviceProviders };
+  let rootStat;
+  try { rootStat = fs.statSync(root); } catch { return { candidates, manifestFailures, serviceProviders }; }
+  if (!rootStat.isDirectory()) return { candidates, manifestFailures, serviceProviders };
   const directories = fs.readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort()
     .slice(0, PLUGIN_LIMIT);
-
-  const candidates = [];
   const usedIds = new Set();
-  const serviceProviders = new Map();
   for (const directoryName of directories) {
     const dir = path.join(root, directoryName);
     let meta = null;
@@ -902,29 +1195,26 @@ async function loadPlugins(root) {
       for (const service of meta.provides) serviceProviders.set(service, meta.id);
       candidates.push({ dir, meta });
     } catch (error) {
-      pluginStates.push({
-        id: meta ? meta.id : directoryName,
-        owner: meta ? meta.owner : null,
-        name: meta ? meta.name : directoryName,
-        version: meta ? meta.version : '0.0.0',
-        state: 'failed',
-        error: String(error && error.code ? error.code : 'PLUGIN_MANIFEST_INVALID').slice(0, 240),
-        provides: [],
-        requires: meta ? meta.requires.slice() : [],
-        methods: [],
-        tools: [],
-        compat: meta ? meta.compat : 'eta',
-        timeoutMs: meta ? meta.timeoutMs : 3000,
-        promptSections: [],
-        configKeys: [],
-      });
+      const code = error && error.code ? error.code : 'PLUGIN_MANIFEST_INVALID';
+      manifestFailures.push(failedState(meta, code, directoryName));
     }
   }
+  return { candidates, manifestFailures, serviceProviders };
+}
 
-  const pending = candidates.slice();
-  const eventBus = createPluginEventBus();
+async function rebuildPluginGraph(root) {
+  const { candidates, manifestFailures, serviceProviders } = scanPluginGraph(root);
+  const candidateIds = new Set(candidates.map((candidate) => candidate.meta.id));
+  for (const pluginId of Array.from(pluginRuntimes.keys())) {
+    if (!candidateIds.has(pluginId)) await disposeRuntime(pluginId);
+  }
   const loadedServices = new Map();
-  const failedIds = new Set(pluginStates.filter((state) => state.state === 'failed').map((state) => state.id));
+  for (const runtime of pluginRuntimes.values()) {
+    runtime.provided.forEach((value, service) => loadedServices.set(service, value));
+  }
+  const pending = candidates.filter((candidate) => !pluginRuntimes.has(candidate.meta.id));
+  const loadFailures = new Map();
+  const failedIds = new Set(manifestFailures.map((state) => state.id));
   let progressed = true;
   while (progressed && pending.length > 0) {
     progressed = false;
@@ -938,49 +1228,36 @@ async function loadPlugins(root) {
       pending.splice(index, 1);
       progressed = true;
       try {
-        const runtime = await instantiatePlugin(candidate.meta, loadedServices, eventBus);
+        const runtime = await instantiatePlugin(candidate.meta, loadedServices, pluginEventBus);
         pluginRuntimes.set(candidate.meta.id, runtime);
         runtime.provided.forEach((value, service) => loadedServices.set(service, value));
-        pluginStates.push({
-          id: candidate.meta.id,
-          owner: candidate.meta.owner,
-          name: candidate.meta.name,
-          version: candidate.meta.version,
-          state: 'loaded',
-          error: null,
-          provides: Array.from(new Set([...candidate.meta.provides, ...runtime.provided.keys()])).sort(),
-          requires: candidate.meta.requires.slice(),
-          methods: Array.from(runtime.methods.keys()).sort(),
-          tools: Array.from(runtime.tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
-          compat: runtime.compat,
-          timeoutMs: candidate.meta.timeoutMs,
-          promptSections: runtime.promptSections.slice(),
-          configKeys: Object.keys(candidate.meta.config || {}),
-        });
+        // 通知已加载插件：等待中的 ctx.inject 可能刚刚可以满足。
+        for (const existing of pluginRuntimes.values()) {
+          try {
+            if (typeof existing.retryPending === 'function') existing.retryPending();
+          } catch (error) {
+            console.warn(`[eta-sidecar:${existing.meta.id}] inject retry failed`, String(error));
+          }
+        }
       } catch (error) {
         const code = error && error.code ? error.code : 'PLUGIN_LOAD_FAILED';
         failedIds.add(candidate.meta.id);
-        pluginStates.push({
-          id: candidate.meta.id,
-          owner: candidate.meta.owner,
-          name: candidate.meta.name,
-          version: candidate.meta.version,
-          state: 'failed',
-          error: String(code).slice(0, 240),
-          provides: [],
-          requires: candidate.meta.requires.slice(),
-          methods: [],
-          tools: [],
-          compat: candidate.meta.compat,
-          timeoutMs: candidate.meta.timeoutMs,
-          promptSections: [],
-          configKeys: Object.keys(candidate.meta.config || {}),
-        });
+        loadFailures.set(candidate.meta.id, { candidate, code });
       }
     }
   }
 
+  pluginStates.length = 0;
+  for (const candidate of candidates) {
+    const runtime = pluginRuntimes.get(candidate.meta.id);
+    if (runtime) pluginStates.push(stateFromRuntime(candidate.meta, runtime));
+  }
+  for (const state of manifestFailures) pluginStates.push(state);
+  for (const failure of loadFailures.values()) {
+    pluginStates.push(failedState(failure.candidate.meta, failure.code));
+  }
   for (const candidate of pending) {
+    if (loadFailures.has(candidate.meta.id) || pluginRuntimes.has(candidate.meta.id)) continue;
     const missing = candidate.meta.requires.filter((service) => !serviceProviders.has(service));
     const failedDeps = candidate.meta.requires
       .map((service) => serviceProviders.get(service))
@@ -990,24 +1267,50 @@ async function loadPlugins(root) {
       : failedDeps.length > 0
         ? `PLUGIN_DEPENDENCY_FAILED: ${[...new Set(failedDeps)].join(',')}`
         : 'PLUGIN_DEPENDENCY_CYCLE';
-    pluginStates.push({
-      id: candidate.meta.id,
-      owner: candidate.meta.owner,
-      name: candidate.meta.name,
-      version: candidate.meta.version,
-      state: 'failed',
-      error: code.slice(0, 240),
-      provides: [],
-      requires: candidate.meta.requires.slice(),
-      methods: [],
-      tools: [],
-      compat: candidate.meta.compat,
-      timeoutMs: candidate.meta.timeoutMs,
-      promptSections: [],
-      configKeys: Object.keys(candidate.meta.config || {}),
-    });
+    pluginStates.push(failedState(candidate.meta, code));
   }
   pluginStates.sort((left, right) => left.id.localeCompare(right.id));
+}
+
+async function loadPlugins(root, { reset = true } = {}) {
+  if (!root || !fs.existsSync(root)) {
+    if (reset) {
+      await disposeAllRuntimes();
+      pluginEventBus = createPluginEventBus();
+      pluginStats.clear();
+    }
+    pluginStates.length = 0;
+    console.log('[eta-sidecar] 插件目录不存在，跳过加载');
+    return;
+  }
+  let rootStat;
+  try {
+    rootStat = fs.statSync(root);
+  } catch {
+    if (reset) {
+      await disposeAllRuntimes();
+      pluginEventBus = createPluginEventBus();
+      pluginStats.clear();
+    }
+    pluginStates.length = 0;
+    return;
+  }
+  if (!rootStat.isDirectory()) {
+    if (reset) {
+      await disposeAllRuntimes();
+      pluginEventBus = createPluginEventBus();
+      pluginStats.clear();
+    }
+    pluginStates.length = 0;
+    console.log('[eta-sidecar] 插件路径不是目录，跳过加载');
+    return;
+  }
+  if (reset) {
+    await disposeAllRuntimes();
+    pluginEventBus = createPluginEventBus();
+    pluginStats.clear();
+  }
+  await rebuildPluginGraph(root);
   const loaded = pluginStates.filter((state) => state.state === 'loaded').length;
   console.log(`[eta-sidecar] 侧车插件图：已加载 ${loaded} 个，失败 ${pluginStates.length - loaded} 个`);
 }
@@ -1100,21 +1403,63 @@ async function invokePluginTool(params) {
   }
 }
 
-async function reloadPlugins() {
-  for (const runtime of pluginRuntimes.values()) {
-    try {
-      if (runtime && typeof runtime.dispose === 'function') await runtime.dispose();
-    } catch (error) {
-      console.warn('[eta-sidecar] plugin dispose failed', String(error));
-    }
+function parseReloadTargets(params) {
+  const raw = params && params.plugins;
+  if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return null;
+  if (!Array.isArray(raw) || raw.length > PLUGIN_LIMIT) {
+    throw codedError('SIDECAR_PARAMS_INVALID', 'plugins must be an array of plugin ids');
   }
-  pluginRuntimes.clear();
-  pluginStates.length = 0;
-  pluginStats.clear();
-  await loadPlugins(pluginsDir);
-  return { plugins: listPlugins(), count: pluginStates.length };
+  const targets = [];
+  for (const id of raw) {
+    if (typeof id !== 'string' || !PLUGIN_ID_PATTERN.test(id)) {
+      throw codedError('SIDECAR_PARAMS_INVALID', 'plugin id is invalid');
+    }
+    if (!targets.includes(id)) targets.push(id);
+  }
+  return targets;
 }
 
+async function reloadPlugins(params) {
+  const targets = parseReloadTargets(params);
+  if (!targets) {
+    await loadPlugins(pluginsDir, { reset: true });
+    return { plugins: listPlugins(), count: pluginStates.length, mode: 'full', reloaded: [] };
+  }
+  const affected = new Set(targets);
+  const affectedServices = new Set();
+  for (const pluginId of targets) {
+    const runtime = pluginRuntimes.get(pluginId);
+    if (!runtime) continue;
+    for (const service of runtime.provided.keys()) affectedServices.add(service);
+    for (const service of runtime.meta.provides || []) affectedServices.add(service);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [pluginId, runtime] of pluginRuntimes.entries()) {
+      if (affected.has(pluginId)) continue;
+      const dependencies = new Set([...(runtime.meta.requires || []), ...(runtime.dependencies || [])]);
+      if (![...dependencies].some((service) => affectedServices.has(service))) continue;
+      affected.add(pluginId);
+      for (const service of runtime.provided.keys()) affectedServices.add(service);
+      for (const service of runtime.meta.provides || []) affectedServices.add(service);
+      changed = true;
+    }
+  }
+  const reloaded = Array.from(affected).sort();
+  for (const pluginId of reloaded) await disposeRuntime(pluginId);
+  await rebuildPluginGraph(pluginsDir);
+  return { plugins: listPlugins(), count: pluginStates.length, mode: 'incremental', reloaded };
+}
+
+let reloadQueue = Promise.resolve();
+function enqueueReload(task) {
+  const next = reloadQueue.then(task, task);
+  reloadQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+try { fs.rmSync(path.join(dataDir, '.reload'), { recursive: true, force: true }); } catch {}
 await loadPlugins(pluginsDir);
 
 const server = http.createServer((req, res) => {
@@ -1187,7 +1532,9 @@ const server = http.createServer((req, res) => {
       } else if (method === 'plugins.invokeTool') {
         send(res, 200, { ok: true, result: await invokePluginTool(params) });
       } else if (method === 'plugins.reload') {
-        send(res, 200, { ok: true, result: await reloadPlugins() });
+        send(res, 200, { ok: true, result: await enqueueReload(() => reloadPlugins(params)) });
+      } else if (method === 'node.diagnostics') {
+        send(res, 200, { ok: true, result: { runtime: runtimeDiagnostics(), plugins: pluginStates.filter((state) => state.state === 'loaded').length } });
       } else {
         fail(res, 'SIDECAR_METHOD_UNKNOWN', `unknown method: ${method}`);
       }

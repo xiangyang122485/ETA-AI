@@ -29,7 +29,7 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - 设置保存时重新注册并异步调度“准备 rootfs → 启动/复用进程 → 探活”；关闭开关或切到外部模式即停止内置进程并注销侧车。
 - `sidecar/node/eta-sidecar.mjs`
   - Node 22 参考侧车：仅监听 `127.0.0.1`；`GET /health`；`POST /rpc` 需 token。
-  - 方法：`node.info`（返回 `version/protocol/platform/arch/capabilities/plugins`）、`sidecar.echo`、`js.eval`（`node:vm`，单次最长 5 秒，同步执行，返回结果与捕获日志）、`plugins.list`、`plugins.invoke`、`plugins.invokeTool`、`plugins.reload`。
+  - 方法：`node.info`（返回 `version/protocol/platform/arch/capabilities/plugins`）、`node.diagnostics`（返回运行时架构/平台/libc 与 npm/make/g++/gcc 工具链探测结果）、`sidecar.echo`、`js.eval`（`node:vm`，单次最长 5 秒，同步执行，返回结果与捕获日志）、`plugins.list`、`plugins.invoke`、`plugins.invokeTool`、`plugins.reload`。
   - 插件图：启动时从 `--plugins <dir>`（默认脚本旁的 `plugins/`）按目录名排序读取最多 32 个插件目录；每个目录含 `plugin.json`、可选 `package.json`（`{"type":"module"}`，用于相对导入的 `.js` 模块）与入口模块（支持相对路径，如 `lib/index.js`），模块默认导出 `setup(ctx)`；侧车按 `provides` / `requires` 服务声明做依赖排序，检测缺依赖、循环依赖、重复服务、重复 ID、初始化失败与超时，单个插件失败只标记自身，不影响内建方法和其他插件。
 - 宿主 RPC 与能力
   - `sidecar.list`：`[{id,displayName,kind}]`，只读。
@@ -76,7 +76,7 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
 - 侧车默认关闭，设置页关闭开关即停止内置进程、注销并释放调用面；主内核在侧车不可用、超时或熔断时直接返回结构化错误，不阻塞聊天主链路。
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
 - 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 V8 隔离沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
-- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持 `ctx.provide/set/service/get/inject/effect/on/emit/plugin/config`、`ctx.tools`、`ctx.systemPrompt`、`ctx.logger`、`ctx.storage`、`ctx.setTimeout/setInterval`、`ready`/`dispose` 生命周期与跨插件事件协作，支持运行时动态提供服务、CJS/ESM 入口、保留 `package.json`、按包内 `node_modules` 解析依赖与 `.node`/`.wasm` 原生扩展；可对缺失依赖执行 npm 安装。边界：不实现完整 Cordis 类型系统/服务作用域隔离、不自动安装原生编译工具链、不保证任意第三方原生插件 ABI 匹配、不提供按插件独立热重载（当前为整图重载）、不兼容所有 DSH 宿主专有 API。
+- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持 `ctx.provide/set/service/get/inject/effect/on/emit/plugin/config`、`ctx.tools`、`ctx.systemPrompt`、`ctx.logger`、`ctx.storage`、`ctx.setTimeout/setInterval`、`ready`/`dispose` 生命周期与跨插件事件协作，支持运行时动态提供服务、CJS/ESM 入口、保留 `package.json`、按包内 `node_modules` 解析依赖与 `.node`/`.wasm` 原生扩展；可对缺失依赖执行 npm 安装。边界：不实现完整 Cordis 类型系统/服务作用域隔离、不自动安装原生编译工具链、不保证任意第三方原生插件 ABI 匹配、不兼容所有 DSH 宿主专有 API；按插件增量重载与依赖传播已支持（见 r89 章节），未提供插件级文件/网络权限沙箱。
 - DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是 ESM Cordis 模块时连同同包相对模块打包为兼容侧车包，自动生成可静态识别的 `sidecarTools`；npm 依赖树、动态注册和宿主专有 API 不会自动搬运。动态工具或需要调整风险等级/命名时，可在 ETAP 清单中显式声明或覆盖 `sidecarTools`。
 - r23 侧车增强
   - 多文件模块包：入口与相对导入模块按原相对路径部署到 `pkg__<owner>__<pluginId>/`，侧车模块加载器支持嵌套入口与 `package.json type=module`；ETAP 加载器、部署器与开发套件同步校验文件数量、单文件与总大小上限。
@@ -102,7 +102,7 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
 - r27 插件配置覆盖
   - 设置页“侧车插件”面板对带 `owner` 的已部署 ETAP 侧车插件提供“编辑配置”入口，可在对话框内填写 JSON 对象覆盖包内默认 `config`（≤ 8 KiB）；留空保存即清除覆盖、恢复包内默认配置。
   - 覆盖值由 `SidecarPluginConfigRepository` 按 `ownerId::pluginId` 存入应用私有 `SharedPreferences`（`eta_sidecar_plugin_config`）；非法标识、非 JSON 对象、非法 JSON 与超限内容会分别返回明确错误，不写入存储。
-  - 内置模式下，`EtaLinuxSidecarHost` 部署插件清单时用覆盖值替换 `sidecarPlugins[].config`；插件清单摘要变化会触发 `ensureStarted` 停旧进程并重启 Node 侧车，重启后新 `config` 传入 `apply(ctx, config)` / `setup(ctx, config)` 与 `ctx.config`，插件列表随后刷新。
+  - 内置模式下，`EtaLinuxSidecarHost` 部署插件清单时用覆盖值替换 `sidecarPlugins[].config`；r89 起若侧车脚本与 token 未变化，只调用 `plugins.reload` 增量重载受影响插件（必要时级联依赖方），不再整进程重启；脚本/token 变化或增量重载失败时才停旧进程重启 Node 侧车。
   - 设置页只显示并编辑覆盖值，不回显包内默认配置中可能含有的密钥；覆盖值本身与部署后的 `plugin.json` 一样属于本机应用私有数据，不额外加密。
   - 外部回环模式不修改用户自行维护的侧车目录；界面说明会提示该模式需自行同步 `plugin.json`，保存的覆盖值会在切回内置模式或下次内置部署时生效。
 - r28 插件持久化存储
@@ -117,4 +117,13 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - 主内核在生成 Agent 工具绑定时，除静态 `sidecarTools` 外，还会把已加载且带 `owner` 的运行时工具自动追加为动态侧车工具；无需在 ETAP 清单预先写 `sidecarTools` 即可暴露动态注册的工具。动态绑定要求所属外部插件处于启用态、非安全模式，并同时获授 `agent_tools` 与 `sidecar_plugin`；插件停用、撤权、代际变化或重载后工具消失都会让旧绑定立即失效，每次调用仍按当前绑定重新鉴权。
   - 若清单已用静态 `sidecarTools` 代理同一插件的同一工具，自动跳过动态重复项，静态声明继续负责自定义名称、描述与风险等级；动态工具默认按 `HIGH_RISK` 处理、不跳过审批，且不声明额外能力，执行复用现有 V8 隔离桥与 `sidecar.invokePluginTool` 的插件侧方法名校验。动态工具名按插件与方法名清洗生成（小写字母、数字、下划线，长度受限），冲突时跳过该工具。
   - 该桥接只覆盖 `plugins.list` 快照中声明 owner 的已加载插件；手工外部插件（无 owner）不会进入 Agent 工具表；工具数量、名称与参数大小上限用于控制上下文与 RPC 开销。
-- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、完整 Cordis 服务容器与按插件热重载；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
+- r89 单插件热重载与 Cordis 运行时补齐
+  - `plugins.reload` 新增可选参数 `plugins: [pluginId...]`：只重载目标插件，并按服务提供/依赖关系（`meta.requires`、模块顶层 `inject` 与运行时 `ctx.inject` 记录）级联重载受影响插件；依赖目标所提供服务的插件会重建，其他已加载插件保留实例、事件监听器、内存状态与调用统计；省略参数仍为全量重载，返回结构新增 `mode`（`incremental`/`full`）与 `reloaded` 列表。
+  - 目标插件被移除时，`plugins.reload` 会释放其运行时并重建插件图状态；新增或修复的服务提供者加载后会通知已加载插件重试等待中的 `ctx.inject`。重载请求串行执行，避免并发重建竞争。
+  - 插件模块每次加载/重载都复制到 `dataDir/.reload/` 的独立影子目录（跳过 `node_modules` 并以符号链接指向插件原目录），入口用递增查询参数 import；相对 ESM/CJS 模块在重载后也能拿到新代码，释放时清理影子目录。边界：`node_modules` 仍共享符号链接，npm 安装的依赖模块本身不做逐文件热替换。
+  - Cordis `ctx.inject(deps, callback)`：必需服务暂时缺失时不再直接失败，而是登记等待；服务由同插件 `ctx.provide` 或后续插件提供后自动执行回调。可选依赖缺失不会阻断回调；模块顶层 `inject` 的必需服务缺失会在加载时返回 `PLUGIN_SERVICE_UNAVAILABLE`，DSH 转换器会静态提取顶层 `inject` 必需服务写入 `sidecarPlugins[].requires` 供插件图排序。
+  - Cordis 事件新增 `ctx.parallel(event, ...args)`（等待全部监听器返回结果数组，单个异常隔离为 `undefined`）与 `ctx.bail(event, ...args)`（按监听顺序等待，首个非 `null`/`undefined` 结果立即返回）；原 `ctx.emit` 与事件限额保持不变。
+  - 依赖安装失败后会尝试使用 `dataDir/.npm-cache` 以 `--offline --prefer-offline` 重试一次；`.node` 加载失败会返回 `PLUGIN_NATIVE_ABI_MISMATCH`，附带当前 `platform/arch/libc` 与 npm/make/g++/gcc 工具链是否可用的诊断信息；`node.diagnostics` 提供同样的运行时与工具链探测。
+  - 内置宿主 `EtaLinuxSidecarHost` 保存每个插件的独立摘要；部署内容变化但侧车脚本与 token 未变时，用 `plugins.reload {plugins:[变化插件 id]}` 完成热重载并刷新摘要，避免无谓重启 Node 进程。`EtaSidecarKernel` 为 `plugins.reload` 提供与插件调用一致的 310 秒调用超时。
+  - `eta-sidecar.test.mjs` 新增用例覆盖目标插件与依赖方级联重载、无关插件状态保持、插件移除、影子目录相对 ESM 模块刷新、延迟 `ctx.inject`、`parallel`/`bail` 与诊断接口。
+- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、完整 Cordis 服务作用域与 DSH 宿主专有 API 适配；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

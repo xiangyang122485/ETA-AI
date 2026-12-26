@@ -34,6 +34,7 @@ class DshPackageCompatTest {
     @Test
     fun `single entry cordis plugin is embedded as compatible sidecar module`() {
         val script = "export const name = 'demo';\n" +
+            "export const inject = ['tools', 'demo.shared'];\n" +
             "export function apply(ctx) {\n" +
             "  ctx.tools.register({ name: 'demo_tool', annotations: { readOnlyHint: true }, execute() { return {}; } });\n" +
             "  ctx.systemPrompt.section({ name: 'style', order: 10, text: 'Keep answers short.' });\n" +
@@ -62,6 +63,9 @@ class DshPackageCompatTest {
         assertEquals("sidecar/module/lib/index.js", plugin.getString("entry"))
         assertEquals("cordis", plugin.getString("compat"))
         assertEquals(EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS, plugin.getInt("timeoutMs"))
+        assertEquals(listOf("demo.shared"), plugin.getJSONArray("requires").let { array ->
+            (0 until array.length()).map(array::getString)
+        })
         assertTrue(manifest.getJSONArray("capabilities").toString().contains(PluginCapability.AGENT_TOOLS))
         assertEquals(1, conversion.generatedToolCount)
         val bridgedTool = etap.getJSONArray("sidecarTools").getJSONObject(0)

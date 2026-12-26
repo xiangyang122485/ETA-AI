@@ -241,6 +241,37 @@ class EtapSidecarPluginPackageTest {
     }
 
     @Test
+    fun `plugin digests isolate changed plugins for incremental reload targets`() {
+        val first = EtaSidecarPluginDeployer.Bundle(
+            ownerId = "com.acme.tools",
+            pluginId = "acme.one",
+            name = "One",
+            version = "1.0.0",
+            script = "export default function setup(ctx) {}",
+        )
+        val second = EtaSidecarPluginDeployer.Bundle(
+            ownerId = "com.acme.tools",
+            pluginId = "acme.two",
+            name = "Two",
+            version = "1.0.0",
+            script = "export default function setup(ctx) {}",
+        )
+        val files = EtaSidecarPluginDeployer.desiredFiles(
+            bundles = listOf(first, second),
+            sampleManifest = """{"id":"eta.sample.text"}""",
+            sampleScript = "export default function setup() {}",
+        )
+        val digests = EtaSidecarPluginDeployer.pluginDigests(files)
+        assertEquals(setOf("eta.sample.text", "acme.one", "acme.two"), digests.keys)
+        val changed = files.toMutableMap()
+        changed["pkg__com.acme.tools__acme.one/index.mjs"] = "export default function setup() { return 1; }"
+        val next = EtaSidecarPluginDeployer.pluginDigests(changed)
+        assertEquals(listOf("acme.one"), EtaSidecarPluginDeployer.changedPluginIds(digests, next))
+        assertEquals(listOf("acme.two"), EtaSidecarPluginDeployer.changedPluginIds(digests, digests - "acme.two"))
+        assertEquals(emptyList<String>(), EtaSidecarPluginDeployer.changedPluginIds(digests, digests))
+    }
+
+    @Test
     fun `multi file sidecar bundle loads entry, helper modules and preserves relative layout`() {
         val manifest = JSONObject()
             .put("id", "test.sidecar.bundle")
