@@ -139,4 +139,12 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - DSH 转换器 `DshPackageCompat` 新增 `cordis.patch.yml` 解析：读取 `dsh.bundle.patch` 声明或默认 `cordis.patch.yml`，按 `insert` 行匹配本包 `name`/`id`，解析 `config` 中的标量、引号字符串、内联数组与嵌套对象，忽略 `!!js` 表达式；匹配到的配置作为 `sidecarPlugins[].config` 默认值（≤ 8 KiB），仍可被宿主侧插件配置覆盖。转换器静态提取 `inject`/`provides` 时过滤全部内置服务（含新增宿主适配服务）。
   - 原生依赖仍按 `installDependencies + allowInstallScripts` 走 npm 安装/编译；rootfs 工具链可用性继续由 `node.diagnostics` 报告，不自动安装系统编译工具链。
   - 新增 `app/src/test/kotlin/io/github/mangi/eta/plugin/DshCorpusCompatTest.kt` 校验样本包转换、入口/清单与 patch 配置提取。
-- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、完整 Cordis 服务作用域隔离与更多 DSH 宿主服务适配；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
+- r92 Cordis 作用域补全与宿主桥接协议
+  - Cordis 兼容层重写为节点式 Context 作用域：支持 `ctx.extend(meta)`、`ctx.isolate(name, label)`、`ctx.intercept(name, config)`（函数中间件或 `{before, after, error}` 对象）、`ctx.root`、`ctx.baseUrl`、`ctx.fiber` 与可追踪的 `ctx.name/config`。
+  - `ctx.plugin(plugin, config)` 返回可 `await`、可 `dispose()` 的 Fiber；嵌套插件支持顶层/运行时 `inject` 延迟启动（服务提供后自动执行）、`ready` 钩子与异步 `pending` 任务等待，解析值提供 `ctx/config/status/fiber/dispose`（非 thenable，避免自引用死循环）；父节点 dispose 会递归回收子插件、其提供的服务、工具、提示段、事件监听器与定时器。
+  - 内置 DSH 宿主服务 `sessions/agents/skills/subagents/attachments` 改为插件进程内共享存储：跨插件可见，注册的 agent/skill/session/provider 在所属插件或嵌套插件 dispose 时自动移除；`plugins.list` 顶层新增 `hostServices` 快照（`sessions/agents/skills/subagentProviders/counts`）。这些仍是侧车进程内适配层，尚未写回 Eta 主内核。
+  - 新增侧车→宿主回环回调协议：CLI `--host-callback <url>` / `--host-token <token>`（或环境变量 `ETA_SIDECAR_HOST_CALLBACK` / `ETA_SIDECAR_HOST_TOKEN`），仅允许 `http://127.0.0.1|localhost|[::1]`；Cordis `ctx.host.call(method, params)` 以 POST JSON `{method, params}` 调用并附 `x-eta-host-token`，8 秒超时，错误码 `HOST_CALL_UNAVAILABLE`/`HOST_CALL_INVALID`/`HOST_CALL_TIMEOUT`/`HOST_CALL_FAILED`。
+  - `EtaSidecarRuntime.PUBLIC_METHODS` 放行 `node.diagnostics`（r89 侧车已有该方法，此前被 Kotlin 白名单拦截）。
+  - 新增 `sidecar/node/cordis-scope.test.mjs` 覆盖隔离/扩展/拦截/嵌套 Fiber 生命周期、跨插件宿主服务共享与卸载清理、回环宿主回调；修复嵌套 Fiber 自引用 thenable 永不 resolve 与卸载子插件后服务经外层服务表泄漏两个问题。
+  - 边界：Android 主内核侧回调端点与 `sessions/agents/skills` 写入 Eta Agent/技能/Prompt 主链路尚未接线（当前由 Node 测试中的假回环宿主验证协议）；`hostServices` 仍是侧车内存态。
+- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、Android 宿主回调端点接线与 Eta 主链路技能/代理互通；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

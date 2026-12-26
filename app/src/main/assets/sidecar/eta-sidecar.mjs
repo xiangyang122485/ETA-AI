@@ -20,6 +20,8 @@ const port = Number(argValue('--port', '17890'));
 const tokenFile = argValue('--token-file', '');
 const pluginsDir = path.resolve(argValue('--plugins', path.join(scriptDir, 'plugins')));
 const dataDir = path.resolve(argValue('--data-dir', path.join(path.dirname(pluginsDir), 'plugin-data')));
+const hostCallbackArg = argValue('--host-callback', process.env.ETA_SIDECAR_HOST_CALLBACK || '').trim();
+const hostCallbackToken = argValue('--host-token', process.env.ETA_SIDECAR_HOST_TOKEN || '');
 let token = argValue('--token', process.env.ETA_SIDECAR_TOKEN || '');
 if (!token && tokenFile) {
   try {
@@ -64,7 +66,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 function codedError(code, message) {
@@ -683,34 +685,59 @@ function createPluginEventBus() {
   };
 }
 
-function createHostServiceAdapters(meta) {
-  const sessions = new Map();
-  const agents = new Map();
-  const skills = new Map();
-  const providers = new Map();
-  let counter = 0;
-  const safeId = (value, fallback) => {
-    const id = typeof value === 'string' && value.trim() ? value.trim().slice(0, 100) : fallback;
-    return id;
+function createHostStore() {
+  return { sessions: new Map(), agents: new Map(), skills: new Map(), providers: new Map(), counter: 0 };
+}
+const pluginHostStore = createHostStore();
+function resetHostStore() {
+  pluginHostStore.sessions.clear();
+  pluginHostStore.agents.clear();
+  pluginHostStore.skills.clear();
+  pluginHostStore.providers.clear();
+  pluginHostStore.counter = 0;
+}
+function createHostServiceSnapshot(store = pluginHostStore) {
+  const names = (map, limit = 32) => Array.from(map.keys()).sort().slice(0, limit);
+  return {
+    sessions: names(store.sessions),
+    agents: names(store.agents),
+    skills: names(store.skills),
+    subagentProviders: names(store.providers),
+    counts: {
+      sessions: store.sessions.size,
+      agents: store.agents.size,
+      skills: store.skills.size,
+      subagentProviders: store.providers.size,
+    },
   };
+}
+function createHostServiceAdapters(meta, store, trackDisposer) {
+  const shared = store || pluginHostStore;
+  const track = (disposer) => {
+    if (typeof trackDisposer === 'function') trackDisposer(disposer);
+    return disposer;
+  };
+  const safeId = (value, fallback) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 100) : fallback);
   const cloneJson = (value) => {
     try { return JSON.parse(JSON.stringify(value === undefined ? null : value)); } catch { return null; }
   };
   const sessionsService = {
-    get(id) { return sessions.get(id) || undefined; },
-    has(id) { return sessions.has(id); },
-    list() { return Array.from(sessions.values()).map((session) => session.snapshot()); },
+    get(id) { return shared.sessions.get(id) || undefined; },
+    has(id) { return shared.sessions.has(id); },
+    list() { return Array.from(shared.sessions.values()).map((session) => session.snapshot()); },
     create(options = {}) {
-      if (sessions.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar sessions');
-      const id = safeId(options && options.id, `session-${++counter}`);
-      if (sessions.has(id)) throw codedError('HOST_SERVICE_DUPLICATE', `session already exists: ${id}`);
+      if (shared.sessions.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar sessions');
+      const id = safeId(options && options.id, `session-${++shared.counter}`);
+      if (shared.sessions.has(id)) throw codedError('HOST_SERVICE_DUPLICATE', `session already exists: ${id}`);
       let seq = 0;
       const events = [];
+      let closed = false;
       const session = {
         id,
         meta: cloneJson(options && options.meta) || {},
         createdAt: Date.now(),
         append(type, data) {
+          if (closed) throw codedError('HOST_SERVICE_UNAVAILABLE', `session is closed: ${id}`);
           if (events.length >= 512) events.shift();
           const event = { type: String(type || 'event').slice(0, 80), seq: ++seq, time: Date.now(), data: cloneJson(data) };
           events.push(event);
@@ -718,46 +745,64 @@ function createHostServiceAdapters(meta) {
         },
         get events() { return events.map((event) => cloneJson(event)); },
         snapshot() { return { id, meta: cloneJson(session.meta) || {}, createdAt: session.createdAt, events: events.map((event) => cloneJson(event)) }; },
-        close() { sessions.delete(id); },
+        close() { closed = true; if (shared.sessions.get(id) === session) shared.sessions.delete(id); },
       };
-      sessions.set(id, session);
+      shared.sessions.set(id, session);
+      track(() => { if (shared.sessions.get(id) === session) shared.sessions.delete(id); });
       return session;
     },
-    delete(id) { return sessions.delete(id); },
-    close(id) { return sessions.delete(id); },
+    delete(id) {
+      const session = shared.sessions.get(id);
+      if (!session) return false;
+      try { session.close(); } catch {}
+      return true;
+    },
+    close(id) { return sessionsService.delete(id); },
   };
   const agentsService = {
-    list() { return Array.from(agents.values()).map((agent) => cloneJson(agent)); },
-    get(id) { return agents.has(id) ? cloneJson(agents.get(id)) : undefined; },
-    has(id) { return agents.has(id); },
+    list() { return Array.from(shared.agents.values()).map((agent) => cloneJson(agent)); },
+    get(id) { return shared.agents.has(id) ? cloneJson(shared.agents.get(id)) : undefined; },
+    has(id) { return shared.agents.has(id); },
     register(agent) {
       if (!agent || typeof agent !== 'object') throw codedError('HOST_SERVICE_INVALID', 'agent must be an object');
       const id = safeId(agent.id || agent.name, '');
       if (!id) throw codedError('HOST_SERVICE_INVALID', 'agent id is required');
-      if (agents.size >= 128 && !agents.has(id)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar agents');
+      if (shared.agents.size >= 128 && !shared.agents.has(id)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar agents');
       const copy = cloneJson(agent) || {};
       copy.id = id;
-      agents.set(id, copy);
-      return () => { if (agents.get(id) === copy) agents.delete(id); };
+      shared.agents.set(id, copy);
+      let disposed = false;
+      const dispose = track(() => {
+        if (disposed) return;
+        disposed = true;
+        if (shared.agents.get(id) === copy) shared.agents.delete(id);
+      });
+      return dispose;
     },
-    unregister(id) { return agents.delete(id); },
-    delete(id) { return agents.delete(id); },
+    unregister(id) { return shared.agents.delete(id); },
+    delete(id) { return shared.agents.delete(id); },
   };
   const providersService = {
-    list() { return Array.from(providers.keys()).sort(); },
-    get(name) { return providers.get(name); },
-    has(name) { return providers.has(name); },
+    list() { return Array.from(shared.providers.keys()).sort(); },
+    get(name) { return shared.providers.get(name); },
+    has(name) { return shared.providers.has(name); },
     registerProvider(provider) {
       if (!provider || typeof provider !== 'object') throw codedError('HOST_SERVICE_INVALID', 'provider must be an object');
       const name = safeId(provider.name || provider.id, '');
       if (!name) throw codedError('HOST_SERVICE_INVALID', 'provider name is required');
-      providers.set(name, provider);
-      return () => { if (providers.get(name) === provider) providers.delete(name); };
+      shared.providers.set(name, provider);
+      let disposed = false;
+      const dispose = track(() => {
+        if (disposed) return;
+        disposed = true;
+        if (shared.providers.get(name) === provider) shared.providers.delete(name);
+      });
+      return dispose;
     },
-    unregister(name) { return providers.delete(name); },
+    unregister(name) { return shared.providers.delete(name); },
     async spawn(request) {
       const name = safeId(request && (request.provider || request.providerName), 'spawn');
-      const provider = providers.get(name);
+      const provider = shared.providers.get(name);
       if (!provider || typeof provider.spawn !== 'function') {
         throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent provider unavailable: ${name}`);
       }
@@ -765,21 +810,27 @@ function createHostServiceAdapters(meta) {
     },
   };
   const skillsService = {
-    list() { return Array.from(skills.values()).map((skill) => cloneJson(skill)); },
-    get(name) { return skills.has(name) ? cloneJson(skills.get(name)) : undefined; },
-    has(name) { return skills.has(name); },
+    list() { return Array.from(shared.skills.values()).map((skill) => cloneJson(skill)); },
+    get(name) { return shared.skills.has(name) ? cloneJson(shared.skills.get(name)) : undefined; },
+    has(name) { return shared.skills.has(name); },
     register(skill) {
       if (!skill || typeof skill !== 'object') throw codedError('HOST_SERVICE_INVALID', 'skill must be an object');
       const name = safeId(skill.name || skill.id, '');
       if (!name) throw codedError('HOST_SERVICE_INVALID', 'skill name is required');
-      if (skills.size >= 128 && !skills.has(name)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar skills');
+      if (shared.skills.size >= 128 && !shared.skills.has(name)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar skills');
       const copy = cloneJson(skill) || {};
       copy.name = name;
-      skills.set(name, copy);
-      return () => { if (skills.get(name) === copy) skills.delete(name); };
+      shared.skills.set(name, copy);
+      let disposed = false;
+      const dispose = track(() => {
+        if (disposed) return;
+        disposed = true;
+        if (shared.skills.get(name) === copy) shared.skills.delete(name);
+      });
+      return dispose;
     },
-    unregister(name) { return skills.delete(name); },
-    delete(name) { return skills.delete(name); },
+    unregister(name) { return shared.skills.delete(name); },
+    delete(name) { return shared.skills.delete(name); },
   };
   const attachmentsService = {
     get() { return null; },
@@ -789,6 +840,50 @@ function createHostServiceAdapters(meta) {
     delete() { return false; },
   };
   return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService };
+}
+
+function hostCallbackUrl() {
+  if (!hostCallbackArg) return null;
+  try {
+    const parsed = new URL(hostCallbackArg);
+    if (parsed.protocol !== 'http:') return null;
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+async function callHostBridge(method, params) {
+  const endpoint = hostCallbackUrl();
+  if (!endpoint) throw codedError('HOST_CALL_UNAVAILABLE', 'host callback is not configured');
+  if (typeof method !== 'string' || !PLUGIN_EVENT_PATTERN.test(method)) {
+    throw codedError('HOST_CALL_INVALID', 'host call method is invalid');
+  }
+  const payload = params === undefined ? {} : params;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(hostCallbackToken ? { 'x-eta-host-token': hostCallbackToken } : {}) },
+      body: JSON.stringify({ method, params: payload }),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch {}
+    if (!response.ok) throw codedError('HOST_CALL_FAILED', `host callback HTTP ${response.status}`);
+    if (!data || data.ok !== true) {
+      throw codedError((data && data.error && data.error.code) || 'HOST_CALL_FAILED', (data && data.error && data.error.message) || 'host call failed');
+    }
+    return data.result === undefined ? null : data.result;
+  } catch (error) {
+    if (error && error.code) throw error;
+    if (error && error.name === 'AbortError') throw codedError('HOST_CALL_TIMEOUT', 'host callback timed out');
+    throw codedError('HOST_CALL_FAILED', String(error && error.message ? error.message : error).slice(0, 200));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
@@ -827,16 +922,24 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   const tools = new Map();
   const promptSections = [];
   const provided = new Map();
+  const isolatedServices = new Map();
   const disposers = [];
   const readyHandlers = [];
   const pendingTasks = [];
   const deferredTasks = new Set();
   const deferredInjects = [];
   const runtimeDependencies = new Set();
-  for (const name of [...moduleInject.required, ...moduleInject.optional]) {
-    if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
-  }
+  const pluginBaseUrl = meta.dir ? pathToFileURL(meta.dir).href : undefined;
+  const storage = createPluginStorage(meta.id);
+  const hostService = {
+    name: 'eta-host',
+    available: () => Boolean(hostCallbackUrl()),
+    call: (method, params) => callHostBridge(method, params),
+  };
   let disposed = false;
+  let rootNode = null;
+  let rootFiber = null;
+  let serviceCounter = 0;
   let config = JSON.parse(JSON.stringify(meta.config || {}));
   const configSchema = (root && root.Config && root.Config['~standard']) ? root.Config
     : ((mod && mod.Config && mod.Config['~standard']) ? mod.Config : null);
@@ -861,60 +964,281 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     error: (...items) => console.error(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
     debug: (...items) => console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
   };
-  const toolsFacade = {
-    register(tool) {
-      const normalized = tool && typeof tool === 'object' && typeof tool.execute !== 'function' && typeof tool.handler === 'function'
-        ? { ...tool, execute: tool.handler }
-        : tool;
-      const checked = validateCordisTool(normalized);
-      if (tools.has(checked.name)) throw codedError('PLUGIN_TOOL_DUPLICATE', `tool already registered: ${checked.name}`);
-      if (tools.size >= PLUGIN_METHOD_LIMIT) throw codedError('PLUGIN_TOOL_LIMIT', 'too many tools');
-      tools.set(checked.name, checked);
-      return () => { tools.delete(checked.name); };
-    },
-    unregister(name) {
-      return tools.delete(name);
-    },
-    list() {
-      return Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
-    },
-  };
-  const systemPromptFacade = {
-    section(section) {
-      if (typeof section === 'string') section = { text: section };
-      if (!section || typeof section !== 'object' || typeof section.text !== 'string') {
-        throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.section requires text');
-      }
-      if (promptSections.length >= 8) throw codedError('PLUGIN_PROMPT_LIMIT', 'too many prompt sections');
-      const entry = {
-        name: typeof section.name === 'string' ? section.name.slice(0, 80) : meta.id,
-        order: Number.isFinite(Number(section.order)) ? Number(section.order) : 0,
-        text: section.text.slice(0, 8000),
-      };
-      promptSections.push(entry);
-      return () => {
-        const index = promptSections.indexOf(entry);
-        if (index >= 0) promptSections.splice(index, 1);
-      };
-    },
-  };
-  const builtinServices = { tools: toolsFacade, systemPrompt: systemPromptFacade, logger, ...createHostServiceAdapters(meta) };
-  // Cordis/DSH 插件可以在运行时动态提供服务；这里不再要求事先在清单里逐个声明。
   const isAllowedService = (name) => typeof name === 'string' && SERVICE_ID_PATTERN.test(name);
-  const canResolveService = (name) => Object.prototype.hasOwnProperty.call(builtinServices, name) ||
-    provided.has(name) || serviceValues.has(name);
-  const resolveService = (name) => {
-    if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${name}`);
-    if (Object.prototype.hasOwnProperty.call(builtinServices, name)) return builtinServices[name];
-    runtimeDependencies.add(name);
-    if (provided.has(name)) return provided.get(name);
-    if (serviceValues.has(name)) return serviceValues.get(name);
-    throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${name}`);
-  };
-  const runDisposers = () => {
-    deferredInjects.length = 0;
-    eventBus.clearPlugin(meta.id);
-    for (const dispose of disposers.slice().reverse()) {
+
+  function serviceKeyForNode(node, name) {
+    for (let cursor = node; cursor; cursor = cursor.parent) {
+      if (cursor.isolateLabels.has(name)) return `${name}\u0000${cursor.isolateLabels.get(name)}`;
+    }
+    return name;
+  }
+
+  function getNodeToolsFacade(node) {
+    if (!node.builtinFacades.tools) {
+      node.builtinFacades.tools = {
+        register(tool) {
+          const normalized = tool && typeof tool === 'object' && typeof tool.execute !== 'function' && typeof tool.handler === 'function'
+            ? { ...tool, execute: tool.handler }
+            : tool;
+          const checked = validateCordisTool(normalized);
+          if (tools.has(checked.name)) throw codedError('PLUGIN_TOOL_DUPLICATE', `tool already registered: ${checked.name}`);
+          if (tools.size >= PLUGIN_METHOD_LIMIT) throw codedError('PLUGIN_TOOL_LIMIT', 'too many tools');
+          tools.set(checked.name, checked);
+          let active = true;
+          const dispose = () => {
+            if (!active) return;
+            active = false;
+            if (tools.get(checked.name) === checked) tools.delete(checked.name);
+            const index = node.disposers.indexOf(dispose);
+            if (index >= 0) node.disposers.splice(index, 1);
+          };
+          node.disposers.push(dispose);
+          return dispose;
+        },
+        unregister(name) {
+          const current = tools.get(name);
+          if (!current) return false;
+          tools.delete(name);
+          return true;
+        },
+        list() {
+          return Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+        },
+      };
+    }
+    return node.builtinFacades.tools;
+  }
+
+  function getNodePromptFacade(node) {
+    if (!node.builtinFacades.systemPrompt) {
+      node.builtinFacades.systemPrompt = {
+        section(section) {
+          if (typeof section === 'string') section = { text: section };
+          if (!section || typeof section !== 'object' || typeof section.text !== 'string') {
+            throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.section requires text');
+          }
+          if (promptSections.length >= 8) throw codedError('PLUGIN_PROMPT_LIMIT', 'too many prompt sections');
+          const entry = {
+            name: typeof section.name === 'string' ? section.name.slice(0, 80) : node.meta.name || meta.id,
+            order: Number.isFinite(Number(section.order)) ? Number(section.order) : 0,
+            text: section.text.slice(0, 8000),
+          };
+          promptSections.push(entry);
+          let active = true;
+          const dispose = () => {
+            if (!active) return;
+            active = false;
+            const index = promptSections.indexOf(entry);
+            if (index >= 0) promptSections.splice(index, 1);
+            const own = node.disposers.indexOf(dispose);
+            if (own >= 0) node.disposers.splice(own, 1);
+          };
+          node.disposers.push(dispose);
+          return dispose;
+        },
+      };
+    }
+    return node.builtinFacades.systemPrompt;
+  }
+
+  function getNodeHostServices(node) {
+    if (!node.hostServices) {
+      node.hostServices = createHostServiceAdapters(meta, pluginHostStore, (disposer) => {
+        if (typeof disposer === 'function') node.disposers.push(disposer);
+      });
+    }
+    return node.hostServices;
+  }
+
+  function applyIntercept(service, configValue) {
+    if (service === null || service === undefined) return service;
+    if (typeof service !== 'object' && typeof service !== 'function') return service;
+    if (typeof configValue === 'function') return configValue(service);
+    if (!configValue || typeof configValue !== 'object') return service;
+    return new Proxy(service, {
+      get(target, prop, receiver) {
+        const base = Reflect.get(target, prop, receiver);
+        const hook = configValue[prop];
+        if (typeof base === 'function' && hook !== undefined) {
+          if (typeof hook === 'function') {
+            return (...args) => hook.call(target, (...nextArgs) => base.apply(target, nextArgs), ...args);
+          }
+          if (hook && typeof hook === 'object') {
+            return (...args) => {
+              if (typeof hook.before === 'function') hook.before.apply(target, args);
+              let result = base.apply(target, args);
+              if (result && typeof result.then === 'function') {
+                let chained = result;
+                if (typeof hook.after === 'function') {
+                  chained = chained.then((resolved) => {
+                    const out = hook.after.call(target, resolved, ...args);
+                    return out === undefined ? resolved : out;
+                  });
+                }
+                if (typeof hook.error === 'function') chained = chained.catch((error) => hook.error.call(target, error, ...args));
+                return chained;
+              }
+              if (typeof hook.after === 'function') {
+                const out = hook.after.call(target, result, ...args);
+                return out === undefined ? result : out;
+              }
+              return result;
+            };
+          }
+        }
+        return base;
+      },
+      set(target, prop, value, receiver) {
+        if (configValue && Object.prototype.hasOwnProperty.call(configValue, prop)) return true;
+        return Reflect.set(target, prop, value, receiver);
+      },
+    });
+  }
+
+  function resolveServiceForNode(node, name, { strict = false } = {}) {
+    if (!isAllowedService(name)) {
+      if (strict) throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${name}`);
+      return { found: false, value: undefined };
+    }
+    let value;
+    let found = false;
+    if (node.injectedValues.has(name)) {
+      value = node.injectedValues.get(name);
+      found = true;
+    } else if (name === 'tools') {
+      value = getNodeToolsFacade(node);
+      found = true;
+    } else if (name === 'systemPrompt') {
+      value = getNodePromptFacade(node);
+      found = true;
+    } else if (name === 'logger') {
+      value = logger;
+      found = true;
+    } else if (name === 'host') {
+      value = hostService;
+      found = true;
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments'].includes(name)) {
+      value = getNodeHostServices(node)[name];
+      found = true;
+    } else {
+      const key = serviceKeyForNode(node, name);
+      if (key === name) {
+        if (provided.has(name)) { value = provided.get(name); found = true; }
+        else if (serviceValues.has(name)) { value = serviceValues.get(name); found = true; }
+      } else if (isolatedServices.has(key)) {
+        value = isolatedServices.get(key);
+        found = true;
+      }
+    }
+    if (!found) {
+      if (strict) throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `service unavailable: ${name}`);
+      return { found: false, value: undefined };
+    }
+    if (!CORDIS_SERVICES.has(name) && !node.injectedValues.has(name)) runtimeDependencies.add(name);
+    let interceptConfig;
+    for (let cursor = node; cursor; cursor = cursor.parent) {
+      if (cursor.intercepts.has(name)) { interceptConfig = cursor.intercepts.get(name); break; }
+    }
+    if (interceptConfig !== undefined) value = applyIntercept(value, interceptConfig);
+    return { found: true, value };
+  }
+
+  function canResolveServiceForNode(node, name) {
+    return resolveServiceForNode(node, name, { strict: false }).found;
+  }
+
+  function createNode(parent, options = {}) {
+    const node = {
+      parent,
+      children: new Set(),
+      meta: Object.assign({}, parent ? parent.meta : {}, options.meta || {}),
+      config: options.config !== undefined ? options.config : (parent ? parent.config : config),
+      isolateLabels: new Map(parent ? parent.isolateLabels : []),
+      intercepts: new Map(parent ? parent.intercepts : []),
+      injectedValues: new Map(),
+      providedRecords: [],
+      disposers: [],
+      readyHandlers: [],
+      pendingTasks: [],
+      builtinFacades: {},
+      hostServices: null,
+      fiber: options.fiber || null,
+      disposed: false,
+      ctx: null,
+    };
+    if (options.isolate) node.isolateLabels.set(options.isolate.name, options.isolate.label);
+    if (options.intercept) node.intercepts.set(options.intercept.name, options.intercept.config);
+    if (options.useArrays) {
+      node.disposers = disposers;
+      node.readyHandlers = readyHandlers;
+      node.pendingTasks = pendingTasks;
+    }
+    node.ctx = createContextProxy(node);
+    if (parent) parent.children.add(node);
+    return node;
+  }
+
+  function createFiberObject(node) {
+    let resolveFn;
+    let rejectFn;
+    let settled = false;
+    const promise = new Promise((resolve, reject) => { resolveFn = resolve; rejectFn = reject; });
+    promise.catch(() => {});
+    const fiber = {
+      name: node.meta.name,
+      config: node.config,
+      ctx: node.ctx,
+      status: 'pending',
+      dispose: async () => {
+        disposeNode(node);
+        if (!settled) {
+          settled = true;
+          fiber.status = 'disposed';
+          rejectFn(codedError('PLUGIN_DISPOSED', 'plugin fiber disposed'));
+        }
+      },
+      then: (onFulfilled, onRejected) => promise.then(onFulfilled, onRejected),
+      catch: (onRejected) => promise.catch(onRejected),
+      finally: (onFinally) => promise.finally(onFinally),
+      _resolve: () => {
+        if (settled) return;
+        settled = true;
+        fiber.status = 'active';
+        resolveFn({
+          ctx: node.ctx,
+          config: node.config,
+          dispose: fiber.dispose,
+          get name() { return fiber.name; },
+          get status() { return fiber.status; },
+          fiber,
+        });
+      },
+      _reject: (error) => {
+        if (settled) return;
+        settled = true;
+        fiber.status = 'failed';
+        rejectFn(error);
+      },
+    };
+    return fiber;
+  }
+
+  function disposeNode(node) {
+    if (!node || node.disposed) return;
+    node.disposed = true;
+    for (const child of Array.from(node.children)) {
+      try { disposeNode(child); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] nested dispose failed`, String(error)); }
+    }
+    node.children.clear();
+    for (const record of node.providedRecords.splice(0)) {
+      if (record.isolated) {
+        if (isolatedServices.get(record.key) === record.value) isolatedServices.delete(record.key);
+      } else {
+        if (provided.get(record.key) === record.value) provided.delete(record.key);
+        if (serviceValues.get(record.key) === record.value) serviceValues.delete(record.key);
+      }
+    }
+    for (const dispose of node.disposers.splice(0).reverse()) {
       try {
         const result = dispose();
         if (result && typeof result.catch === 'function') result.catch((error) => console.warn(`[eta-sidecar:${meta.id}] dispose failed`, String(error)));
@@ -922,9 +1246,15 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         console.warn(`[eta-sidecar:${meta.id}] dispose failed`, String(error));
       }
     }
-    disposers.length = 0;
-  };
-  const injectNamesOf = (deps) => {
+    for (let index = deferredInjects.length - 1; index >= 0; index -= 1) {
+      if (!deferredInjects[index].node || deferredInjects[index].node.disposed) deferredInjects.splice(index, 1);
+    }
+    if (node.fiber && node.fiber.status === 'pending') {
+      node.fiber._reject(codedError('PLUGIN_DISPOSED', 'plugin fiber disposed'));
+    }
+  }
+
+  function injectNamesOf(deps) {
     if (Array.isArray(deps)) return { required: deps, optional: [] };
     if (deps && typeof deps === 'object') {
       const required = deps.required === undefined ? [] : deps.required;
@@ -935,20 +1265,23 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       return { required, optional };
     }
     return { required: [], optional: [] };
-  };
-  const executeInject = (required, optional, callback, availableNames, deferred) => {
-    if (typeof callback !== 'function' || disposed) return;
-    const child = Object.create(ctx);
+  }
+
+  function executeInject(parentNode, required, optional, callback, availableNames, deferred) {
+    if (typeof callback !== 'function' || parentNode.disposed) return;
+    const injectNode = createNode(parentNode, { meta: {}, config: parentNode.config });
     for (const name of availableNames) {
       try {
-        child[name] = resolveService(name);
+        const resolved = resolveServiceForNode(parentNode, name, { strict: true });
+        injectNode.injectedValues.set(name, resolved.value);
       } catch (error) {
         if (!deferred) throw error;
+        disposeNode(injectNode);
         return;
       }
     }
     try {
-      const result = callback(child);
+      const result = callback(injectNode.ctx);
       if (result && typeof result.then === 'function') {
         const tracked = Promise.resolve(result);
         if (deferred) {
@@ -966,170 +1299,330 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       }
       throw error;
     }
-  };
-  const flushDeferred = () => {
+  }
+
+  async function launchNested(node, target, applyFn, depsSatisfied) {
+    const injectSpec = cordisInjectSpec(target);
+    const required = injectSpec.required;
+    const optional = injectSpec.optional;
+    for (const name of [...required, ...optional]) {
+      if (!isAllowedService(name)) {
+        const error = codedError('PLUGIN_SERVICE_UNSUPPORTED', `invalid cordis service: ${String(name)}`);
+        node.fiber._reject(error);
+        disposeNode(node);
+        throw error;
+      }
+      if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
+    }
+    if (!depsSatisfied) {
+      const missing = required.filter((name) => !canResolveServiceForNode(node, name));
+      if (missing.length > 0) {
+        deferredInjects.push({ kind: 'plugin', node, target, applyFn, required, optional });
+        return;
+      }
+    }
+    try {
+      await applyFn(node.ctx, node.config);
+      for (const handler of node.readyHandlers.slice()) await Promise.resolve().then(() => handler());
+      while (node.pendingTasks.length > 0) {
+        const tasks = node.pendingTasks.splice(0);
+        await Promise.all(tasks);
+      }
+      node.fiber._resolve(node.fiber);
+      flushDeferred();
+    } catch (error) {
+      const normalized = error && error.code ? error
+        : codedError('PLUGIN_SETUP_FAILED', String(error && error.message ? error.message : error));
+      node.fiber._reject(normalized);
+      disposeNode(node);
+      console.warn(`[eta-sidecar:${meta.id}] nested plugin failed (${normalized.code || 'PLUGIN_SETUP_FAILED'}): ${String(normalized.message || normalized).slice(0, 200)}`);
+    }
+  }
+
+  function launchNestedPlugin(node, target, applyFn) {
+    launchNested(node, target, applyFn, false).catch(() => {});
+  }
+
+  function flushDeferred() {
     if (disposed) return;
     for (let index = 0; index < deferredInjects.length;) {
       const entry = deferredInjects[index];
-      const missing = entry.required.filter((name) => !canResolveService(name));
+      if (!entry.node || entry.node.disposed) {
+        deferredInjects.splice(index, 1);
+        continue;
+      }
+      const missing = (entry.required || []).filter((name) => !canResolveServiceForNode(entry.node, name));
       if (missing.length > 0) {
         index += 1;
         continue;
       }
       deferredInjects.splice(index, 1);
-      const available = [...new Set([...entry.required, ...entry.optional])].filter(canResolveService);
-      executeInject(entry.required, entry.optional, entry.callback, available, true);
+      if (entry.kind === 'plugin') {
+        launchNested(entry.node, entry.target, entry.applyFn, true).catch(() => {});
+      } else {
+        const available = [...new Set([...(entry.required || []), ...(entry.optional || [])])].filter((name) => canResolveServiceForNode(entry.node, name));
+        executeInject(entry.node, entry.required || [], entry.optional || [], entry.callback, available, true);
+      }
     }
-  };
-  const ctx = {
-    pluginId: meta.id,
-    name: typeof mod.name === 'string' && mod.name ? mod.name : meta.id,
-    config,
-    logger,
-    log: (...items) => logger.info(...items),
-    inject(deps, callback) {
-      const { required, optional } = injectNamesOf(deps);
-      for (const name of [...required, ...optional]) {
-        if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNSUPPORTED', `invalid cordis service: ${String(name)}`);
-        if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
-      }
-      const missingRequired = required.filter((name) => !canResolveService(name));
-      if (missingRequired.length > 0) {
-        if (typeof callback === 'function') deferredInjects.push({ required, optional, callback });
-        return ctx;
-      }
-      const available = [...new Set([...required, ...optional])].filter(canResolveService);
-      executeInject(required, optional, callback, available, false);
-      return ctx;
-    },
-    provide(service, value) {
-      if (!isAllowedService(service)) {
-        throw codedError('PLUGIN_SERVICE_UNDECLARED', `invalid service name: ${String(service)}`);
-      }
-      if (CORDIS_SERVICES.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service name is reserved: ${service}`);
-      if (provided.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service provided twice: ${service}`);
-      const normalized = value === undefined ? null : value;
-      provided.set(service, normalized);
-      flushDeferred();
-      return normalized;
-    },
-    set(service, value) {
-      return ctx.provide(service, value);
-    },
-    service(service) {
-      return resolveService(service);
-    },
-    get(service) {
-      return resolveService(service);
-    },
-    plugin(plugin, nestedConfig) {
-      const target = plugin && plugin.default && typeof plugin.default === 'object' ? plugin.default : plugin;
-      const fn = typeof target === 'function' ? target
-        : (target && typeof target.apply === 'function' ? target.apply.bind(target)
-          : (target && typeof target.setup === 'function' ? target.setup.bind(target) : null));
-      if (!fn) throw codedError('PLUGIN_ENTRY_INVALID', 'ctx.plugin requires a function or module with apply/setup');
-      const child = Object.create(ctx);
-      child.config = nestedConfig === undefined ? config : JSON.parse(JSON.stringify(nestedConfig));
-      const isClass = typeof target === 'function' && /^class\s/.test(Function.prototype.toString.call(target));
-      const result = isClass ? new target(child, child.config) : fn(child, child.config);
-      if (result && typeof result.then === 'function') pendingTasks.push(result);
-      return child;
-    },
-    setTimeout(callback, delay, ...args) {
-      if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'setTimeout requires a function');
-      const timer = setTimeout(() => { try { callback(...args); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] timer failed`, String(error)); } }, Math.max(0, Number(delay) || 0));
-      const dispose = () => clearTimeout(timer);
-      disposers.push(dispose);
-      return dispose;
-    },
-    setInterval(callback, delay, ...args) {
-      if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'setInterval requires a function');
-      const timer = setInterval(() => { try { callback(...args); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] interval failed`, String(error)); } }, Math.max(10, Number(delay) || 10));
-      const dispose = () => clearInterval(timer);
-      disposers.push(dispose);
-      return dispose;
-    },
-    clearTimeout(timer) { return clearTimeout(timer); },
-    clearInterval(timer) { return clearInterval(timer); },
-    effect(callback) {
-      if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'effect requires a function');
-      const result = callback();
-      let active = true;
-      const cleanup = () => {
-        if (!active) return;
-        active = false;
-        if (typeof result === 'function') return result();
-        return undefined;
-      };
-      if (typeof result === 'function') disposers.push(cleanup);
-      return () => {
-        active = false;
-        if (typeof result === 'function') return result();
-        return undefined;
-      };
-    },
-    on(event, handler) {
-      if (typeof event !== 'string' || typeof handler !== 'function') {
-        throw codedError('PLUGIN_LIFECYCLE_INVALID', 'on requires an event name and handler');
-      }
-      if (event === 'dispose') {
-        disposers.push(handler);
-        return () => {
-          const index = disposers.indexOf(handler);
-          if (index >= 0) disposers.splice(index, 1);
-        };
-      }
-      if (event === 'ready') {
-        readyHandlers.push(handler);
-        return () => {
-          const index = readyHandlers.indexOf(handler);
-          if (index >= 0) readyHandlers.splice(index, 1);
-        };
-      }
-      return eventBus.on(meta.id, event, handler);
-    },
-    emit(event, ...args) {
-      return eventBus.emit(meta.id, event, args);
-    },
-    parallel(event, ...args) {
-      return eventBus.parallel(meta.id, event, args);
-    },
-    bail(event, ...args) {
-      return eventBus.bail(meta.id, event, args);
-    },
-    tools: toolsFacade,
-    systemPrompt: systemPromptFacade,
-    storage: createPluginStorage(meta.id),
-  };
-  for (const serviceName of Object.keys(builtinServices)) {
-    if (serviceName in ctx) continue;
-    Object.defineProperty(ctx, serviceName, {
-      enumerable: true,
-      configurable: true,
-      get() { return builtinServices[serviceName]; },
-    });
   }
-  const missingModule = moduleInject.required.filter((name) => !canResolveService(name));
+
+  function createContextProxy(node) {
+    const target = {
+      pluginId: meta.id,
+      logger,
+      storage,
+      log(...items) { logger.info(...items); },
+      inject(deps, callback) {
+        const { required, optional } = injectNamesOf(deps);
+        for (const name of [...required, ...optional]) {
+          if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNSUPPORTED', `invalid cordis service: ${String(name)}`);
+          if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
+        }
+        const missingRequired = required.filter((name) => !canResolveServiceForNode(node, name));
+        if (missingRequired.length > 0) {
+          if (typeof callback === 'function') deferredInjects.push({ kind: 'inject', node, required, optional, callback });
+          return node.ctx;
+        }
+        const available = [...new Set([...required, ...optional])].filter((name) => canResolveServiceForNode(node, name));
+        executeInject(node, required, optional, callback, available, false);
+        return node.ctx;
+      },
+      provide(service, value) {
+        if (!isAllowedService(service)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `invalid service name: ${String(service)}`);
+        if (CORDIS_SERVICES.has(service)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service name is reserved: ${service}`);
+        const key = serviceKeyForNode(node, service);
+        const isolated = key !== service;
+        const map = isolated ? isolatedServices : provided;
+        if (map.has(key)) throw codedError('PLUGIN_SERVICE_DUPLICATE', `service provided twice: ${service}`);
+        const normalized = value === undefined ? null : value;
+        map.set(key, normalized);
+        node.providedRecords.push({ key, value: normalized, isolated });
+        flushDeferred();
+        return normalized;
+      },
+      set(service, value) { return node.ctx.provide(service, value); },
+      service(service) { return resolveServiceForNode(node, service, { strict: true }).value; },
+      get(service) { return resolveServiceForNode(node, service, { strict: true }).value; },
+      extend(metaOverrides) {
+        const child = createNode(node, { meta: metaOverrides && typeof metaOverrides === 'object' ? metaOverrides : {} });
+        return child.ctx;
+      },
+      isolate(name, label) {
+        if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `invalid service name: ${String(name)}`);
+        const tag = label === undefined || label === null ? `isolate-${++serviceCounter}` : String(label).slice(0, 80);
+        const child = createNode(node, { isolate: { name, label: tag } });
+        return child.ctx;
+      },
+      intercept(name, interceptConfig) {
+        if (!isAllowedService(name)) throw codedError('PLUGIN_SERVICE_UNDECLARED', `invalid service name: ${String(name)}`);
+        if (typeof interceptConfig !== 'function' && (!interceptConfig || typeof interceptConfig !== 'object')) {
+          throw codedError('PLUGIN_SERVICE_UNSUPPORTED', 'intercept config must be an object or function');
+        }
+        const child = createNode(node, { intercept: { name, config: interceptConfig } });
+        return child.ctx;
+      },
+      plugin(plugin, nestedConfig) {
+        let target = plugin;
+        if (plugin && (typeof plugin === 'object') && typeof plugin.apply !== 'function' && typeof plugin.setup !== 'function' && plugin.default !== undefined) {
+          target = plugin.default;
+        }
+        let applyFn;
+        if (typeof target === 'function') {
+          const isClass = /^class\s/.test(Function.prototype.toString.call(target));
+          if (isClass) applyFn = (pluginCtx, pluginConfig) => new target(pluginCtx, pluginConfig);
+          else if (typeof target.setup === 'function') applyFn = target.setup.bind(target);
+          else applyFn = target.bind(target);
+        } else if (target && typeof target.apply === 'function') {
+          applyFn = target.apply.bind(target);
+        } else if (target && typeof target.setup === 'function') {
+          applyFn = target.setup.bind(target);
+        }
+        if (!applyFn) throw codedError('PLUGIN_ENTRY_INVALID', 'ctx.plugin requires a function or module with apply/setup');
+        const childConfig = nestedConfig === undefined ? JSON.parse(JSON.stringify(config)) : JSON.parse(JSON.stringify(nestedConfig === null ? {} : nestedConfig));
+        const childNode = createNode(node, {
+          meta: { name: (target && typeof target.name === 'string' && target.name) ? target.name : node.meta.name },
+          config: childConfig,
+        });
+        const fiber = createFiberObject(childNode);
+        childNode.fiber = fiber;
+        launchNestedPlugin(childNode, target, applyFn);
+        return fiber;
+      },
+      setTimeout(callback, delay, ...args) {
+        if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'setTimeout requires a function');
+        const timer = setTimeout(() => { try { callback(...args); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] timer failed`, String(error)); } }, Math.max(0, Number(delay) || 0));
+        let active = true;
+        const dispose = () => {
+          if (!active) return;
+          active = false;
+          clearTimeout(timer);
+          const index = node.disposers.indexOf(dispose);
+          if (index >= 0) node.disposers.splice(index, 1);
+        };
+        node.disposers.push(dispose);
+        return dispose;
+      },
+      setInterval(callback, delay, ...args) {
+        if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'setInterval requires a function');
+        const timer = setInterval(() => { try { callback(...args); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] interval failed`, String(error)); } }, Math.max(10, Number(delay) || 10));
+        let active = true;
+        const dispose = () => {
+          if (!active) return;
+          active = false;
+          clearInterval(timer);
+          const index = node.disposers.indexOf(dispose);
+          if (index >= 0) node.disposers.splice(index, 1);
+        };
+        node.disposers.push(dispose);
+        return dispose;
+      },
+      clearTimeout(timer) { return clearTimeout(timer); },
+      clearInterval(timer) { return clearInterval(timer); },
+      effect(callback) {
+        if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'effect requires a function');
+        const result = callback();
+        let active = true;
+        const cleanup = () => {
+          if (!active) return;
+          active = false;
+          if (typeof result === 'function') return result();
+          return undefined;
+        };
+        if (typeof result === 'function') node.disposers.push(cleanup);
+        return () => {
+          if (!active) return undefined;
+          active = false;
+          const index = node.disposers.indexOf(cleanup);
+          if (index >= 0) node.disposers.splice(index, 1);
+          if (typeof result === 'function') return result();
+          return undefined;
+        };
+      },
+      on(event, handler) {
+        if (typeof event !== 'string' || typeof handler !== 'function') {
+          throw codedError('PLUGIN_LIFECYCLE_INVALID', 'on requires an event name and handler');
+        }
+        if (event === 'dispose') {
+          let active = true;
+          const dispose = () => {
+            if (!active) return;
+            active = false;
+            const index = node.disposers.indexOf(dispose);
+            if (index >= 0) node.disposers.splice(index, 1);
+            if (event === 'dispose') handler();
+          };
+          node.disposers.push(dispose);
+          return () => {
+            if (!active) return;
+            active = false;
+            const index = node.disposers.indexOf(dispose);
+            if (index >= 0) node.disposers.splice(index, 1);
+          };
+        }
+        if (event === 'ready') {
+          let active = true;
+          const dispose = () => {
+            if (!active) return;
+            active = false;
+            const index = node.readyHandlers.indexOf(handler);
+            if (index >= 0) node.readyHandlers.splice(index, 1);
+          };
+          node.readyHandlers.push(handler);
+          return dispose;
+        }
+        const off = eventBus.on(meta.id, event, handler);
+        let active = true;
+        const dispose = () => {
+          if (!active) return;
+          active = false;
+          off();
+          const index = node.disposers.indexOf(dispose);
+          if (index >= 0) node.disposers.splice(index, 1);
+        };
+        node.disposers.push(dispose);
+        return dispose;
+      },
+      emit(event, ...args) { return eventBus.emit(meta.id, event, args); },
+      parallel(event, ...args) { return eventBus.parallel(meta.id, event, args); },
+      bail(event, ...args) { return eventBus.bail(meta.id, event, args); },
+    };
+    const proxy = new Proxy(target, {
+      get(_target, prop, receiver) {
+        if (typeof prop === 'symbol') return Reflect.get(_target, prop, receiver);
+        if (prop === 'then' || prop === 'catch' || prop === 'finally' || prop === 'toJSON' || prop === 'constructor' || prop === 'inspect' || prop === 'valueOf' || prop === 'toString') {
+          return Reflect.get(_target, prop, receiver);
+        }
+        if (prop === 'root') return rootNode.ctx;
+        if (prop === 'fiber') return node.fiber || rootNode.fiber;
+        if (prop === 'config') return node.config;
+        if (prop === 'baseUrl') return node.meta.baseUrl;
+        if (prop === 'name') return node.meta.name || meta.id;
+        if (Object.prototype.hasOwnProperty.call(_target, prop)) return Reflect.get(_target, prop, receiver);
+        if (node.meta && Object.prototype.hasOwnProperty.call(node.meta, prop) && !['isolateLabels', 'intercepts'].includes(prop)) {
+          return node.meta[prop];
+        }
+        const resolved = resolveServiceForNode(node, String(prop), { strict: false });
+        if (resolved.found) return resolved.value;
+        return undefined;
+      },
+      set(_target, prop, value, receiver) {
+        if (prop === 'config') { node.config = value; return true; }
+        return Reflect.set(_target, prop, value, receiver);
+      },
+      has(_target, prop) {
+        if (typeof prop === 'symbol') return prop in _target;
+        if (prop in _target) return true;
+        if (prop === 'root' || prop === 'fiber' || prop === 'config' || prop === 'baseUrl' || prop === 'name') return true;
+        if (node.meta && Object.prototype.hasOwnProperty.call(node.meta, prop)) return true;
+        return resolveServiceForNode(node, String(prop), { strict: false }).found;
+      },
+    });
+    return proxy;
+  }
+
+  const pluginName = (root && typeof root.name === 'string' && root.name) || (mod && typeof mod.name === 'string' && mod.name) || meta.id;
+  rootNode = createNode(null, {
+    meta: { name: pluginName, baseUrl: pluginBaseUrl },
+    config,
+    useArrays: true,
+  });
+  rootFiber = createFiberObject(rootNode);
+  rootNode.fiber = rootFiber;
+  rootNode.ctx.fiber = rootFiber;
+  for (const name of [...moduleInject.required, ...moduleInject.optional]) {
+    if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
+  }
+  const missingModule = moduleInject.required.filter((name) => !canResolveServiceForNode(rootNode, name));
   if (missingModule.length > 0) {
-    runDisposers();
+    disposeNode(rootNode);
+    rootFiber._reject(codedError('PLUGIN_SERVICE_UNAVAILABLE', `required service unavailable: ${missingModule.join(',')}`));
     throw codedError('PLUGIN_SERVICE_UNAVAILABLE', `required service unavailable: ${missingModule.join(',')}`);
   }
   try {
-    await withTimeout(Promise.resolve().then(() => apply(ctx, config)).then(async () => {
-      for (const handler of readyHandlers) await Promise.resolve().then(() => handler());
-      if (pendingTasks.length > 0) await Promise.all(pendingTasks);
+    await withTimeout(Promise.resolve().then(() => apply(rootNode.ctx, config)).then(async () => {
+      for (const handler of rootNode.readyHandlers.slice()) await Promise.resolve().then(() => handler());
+      while (rootNode.pendingTasks.length > 0) {
+        const tasks = rootNode.pendingTasks.splice(0);
+        await Promise.all(tasks);
+      }
     }), meta.timeoutMs, 'PLUGIN_SETUP_TIMEOUT');
   } catch (error) {
-    runDisposers();
-    if (error && error.code) throw error;
-    throw codedError('PLUGIN_SETUP_FAILED', String(error && error.message ? error.message : error));
+    const normalized = error && error.code ? error : codedError('PLUGIN_SETUP_FAILED', String(error && error.message ? error.message : error));
+    rootFiber._reject(normalized);
+    disposeNode(rootNode);
+    eventBus.clearPlugin(meta.id);
+    throw normalized;
   }
   for (const service of meta.provides) {
     if (!provided.has(service)) {
-      runDisposers();
-      throw codedError('PLUGIN_SERVICE_NOT_PROVIDED', `service not provided: ${service}`);
+      const error = codedError('PLUGIN_SERVICE_NOT_PROVIDED', `service not provided: ${service}`);
+      rootFiber._reject(error);
+      disposeNode(rootNode);
+      eventBus.clearPlugin(meta.id);
+      throw error;
     }
   }
+  rootFiber._resolve(rootFiber);
   return {
     meta,
     methods: new Map(),
@@ -1147,9 +1640,11 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       disposed = true;
       const moduleDispose = root && typeof root.dispose === 'function' ? root.dispose : (mod && typeof mod.dispose === 'function' ? mod.dispose : null);
       if (moduleDispose) {
-        try { moduleDispose.call(root && typeof root.dispose === 'function' ? root : mod, ctx); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] module dispose failed`, String(error)); }
+        try { moduleDispose.call(root && typeof root.dispose === 'function' ? root : mod, rootNode.ctx); } catch (error) { console.warn(`[eta-sidecar:${meta.id}] module dispose failed`, String(error)); }
       }
-      runDisposers();
+      deferredInjects.length = 0;
+      disposeNode(rootNode);
+      eventBus.clearPlugin(meta.id);
     },
   };
 }
@@ -1870,6 +2365,7 @@ async function loadPlugins(root, { reset = true } = {}) {
   }
   if (reset) {
     await disposeAllRuntimes();
+    resetHostStore();
     pluginEventBus = createPluginEventBus();
     pluginStats.clear();
   }
@@ -2089,7 +2585,7 @@ const server = http.createServer((req, res) => {
       } else if (method === 'js.eval') {
         send(res, 200, { ok: true, result: runEval(params) });
       } else if (method === 'plugins.list') {
-        send(res, 200, { ok: true, result: { plugins: listPlugins(), count: pluginStates.length } });
+        send(res, 200, { ok: true, result: { plugins: listPlugins(), count: pluginStates.length, hostServices: createHostServiceSnapshot() } });
       } else if (method === 'plugins.invoke') {
         send(res, 200, { ok: true, result: await invokePlugin(params) });
       } else if (method === 'plugins.invokeTool') {
