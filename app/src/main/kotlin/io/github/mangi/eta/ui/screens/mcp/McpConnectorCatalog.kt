@@ -2847,6 +2847,7 @@ internal object McpConnectorCatalog {
         text: String,
         connectedEndpoints: Set<String>,
         connectedNames: Set<String>,
+        resolvedNames: Map<String, String> = emptyMap(),
     ): ConnectorSuggestionMatch? {
         val haystack = text.take(4000)
         if (haystack.length < 2) return null
@@ -2856,31 +2857,30 @@ internal object McpConnectorCatalog {
                 !isConnected(entry, connectedEndpoints) &&
                     connectedNames.none { it.trim().equals(displayName, ignoreCase = true) }
             }
-            .mapNotNull { entry -> matchConnectorTerm(entry, haystack)?.let { ConnectorSuggestionMatch(entry, it) } }
+            .mapNotNull { entry -> matchConnectorTerm(entry, resolvedNames[entry.id], haystack)?.let { ConnectorSuggestionMatch(entry, it) } }
             .sortedByDescending { it.term.length }
             .firstOrNull()
     }
 
-    private fun matchConnectorTerm(entry: McpConnectorEntry, text: String): String? {
-        val allowIntrinsicMatch = entry.descriptionRes == null || entry.id !in BUILTIN_GENERIC_IDS
+    /**
+     * 只匹配用户明确点名的连接器名或 ID，不使用插件 keywords、通用别名或语义猜测，
+     * 避免聊天界面因为一个营销词就被插件抢占推荐位。
+     */
+    private fun matchConnectorTerm(entry: McpConnectorEntry, resolvedName: String?, text: String): String? {
+        if (entry.id in BUILTIN_GENERIC_IDS) return null
         val terms = buildList {
-            addAll(entry.keywords)
-            addAll(BUILTIN_RECOMMENDATION_KEYWORDS[entry.id].orEmpty())
-            if (allowIntrinsicMatch) {
-                if (entry.name.length >= 2) add(entry.name)
-                if (entry.id.length >= 2) {
-                    add(entry.id)
-                    add(entry.id.replace('_', ' '))
-                }
+            if (resolvedName.orEmpty().length >= 2) add(resolvedName.orEmpty())
+            if (entry.name.length >= 2) add(entry.name)
+            if (entry.id.length >= 2) {
+                add(entry.id)
+                add(entry.id.replace('_', ' '))
             }
         }.map { it.trim() }
             .filter { it.length >= 2 }
             .distinctBy { it.lowercase(java.util.Locale.ROOT) }
         return terms.firstOrNull { term ->
             if (term.all { it.code < 128 }) {
-                Regex(
-                    "(?i)(?<![A-Za-z0-9])" + Regex.escape(term) + "(?![A-Za-z0-9])"
-                ).containsMatchIn(text)
+                Regex("(?i)(?<![A-Za-z0-9])" + Regex.escape(term) + "(?![A-Za-z0-9])").containsMatchIn(text)
             } else {
                 text.contains(term, ignoreCase = true)
             }

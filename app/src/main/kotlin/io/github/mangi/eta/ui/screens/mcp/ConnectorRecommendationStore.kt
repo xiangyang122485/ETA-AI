@@ -23,7 +23,10 @@ internal class ConnectorRecommendationStore(context: Context) {
             servers.filter { !it.isStdio }.map { it.url }
         )
         val connectedNames = servers.map { it.name }.toSet()
-        val match = McpConnectorCatalog.recommendFor(prompt, endpoints, connectedNames) ?: return null
+        val resolvedNames = McpConnectorCatalog.ALL.associate { entry ->
+            entry.id to (entry.nameRes?.let { appContext.getString(it) } ?: entry.name)
+        }
+        val match = McpConnectorCatalog.recommendFor(prompt, endpoints, connectedNames, resolvedNames) ?: return null
         val id = match.entry.id
         if (prefs.getBoolean(dismissedKey(id), false)) return null
         val lastForId = prefs.getLong(shownKey(id), 0L)
