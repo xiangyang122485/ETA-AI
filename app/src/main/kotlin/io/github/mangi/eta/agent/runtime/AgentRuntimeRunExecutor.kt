@@ -1271,22 +1271,6 @@ internal class AgentRuntimeRunExecutor(
                         }
                     },
                 ),
-                finalCheckNudge = { hadToolFailure ->
-                    val plan = planLedger.load()
-                    when {
-                        plan != null && plan.unfinished -> buildString {
-                            append("收尾自检：计划账还有未完成项。\n")
-                            append(plan.render())
-                            append("\n请逐项核对：确实完成的用 task_plan 更新为 done；")
-                            append("无法继续的改为 blocked 并在最终答复里说明原因；")
-                            append("有剩下的工作就继续做，做完再答复。")
-                        }
-                        hadToolFailure ->
-                            "收尾自检：上一批工具调用中有失败。请确认目标是否真的达成：" +
-                                "未达成就继续处理或换一种方法；仍未解决的在最终答复里说明失败点和已完成的进展。"
-                        else -> null
-                    }
-                },
             ) { event ->
                 when (event) {
                     is AgentEvent.RoundStarted -> evidenceCollector.roundStarted(event.round)

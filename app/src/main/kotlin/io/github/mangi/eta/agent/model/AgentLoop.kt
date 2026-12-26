@@ -592,8 +592,6 @@ internal class AgentLoop(
                 appendToolImages(round, outcomes)
                 publishTranscript()
                 lastBatchHadFailure = outcomes.any { !traceFormatter.isSuccessResult(it.result) }
-                maybeInjectReflection(outcomes)
-                maybeInjectBudgetNotice()
                 round += 1
                 continue
             }
@@ -628,40 +626,7 @@ internal class AgentLoop(
 
             publishTranscript()
 
-            // #159 装机实测：正文答"我记下了"，服务商同一轮回 tools=0，提示词推不动最后一步。
-            // 收尾核对一次——声称已记录但本轮没有任何记忆写入工具真正执行，就补一轮：要么现在调用，要么明说没记。
-            if (
-                !memoryCommitChecked &&
-                !memoryCommitToolRan &&
-                purpose.allowsTools &&
-                AgentMemoryCommitGuard.writeToolNames.any { it in availableToolNames } &&
-                AgentMemoryCommitGuard.claimsCommit(content)
-            ) {
-                memoryCommitChecked = true
-                appendMessage(
-                    AgentConversationCodec.userTextMessage(AgentMemoryCommitGuard.nudgeMessage())
-                        .put("_eta_message_id", "user-$operationId-memory-check-${++supplementIndex}"),
-                )
-                context.userAppended()
-                round += 1
-                continue
-            }
-
-            // 长任务的收尾自检：计划账还有未完成项、或上一批工具失败时，再补一轮让模型核对。
-            // 每次运行只触发一次，下一轮仍要结束就照常结束，不在这里拦死。
-            if (!finalCheckDone && purpose.allowsTools) {
-                finalCheckDone = true
-                val nudge = finalCheckNudge(lastBatchHadFailure)
-                if (!nudge.isNullOrBlank()) {
-                    appendMessage(
-                        AgentConversationCodec.userTextMessage(nudge)
-                            .put("_eta_message_id", "user-$operationId-final-check-${++supplementIndex}"),
-                    )
-                    context.userAppended()
-                    round += 1
-                    continue
-                }
-            }
+            // 自动收尾自检与记忆补写不再注入伪造用户消息；模型自然结束就直接结束。
 
             if (purpose.allowsTools) context.compact(final = true)
             onEvent(AgentEvent.RunFinished(round = round, contentChars = content.length))

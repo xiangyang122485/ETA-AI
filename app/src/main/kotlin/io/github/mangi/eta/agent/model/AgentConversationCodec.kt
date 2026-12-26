@@ -201,6 +201,22 @@ internal object AgentConversationCodec {
     fun encodeConversationCheckpoint(messages: List<AgentModelClient.ConversationMessage>): String =
         encodeTranscriptForStorage(messages)
 
+    /**
+     * 旧版本运行时会往用户消息里塞入伪造的“系统核对/收尾自检/预算提醒/反思”提示；
+     * 这些消息的正文会被模型当作用户亲口要求，导致莫名总结或续写。新请求里不再注入，
+     * 同时把旧会话历史里的这类残留过滤掉，避免污染继续传播。
+     */
+    fun isLegacyInjectedNudge(message: AgentModelClient.ConversationMessage): Boolean {
+        if (message.role != "user") return false
+        val id = message.messageId
+        if (id.isBlank()) return false
+        return id.contains("-memory-check-") ||
+            id.contains("-final-check-") ||
+            id.contains("-reflection-") ||
+            id.contains("-budget-") ||
+            id.endsWith("-compaction-warning")
+    }
+
     fun decodeTranscript(raw: String?): List<AgentModelClient.ConversationMessage> =
         if (raw.isNullOrBlank()) {
             emptyList()
