@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -240,6 +242,7 @@ private fun PlanCapsule(
     modifier: Modifier = Modifier,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    var anchorHeightPx by remember { mutableIntStateOf(0) }
     val anchor = rememberGlassPopupAnchor()
     val total = plan.items.size
     val done = plan.items.count { it.status == PlanStatus.DONE }
@@ -326,6 +329,7 @@ private fun PlanCapsule(
     }
     Box(
         modifier = modifier
+            .onSizeChanged { anchorHeightPx = it.height }
             .glassPopupAnchor(anchor = anchor, cornerRadius = 16.dp)
             .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f))
             .clip(RoundedCornerShape(16.dp))
@@ -345,7 +349,8 @@ private fun PlanCapsule(
             anchor = anchor,
             anchorContent = content,
             backdrop = backdrop,
-            estimatedHeight = (plan.items.size.coerceIn(1, 7) * 29 + 96 + if (subagents.isNotEmpty()) 36 else 0).dp,
+            anchorHeightPx = anchorHeightPx,
+            estimatedHeight = (plan.items.size * 29 + (plan.items.size - 1).coerceAtLeast(0) * 2 + 72 + if (subagents.isNotEmpty()) 44 else 0).dp,
             content = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -565,6 +570,7 @@ private fun SubagentCapsule(
     backdrop: Backdrop?,
 ) {
     var open by remember { mutableStateOf(false) }
+    var anchorHeightPx by remember { mutableIntStateOf(0) }
     val anchor = rememberGlassPopupAnchor()
     val label = stringResource(R.string.agent_status_subagent_capsule, subagents.size)
     val content: @Composable () -> Unit = {
@@ -591,6 +597,7 @@ private fun SubagentCapsule(
     }
     Box(
         modifier = Modifier
+            .onSizeChanged { anchorHeightPx = it.height }
             .glassPopupAnchor(anchor = anchor, cornerRadius = 16.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (open) activePillBackground() else MiuixTheme.colorScheme.surfaceContainer)
@@ -609,7 +616,8 @@ private fun SubagentCapsule(
             anchor = anchor,
             anchorContent = content,
             backdrop = backdrop,
-            estimatedHeight = (subagents.size.coerceIn(1, 6) * 44 + 52).dp,
+            anchorHeightPx = anchorHeightPx,
+            estimatedHeight = (subagents.size * 44 + 52).dp,
             content = {
                 Text(
                     text = stringResource(R.string.agent_status_subagent_title),
@@ -702,16 +710,21 @@ private fun CapsulePopup(
     anchor: GlassPopupAnchor,
     anchorContent: @Composable () -> Unit,
     backdrop: Backdrop?,
+    anchorHeightPx: Int,
     estimatedHeight: Dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // GlassTransformPopup 的 gap 是“面板顶边相对锚点顶边”的位移：
-    // 面板在上方展开时，需要传 -(面板高度 + 与锚点的间距)，否则会从锚点顶边向下盖住输入框。
+    // 面板在上方展开时，底边对齐原胶囊底边（即锚点底边），只替换胶囊所在的一格高度。
     var measuredHeightPx by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
-    val clearancePx = with(density) { 10.dp.toPx() }
+    val resolvedAnchorHeightPx = if (anchorHeightPx > 0) {
+        anchorHeightPx.toFloat()
+    } else {
+        with(density) { 34.dp.toPx() }
+    }
     val effectiveHeightPx = if (measuredHeightPx > 0f) measuredHeightPx else with(density) { estimatedHeight.toPx() }
-    val aboveGap = with(density) { -((effectiveHeightPx + clearancePx) / density.density).dp }
+    val aboveGap = with(density) { -((effectiveHeightPx - resolvedAnchorHeightPx) / density.density).dp }
     val overlayBackdrop = currentGlassOverlayBackdrop() ?: backdrop
     if (overlayBackdrop != null) {
         TopLayer {
