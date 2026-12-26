@@ -1,0 +1,10 @@
+{
+  "name": "corpus-service-cjs",
+  "version": "0.1.0",
+  "main": "lib/index.cjs",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.0",
+    "@deepseek-ai/schemastery": "^4.0.0",
+    "cordis": "^4.0.0"
+  }
+}
