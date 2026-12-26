@@ -76,7 +76,7 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
 - 侧车默认关闭，设置页关闭开关即停止内置进程、注销并释放调用面；主内核在侧车不可用、超时或熔断时直接返回结构化错误，不阻塞聊天主链路。
 - `js.eval` 默认关闭；即使开启也只在侧车 Linux 进程中同步执行，且仍受插件 `sidecar` 能力、方法白名单、限流与熔断约束。
 - 侧车插件模块运行在 Node 进程中，拥有 Node 进程本身的文件与网络能力；`sidecar_plugin` 是高风险能力，只应授予可信来源，且不要把它当作 V8 隔离沙箱。内置模式由宿主管理 `/opt/eta-sidecar/plugins`，手工放入该目录的模块可能被下次部署清理；外部回环模式由用户自行管理 `--plugins` 目录。
-- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持 `ctx.provide/set/service/get/inject/effect/on/emit/plugin/config`、`ctx.tools`、`ctx.systemPrompt`、`ctx.logger`、`ctx.storage`、`ctx.setTimeout/setInterval`、`ready`/`dispose` 生命周期与跨插件事件协作，支持运行时动态提供服务、CJS/ESM 入口、保留 `package.json`、按包内 `node_modules` 解析依赖与 `.node`/`.wasm` 原生扩展；可对缺失依赖执行 npm 安装。边界：不实现完整 Cordis 类型系统/服务作用域隔离、不自动安装原生编译工具链、不保证任意第三方原生插件 ABI 匹配、不兼容所有 DSH 宿主专有 API；按插件增量重载与依赖传播已支持（见 r89 章节），未提供插件级文件/网络权限沙箱。
+- 侧车插件图支持 `setup(ctx)` 原生模块与 Cordis 风格 `apply(ctx)` 模块；Cordis 兼容层支持 `ctx.provide/set/service/get/inject/effect/on/emit/plugin/config`、`ctx.tools`、`ctx.systemPrompt`、`ctx.logger`、`ctx.storage`、`ctx.setTimeout/setInterval`、`ready`/`dispose` 生命周期与跨插件事件协作，支持运行时动态提供服务、CJS/ESM 入口、保留 `package.json`、按包内 `node_modules` 解析依赖与 `.node`/`.wasm` 原生扩展；可对缺失依赖执行 npm 安装。边界：不实现完整 Cordis 类型系统/服务作用域隔离、不自动安装原生编译工具链、不保证任意第三方原生插件 ABI 匹配、不提供完整远端 DSH 宿主专有 API（sessions/agents/subagents/skills/attachments 为进程内适配）；按插件增量重载与依赖传播已支持（见 r89 章节），未提供插件级文件/网络权限沙箱。
 - DSH 风格压缩包由 `DshPackageCompat` 提取声明式 Skills/Prompts，并在入口是 ESM Cordis 模块时连同同包相对模块打包为兼容侧车包，自动生成可静态识别的 `sidecarTools`；npm 依赖树、动态注册和宿主专有 API 不会自动搬运。动态工具或需要调整风险等级/命名时，可在 ETAP 清单中显式声明或覆盖 `sidecarTools`。
 - r23 侧车增强
   - 多文件模块包：入口与相对导入模块按原相对路径部署到 `pkg__<owner>__<pluginId>/`，侧车模块加载器支持嵌套入口与 `package.json type=module`；ETAP 加载器、部署器与开发套件同步校验文件数量、单文件与总大小上限。
@@ -131,4 +131,12 @@ Eta 的主内核仍然是 Kotlin + V8（独立隔离进程），负责插件运�
   - 侧车会在影子目录的 `node_modules/` 注入缺失的 DSH/Cordis 兼容包（真实包优先，不覆盖已有依赖）：`@deepseek-ai/dsh-tools`（`defineTool`/`registerTool`/`tool`）、`@deepseek-ai/cordis`、`cordis`、`@cordisjs/core`（`Service`/`Context`/`definePlugin`）与 `schemastery`（可调用链式 `Schema` 占位），同时提供 ESM/CJS 入口与 `exports` 条件；DSH 插件无需先安装 peerDependencies 即可解析这些模块。
   - `ctx.plugin` 支持类构造函数（`class X extends Service` 会以 `new X(childCtx, config)` 实例化），`Service` 兼容包构造时自动调用 `ctx.provide(name, this)`；`ctx.tools.register` 支持 `handler` 别名，并把扁平参数对象归一化为 `{type:"object",properties,required}`；`ctx.systemPrompt.section` 返回可移除该提示段的 disposer。
   - 边界：这些兼容包只补齐 DSH/Cordis 常用运行时入口，不实现完整 DSH 宿主专有服务（如远端任务编排、宿主 UI 扩展等）；插件仍拥有 Node 进程文件/网络权限。
-- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、完整 Cordis 服务作用域与 DSH 宿主专有 API 适配；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。
+- r91 DSH 真实插件兼容性收口
+  - 新增可复用的真实 DSH/Cordis 样本集 `integrations/dsh-corpus/`（ESM `defineTool` 工具插件、CJS `Service` + `Config` 计数插件、`cordis.patch.yml` + 宿主服务适配插件）以及端到端回归 `sidecar/node/dsh-corpus.test.mjs`；测试同时加载真实的 `integrations/dsh-eta-bridge/`，通过本地假 MCP 服务验证 `eta_mcp_list` 真实调用链。
+  - 模块入口兼容扩展：Cordis 插件包可直接默认导出类（`export default class X extends Service` / CJS `module.exports = class X extends Service`）或函数插件；类以 `new X(ctx, config)` 实例化。侧车 `SERVICE_ID_PATTERN` 放宽为允许 `camelCase` Cordis 服务名（如 `corpusCounter`）。
+  - `schemastery` 与 `@deepseek-ai/schemastery` 兼容包升级为轻量可校验实现：支持 `object/array/natural/string/boolean/const/dict/tuple/transform/lazy` 等工厂与链式 `required/default/description`，实现 `~standard.validate`（应用默认值、收集 issues、校验类型）；Cordis 模块/类导出的 `Config` schema 会在实例化前自动校验并应用默认值，非法配置返回 `PLUGIN_CONFIG_INVALID`。
+  - 新增内置 DSH 宿主服务适配层：`ctx.sessions`（内存会话/事件追加，最多 128 个会话、每个 512 条事件）、`ctx.agents`（内存注册表，最多 128 个）、`ctx.subagents`（provider 注册表，`spawn` 无可用 provider 时返回 `HOST_SERVICE_UNAVAILABLE`）、`ctx.skills`（内存技能注册表）、`ctx.attachments`（只读空实现）；这些服务在 Cordis 模块顶层 `inject` 与运行时 `ctx.inject` 中可直接解析，且不允许插件覆盖；数据为插件进程内内存态，不伪造远端宿主能力。
+  - DSH 转换器 `DshPackageCompat` 新增 `cordis.patch.yml` 解析：读取 `dsh.bundle.patch` 声明或默认 `cordis.patch.yml`，按 `insert` 行匹配本包 `name`/`id`，解析 `config` 中的标量、引号字符串、内联数组与嵌套对象，忽略 `!!js` 表达式；匹配到的配置作为 `sidecarPlugins[].config` 默认值（≤ 8 KiB），仍可被宿主侧插件配置覆盖。转换器静态提取 `inject`/`provides` 时过滤全部内置服务（含新增宿主适配服务）。
+  - 原生依赖仍按 `installDependencies + allowInstallScripts` 走 npm 安装/编译；rootfs 工具链可用性继续由 `node.diagnostics` 报告，不自动安装系统编译工具链。
+  - 新增 `app/src/test/kotlin/io/github/mangi/eta/plugin/DshCorpusCompatTest.kt` 校验样本包转换、入口/清单与 patch 配置提取。
+- 可扩展方向：按能力路由、侧车插件市场、原生模块编译缓存、完整 Cordis 服务作用域隔离与更多 DSH 宿主服务适配；这些都在同一 `EtaSidecarKernel` 契约之下，不改主内核。

@@ -1,0 +1,10 @@
+- insert:
+  - id: corpus-config-patch
+    name: corpus-config-patch
+    config:
+      workspace: "/tmp/corpus-default"
+      maxDepth: 5
+      retries: 2
+      mode: "safe"
+      enabled: true
+      tags: ["alpha", "beta"]

@@ -52,7 +52,7 @@ const PLUGIN_METHOD_LIMIT = 16;
 const PLUGIN_SERVICE_LIMIT = 8;
 const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9._-]{1,63}$/;
 const PLUGIN_ENTRY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9@._+-]{0,79}(\/[a-zA-Z0-9][a-zA-Z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs)$/;
-const SERVICE_ID_PATTERN = /^[a-z][a-z0-9._-]{1,79}$/;
+const SERVICE_ID_PATTERN = /^[A-Za-z][A-Za-z0-9._-]{0,79}$/;
 const PLUGIN_METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_TOOL_PATTERN = /^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$/;
 const PLUGIN_EVENT_PATTERN = /^[a-zA-Z][a-zA-Z0-9._:-]{0,63}$/;
@@ -64,7 +64,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 function codedError(code, message) {
@@ -683,12 +683,133 @@ function createPluginEventBus() {
   };
 }
 
+function createHostServiceAdapters(meta) {
+  const sessions = new Map();
+  const agents = new Map();
+  const skills = new Map();
+  const providers = new Map();
+  let counter = 0;
+  const safeId = (value, fallback) => {
+    const id = typeof value === 'string' && value.trim() ? value.trim().slice(0, 100) : fallback;
+    return id;
+  };
+  const cloneJson = (value) => {
+    try { return JSON.parse(JSON.stringify(value === undefined ? null : value)); } catch { return null; }
+  };
+  const sessionsService = {
+    get(id) { return sessions.get(id) || undefined; },
+    has(id) { return sessions.has(id); },
+    list() { return Array.from(sessions.values()).map((session) => session.snapshot()); },
+    create(options = {}) {
+      if (sessions.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar sessions');
+      const id = safeId(options && options.id, `session-${++counter}`);
+      if (sessions.has(id)) throw codedError('HOST_SERVICE_DUPLICATE', `session already exists: ${id}`);
+      let seq = 0;
+      const events = [];
+      const session = {
+        id,
+        meta: cloneJson(options && options.meta) || {},
+        createdAt: Date.now(),
+        append(type, data) {
+          if (events.length >= 512) events.shift();
+          const event = { type: String(type || 'event').slice(0, 80), seq: ++seq, time: Date.now(), data: cloneJson(data) };
+          events.push(event);
+          return event;
+        },
+        get events() { return events.map((event) => cloneJson(event)); },
+        snapshot() { return { id, meta: cloneJson(session.meta) || {}, createdAt: session.createdAt, events: events.map((event) => cloneJson(event)) }; },
+        close() { sessions.delete(id); },
+      };
+      sessions.set(id, session);
+      return session;
+    },
+    delete(id) { return sessions.delete(id); },
+    close(id) { return sessions.delete(id); },
+  };
+  const agentsService = {
+    list() { return Array.from(agents.values()).map((agent) => cloneJson(agent)); },
+    get(id) { return agents.has(id) ? cloneJson(agents.get(id)) : undefined; },
+    has(id) { return agents.has(id); },
+    register(agent) {
+      if (!agent || typeof agent !== 'object') throw codedError('HOST_SERVICE_INVALID', 'agent must be an object');
+      const id = safeId(agent.id || agent.name, '');
+      if (!id) throw codedError('HOST_SERVICE_INVALID', 'agent id is required');
+      if (agents.size >= 128 && !agents.has(id)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar agents');
+      const copy = cloneJson(agent) || {};
+      copy.id = id;
+      agents.set(id, copy);
+      return () => { if (agents.get(id) === copy) agents.delete(id); };
+    },
+    unregister(id) { return agents.delete(id); },
+    delete(id) { return agents.delete(id); },
+  };
+  const providersService = {
+    list() { return Array.from(providers.keys()).sort(); },
+    get(name) { return providers.get(name); },
+    has(name) { return providers.has(name); },
+    registerProvider(provider) {
+      if (!provider || typeof provider !== 'object') throw codedError('HOST_SERVICE_INVALID', 'provider must be an object');
+      const name = safeId(provider.name || provider.id, '');
+      if (!name) throw codedError('HOST_SERVICE_INVALID', 'provider name is required');
+      providers.set(name, provider);
+      return () => { if (providers.get(name) === provider) providers.delete(name); };
+    },
+    unregister(name) { return providers.delete(name); },
+    async spawn(request) {
+      const name = safeId(request && (request.provider || request.providerName), 'spawn');
+      const provider = providers.get(name);
+      if (!provider || typeof provider.spawn !== 'function') {
+        throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent provider unavailable: ${name}`);
+      }
+      return provider.spawn(request);
+    },
+  };
+  const skillsService = {
+    list() { return Array.from(skills.values()).map((skill) => cloneJson(skill)); },
+    get(name) { return skills.has(name) ? cloneJson(skills.get(name)) : undefined; },
+    has(name) { return skills.has(name); },
+    register(skill) {
+      if (!skill || typeof skill !== 'object') throw codedError('HOST_SERVICE_INVALID', 'skill must be an object');
+      const name = safeId(skill.name || skill.id, '');
+      if (!name) throw codedError('HOST_SERVICE_INVALID', 'skill name is required');
+      if (skills.size >= 128 && !skills.has(name)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar skills');
+      const copy = cloneJson(skill) || {};
+      copy.name = name;
+      skills.set(name, copy);
+      return () => { if (skills.get(name) === copy) skills.delete(name); };
+    },
+    unregister(name) { return skills.delete(name); },
+    delete(name) { return skills.delete(name); },
+  };
+  const attachmentsService = {
+    get() { return null; },
+    has() { return false; },
+    list() { return []; },
+    put() { throw codedError('HOST_SERVICE_UNAVAILABLE', 'attachments are read-only in the sidecar'); },
+    delete() { return false; },
+  };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService };
+}
+
 async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   eventBus.activatePlugin(meta.id);
   const defaultObject = mod && mod.default && typeof mod.default === 'object' && !Array.isArray(mod.default) ? mod.default : null;
-  const root = defaultObject && typeof mod.apply !== 'function' && typeof mod.setup !== 'function' ? defaultObject : mod;
-  const apply = root && typeof root.apply === 'function' ? root.apply.bind(root)
-    : (mod && typeof mod.apply === 'function' ? mod.apply.bind(mod) : null);
+  const defaultFunction = mod && typeof mod.default === 'function' && typeof mod.apply !== 'function' && typeof mod.setup !== 'function' ? mod.default : null;
+  const root = defaultObject && typeof mod.apply !== 'function' && typeof mod.setup !== 'function' ? defaultObject
+    : (defaultFunction || mod);
+  let apply = null;
+  if (root && typeof root === 'function') {
+    if (typeof root.setup === 'function') {
+      apply = root.setup.bind(root);
+    } else {
+      const isClass = /^class\s/.test(Function.prototype.toString.call(root));
+      apply = isClass ? ((pluginCtx, pluginConfig) => new root(pluginCtx, pluginConfig)) : root.bind(root);
+    }
+  } else if (root && typeof root.apply === 'function') {
+    apply = root.apply.bind(root);
+  } else if (mod && typeof mod.apply === 'function') {
+    apply = mod.apply.bind(mod);
+  }
   if (!apply) throw codedError('PLUGIN_ENTRY_INVALID', 'cordis entry must export apply(ctx, config)');
   const injectParts = [cordisInjectSpec(root), cordisInjectSpec(mod)];
   const moduleInject = {
@@ -716,7 +837,24 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     if (!CORDIS_SERVICES.has(name)) runtimeDependencies.add(name);
   }
   let disposed = false;
-  const config = JSON.parse(JSON.stringify(meta.config || {}));
+  let config = JSON.parse(JSON.stringify(meta.config || {}));
+  const configSchema = (root && root.Config && root.Config['~standard']) ? root.Config
+    : ((mod && mod.Config && mod.Config['~standard']) ? mod.Config : null);
+  if (configSchema && configSchema['~standard'] && typeof configSchema['~standard'].validate === 'function') {
+    let validated;
+    try {
+      validated = await configSchema['~standard'].validate(config);
+    } catch (error) {
+      throw codedError('PLUGIN_CONFIG_INVALID', String(error && error.message ? error.message : error).slice(0, 300));
+    }
+    if (validated && Array.isArray(validated.issues) && validated.issues.length > 0) {
+      const detail = validated.issues.map((issue) => String(issue && issue.message ? issue.message : issue)).join('; ');
+      throw codedError('PLUGIN_CONFIG_INVALID', detail.slice(0, 300));
+    }
+    if (validated && validated.value !== undefined && validated.value !== null && typeof validated.value === 'object') {
+      config = JSON.parse(JSON.stringify(validated.value));
+    }
+  }
   const logger = {
     info: (...items) => console.log(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
     warn: (...items) => console.warn(`[eta-sidecar:${meta.id}]`, ...items.map(String)),
@@ -760,7 +898,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       };
     },
   };
-  const builtinServices = { tools: toolsFacade, systemPrompt: systemPromptFacade, logger };
+  const builtinServices = { tools: toolsFacade, systemPrompt: systemPromptFacade, logger, ...createHostServiceAdapters(meta) };
   // Cordis/DSH 插件可以在运行时动态提供服务；这里不再要求事先在清单里逐个声明。
   const isAllowedService = (name) => typeof name === 'string' && SERVICE_ID_PATTERN.test(name);
   const canResolveService = (name) => Object.prototype.hasOwnProperty.call(builtinServices, name) ||
@@ -963,6 +1101,14 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     systemPrompt: systemPromptFacade,
     storage: createPluginStorage(meta.id),
   };
+  for (const serviceName of Object.keys(builtinServices)) {
+    if (serviceName in ctx) continue;
+    Object.defineProperty(ctx, serviceName, {
+      enumerable: true,
+      configurable: true,
+      get() { return builtinServices[serviceName]; },
+    });
+  }
   const missingModule = moduleInject.required.filter((name) => !canResolveService(name));
   if (missingModule.length > 0) {
     runDisposers();
@@ -1062,47 +1208,311 @@ function definePlugin(plugin) { return plugin; }
 module.exports = { Service, Context, definePlugin };
 `;
 
-const SCHEMASTERY_SHIM_ESM = `function createSchema() {
-  const target = function Schema(value) { return value; };
-  const proxy = new Proxy(target, {
-    get(_target, prop) {
-      if (prop === 'then') return undefined;
-      if (prop === 'default') return proxy;
-      if (prop === Symbol.toPrimitive) return () => 'Schema';
-      return (..._args) => createSchema();
-    },
-    apply(_target, _thisArg, args) { return args.length > 0 ? args[0] : {}; },
-    construct() { return createSchema(); },
-  });
-  return proxy;
+const SCHEMASTERY_SHIM_ESM = `function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-export const Schema = createSchema();
+const FACTORY_METHODS = new Set(['string', 'number', 'natural', 'percent', 'boolean', 'date', 'regExp', 'array', 'dict', 'tuple', 'object', 'union', 'intersect', 'transform', 'lazy', 'const', 'from', 'is', 'any', 'never', 'extend']);
+function validateSchema(spec, value, path) {
+  path = path || '$';
+  if (value === undefined) {
+    if (spec && Object.prototype.hasOwnProperty.call(spec, 'default')) {
+      const dv = spec.default;
+      return { value: typeof dv === 'function' ? dv() : dv };
+    }
+    if (spec && spec.required) return { issues: [{ message: path + ' is required' }] };
+    return { value: undefined };
+  }
+  if (spec && spec.kind === 'object' && spec.shape) {
+    if (!isPlainObject(value)) return { issues: [{ message: path + ' expected object' }] };
+    const out = Object.assign({}, value);
+    const issues = [];
+    for (const key of Object.keys(spec.shape)) {
+      const sub = spec.shape[key];
+      const subSpec = sub && typeof sub.__etaSpec === 'function' ? sub.__etaSpec() : { kind: 'any' };
+      const res = validateSchema(subSpec, value[key], path + '.' + key);
+      if (res.issues) issues.push.apply(issues, res.issues);
+      if (res.value === undefined) delete out[key]; else out[key] = res.value;
+    }
+    if (issues.length) return { issues };
+    return { value: out };
+  }
+  if (spec && spec.kind === 'array') {
+    if (!Array.isArray(value)) return { issues: [{ message: path + ' expected array' }] };
+    const innerSpec = spec.inner && typeof spec.inner.__etaSpec === 'function' ? spec.inner.__etaSpec() : { kind: 'any' };
+    const out = [];
+    const issues = [];
+    value.forEach(function(item, idx) {
+      const res = validateSchema(innerSpec, item, path + '[' + idx + ']');
+      if (res.issues) issues.push.apply(issues, res.issues); else out.push(res.value);
+    });
+    if (issues.length) return { issues };
+    return { value: out };
+  }
+  if (spec && spec.kind === 'dict') {
+    if (!isPlainObject(value)) return { issues: [{ message: path + ' expected object' }] };
+    return { value: Object.assign({}, value) };
+  }
+  if (spec && spec.kind === 'const') {
+    if (value !== spec.constValue) return { issues: [{ message: path + ' expected constant' }] };
+    return { value: value };
+  }
+  if (spec && (spec.kind === 'number' || spec.kind === 'natural' || spec.kind === 'percent')) {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n)) return { issues: [{ message: path + ' expected number' }] };
+    if (spec.kind === 'natural' && (!Number.isInteger(n) || n < 0)) return { issues: [{ message: path + ' expected natural number' }] };
+    return { value: n };
+  }
+  if (spec && spec.kind === 'string') {
+    if (typeof value !== 'string') return { issues: [{ message: path + ' expected string' }] };
+    return { value: value };
+  }
+  if (spec && spec.kind === 'boolean') {
+    if (typeof value !== 'boolean') return { issues: [{ message: path + ' expected boolean' }] };
+    return { value: value };
+  }
+  if (spec && spec.kind === 'date') {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return { issues: [{ message: path + ' expected date' }] };
+    return { value: d };
+  }
+  if (spec && spec.kind === 'regExp') {
+    if (!(value instanceof RegExp)) return { issues: [{ message: path + ' expected RegExp' }] };
+    return { value: value };
+  }
+  return { value: value };
+}
+function makeSchema(kind, spec) {
+  spec = Object.assign({ kind: kind || 'any' }, spec || {});
+  function callable(value) {
+    const result = validateSchema(spec, value, '$');
+    if (result.issues) {
+      const error = new Error(result.issues.map(function(i) { return i.message; }).join('; '));
+      error.name = 'SchemaValidationError';
+      throw error;
+    }
+    return result.value;
+  }
+  const chain = {
+    required: function() { return makeSchema(kind, Object.assign({}, spec, { required: true })); },
+    default: function(v) { return makeSchema(kind, Object.assign({}, spec, { default: v })); },
+    description: function() { return this; },
+    comment: function() { return this; },
+    pattern: function() { return this; },
+    before: function() { return this; },
+    min: function() { return this; },
+    max: function() { return this; },
+    step: function() { return this; },
+    hidden: function() { return this; },
+    disabled: function() { return this; },
+    role: function() { return this; },
+    link: function() { return this; },
+    set: function() { return this; },
+    push: function() { return this; },
+    i18n: function() { return this; },
+    extra: function() { return this; },
+    toString: function() { return 'eta-schema:' + spec.kind; },
+    __etaSpec: function() { return spec; },
+    '~standard': {
+      version: 1,
+      vendor: 'eta-schemastery-shim',
+      validate: function(value) { return validateSchema(spec, value, '$'); },
+    },
+  };
+  let self;
+  self = new Proxy(callable, {
+    get: function(target, prop) {
+      if (prop === 'Schema') return self;
+      if (prop === '~standard') return chain['~standard'];
+      if (prop === '__etaSpec') return chain.__etaSpec;
+      if (prop in chain) return chain[prop];
+      if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;
+      if (typeof prop === 'string' && FACTORY_METHODS.has(prop)) {
+        return function() { return makeFactory(prop, Array.prototype.slice.call(arguments)); };
+      }
+      return undefined;
+    },
+    apply: function(target, thisArg, args) {
+      if (args.length === 0) return {};
+      return target(args[0]);
+    },
+  });
+  return self;
+}
+function makeFactory(name, args) {
+  if (name === 'object') return makeSchema('object', { shape: args[0] || {} });
+  if (name === 'array') return makeSchema('array', { inner: args[0] });
+  if (name === 'dict') return makeSchema('dict', { inner: args[0] });
+  if (name === 'tuple') return makeSchema('array', { items: args[0] || [] });
+  if (name === 'const') return makeSchema('const', { constValue: args[0] });
+  if (name === 'from') return makeSchema('any', { from: args[0] });
+  if (name === 'transform') return makeSchema('any', { transform: args[1] });
+  if (name === 'lazy') {
+    try { return args[0](); } catch (error) { return makeSchema('any'); }
+  }
+  if (name === 'union' || name === 'intersect' || name === 'is' || name === 'any' || name === 'extend') return makeSchema('any');
+  if (name === 'never') return makeSchema('const', { constValue: undefined, required: true });
+  return makeSchema(name);
+}
+const Schema = makeSchema('any');
 export default Schema;
+export { Schema };
 `;
 const SCHEMASTERY_SHIM_CJS = `'use strict';
-function createSchema() {
-  const target = function Schema(value) { return value; };
-  return new Proxy(target, {
-    get(_target, prop) {
-      if (prop === 'then') return undefined;
-      if (prop === 'default') return target;
-      if (prop === Symbol.toPrimitive) return () => 'Schema';
-      return (..._args) => createSchema();
-    },
-    apply(_target, _thisArg, args) { return args.length > 0 ? args[0] : {}; },
-    construct() { return createSchema(); },
-  });
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-const Schema = createSchema();
-module.exports = { Schema, default: Schema };
+const FACTORY_METHODS = new Set(['string', 'number', 'natural', 'percent', 'boolean', 'date', 'regExp', 'array', 'dict', 'tuple', 'object', 'union', 'intersect', 'transform', 'lazy', 'const', 'from', 'is', 'any', 'never', 'extend']);
+function validateSchema(spec, value, path) {
+  path = path || '$';
+  if (value === undefined) {
+    if (spec && Object.prototype.hasOwnProperty.call(spec, 'default')) {
+      const dv = spec.default;
+      return { value: typeof dv === 'function' ? dv() : dv };
+    }
+    if (spec && spec.required) return { issues: [{ message: path + ' is required' }] };
+    return { value: undefined };
+  }
+  if (spec && spec.kind === 'object' && spec.shape) {
+    if (!isPlainObject(value)) return { issues: [{ message: path + ' expected object' }] };
+    const out = Object.assign({}, value);
+    const issues = [];
+    for (const key of Object.keys(spec.shape)) {
+      const sub = spec.shape[key];
+      const subSpec = sub && typeof sub.__etaSpec === 'function' ? sub.__etaSpec() : { kind: 'any' };
+      const res = validateSchema(subSpec, value[key], path + '.' + key);
+      if (res.issues) issues.push.apply(issues, res.issues);
+      if (res.value === undefined) delete out[key]; else out[key] = res.value;
+    }
+    if (issues.length) return { issues };
+    return { value: out };
+  }
+  if (spec && spec.kind === 'array') {
+    if (!Array.isArray(value)) return { issues: [{ message: path + ' expected array' }] };
+    const innerSpec = spec.inner && typeof spec.inner.__etaSpec === 'function' ? spec.inner.__etaSpec() : { kind: 'any' };
+    const out = [];
+    const issues = [];
+    value.forEach(function(item, idx) {
+      const res = validateSchema(innerSpec, item, path + '[' + idx + ']');
+      if (res.issues) issues.push.apply(issues, res.issues); else out.push(res.value);
+    });
+    if (issues.length) return { issues };
+    return { value: out };
+  }
+  if (spec && spec.kind === 'dict') {
+    if (!isPlainObject(value)) return { issues: [{ message: path + ' expected object' }] };
+    return { value: Object.assign({}, value) };
+  }
+  if (spec && spec.kind === 'const') {
+    if (value !== spec.constValue) return { issues: [{ message: path + ' expected constant' }] };
+    return { value: value };
+  }
+  if (spec && (spec.kind === 'number' || spec.kind === 'natural' || spec.kind === 'percent')) {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isFinite(n)) return { issues: [{ message: path + ' expected number' }] };
+    if (spec.kind === 'natural' && (!Number.isInteger(n) || n < 0)) return { issues: [{ message: path + ' expected natural number' }] };
+    return { value: n };
+  }
+  if (spec && spec.kind === 'string') {
+    if (typeof value !== 'string') return { issues: [{ message: path + ' expected string' }] };
+    return { value: value };
+  }
+  if (spec && spec.kind === 'boolean') {
+    if (typeof value !== 'boolean') return { issues: [{ message: path + ' expected boolean' }] };
+    return { value: value };
+  }
+  if (spec && spec.kind === 'date') {
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return { issues: [{ message: path + ' expected date' }] };
+    return { value: d };
+  }
+  if (spec && spec.kind === 'regExp') {
+    if (!(value instanceof RegExp)) return { issues: [{ message: path + ' expected RegExp' }] };
+    return { value: value };
+  }
+  return { value: value };
+}
+function makeSchema(kind, spec) {
+  spec = Object.assign({ kind: kind || 'any' }, spec || {});
+  function callable(value) {
+    const result = validateSchema(spec, value, '$');
+    if (result.issues) {
+      const error = new Error(result.issues.map(function(i) { return i.message; }).join('; '));
+      error.name = 'SchemaValidationError';
+      throw error;
+    }
+    return result.value;
+  }
+  const chain = {
+    required: function() { return makeSchema(kind, Object.assign({}, spec, { required: true })); },
+    default: function(v) { return makeSchema(kind, Object.assign({}, spec, { default: v })); },
+    description: function() { return this; },
+    comment: function() { return this; },
+    pattern: function() { return this; },
+    before: function() { return this; },
+    min: function() { return this; },
+    max: function() { return this; },
+    step: function() { return this; },
+    hidden: function() { return this; },
+    disabled: function() { return this; },
+    role: function() { return this; },
+    link: function() { return this; },
+    set: function() { return this; },
+    push: function() { return this; },
+    i18n: function() { return this; },
+    extra: function() { return this; },
+    toString: function() { return 'eta-schema:' + spec.kind; },
+    __etaSpec: function() { return spec; },
+    '~standard': {
+      version: 1,
+      vendor: 'eta-schemastery-shim',
+      validate: function(value) { return validateSchema(spec, value, '$'); },
+    },
+  };
+  let self;
+  self = new Proxy(callable, {
+    get: function(target, prop) {
+      if (prop === 'Schema') return self;
+      if (prop === '~standard') return chain['~standard'];
+      if (prop === '__etaSpec') return chain.__etaSpec;
+      if (prop in chain) return chain[prop];
+      if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;
+      if (typeof prop === 'string' && FACTORY_METHODS.has(prop)) {
+        return function() { return makeFactory(prop, Array.prototype.slice.call(arguments)); };
+      }
+      return undefined;
+    },
+    apply: function(target, thisArg, args) {
+      if (args.length === 0) return {};
+      return target(args[0]);
+    },
+  });
+  return self;
+}
+function makeFactory(name, args) {
+  if (name === 'object') return makeSchema('object', { shape: args[0] || {} });
+  if (name === 'array') return makeSchema('array', { inner: args[0] });
+  if (name === 'dict') return makeSchema('dict', { inner: args[0] });
+  if (name === 'tuple') return makeSchema('array', { items: args[0] || [] });
+  if (name === 'const') return makeSchema('const', { constValue: args[0] });
+  if (name === 'from') return makeSchema('any', { from: args[0] });
+  if (name === 'transform') return makeSchema('any', { transform: args[1] });
+  if (name === 'lazy') {
+    try { return args[0](); } catch (error) { return makeSchema('any'); }
+  }
+  if (name === 'union' || name === 'intersect' || name === 'is' || name === 'any' || name === 'extend') return makeSchema('any');
+  if (name === 'never') return makeSchema('const', { constValue: undefined, required: true });
+  return makeSchema(name);
+}
+const Schema = makeSchema('any');
+module.exports = Schema;
 `;
-
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
   { name: 'cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
   { name: '@cordisjs/core', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS },
   { name: 'schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS },
+  { name: '@deepseek-ai/schemastery', esm: SCHEMASTERY_SHIM_ESM, cjs: SCHEMASTERY_SHIM_CJS },
 ];
 
 function installShimPackages(shadowDir) {
@@ -1372,7 +1782,7 @@ async function rebuildPluginGraph(root) {
     progressed = false;
     for (let index = 0; index < pending.length;) {
       const candidate = pending[index];
-      const missing = candidate.meta.requires.filter((service) => !loadedServices.has(service));
+      const missing = candidate.meta.requires.filter((service) => !loadedServices.has(service) && !CORDIS_SERVICES.has(service));
       if (missing.length > 0) {
         index += 1;
         continue;
@@ -1393,6 +1803,7 @@ async function rebuildPluginGraph(root) {
         }
       } catch (error) {
         const code = error && error.code ? error.code : 'PLUGIN_LOAD_FAILED';
+        console.warn(`[eta-sidecar] plugin ${candidate.meta.id} failed (${code}): ${String(error && error.message ? error.message : error).slice(0, 240)}`);
         failedIds.add(candidate.meta.id);
         loadFailures.set(candidate.meta.id, { candidate, code });
       }
@@ -1410,7 +1821,7 @@ async function rebuildPluginGraph(root) {
   }
   for (const candidate of pending) {
     if (loadFailures.has(candidate.meta.id) || pluginRuntimes.has(candidate.meta.id)) continue;
-    const missing = candidate.meta.requires.filter((service) => !serviceProviders.has(service));
+    const missing = candidate.meta.requires.filter((service) => !serviceProviders.has(service) && !CORDIS_SERVICES.has(service));
     const failedDeps = candidate.meta.requires
       .map((service) => serviceProviders.get(service))
       .filter((provider) => provider && failedIds.has(provider));

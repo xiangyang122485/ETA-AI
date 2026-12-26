@@ -23,6 +23,8 @@ internal object DshPackageCompat {
     private const val MAX_PROMPTS = 16
     private const val MAX_PROMPT_CHARS = 4_000
     private const val MAX_ID_LENGTH = 64
+    private const val MAX_PATCH_CONFIG_BYTES = 8 * 1024
+    private val CORDIS_BUILTIN_SERVICES = setOf("tools", "systemPrompt", "logger", "sessions", "agents", "subagents", "skills", "attachments")
 
     data class Conversion(
         val converted: Boolean,
@@ -53,7 +55,7 @@ internal object DshPackageCompat {
         val looksLikeDsh = packageJson.has("dsh") ||
             (0 until (packageJson.optJSONArray("keywords")?.length() ?: 0)).any {
                 packageJson.optJSONArray("keywords")?.optString(it) in setOf("dsh-plugin", "deepseek-harness")
-            } || entries.containsKey("${rootPrefix}cordis.patch.yml")
+            } || entries.containsKey("${rootPrefix}cordis.patch.yml") || hasCordisPeer(packageJson)
         if (!looksLikeDsh) return Conversion(false, bytes)
 
         val packageName = packageJson.optString("name").ifBlank { "unnamed-plugin" }
@@ -228,7 +230,7 @@ internal object DshPackageCompat {
                 if (description.isNotEmpty()) appendLine().appendLine(description)
                 if (cordisEntry != null) {
                     appendLine().appendLine("此插件由 DSH 包转换而来；入口、package.json、同包模块与 node_modules 运行树已打包为 Cordis 兼容侧车模块，启用并授予 sidecar_plugin 后由辅内核运行，不在 V8 标准插件沙箱中执行。")
-                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/inject/tools.register/systemPrompt.section/logger/effect/on/emit/事件总线/storage 持久化/动态 provide·service·get/ctx.plugin 子插件/定时器；package.json 会被保留，Node 按包内 exports 与 node_modules 解析依赖。缺少依赖时会在侧车中尝试 npm install；`.node`/`.wasm` 原生二进制会原样打包并部署，但 `.node` 需匹配 rootfs 内 Node 的架构/ABI/libc；仍无法解析的宿主专有服务或 ABI 不匹配的原生模块会在插件列表里给出失败原因。")
+                    appendLine().appendLine("兼容入口支持 apply(ctx, config)/模块级服务类/Config Standard Schema 默认值与校验/inject/tools.register/systemPrompt.section/logger/effect/on/emit/事件总线/storage 持久化/动态 provide·service·get/ctx.plugin 子插件/定时器；内置 tools、systemPrompt、sessions、agents、subagents、skills、attachments 宿主适配服务。package.json 会被保留，Node 按包内 exports 与 node_modules 解析依赖，cordis.patch.yml 中匹配本包的配置会作为默认 config 注入；缺少依赖时会在侧车中尝试 npm install；`.node`/`.wasm` 原生二进制会原样打包并部署，但 `.node` 需匹配 rootfs 内 Node 的架构/ABI/libc；仍无法解析的宿主专有服务或 ABI 不匹配的原生模块会在插件列表里给出失败原因。")
                     if (generatedTools.length() > 0) {
                         appendLine().appendLine("已从源码静态识别并自动桥接 ${generatedTools.length()} 个 Agent 工具，工具名与风险等级可在 sidecarTools 中覆盖。")
                     }
@@ -271,10 +273,10 @@ internal object DshPackageCompat {
             val dependencies = (packageJson.optJSONObject("dependencies")?.length() ?: 0) +
                 (packageJson.optJSONObject("optionalDependencies")?.length() ?: 0)
             val ownSourceText = ownSources.joinToString("\n")
-            val provides = Regex("\\bctx\\.provide\\(\\s*['\"]([a-z][a-z0-9._-]{1,79})['\"]")
+            val provides = Regex("\\bctx\\.provide\\(\\s*['\"]([A-Za-z][A-Za-z0-9._-]{0,79})['\"]")
                 .findAll(ownSourceText)
                 .map { it.groupValues[1] }
-                .filterNot { it in setOf("tools", "systemPrompt", "logger") }
+                .filterNot { it in CORDIS_BUILTIN_SERVICES }
                 .distinct()
                 .take(8)
                 .toList()
@@ -284,6 +286,8 @@ internal object DshPackageCompat {
                 .put("entry", "sidecar/module/$cordisEntry")
                 .put("compat", "cordis")
                 .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS)
+            val patchConfig = extractBundlePatchConfig(entries, rootPrefix, packageJson)
+            if (patchConfig != null) pluginJson.put("config", patchConfig)
             if (provides.isNotEmpty()) pluginJson.put("provides", JSONArray(provides))
             if (requires.isNotEmpty()) pluginJson.put("requires", JSONArray(requires))
             if (dependencies > 0) {
@@ -507,14 +511,174 @@ internal object DshPackageCompat {
         )
         patterns.forEach { pattern ->
             pattern.findAll(source).forEach { match ->
-                Regex("['\"]([a-z][a-z0-9._-]{1,79})['\"]")
+                Regex("['\"]([A-Za-z][A-Za-z0-9._-]{0,79})['\"]")
                     .findAll(match.groupValues[1])
                     .map { it.groupValues[1] }
-                    .filterNot { it in setOf("tools", "systemPrompt", "logger") }
+                    .filterNot { it in CORDIS_BUILTIN_SERVICES }
                     .forEach { if (required.size < 8) required.add(it) }
             }
         }
         return required.toList()
+    }
+
+    private fun hasCordisPeer(packageJson: JSONObject): Boolean {
+        val peers = packageJson.optJSONObject("peerDependencies") ?: return false
+        val keys = peers.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key == "@deepseek-ai/cordis" || key == "cordis" || key.startsWith("@deepseek-ai/dsh-")) return true
+        }
+        return false
+    }
+
+    private fun extractBundlePatchConfig(
+        entries: Map<String, String>,
+        rootPrefix: String,
+        packageJson: JSONObject,
+    ): JSONObject? {
+        val declared = packageJson.optJSONObject("dsh")?.optJSONObject("bundle")?.optString("patch").orEmpty()
+        val candidates = listOf(declared, "cordis.patch.yml", "dsh/cordis.patch.yml")
+            .map { it.trim().removePrefix("./") }
+            .filter { it.isNotEmpty() && !it.startsWith("/") && !it.contains("..") }
+            .distinct()
+        val source = candidates.firstNotNullOfOrNull { entries["${rootPrefix}$it"] } ?: return null
+        val packageName = packageJson.optString("name").trim()
+        val base = sanitizeBase(packageName)
+        val rows = parsePatchRows(source)
+        val selected = rows.firstOrNull { row ->
+            val name = row.name.removePrefix("./")
+            name == packageName || name == packageName.substringAfterLast('/') ||
+                (name.startsWith(".") && name.isNotEmpty()) ||
+                row.id == packageName || row.id == base
+        } ?: rows.singleOrNull { it.config != null }
+        val config = selected?.config ?: return null
+        if (config.length() == 0) return null
+        val size = config.toString().toByteArray(Charsets.UTF_8).size
+        if (size > MAX_PATCH_CONFIG_BYTES) return null
+        return config
+    }
+
+    private data class PatchRow(val id: String, val name: String, val config: JSONObject?)
+
+    private fun parsePatchRows(source: String): List<PatchRow> {
+        val lines = source.lines()
+        val rows = ArrayList<PatchRow>()
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            val match = Regex("^(\\s*)-\\s+(id|name|insert):\\s*(.*)$").find(line)
+            if (match == null) { index += 1; continue }
+            val indent = match.groupValues[1].length
+            val key = match.groupValues[2]
+            val rawValue = match.groupValues[3].trim().trim('"', '\'')
+            if (key == "insert") { index += 1; continue }
+            var id = if (key == "id") rawValue else ""
+            var name = if (key == "name") rawValue else ""
+            var rowIndex = index + 1
+            val rowLines = ArrayList<String>()
+            while (rowIndex < lines.size) {
+                val next = lines[rowIndex]
+                if (next.isBlank()) { rowIndex += 1; continue }
+                val nextIndent = next.indexOfFirst { !it.isWhitespace() }
+                val trimmed = next.trimStart()
+                if (nextIndent <= indent && (trimmed.startsWith("- ") || trimmed == "-")) break
+                if (nextIndent < indent) break
+                rowLines.add(next)
+                rowIndex += 1
+            }
+            var config: JSONObject? = null
+            var configIndent = -1
+            for (rowLine in rowLines) {
+                val trimmed = rowLine.trimStart()
+                val currentIndent = rowLine.length - trimmed.length
+                val field = Regex("^(id|name|config):\\s*(.*)$").find(trimmed)
+                if (configIndent < 0 && field != null) {
+                    when (field.groupValues[1]) {
+                        "id" -> id = field.groupValues[2].trim().trim('"', '\'')
+                        "name" -> name = field.groupValues[2].trim().trim('"', '\'')
+                        "config" -> configIndent = currentIndent
+                    }
+                }
+            }
+            if (configIndent >= 0) {
+                val configLines = ArrayList<String>()
+                for (rowLine in rowLines) {
+                    val trimmed = rowLine.trimStart()
+                    val currentIndent = rowLine.length - trimmed.length
+                    if (currentIndent > configIndent) configLines.add(rowLine)
+                }
+                config = parseYamlMapping(configLines)?.takeIf { it.length() > 0 }
+            }
+            if (id.isNotEmpty() || name.isNotEmpty() || config != null) rows.add(PatchRow(id, name, config))
+            index = rowIndex
+        }
+        return rows
+    }
+
+    private fun parseYamlMapping(lines: List<String>): JSONObject? {
+        val nonEmpty = lines.filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+        if (nonEmpty.isEmpty()) return null
+        val result = JSONObject()
+        var index = 0
+        while (index < nonEmpty.size) {
+            val line = nonEmpty[index]
+            val trimmed = line.trimStart()
+            val indent = line.length - trimmed.length
+            val colon = trimmed.indexOf(':')
+            if (colon <= 0) { index += 1; continue }
+            val key = trimmed.substring(0, colon).trim().trim('"', '\'')
+            val rawValue = trimmed.substring(colon + 1).trim()
+            if (key.isEmpty()) { index += 1; continue }
+            if (rawValue.isEmpty()) {
+                val childLines = ArrayList<String>()
+                var child = index + 1
+                while (child < nonEmpty.size) {
+                    val candidate = nonEmpty[child]
+                    val candidateIndent = candidate.length - candidate.trimStart().length
+                    if (candidateIndent <= indent) break
+                    childLines.add(candidate)
+                    child += 1
+                }
+                if (childLines.isNotEmpty()) {
+                    parseYamlMapping(childLines)?.let { result.put(key, it) }
+                }
+                index = child
+                continue
+            }
+            parseYamlScalar(rawValue)?.let { result.put(key, it) }
+            index += 1
+        }
+        return result
+    }
+
+    private fun parseYamlScalar(raw: String): Any? {
+        val value = raw.trim()
+        if (value.isEmpty() || value.startsWith("!!js") || value.startsWith("!")) return null
+        if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+            return value.substring(1, value.length - 1)
+        }
+        when (value.lowercase()) {
+            "true" -> return true
+            "false" -> return false
+            "null", "~" -> return JSONObject.NULL
+        }
+        if (Regex("^-?\\d+(\\.\\d+)?$").matches(value)) {
+            return value.toLongOrNull() ?: value.toDoubleOrNull() ?: value
+        }
+        if (value.startsWith("[") && value.endsWith("]")) {
+            val array = JSONArray()
+            val inner = value.substring(1, value.length - 1).trim()
+            if (inner.isNotEmpty()) {
+                inner.split(',').forEach { item ->
+                    parseYamlScalar(item.trim())?.let { array.put(it) }
+                }
+            }
+            return array
+        }
+        if (value.startsWith("{") && value.endsWith("}")) {
+            return runCatching { JSONObject(value) }.getOrNull()
+        }
+        return value
     }
 
     private fun sanitizeBase(raw: String): String {
