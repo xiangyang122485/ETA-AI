@@ -1515,6 +1515,14 @@ private fun AgentChatBottomBar(
                         fillWidth = false,
                     )
                 },
+                trailingSlot = {
+                    AgentChatSlotHost(
+                        slotId = EtaUiSlots.CHAT_COMPOSER_TRAILING.id,
+                        entries = chatSlotEntries,
+                        onAction = onChatSlotAction,
+                        fillWidth = false,
+                    )
+                },
                 onRemoveFileReference = onRemoveFileReference,
                 onCancelMessageEdit = onCancelMessageEdit,
                 glassBackdrop = glassBackdrop,

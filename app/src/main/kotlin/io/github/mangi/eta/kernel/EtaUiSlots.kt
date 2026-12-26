@@ -73,6 +73,7 @@ object EtaUiSlots {
     val CHAT_TOP = EtaUiSlotSpec("chat.top", exclusiveAllowed = false, maxContributions = 3)
     val CHAT_COMPOSER_ABOVE = EtaUiSlotSpec("chat.composer.above", exclusiveAllowed = false, maxContributions = 3)
     val CHAT_COMPOSER_LEADING = EtaUiSlotSpec("chat.composer.leading", exclusiveAllowed = true, maxContributions = 1)
+    val CHAT_COMPOSER_TRAILING = EtaUiSlotSpec("chat.composer.trailing", exclusiveAllowed = true, maxContributions = 1)
     val CHAT_MESSAGE_FOOTER = EtaUiSlotSpec("chat.message.footer", exclusiveAllowed = false, maxContributions = 2)
     val CHAT_MESSAGE_OVERLAY = EtaUiSlotSpec("chat.message.overlay", exclusiveAllowed = true, maxContributions = 1)
     val SETTINGS_SECTION = EtaUiSlotSpec("settings.section", exclusiveAllowed = false, maxContributions = 8)
@@ -81,6 +82,7 @@ object EtaUiSlots {
         CHAT_TOP,
         CHAT_COMPOSER_ABOVE,
         CHAT_COMPOSER_LEADING,
+        CHAT_COMPOSER_TRAILING,
         CHAT_MESSAGE_FOOTER,
         CHAT_MESSAGE_OVERLAY,
         SETTINGS_SECTION,

@@ -130,4 +130,23 @@ class EtaUiSlotsTest {
         second.close()
         assertEquals(0, registry.snapshot(EtaUiSlots.CHAT_TOP.id).size)
     }
+    @Test
+    fun composerTrailingSlotIsExclusiveAndRegistered() {
+        assertTrue(EtaUiSlots.CHAT_COMPOSER_TRAILING in EtaUiSlots.all)
+        val registry = EtaUiSlotRegistry()
+        val slot = EtaUiSlots.CHAT_COMPOSER_TRAILING.id
+        assertEquals(
+            "UI_SLOT_EXCLUSIVE_REQUIRED",
+            code { registry.install("plugin.one", contribution(id = "slot.trailing", slotId = slot, exclusive = false)) },
+        )
+        val lease = registry.install("plugin.one", contribution(id = "slot.trailing", slotId = slot, exclusive = true))
+        assertEquals(listOf("plugin.one"), registry.snapshot(slot).map { it.ownerId })
+        assertEquals(
+            "UI_SLOT_BUSY",
+            code { registry.install("plugin.two", contribution(id = "slot.trailing", slotId = slot, exclusive = true)) },
+        )
+        lease.close()
+        assertEquals(0, registry.snapshot(slot).size)
+    }
+
 }
