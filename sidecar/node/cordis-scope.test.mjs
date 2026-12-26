@@ -161,7 +161,7 @@ test('shared DSH host services are visible across plugins and cleaned on dispose
   try {
     const listed = await sidecar.rpc('plugins.list', {});
     assert.equal(listed.ok, true, JSON.stringify(listed));
-    assert.deepEqual(listed.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1 });
+    assert.deepEqual(listed.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1, skillProviders: 0, attachments: 0 });
     assert.deepEqual(listed.result.hostServices.skills, ['skill-a']);
     const before = await sidecar.rpc('plugins.invokeTool', { plugin: 'host.b', tool: 'host_b_list', args: {} });
     assert.equal(before.ok, true, JSON.stringify(before));
@@ -174,7 +174,7 @@ test('shared DSH host services are visible across plugins and cleaned on dispose
     assert.equal(afterReload.ok, true, JSON.stringify(afterReload));
     assert.deepEqual(afterReload.result, { skills: ['skill-a'], agents: ['agent-a'], sessions: ['session-a'], providers: ['provider-a'] });
     const listedAfter = await sidecar.rpc('plugins.list', {});
-    assert.deepEqual(listedAfter.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1 });
+    assert.deepEqual(listedAfter.result.hostServices.counts, { sessions: 1, agents: 1, skills: 1, subagentProviders: 1, skillProviders: 0, attachments: 0 });
 
     fs.rmSync(path.join(root, 'host.a'), { recursive: true, force: true });
     const removed = await sidecar.rpc('plugins.reload', { plugins: ['host.a'] });

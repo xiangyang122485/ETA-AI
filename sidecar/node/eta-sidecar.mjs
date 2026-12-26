@@ -746,6 +746,8 @@ function createHostStore() {
     agents: new Map(),
     skills: new Map(),
     providers: new Map(),
+    skillProviders: new Map(),
+    attachments: new Map(),
     hostSkills: new Map(),
     hostAgents: new Map(),
     hostSessions: new Map(),
@@ -758,6 +760,8 @@ function resetHostStore() {
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
+  pluginHostStore.skillProviders.clear();
+  pluginHostStore.attachments.clear();
   pluginHostStore.hostSkills.clear();
   pluginHostStore.hostAgents.clear();
   pluginHostStore.hostSessions.clear();
@@ -770,11 +774,15 @@ function createHostServiceSnapshot(store = pluginHostStore) {
     agents: names(store.agents),
     skills: names(store.skills),
     subagentProviders: names(store.providers),
+    skillProviders: names(store.skillProviders),
+    attachments: names(store.attachments),
     counts: {
       sessions: store.sessions.size,
       agents: store.agents.size,
       skills: store.skills.size,
       subagentProviders: store.providers.size,
+      skillProviders: store.skillProviders.size,
+      attachments: store.attachments.size,
     },
     hostCatalog: {
       skills: store.hostSkills.size,
@@ -810,6 +818,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return result;
     },
     create(options = {}) {
+      if (typeof options === 'string') options = { id: options };
       if (shared.sessions.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar sessions');
       const id = safeId(options && options.id, `session-${++shared.counter}`);
       if (shared.sessions.has(id)) throw codedError('HOST_SERVICE_DUPLICATE', `session already exists: ${id}`);
@@ -828,6 +837,10 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
           return event;
         },
         get events() { return events.map((event) => cloneJson(event)); },
+        get seq() { return seq; },
+        requestHeader() { return undefined; },
+        requestContext() { return undefined; },
+        deriveMessages() { return events.map((event) => cloneJson(event)); },
         snapshot() { return { id, meta: cloneJson(session.meta) || {}, createdAt: session.createdAt, events: events.map((event) => cloneJson(event)) }; },
         close() { closed = true; if (shared.sessions.get(id) === session) shared.sessions.delete(id); },
       };
@@ -910,19 +923,177 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return provider.spawn(request);
     },
   };
+  const skillProviders = shared.skillProviders;
+  const providerState = (entry) => {
+    const candidate = entry.candidate;
+    return {
+      name: entry.name,
+      description: entry.description || entry.name,
+      whenToUse: entry.whenToUse || undefined,
+      invocation: entry.invocation || { modelInvocable: true, userInvocable: true },
+      source: entry.source || { kind: 'opaque', description: entry.providerName || 'provider' },
+      provider: entry.providerName || 'provider',
+      rank: entry.rank || 100,
+      ...(entry.content !== undefined ? { body: entry.content, content: entry.content } : {}),
+    };
+  };
+  const refreshSkillProvider = async (entry) => {
+    if (!entry.active) return;
+    if (entry.pending) return entry.pending;
+    entry.pending = (async () => {
+      if (!entry.active) return;
+      let listed;
+      try {
+        listed = await entry.provider.list({ signal: entry.controller.signal });
+      } catch (error) {
+        if (entry.active) console.warn(`[eta-sidecar:${meta.id}] skill provider list failed (${entry.providerName}): ${String(error && error.message ? error.message : error).slice(0, 120)}`);
+        return;
+      }
+      if (!entry.active) return;
+      if (listed && !Array.isArray(listed) && Array.isArray(listed.candidates)) listed = listed.candidates;
+      if (!Array.isArray(listed)) return;
+      const next = new Map();
+      for (const raw of listed.slice(0, 64)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const name = safeId(raw.name, '');
+        if (!name) continue;
+        const base = {
+          name,
+          description: typeof raw.description === 'string' ? raw.description.slice(0, 600) : name,
+          whenToUse: typeof raw.whenToUse === 'string' ? raw.whenToUse.slice(0, 600) : undefined,
+          invocation: raw.invocation && typeof raw.invocation === 'object' ? cloneJson(raw.invocation) : { modelInvocable: true, userInvocable: true },
+          source: raw.source && typeof raw.source === 'object' ? cloneJson(raw.source) : { kind: 'opaque', description: entry.providerName },
+          providerName: entry.providerName,
+          rank: Number.isFinite(raw.rank) ? raw.rank : 100,
+          locator: raw.locator,
+          raw: cloneJson(raw),
+        };
+        let definition = null;
+        if (typeof entry.provider.get === 'function') {
+          try {
+            definition = await entry.provider.get(raw, { signal: entry.controller.signal });
+          } catch (error) {
+            if (entry.active) console.warn(`[eta-sidecar:${meta.id}] skill provider get failed (${name}): ${String(error && error.message ? error.message : error).slice(0, 120)}`);
+          }
+        }
+        if (!entry.active) return;
+        if (definition && typeof definition === 'object') {
+          if (definition.name && definition.name !== name) continue;
+          const content = typeof definition.content === 'string' ? definition.content : (typeof definition.body === 'string' ? definition.body : '');
+          base.description = typeof definition.description === 'string' ? definition.description.slice(0, 600) : base.description;
+          base.content = content.slice(0, 64 * 1024);
+          base.invocation = definition.invocation && typeof definition.invocation === 'object' ? cloneJson(definition.invocation) : base.invocation;
+          base.source = definition.source && typeof definition.source === 'object' ? cloneJson(definition.source) : base.source;
+        }
+        next.set(name, base);
+      }
+      entry.entries = next;
+      const currentNames = new Set(next.keys());
+      for (const [name, skill] of next.entries()) {
+        if (entry.mirrored.has(name)) continue;
+        entry.mirrored.add(name);
+        mirrorHost('skills.register', { skill: {
+          name,
+          description: skill.description,
+          body: skill.content || '',
+          content: skill.content || '',
+          provider: entry.providerName,
+          invocation: skill.invocation,
+        } });
+      }
+      for (const name of Array.from(entry.mirrored)) {
+        if (currentNames.has(name)) continue;
+        entry.mirrored.delete(name);
+        mirrorHost('skills.unregister', { name });
+      }
+    })().catch((error) => {
+      console.warn(`[eta-sidecar:${meta.id}] skill provider refresh failed (${entry.providerName}): ${String(error && error.message ? error.message : error).slice(0, 120)}`);
+    }).finally(() => { entry.pending = null; });
+    return entry.pending;
+  };
+  const providerSkillList = () => {
+    const result = [];
+    for (const entry of skillProviders.values()) {
+      if (!entry.active) continue;
+      for (const value of entry.entries.values()) result.push(providerState(value));
+    }
+    return result;
+  };
+  const providerSkillGet = (name) => {
+    for (const entry of skillProviders.values()) {
+      if (!entry.active) continue;
+      const value = entry.entries.get(name);
+      if (value) return providerState(value);
+    }
+    return undefined;
+  };
   const skillsService = {
     list() {
       const result = Array.from(shared.skills.values()).map((skill) => cloneJson(skill));
       for (const [name, skill] of shared.hostSkills.entries()) {
         if (!shared.skills.has(name)) result.push(cloneJson(skill));
       }
+      const seen = new Set(result.map((skill) => skill && skill.name).filter(Boolean));
+      for (const skill of providerSkillList()) {
+        if (!seen.has(skill.name)) { seen.add(skill.name); result.push(cloneJson(skill)); }
+      }
       return result;
     },
     get(name) {
       if (shared.skills.has(name)) return cloneJson(shared.skills.get(name));
-      return shared.hostSkills.has(name) ? cloneJson(shared.hostSkills.get(name)) : undefined;
+      if (shared.hostSkills.has(name)) return cloneJson(shared.hostSkills.get(name));
+      const provided = providerSkillGet(name);
+      return provided ? cloneJson(provided) : undefined;
     },
-    has(name) { return shared.skills.has(name) || shared.hostSkills.has(name); },
+    has(name) { return shared.skills.has(name) || shared.hostSkills.has(name) || !!providerSkillGet(name); },
+    async snapshot(_options) {
+      for (const entry of Array.from(skillProviders.values())) {
+        if (entry.active) await refreshSkillProvider(entry);
+      }
+      return { skills: skillsService.list(), complete: true };
+    },
+    registerProvider(create) {
+      if (typeof create !== 'function') throw codedError('HOST_SERVICE_INVALID', 'skill provider factory must be a function');
+      const controller = new AbortController();
+      const entry = { active: true, provider: null, providerName: '', entries: new Map(), mirrored: new Set(), pending: null, controller, key: '' };
+      const control = {
+        signal: controller.signal,
+        invalidate: () => { if (entry.active) { refreshSkillProvider(entry).catch(() => {}); } },
+      };
+      let provider;
+      try {
+        provider = create(control);
+      } catch (error) {
+        try { controller.abort(); } catch {}
+        throw codedError('HOST_SERVICE_INVALID', String(error && error.message ? error.message : error));
+      }
+      if (!provider || typeof provider !== 'object' || typeof provider.name !== 'string' || !provider.name.trim() || typeof provider.list !== 'function') {
+        try { controller.abort(); } catch {}
+        throw codedError('HOST_SERVICE_INVALID', 'skill provider requires name and list()');
+      }
+      if (provider.name === 'runtime') {
+        try { controller.abort(); } catch {}
+        throw codedError('HOST_SERVICE_INVALID', 'skill provider name runtime is reserved');
+      }
+      entry.provider = provider;
+      entry.providerName = provider.name.trim().slice(0, 80);
+      entry.key = `${meta.id}:${entry.providerName}`;
+      if (skillProviders.has(entry.key)) {
+        try { controller.abort(); } catch {}
+        throw codedError('HOST_SERVICE_DUPLICATE', `skill provider already registered: ${entry.providerName}`);
+      }
+      skillProviders.set(entry.key, entry);
+      refreshSkillProvider(entry).catch(() => {});
+      const dispose = track(() => {
+        if (!entry.active) return;
+        entry.active = false;
+        try { controller.abort(); } catch {}
+        skillProviders.delete(entry.key);
+        for (const name of Array.from(entry.mirrored)) mirrorHost('skills.unregister', { name });
+        entry.mirrored.clear();
+      });
+      return dispose;
+    },
     register(skill) {
       if (!skill || typeof skill !== 'object') throw codedError('HOST_SERVICE_INVALID', 'skill must be an object');
       const name = safeId(skill.name || skill.id, '');
@@ -930,6 +1101,11 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       if (shared.skills.size >= 128 && !shared.skills.has(name)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar skills');
       const copy = cloneJson(skill) || {};
       copy.name = name;
+      if (!copy.description) copy.description = name;
+      if (copy.body === undefined && typeof copy.content === 'string') copy.body = copy.content;
+      if (copy.content === undefined && typeof copy.body === 'string') copy.content = copy.body;
+      if (copy.body === undefined && typeof copy.instructions === 'string') copy.body = copy.instructions;
+      if (!copy.invocation || typeof copy.invocation !== 'object') copy.invocation = { modelInvocable: true, userInvocable: true };
       shared.skills.set(name, copy);
       mirrorHost('skills.register', { skill: copy });
       let disposed = false;
@@ -950,12 +1126,147 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
     delete(name) { return skillsService.unregister(name); },
   };
+  const imageMediaTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  const imageLimits = Object.freeze({
+    maxImageBytes: 8 * 1024 * 1024,
+    maxImagesPerMessage: 8,
+    maxMessageImageBytes: 16 * 1024 * 1024,
+    maxImagePixels: 16 * 1024 * 1024,
+    mediaTypes: Object.freeze(imageMediaTypes.slice()),
+  });
+  const attachmentsDir = path.join(dataDir, 'attachments');
+  const attachmentDataPath = (id) => path.join(attachmentsDir, `${id}.bin`);
+  const attachmentMetaPath = (id) => path.join(attachmentsDir, `${id}.json`);
+  const safeAttachmentId = (value) => {
+    const id = typeof value === 'string' ? value.trim() : (value && typeof value === 'object' ? String(value.attachmentId || value.id || '').trim() : '');
+    return /^att_[a-f0-9]{24,64}$/.test(id) ? id : '';
+  };
+  const toBytes = (input) => {
+    if (input instanceof Uint8Array) return input;
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    return null;
+  };
+  const imageMagicOk = (data, mediaType) => {
+    if (mediaType === 'image/png') return data.length >= 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47;
+    if (mediaType === 'image/jpeg') return data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+    if (mediaType === 'image/gif') return data.length >= 6 && data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x38;
+    if (mediaType === 'image/webp') return data.length >= 12 && data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46 && data[8] === 0x57 && data[9] === 0x45 && data[10] === 0x42 && data[11] === 0x50;
+    return false;
+  };
+  const imageDimensions = (data, mediaType) => {
+    if (mediaType === 'image/png' && data.length >= 24) return { width: ((data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19]) >>> 0, height: ((data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23]) >>> 0 };
+    if (mediaType === 'image/gif' && data.length >= 10) return { width: data[6] | (data[7] << 8), height: data[8] | (data[9] << 8) };
+    if (mediaType === 'image/webp' && data.length >= 30 && data[12] === 0x56 && data[13] === 0x50 && data[14] === 0x38 && data[15] === 0x58) {
+      return { width: 1 + (data[24] | (data[25] << 8) | (data[26] << 16)), height: 1 + (data[27] | (data[28] << 8) | (data[29] << 16)) };
+    }
+    if (mediaType === 'image/jpeg') {
+      let offset = 2;
+      while (offset + 9 < data.length) {
+        if (data[offset] !== 0xff) { offset += 1; continue; }
+        const marker = data[offset + 1];
+        offset += 2;
+        if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+        if (offset + 2 > data.length) break;
+        const length = (data[offset] << 8) | data[offset + 1];
+        if (length < 2) break;
+        if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+          if (offset + 7 <= data.length) return { height: (data[offset + 3] << 8) | data[offset + 4], width: (data[offset + 5] << 8) | data[offset + 6] };
+          break;
+        }
+        offset += length;
+      }
+    }
+    return { width: 0, height: 0 };
+  };
+  const validateImageInput = (input) => {
+    if (!input || typeof input !== 'object') throw codedError('ATTACHMENT_INVALID', 'image attachment input must be an object');
+    const mediaType = typeof input.mediaType === 'string' ? input.mediaType : '';
+    if (!imageMediaTypes.includes(mediaType)) throw codedError('ATTACHMENT_INVALID', `unsupported image media type: ${mediaType || 'missing'}`);
+    const data = toBytes(input.data);
+    if (!data || data.length < 1) throw codedError('ATTACHMENT_INVALID', 'image data is empty');
+    if (data.length > imageLimits.maxImageBytes) throw codedError('ATTACHMENT_TOO_LARGE', 'image exceeds maxImageBytes');
+    if (!imageMagicOk(data, mediaType)) throw codedError('ATTACHMENT_INVALID', 'image bytes do not match declared media type');
+    const dims = imageDimensions(data, mediaType);
+    if (!dims.width || !dims.height) throw codedError('ATTACHMENT_INVALID', 'unable to read image dimensions');
+    if (dims.width * dims.height > imageLimits.maxImagePixels) throw codedError('ATTACHMENT_TOO_LARGE', 'image exceeds maxImagePixels');
+    return { data, mediaType, dims, name: typeof input.name === 'string' ? input.name.replace(/[\\/\\\\]/g, '_').slice(0, 120) : undefined };
+  };
+  const persistAttachment = (ref, data) => {
+    try {
+      fs.mkdirSync(attachmentsDir, { recursive: true });
+      fs.writeFileSync(attachmentDataPath(ref.attachmentId), Buffer.from(data));
+      fs.writeFileSync(attachmentMetaPath(ref.attachmentId), JSON.stringify(ref));
+    } catch (error) {
+      console.warn(`[eta-sidecar:${meta.id}] attachment persist failed: ${String(error && error.message ? error.message : error).slice(0, 120)}`);
+    }
+  };
+  const loadAttachment = (id) => {
+    if (shared.attachments.has(id)) return shared.attachments.get(id);
+    try {
+      const metaRaw = fs.readFileSync(attachmentMetaPath(id), 'utf8');
+      const bytes = fs.readFileSync(attachmentDataPath(id));
+      const ref = JSON.parse(metaRaw);
+      if (!ref || ref.attachmentId !== id) return null;
+      const stored = { ref, data: Buffer.from(bytes) };
+      shared.attachments.set(id, stored);
+      return stored;
+    } catch {
+      return null;
+    }
+  };
   const attachmentsService = {
-    get() { return null; },
-    has() { return false; },
-    list() { return []; },
-    put() { throw codedError('HOST_SERVICE_UNAVAILABLE', 'attachments are read-only in the sidecar'); },
-    delete() { return false; },
+    imageLimits,
+    async validateImage(input) { validateImageInput(input); },
+    async saveImage(input) {
+      const valid = validateImageInput(input);
+      if (shared.attachments.size >= 256) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar attachments');
+      const digest = crypto.createHash('sha256').update(valid.data).digest('hex');
+      const id = `att_${digest.slice(0, 32)}`;
+      const existing = loadAttachment(id);
+      if (existing && existing.ref && existing.ref.mediaType === valid.mediaType) return cloneJson(existing.ref);
+      const ref = { attachmentId: id, mediaType: valid.mediaType, bytes: valid.data.length, width: valid.dims.width, height: valid.dims.height };
+      if (valid.name) ref.name = valid.name;
+      shared.attachments.set(id, { ref, data: Buffer.from(valid.data) });
+      persistAttachment(ref, valid.data);
+      return cloneJson(ref);
+    },
+    async readImage(refOrId) {
+      const id = safeAttachmentId(refOrId);
+      if (!id) throw codedError('ATTACHMENT_NOT_FOUND', 'attachment reference is invalid');
+      const stored = loadAttachment(id);
+      if (!stored) throw codedError('ATTACHMENT_NOT_FOUND', `attachment not found: ${id}`);
+      return { ref: cloneJson(stored.ref), data: new Uint8Array(stored.data) };
+    },
+    get(id) {
+      const safe = safeAttachmentId(id);
+      if (!safe) return null;
+      const stored = loadAttachment(safe);
+      return stored ? cloneJson(stored.ref) : null;
+    },
+    has(id) { return !!attachmentsService.get(id); },
+    list() {
+      const result = Array.from(shared.attachments.values()).map((stored) => cloneJson(stored.ref));
+      return result.filter(Boolean);
+    },
+    put(id, value) {
+      const safe = safeId(id, '');
+      if (!safe) throw codedError('ATTACHMENT_INVALID', 'attachment id is required');
+      if (shared.attachments.size >= 256 && !shared.attachments.has(safe)) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar attachments');
+      const copy = cloneJson(value) || {};
+      shared.attachments.set(safe, copy);
+      return safe;
+    },
+    delete(id) {
+      const safe = safeAttachmentId(id) || safeId(id, '');
+      if (!safe) return false;
+      const removed = shared.attachments.delete(safe);
+      if (safe.startsWith('att_')) {
+        try { fs.rmSync(attachmentDataPath(safe), { force: true }); } catch {}
+        try { fs.rmSync(attachmentMetaPath(safe), { force: true }); } catch {}
+      }
+      return removed;
+    },
   };
   return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService };
 }
@@ -1979,6 +2290,26 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     config,
     dependencies: runtimeDependencies,
     guards: rootNode.guards,
+    resolvePromptText(text) {
+      if (typeof text !== 'string' || text.indexOf('{{') < 0) return text;
+      const entries = [];
+      const visit = (current) => {
+        if (!current) return;
+        for (const entry of (current.variables || [])) if (entry && entry.active) entries.push(entry);
+        if (current !== rootNode && current.parent) visit(current.parent);
+      };
+      visit(rootNode);
+      return text.replace(/\{\{([A-Za-z][A-Za-z0-9_.-]{0,63})\}\}/g, (_match, name) => {
+        let found = false;
+        let value;
+        for (const entry of entries) {
+          if (entry.name !== name) continue;
+          try { value = entry.provider({}); found = true; } catch { found = true; value = undefined; }
+          break;
+        }
+        return found && value !== undefined && value !== null ? String(value) : '';
+      });
+    },
     pendingDeferredTasks: deferredTasks,
     retryPending: flushDeferred,
     shadowDir: null,
@@ -2501,7 +2832,10 @@ function stateFromRuntime(meta, runtime) {
     tools: Array.from(runtime.tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
     compat: runtime.compat,
     timeoutMs: meta.timeoutMs,
-    promptSections: runtime.promptSections.slice(),
+    promptSections: runtime.promptSections.map((section) => ({
+      ...section,
+      text: typeof runtime.resolvePromptText === 'function' ? runtime.resolvePromptText(section.text) : section.text,
+    })),
     configKeys: Object.keys(meta.config || {}),
   };
 }

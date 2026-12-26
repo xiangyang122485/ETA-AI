@@ -12,7 +12,7 @@ import { isModelInvocable, renderSkillContent } from '@deepseek-ai/dsh-skill'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 
 export const name = 'corpus-tool-modern'
-export const inject = ['tools']
+export const inject = ['tools', 'skills', 'sessions', 'attachments']
 
 class ModernCounter extends Service {
   constructor(ctx) {
@@ -23,6 +23,30 @@ class ModernCounter extends Service {
 
 export function apply(ctx) {
   ctx.plugin(ModernCounter)
+  ctx.skills.registerProvider(() => ({
+    name: 'modern-provider',
+    async list() {
+      return [{
+        name: 'modern-provider-skill',
+        description: 'Skill from modern provider',
+        rank: 10,
+        locator: { id: 'skill-1' },
+        invocation: { modelInvocable: true, userInvocable: true },
+      }]
+    },
+    async get(candidate) {
+      return {
+        ...candidate,
+        provider: 'modern-provider',
+        source: { kind: 'opaque', description: 'modern-provider' },
+        content: 'provider skill body',
+      }
+    },
+  }))
+  const modernSession = ctx.sessions.create('modern-session-id')
+  modernSession.append('corpus/created', { ok: true })
+  ctx.systemPrompt.section({ name: 'modern-section', order: 10, text: 'modern prompt {{who}}' })
+  ctx.systemPrompt.variable('who', () => 'dsh')
   const guardOff = ctx.tools.guard((exec) => {
     if (exec && exec.name === 'corpus_guarded') return 'blocked by modern guard'
     return undefined
@@ -83,6 +107,43 @@ export function apply(ctx) {
     description: 'Throw a DSH HarnessError',
     parameters: {},
     execute: () => { throw new HarnessError('corpus denied', 'CORPUS_DENIED') },
+  })
+
+  ctx.tools.register({
+    name: 'corpus_host_services',
+    description: 'Exercise modern DSH skill provider, sessions and durable attachments',
+    parameters: {},
+    async execute() {
+      const snapshot = await ctx.skills.snapshot()
+      const skill = await ctx.skills.get('modern-provider-skill')
+      const session = ctx.sessions.get('modern-session-id')
+      const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
+      const saved = await ctx.attachments.saveImage({ data: png, mediaType: 'image/png', name: '../unit.png' })
+      const savedAgain = await ctx.attachments.saveImage({ data: png, mediaType: 'image/png' })
+      const stored = await ctx.attachments.readImage(saved)
+      return {
+        snapshotCount: snapshot.skills.length,
+        providerSkill: skill && { name: skill.name, content: skill.content, body: skill.body },
+        sessionId: session && session.id,
+        sessionSeq: session && session.seq,
+        attachmentId: saved.attachmentId,
+        attachmentDedup: saved.attachmentId === savedAgain.attachmentId,
+        attachmentSize: saved.bytes,
+        attachmentDims: [saved.width, saved.height],
+        attachmentName: saved.name,
+        attachmentBytes: stored.data.length,
+      }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'corpus_attachment_read',
+    description: 'Read a persisted image attachment by id',
+    parameters: { id: { type: 'string', required: true } },
+    async execute(args) {
+      const stored = await ctx.attachments.readImage({ attachmentId: args.id })
+      return { id: stored.ref.attachmentId, bytes: stored.data.length, mediaType: stored.ref.mediaType }
+    },
   })
 
   ctx.tools.register({
