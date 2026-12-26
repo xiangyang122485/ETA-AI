@@ -12,12 +12,10 @@ internal object AgentConnectorToolCatalog {
 
     fun schema(): JSONObject = AgentToolSchema.function(
         name = TOOL_NAME,
-        description = "Search Eta's connector catalog for an unconnected service that fills a capability gap in the current task, " +
-            "and surface a one-tap connect banner in the chat. Call action=search with a short capability description " +
-            "(cloud docs, issue tracker, design files, maps, email, payments, database, etc.); when a result is clearly needed " +
-            "and not already available, call action=suggest with connector_id and a brief reason. Suggesting never connects " +
-            "anything or grants access; never claim the connector is connected, never stop the task while waiting for the user, " +
-            "and do not call this when the exposed tools already cover the task or in fictional scenes.",
+        description = "One connector tool with two actions: search finds unconnected connectors for a capability the current tools lack; " +
+            "suggest shows a one-tap connect card using a connector_id from search (or a short query). Only call when a needed " +
+            "capability is missing. Suggesting never connects anything: never claim connected, never wait for the user, and skip " +
+            "when existing tools suffice or in fictional scenes.",
         parameters = JSONObject()
             .put("type", "object")
             .put(
@@ -28,37 +26,25 @@ internal object AgentConnectorToolCatalog {
                         JSONObject()
                             .put("type", "string")
                             .put("enum", JSONArray().put("search").put("suggest"))
-                            .put("description", "search finds catalog entries; suggest shows the connect banner."),
+                            .put("description", "search or suggest."),
                     )
                     .put(
                         "query",
                         JSONObject()
                             .put("type", "string")
-                            .put("maxLength", 300)
-                            .put("description", "Short capability description for search, e.g. cloud documents or issue tracker."),
+                            .put("description", "Short capability keywords; used by search, optional auto-match for suggest."),
                     )
                     .put(
                         "connector_id",
                         JSONObject()
                             .put("type", "string")
-                            .put("maxLength", 120)
-                            .put("description", "Exact connector id returned by search, for suggest."),
+                            .put("description", "Connector id from search; optional if suggest uses query."),
                     )
                     .put(
                         "reason",
                         JSONObject()
                             .put("type", "string")
-                            .put("maxLength", 120)
-                            .put("description", "One short sentence explaining what connecting it enables."),
-                    )
-                    .put(
-                        "limit",
-                        JSONObject()
-                            .put("type", "integer")
-                            .put("minimum", 1)
-                            .put("maximum", 8)
-                            .put("default", 5)
-                            .put("description", "Maximum results for search, 1-8, default 5."),
+                            .put("description", "One short sentence on what connecting enables, shown on the card."),
                     ),
             )
             .put("required", JSONArray().put("action")),

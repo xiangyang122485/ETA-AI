@@ -809,8 +809,7 @@ internal fun AgentConversationMessages(
             }
     }
     val earlierMessagesItemCount = if (hasEarlierMessages) 1 else 0
-    val suggestionItemCount = if (connectorSuggestion != null) 1 else 0
-    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount + suggestionItemCount
+    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount
     val isUserDragging by scrollState.interactionSource.collectIsDraggedAsState()
     val isAtBottom by remember(scrollState) {
         derivedStateOf { !scrollState.canScrollForward }
@@ -1161,16 +1160,6 @@ internal fun AgentConversationMessages(
                         }
                     }
                 }
-                connectorSuggestion?.let { suggestion ->
-                    item(key = "connector_suggestion_${suggestion.id}") {
-                        ConnectorSuggestionBanner(
-                            suggestion = suggestion,
-                            onOpen = onOpenConnectorSuggestion,
-                            onDismiss = onDismissConnectorSuggestion,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
                 item(key = ChatBottomSentinelKey) {
                     Spacer(
                         modifier = Modifier
@@ -1469,6 +1458,14 @@ private fun AgentChatBottomBar(
                 onAction = onChatSlotAction,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
+            connectorSuggestion?.let { suggestion ->
+                ConnectorSuggestionBanner(
+                    suggestion = suggestion,
+                    onOpen = onOpenConnectorSuggestion,
+                    onDismiss = onDismissConnectorSuggestion,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             AgentChatInputBar(
                 input = input,
                 isCompacting = isCompacting,
