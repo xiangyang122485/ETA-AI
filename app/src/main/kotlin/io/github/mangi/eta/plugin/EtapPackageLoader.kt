@@ -637,7 +637,7 @@ internal object EtapPackageLoader {
     private val SIDECAR_TOOL_AGENT_NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
     private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
-    private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|json)$")
+    private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|mjs|json)$")
     private val V8_MODULE_DIRECTORY_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*$")
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")

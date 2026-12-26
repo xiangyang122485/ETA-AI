@@ -521,6 +521,7 @@ internal class IsolatedV8Service : Service() {
             "NODE_ASYNC_NOT_SUPPORTED",
             "ERR_NODE_BUILTIN_UNSUPPORTED",
             "MODULE_NOT_FOUND",
+            "ERR_ESM_TRANSFORM_FAILED",
             "MODULES_INVALID",
             "HOST_CALL_LIMIT",
             "HOST_CALL_TIMEOUT",
