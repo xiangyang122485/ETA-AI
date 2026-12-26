@@ -134,6 +134,28 @@ class EtapV8ModulePackageTest {
         assertEquals(1, brokerCalls)
     }
 
+    @Test
+    fun packageExportsMetadataAndConditionalTargetsAreCollected() {
+        val exportsJson = JSONObject()
+            .put("name", "exports-pkg")
+            .put("exports", JSONObject().put(".", "./index.mjs").put("./feature", "./feature.js"))
+        val modules = mapOf(
+            "node_modules/exports-pkg/package.json" to exportsJson.toString(),
+            "node_modules/exports-pkg/index.mjs" to "export const kind = 'esm';",
+            "node_modules/exports-pkg/feature.js" to "module.exports = { feature: true };",
+        )
+        val definition = EtapPackageLoader.load(archive(moduleRoots = listOf("node_modules"), modules = modules))
+        assertEquals(
+            setOf(
+                "node_modules/exports-pkg/package.json",
+                "node_modules/exports-pkg/index.mjs",
+                "node_modules/exports-pkg/feature.js",
+            ),
+            definition.v8Modules.keys,
+        )
+        assertTrue(definition.v8Modules.getValue("node_modules/exports-pkg/package.json").contains("\"exports\""))
+    }
+
     private fun assertRejected(file: File, expectedCode: String) {
         val failure = runCatching { EtapPackageLoader.load(file) }.exceptionOrNull()
         assertEquals(expectedCode, failure?.message)

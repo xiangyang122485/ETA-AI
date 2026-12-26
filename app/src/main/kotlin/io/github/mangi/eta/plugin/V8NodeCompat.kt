@@ -4,10 +4,10 @@ import org.json.JSONObject
 
 /**
  * V8 隔离运行时内置的 Node 兼容层：CommonJS/ESM 壳、常用同步内置模块、虚拟模块解析、定时器与异步 Promise 泵。
- * 只补齐纯 JS 工具库与包内模块的高频依赖；网络仅通过已授权宿主 broker 提供，不直接访问文件或启动进程。
+ * 只补齐纯 JS 工具库、包内模块、exports 条件解析与纯 JS 哈希；网络仅通过已授权宿主 broker 提供，不直接访问文件或启动进程。
  */
 internal object V8NodeCompat {
-    const val VERSION = "0.5.0"
+    const val VERSION = "0.6.0"
 
     val PRELUDE: String = """(function (root) {
   if (!root) return;
@@ -1253,7 +1253,7 @@ internal object V8NodeCompat {
     platform: "android",
     arch: "arm64",
     version: "v22.0.0-eta",
-    versions: { node: "22.0.0-eta", etaNodeCompat: "0.5.0", v8: "native" },
+    versions: { node: "22.0.0-eta", etaNodeCompat: "0.6.0", v8: "native" },
     env: {},
     argv: ["eta"],
     execArgv: [],
@@ -1641,8 +1641,414 @@ internal object V8NodeCompat {
     }
   };
 
+  function etaRotr32(x, n) { return (x >>> n) | (x << (32 - n)); }
+  function etaRotl32(x, n) { return (x << n) | (x >>> (32 - n)); }
+  function etaToBytes(value, encoding) {
+    if (value === undefined || value === null) return new Uint8Array(0);
+    if (typeof value === "string") return new Uint8Array(Buffer.from(value, encoding || "utf8"));
+    if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+    if (value && typeof value.byteLength === "number") {
+      var src = new Uint8Array(value.buffer || value, value.byteOffset || 0, value.byteLength);
+      var copy = new Uint8Array(src.length);
+      copy.set(src);
+      return copy;
+    }
+    if (typeof value.length === "number") {
+      var list = new Uint8Array(value.length);
+      for (var i = 0; i < value.length; i++) list[i] = value[i] & 255;
+      return list;
+    }
+    throw new TypeError("Expected string, Buffer, TypedArray or ArrayBuffer");
+  }
+  function etaBytesHex(bytes) {
+    var hex = "";
+    for (var i = 0; i < bytes.length; i++) hex += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+    return hex;
+  }
+  function etaEncodeBytes(bytes, encoding) {
+    if (encoding === undefined || encoding === null) return Buffer.from(bytes);
+    var enc = String(encoding).toLowerCase();
+    if (enc === "hex") return etaBytesHex(bytes);
+    if (enc === "base64" || enc === "base64url" || enc === "latin1" || enc === "ascii" || enc === "binary") {
+      return Buffer.from(bytes).toString(enc);
+    }
+    throw new TypeError("Unknown digest encoding: " + encoding);
+  }
+  function etaSha256(bytes) {
+    var K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    var h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    var len = bytes.length;
+    var paddedLen = Math.ceil((len + 9) / 64) * 64;
+    var data = new Uint8Array(paddedLen);
+    data.set(bytes);
+    data[len] = 0x80;
+    var bitLen = len * 8;
+    var hi = Math.floor(bitLen / 4294967296);
+    var lo = bitLen >>> 0;
+    data[paddedLen - 8] = (hi >>> 24) & 255;
+    data[paddedLen - 7] = (hi >>> 16) & 255;
+    data[paddedLen - 6] = (hi >>> 8) & 255;
+    data[paddedLen - 5] = hi & 255;
+    data[paddedLen - 4] = (lo >>> 24) & 255;
+    data[paddedLen - 3] = (lo >>> 16) & 255;
+    data[paddedLen - 2] = (lo >>> 8) & 255;
+    data[paddedLen - 1] = lo & 255;
+    var w = new Uint32Array(64);
+    for (var off = 0; off < paddedLen; off += 64) {
+      for (var i = 0; i < 16; i++) {
+        var j = off + i * 4;
+        w[i] = ((data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3]) >>> 0;
+      }
+      for (var t = 16; t < 64; t++) {
+        var x = w[t - 15], y = w[t - 2];
+        var s0 = (etaRotr32(x, 7) ^ etaRotr32(x, 18) ^ (x >>> 3)) >>> 0;
+        var s1 = (etaRotr32(y, 17) ^ etaRotr32(y, 19) ^ (y >>> 10)) >>> 0;
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+      }
+      var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (var r = 0; r < 64; r++) {
+        var S1 = (etaRotr32(e, 6) ^ etaRotr32(e, 11) ^ etaRotr32(e, 25)) >>> 0;
+        var ch = ((e & f) ^ (~e & g)) >>> 0;
+        var temp1 = (h + S1 + ch + K[r] + w[r]) >>> 0;
+        var S0 = (etaRotr32(a, 2) ^ etaRotr32(a, 13) ^ etaRotr32(a, 22)) >>> 0;
+        var maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        var temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    var out = new Uint8Array(32);
+    var hs = [h0, h1, h2, h3, h4, h5, h6, h7];
+    for (var k = 0; k < 8; k++) {
+      out[k * 4] = (hs[k] >>> 24) & 255;
+      out[k * 4 + 1] = (hs[k] >>> 16) & 255;
+      out[k * 4 + 2] = (hs[k] >>> 8) & 255;
+      out[k * 4 + 3] = hs[k] & 255;
+    }
+    return out;
+  }
+  function etaSha1(bytes) {
+    var h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    var len = bytes.length;
+    var paddedLen = Math.ceil((len + 9) / 64) * 64;
+    var data = new Uint8Array(paddedLen);
+    data.set(bytes);
+    data[len] = 0x80;
+    var bitLen = len * 8;
+    var hi = Math.floor(bitLen / 4294967296);
+    var lo = bitLen >>> 0;
+    data[paddedLen - 8] = (hi >>> 24) & 255;
+    data[paddedLen - 7] = (hi >>> 16) & 255;
+    data[paddedLen - 6] = (hi >>> 8) & 255;
+    data[paddedLen - 5] = hi & 255;
+    data[paddedLen - 4] = (lo >>> 24) & 255;
+    data[paddedLen - 3] = (lo >>> 16) & 255;
+    data[paddedLen - 2] = (lo >>> 8) & 255;
+    data[paddedLen - 1] = lo & 255;
+    var w = new Uint32Array(80);
+    for (var off = 0; off < paddedLen; off += 64) {
+      for (var i = 0; i < 16; i++) {
+        var j = off + i * 4;
+        w[i] = ((data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3]) >>> 0;
+      }
+      for (var t = 16; t < 80; t++) w[t] = etaRotl32((w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]) >>> 0, 1) >>> 0;
+      var a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (var r = 0; r < 80; r++) {
+        var f, k;
+        if (r < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+        else if (r < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+        else if (r < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        var temp = (etaRotl32(a, 5) + f + e + k + w[r]) >>> 0;
+        e = d; d = c; c = etaRotl32(b, 30) >>> 0; b = a; a = temp;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+    }
+    var out = new Uint8Array(20);
+    var hs = [h0, h1, h2, h3, h4];
+    for (var m = 0; m < 5; m++) {
+      out[m * 4] = (hs[m] >>> 24) & 255;
+      out[m * 4 + 1] = (hs[m] >>> 16) & 255;
+      out[m * 4 + 2] = (hs[m] >>> 8) & 255;
+      out[m * 4 + 3] = hs[m] & 255;
+    }
+    return out;
+  }
+  function etaMd5(bytes) {
+    var S = [
+      7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+      5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+      4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+      6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+    ];
+    var K = [];
+    for (var n = 0; n < 64; n++) K[n] = Math.floor(Math.abs(Math.sin(n + 1)) * 4294967296) >>> 0;
+    var a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    var len = bytes.length;
+    var paddedLen = Math.ceil((len + 9) / 64) * 64;
+    var data = new Uint8Array(paddedLen);
+    data.set(bytes);
+    data[len] = 0x80;
+    var bitLen = len * 8;
+    var hi = Math.floor(bitLen / 4294967296);
+    var lo = bitLen >>> 0;
+    data[paddedLen - 8] = lo & 255;
+    data[paddedLen - 7] = (lo >>> 8) & 255;
+    data[paddedLen - 6] = (lo >>> 16) & 255;
+    data[paddedLen - 5] = (lo >>> 24) & 255;
+    data[paddedLen - 4] = hi & 255;
+    data[paddedLen - 3] = (hi >>> 8) & 255;
+    data[paddedLen - 2] = (hi >>> 16) & 255;
+    data[paddedLen - 1] = (hi >>> 24) & 255;
+    var w = new Uint32Array(16);
+    for (var off = 0; off < paddedLen; off += 64) {
+      for (var i = 0; i < 16; i++) {
+        var j = off + i * 4;
+        w[i] = (data[j] | (data[j + 1] << 8) | (data[j + 2] << 16) | (data[j + 3] << 24)) >>> 0;
+      }
+      var a = a0, b = b0, c = c0, d = d0;
+      for (var r = 0; r < 64; r++) {
+        var f, g;
+        if (r < 16) { f = (b & c) | (~b & d); g = r; }
+        else if (r < 32) { f = (d & b) | (~d & c); g = (5 * r + 1) % 16; }
+        else if (r < 48) { f = b ^ c ^ d; g = (3 * r + 5) % 16; }
+        else { f = c ^ (b | ~d); g = (7 * r) % 16; }
+        var sum = (a + f + K[r] + w[g]) >>> 0;
+        var temp = d;
+        d = c; c = b;
+        b = (b + etaRotl32(sum, S[r])) >>> 0;
+        a = temp;
+      }
+      a0 = (a0 + a) >>> 0; b0 = (b0 + b) >>> 0; c0 = (c0 + c) >>> 0; d0 = (d0 + d) >>> 0;
+    }
+    var out = new Uint8Array(16);
+    var hs = [a0, b0, c0, d0];
+    for (var m = 0; m < 4; m++) {
+      out[m * 4] = hs[m] & 255;
+      out[m * 4 + 1] = (hs[m] >>> 8) & 255;
+      out[m * 4 + 2] = (hs[m] >>> 16) & 255;
+      out[m * 4 + 3] = (hs[m] >>> 24) & 255;
+    }
+    return out;
+  }
+  function etaSha512(bytes, is384) {
+    if (typeof BigInt === "undefined") {
+      throw packageError("ERR_CRYPTO_HASH_UNSUPPORTED", "BigInt is required for sha512/sha384");
+    }
+    var K = [
+      "428a2f98d728ae22", "7137449123ef65cd", "b5c0fbcfec4d3b2f", "e9b5dba58189dbbc",
+      "3956c25bf348b538", "59f111f1b605d019", "923f82a4af194f9b", "ab1c5ed5da6d8118",
+      "d807aa98a3030242", "12835b0145706fbe", "243185be4ee4b28c", "550c7dc3d5ffb4e2",
+      "72be5d74f27b896f", "80deb1fe3b1696b1", "9bdc06a725c71235", "c19bf174cf692694",
+      "e49b69c19ef14ad2", "efbe4786384f25e3", "0fc19dc68b8cd5b5", "240ca1cc77ac9c65",
+      "2de92c6f592b0275", "4a7484aa6ea6e483", "5cb0a9dcbd41fbd4", "76f988da831153b5",
+      "983e5152ee66dfab", "a831c66d2db43210", "b00327c898fb213f", "bf597fc7beef0ee4",
+      "c6e00bf33da88fc2", "d5a79147930aa725", "06ca6351e003826f", "142929670a0e6e70",
+      "27b70a8546d22ffc", "2e1b21385c26c926", "4d2c6dfc5ac42aed", "53380d139d95b3df",
+      "650a73548baf63de", "766a0abb3c77b2a8", "81c2c92e47edaee6", "92722c851482353b",
+      "a2bfe8a14cf10364", "a81a664bbc423001", "c24b8b70d0f89791", "c76c51a30654be30",
+      "d192e819d6ef5218", "d69906245565a910", "f40e35855771202a", "106aa07032bbd1b8",
+      "19a4c116b8d2d0c8", "1e376c085141ab53", "2748774cdf8eeb99", "34b0bcb5e19b48a8",
+      "391c0cb3c5c95a63", "4ed8aa4ae3418acb", "5b9cca4f7763e373", "682e6ff3d6b2b8a3",
+      "748f82ee5defb2fc", "78a5636f43172f60", "84c87814a1f0ab72", "8cc702081a6439ec",
+      "90befffa23631e28", "a4506cebde82bde9", "bef9a3f7b2c67915", "c67178f2e372532b",
+      "ca273eceea26619c", "d186b8c721c0c207", "eada7dd6cde0eb1e", "f57d4f7fee6ed178",
+      "06f067aa72176fba", "0a637dc5a2c898a6", "113f9804bef90dae", "1b710b35131c471b",
+      "28db77f523047d84", "32caab7b40c72493", "3c9ebe0a15c9bebc", "431d67c49c100d4c",
+      "4cc5d4becb3e42b6", "597f299cfc657e2a", "5fcb6fab3ad6faec", "6c44198c4a475817"
+    ].map(function (x) { return BigInt("0x" + x); });
+    var H512 = [
+      "6a09e667f3bcc908", "bb67ae8584caa73b", "3c6ef372fe94f82b", "a54ff53a5f1d36f1",
+      "510e527fade682d1", "9b05688c2b3e6c1f", "1f83d9abfb41bd6b", "5be0cd19137e2179"
+    ];
+    var H384 = [
+      "cbbb9d5dc1059ed8", "629a292a367cd507", "9159015a3070dd17", "152fecd8f70e5939",
+      "67332667ffc00b31", "8eb44a8768581511", "db0c2e0d64f98fa7", "47b5481dbefa4fa4"
+    ];
+    var H = (is384 ? H384 : H512).map(function (x) { return BigInt("0x" + x); });
+    var len = bytes.length;
+    var paddedLen = Math.ceil((len + 17) / 128) * 128;
+    var data = new Uint8Array(paddedLen);
+    data.set(bytes);
+    data[len] = 0x80;
+    var bitLen = BigInt(len) * 8n;
+    for (var b = 0; b < 16; b++) {
+      data[paddedLen - 1 - b] = Number((bitLen >> BigInt(b * 8)) & 255n);
+    }
+    var mask = (1n << 64n) - 1n;
+    function rotr64(x, n) { return ((x >> n) | ((x << (64n - n)) & mask)) & mask; }
+    var w = new Array(80);
+    for (var off = 0; off < paddedLen; off += 128) {
+      for (var i = 0; i < 16; i++) {
+        var value = 0n;
+        for (var j = 0; j < 8; j++) value = (value << 8n) | BigInt(data[off + i * 8 + j]);
+        w[i] = value;
+      }
+      for (var t = 16; t < 80; t++) {
+        var x = w[t - 15], y = w[t - 2];
+        var s0 = (rotr64(x, 1n) ^ rotr64(x, 8n) ^ (x >> 7n)) & mask;
+        var s1 = (rotr64(y, 19n) ^ rotr64(y, 61n) ^ (y >> 6n)) & mask;
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & mask;
+      }
+      var a = H[0], b2 = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var r = 0; r < 80; r++) {
+        var S1 = (rotr64(e, 14n) ^ rotr64(e, 18n) ^ rotr64(e, 41n)) & mask;
+        var ch = ((e & f) ^ ((~e & mask) & g)) & mask;
+        var temp1 = (h + S1 + ch + K[r] + w[r]) & mask;
+        var S0 = (rotr64(a, 28n) ^ rotr64(a, 34n) ^ rotr64(a, 39n)) & mask;
+        var maj = ((a & b2) ^ (a & c) ^ (b2 & c)) & mask;
+        var temp2 = (S0 + maj) & mask;
+        h = g; g = f; f = e; e = (d + temp1) & mask;
+        d = c; c = b2; b2 = a; a = (temp1 + temp2) & mask;
+      }
+      H[0] = (H[0] + a) & mask; H[1] = (H[1] + b2) & mask; H[2] = (H[2] + c) & mask; H[3] = (H[3] + d) & mask;
+      H[4] = (H[4] + e) & mask; H[5] = (H[5] + f) & mask; H[6] = (H[6] + g) & mask; H[7] = (H[7] + h) & mask;
+    }
+    var wordCount = is384 ? 6 : 8;
+    var out = new Uint8Array(wordCount * 8);
+    for (var m = 0; m < wordCount; m++) {
+      for (var q = 0; q < 8; q++) out[m * 8 + q] = Number((H[m] >> BigInt(56 - q * 8)) & 255n);
+    }
+    return out;
+  }
+  function etaNormalizeHashName(name) {
+    var clean = String(name || "").toLowerCase().replace(/-/g, "").replace(/_/g, "");
+    if (clean === "md5") return "md5";
+    if (clean === "sha1") return "sha1";
+    if (clean === "sha256" || clean === "sha2256") return "sha256";
+    if (clean === "sha384") return "sha384";
+    if (clean === "sha512") return "sha512";
+    throw packageError("ERR_CRYPTO_HASH_UNSUPPORTED", "Unsupported hash algorithm '" + name + "' (supported: md5, sha1, sha256, sha384, sha512)");
+  }
+  function etaHashBytes(algorithm, bytes) {
+    if (algorithm === "sha256") return etaSha256(bytes);
+    if (algorithm === "sha1") return etaSha1(bytes);
+    if (algorithm === "md5") return etaMd5(bytes);
+    if (algorithm === "sha512") return etaSha512(bytes, false);
+    if (algorithm === "sha384") return etaSha512(bytes, true);
+    throw packageError("ERR_CRYPTO_HASH_UNSUPPORTED", "Unsupported hash algorithm '" + algorithm + "'");
+  }
+  function etaHmacBytes(algorithm, keyBytes, dataBytes) {
+    var blockSize = algorithm === "sha512" || algorithm === "sha384" ? 128 : 64;
+    var key = keyBytes;
+    if (key.length > blockSize) key = etaHashBytes(algorithm, key);
+    var ipad = new Uint8Array(blockSize + dataBytes.length);
+    var opad = new Uint8Array(blockSize);
+    for (var i = 0; i < blockSize; i++) {
+      var byte = i < key.length ? key[i] : 0;
+      ipad[i] = byte ^ 0x36;
+      opad[i] = byte ^ 0x5c;
+    }
+    ipad.set(dataBytes, blockSize);
+    var inner = etaHashBytes(algorithm, ipad);
+    var outerInput = new Uint8Array(blockSize + inner.length);
+    outerInput.set(opad);
+    outerInput.set(inner, blockSize);
+    return etaHashBytes(algorithm, outerInput);
+  }
+  function etaCryptoHash(algorithm, keyBytes) {
+    this.algorithm = etaNormalizeHashName(algorithm);
+    this.key = keyBytes || null;
+    this.chunks = [];
+    this.finalized = false;
+  }
+  etaCryptoHash.prototype.update = function (data, encoding) {
+    if (this.finalized) throw packageError("ERR_CRYPTO_HASH_FINALIZED", "Digest already called");
+    this.chunks.push(etaToBytes(data, encoding));
+    return this;
+  };
+  etaCryptoHash.prototype.digest = function (encoding) {
+    if (this.finalized) throw packageError("ERR_CRYPTO_HASH_FINALIZED", "Digest already called");
+    this.finalized = true;
+    var total = 0;
+    for (var i = 0; i < this.chunks.length; i++) total += this.chunks[i].length;
+    var combined = new Uint8Array(total);
+    var offset = 0;
+    for (var j = 0; j < this.chunks.length; j++) {
+      combined.set(this.chunks[j], offset);
+      offset += this.chunks[j].length;
+    }
+    var out = this.key ? etaHmacBytes(this.algorithm, this.key, combined) : etaHashBytes(this.algorithm, combined);
+    return etaEncodeBytes(out, encoding);
+  };
+  etaCryptoHash.prototype.copy = function () {
+    var clone = new etaCryptoHash(this.algorithm, this.key);
+    clone.chunks = this.chunks.slice();
+    return clone;
+  };
+  var cryptoModule = {
+    createHash: function (algorithm) { return new etaCryptoHash(algorithm, null); },
+    createHmac: function (algorithm, key) { return new etaCryptoHash(algorithm, etaToBytes(key, "utf8")); },
+    hash: function (algorithm, data, encoding) { return new etaCryptoHash(algorithm, null).update(data).digest(encoding); },
+    getHashes: function () { return ["md5", "sha1", "sha256", "sha384", "sha512"]; },
+    timingSafeEqual: function (a, b) {
+      var left = etaToBytes(a);
+      var right = etaToBytes(b);
+      if (left.length !== right.length) {
+        throw packageError("ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH", "Input buffers must have the same byte length");
+      }
+      var diff = 0;
+      for (var i = 0; i < left.length; i++) diff |= left[i] ^ right[i];
+      return diff === 0;
+    },
+    pbkdf2Sync: function (password, salt, iterations, keylen, digest) {
+      var algorithm = etaNormalizeHashName(digest || "sha256");
+      var passwordBytes = etaToBytes(password, "utf8");
+      var saltBytes = etaToBytes(salt, "utf8");
+      var count = Number(iterations);
+      var want = Number(keylen);
+      if (!isFinite(count) || count < 1 || !isFinite(want) || want < 0) {
+        throw new RangeError("Invalid pbkdf2Sync parameters");
+      }
+      if (count > 1000000) throw new RangeError("pbkdf2Sync iterations too large for the V8 sandbox");
+      var hLen = algorithm === "sha512" ? 64 : (algorithm === "sha384" ? 48 : (algorithm === "sha256" ? 32 : (algorithm === "sha1" ? 20 : 16)));
+      var blocks = Math.ceil(want / hLen);
+      var out = new Uint8Array(blocks * hLen);
+      for (var block = 1; block <= blocks; block++) {
+        var saltInput = new Uint8Array(saltBytes.length + 4);
+        saltInput.set(saltBytes);
+        saltInput[saltBytes.length] = (block >>> 24) & 255;
+        saltInput[saltBytes.length + 1] = (block >>> 16) & 255;
+        saltInput[saltBytes.length + 2] = (block >>> 8) & 255;
+        saltInput[saltBytes.length + 3] = block & 255;
+        var u = etaHmacBytes(algorithm, passwordBytes, saltInput);
+        var t = u.slice();
+        for (var iter = 1; iter < count; iter++) {
+          u = etaHmacBytes(algorithm, passwordBytes, u);
+          for (var k = 0; k < t.length; k++) t[k] ^= u[k];
+        }
+        out.set(t, (block - 1) * hLen);
+      }
+      return Buffer.from(out.subarray(0, want));
+    },
+    randomBytes: function () { throw packageError("ERR_CRYPTO_RANDOM_UNAVAILABLE", "Secure randomness is not available in the V8 sandbox; request entropy through an authorized host capability instead"); },
+    randomFillSync: function () { throw packageError("ERR_CRYPTO_RANDOM_UNAVAILABLE", "Secure randomness is not available in the V8 sandbox"); },
+    randomUUID: function () { throw packageError("ERR_CRYPTO_RANDOM_UNAVAILABLE", "randomUUID is not available without secure host entropy"); },
+    createCipheriv: function () { throw packageError("ERR_CRYPTO_UNSUPPORTED", "Symmetric encryption is not available in the V8 sandbox"); },
+    createDecipheriv: function () { throw packageError("ERR_CRYPTO_UNSUPPORTED", "Symmetric encryption is not available in the V8 sandbox"); },
+    createSign: function () { throw packageError("ERR_CRYPTO_UNSUPPORTED", "Public-key signing is not available in the V8 sandbox"); },
+    createVerify: function () { throw packageError("ERR_CRYPTO_UNSUPPORTED", "Public-key verification is not available in the V8 sandbox"); },
+    generateKeyPairSync: function () { throw packageError("ERR_CRYPTO_UNSUPPORTED", "Key generation is not available in the V8 sandbox"); },
+    webcrypto: {
+      getRandomValues: function () { throw packageError("ERR_CRYPTO_RANDOM_UNAVAILABLE", "Secure randomness is not available in the V8 sandbox"); }
+    }
+  };
+
   var moduleModule = {
-    builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "timers", "timers/promises", "url", "util"],
+    builtinModules: ["assert", "buffer", "events", "module", "os", "path", "process", "querystring", "stream", "string_decoder", "timers", "timers/promises", "url", "util", "crypto"],
     isBuiltin: function (name) {
       var clean = String(name || "").replace(/^node:/, "");
       return moduleModule.builtinModules.indexOf(clean) >= 0;
@@ -1652,6 +2058,7 @@ internal object V8NodeCompat {
   var builtins = {
     assert: assert,
     buffer: bufferModule,
+    crypto: cryptoModule,
     events: eventsModule,
     module: moduleModule,
     os: osModule,
@@ -1717,24 +2124,233 @@ internal object V8NodeCompat {
     if (hasModuleSource(candidate + "/index.json")) return candidate + "/index.json";
     return null;
   }
-  function resolveModuleId(request, fromPath) {
+  function readVirtualPackage(pkgDir) {
+    var packagePath = pkgDir ? pkgDir + "/package.json" : "package.json";
+    if (!hasModuleSource(packagePath)) return null;
+    try {
+      var parsed = JSON.parse(moduleSources[packagePath]);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (error) {
+      return null;
+    }
+  }
+  function findNearestPackage(fromPath) {
+    var dir = dirnameOf(fromPath);
+    while (true) {
+      var pkg = readVirtualPackage(dir);
+      if (pkg) return { dir: dir, pkg: pkg };
+      if (!dir) break;
+      var parent = dirnameOf(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return null;
+  }
+  function splitPackageRequest(request) {
+    if (request.charAt(0) === "@") {
+      var scoped = request.split("/");
+      if (scoped.length < 2) return null;
+      return {
+        name: scoped[0] + "/" + scoped[1],
+        subpath: scoped.length > 2 ? "./" + scoped.slice(2).join("/") : "."
+      };
+    }
+    var slash = request.indexOf("/");
+    return slash < 0
+      ? { name: request, subpath: "." }
+      : { name: request.slice(0, slash), subpath: "./" + request.slice(slash + 1) };
+  }
+  function packageError(code, message) {
+    var error = new Error(code + ": " + message);
+    error.code = code;
+    return error;
+  }
+  function selectExportTarget(value, conditions) {
+    if (value === null) return null;
+    if (typeof value === "string") return value;
+    if (Array.isArray(value)) {
+      for (var i = 0; i < value.length; i++) {
+        var item = selectExportTarget(value[i], conditions);
+        if (item !== undefined) return item;
+      }
+      return undefined;
+    }
+    if (value && typeof value === "object") {
+      var keys = Object.keys(value);
+      for (var j = 0; j < keys.length; j++) {
+        var key = keys[j];
+        if (key.charAt(0) === ".") continue;
+        if (key === "default" || conditions.indexOf(key) >= 0) {
+          var selected = selectExportTarget(value[key], conditions);
+          if (selected !== undefined) return selected;
+        }
+      }
+    }
+    return undefined;
+  }
+  function resolveExportsTarget(exportsField, subpath, conditions) {
+    if (typeof exportsField === "string" || Array.isArray(exportsField)) {
+      if (subpath !== ".") {
+        throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "Package subpath '" + subpath + "' is not defined by exports");
+      }
+      var sole = selectExportTarget(exportsField, conditions);
+      if (typeof sole !== "string") {
+        throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "No export target for subpath '" + subpath + "'");
+      }
+      return sole;
+    }
+    if (!exportsField || typeof exportsField !== "object") {
+      throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "Invalid package exports for '" + subpath + "'");
+    }
+    var keys = Object.keys(exportsField);
+    var hasSubpaths = false;
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].charAt(0) === ".") { hasSubpaths = true; break; }
+    }
+    if (!hasSubpaths) {
+      if (subpath !== ".") {
+        throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "Package subpath '" + subpath + "' is not defined by exports");
+      }
+      var rootTarget = selectExportTarget(exportsField, conditions);
+      if (typeof rootTarget !== "string") {
+        throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "No export target for subpath '.'");
+      }
+      return rootTarget;
+    }
+    if (hasOwn(exportsField, subpath)) {
+      var exact = selectExportTarget(exportsField[subpath], conditions);
+      if (typeof exact !== "string") {
+        throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "No export target for subpath '" + subpath + "'");
+      }
+      return exact;
+    }
+    var patterns = [];
+    for (var j = 0; j < keys.length; j++) {
+      if (keys[j].charAt(0) === "." && keys[j].indexOf("*") >= 0) patterns.push(keys[j]);
+    }
+    patterns.sort(function (a, b) { return b.indexOf("*") - a.indexOf("*"); });
+    for (var k = 0; k < patterns.length; k++) {
+      var pattern = patterns[k];
+      var star = pattern.indexOf("*");
+      var prefix = pattern.slice(0, star);
+      var suffix = pattern.slice(star + 1);
+      if (subpath.length >= prefix.length + suffix.length &&
+          subpath.slice(0, prefix.length) === prefix &&
+          (suffix === "" || subpath.slice(subpath.length - suffix.length) === suffix)) {
+        var matched = subpath.slice(prefix.length, subpath.length - suffix.length);
+        var patternTarget = selectExportTarget(exportsField[pattern], conditions);
+        if (typeof patternTarget === "string") return patternTarget.split("*").join(matched);
+      }
+    }
+    throw packageError("ERR_PACKAGE_PATH_NOT_EXPORTED", "Package subpath '" + subpath + "' is not defined by exports");
+  }
+  function validatePackageTarget(pkgDir, target, label) {
+    if (typeof target !== "string" || target.indexOf("./") !== 0) {
+      throw packageError("ERR_INVALID_PACKAGE_TARGET", "Invalid " + label + " target '" + String(target) + "'");
+    }
+    var normalized = joinModulePath(pkgDir, target);
+    if (pkgDir) {
+      if (normalized.indexOf(pkgDir + "/") !== 0) {
+        throw packageError("ERR_INVALID_PACKAGE_TARGET", label + " target escapes package root: '" + target + "'");
+      }
+      if (normalized.indexOf(pkgDir + "/node_modules/") === 0) {
+        throw packageError("ERR_INVALID_PACKAGE_TARGET", label + " target cannot reference node_modules: '" + target + "'");
+      }
+    }
+    return normalized;
+  }
+  function resolvePackageExportsPath(pkgDir, exportsField, subpath, conditions) {
+    var target = resolveExportsTarget(exportsField, subpath, conditions);
+    var resolved = findModuleCandidate(validatePackageTarget(pkgDir, target, "exports"));
+    if (!resolved) {
+      throw packageError("MODULE_NOT_FOUND", "Export target '" + target + "' does not exist in package '" + pkgDir + "'");
+    }
+    return resolved;
+  }
+  function resolvePackageImports(request, fromPath, conditions) {
+    var nearest = findNearestPackage(fromPath);
+    var imports = nearest && nearest.pkg ? nearest.pkg.imports : null;
+    if (!imports || typeof imports !== "object") {
+      throw packageError("ERR_PACKAGE_IMPORT_NOT_DEFINED", "Package import specifier '" + request + "' is not defined");
+    }
+    var matchedTarget = null;
+    if (hasOwn(imports, request)) {
+      matchedTarget = selectExportTarget(imports[request], conditions);
+    } else {
+      var keys = Object.keys(imports);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        if (key.indexOf("*") < 0) continue;
+        var star = key.indexOf("*");
+        var prefix = key.slice(0, star);
+        var suffix = key.slice(star + 1);
+        if (request.length >= prefix.length + suffix.length &&
+            request.slice(0, prefix.length) === prefix &&
+            (suffix === "" || request.slice(request.length - suffix.length) === suffix)) {
+          var value = selectExportTarget(imports[key], conditions);
+          if (typeof value === "string") {
+            matchedTarget = value.split("*").join(request.slice(prefix.length, request.length - suffix.length));
+          }
+          break;
+        }
+      }
+    }
+    if (typeof matchedTarget !== "string") {
+      throw packageError("ERR_PACKAGE_IMPORT_NOT_DEFINED", "Package import specifier '" + request + "' is not defined");
+    }
+    if (matchedTarget.indexOf("./") === 0) {
+      var resolved = findModuleCandidate(validatePackageTarget(nearest.dir, matchedTarget, "imports"));
+      if (!resolved) {
+        throw packageError("MODULE_NOT_FOUND", "Import target '" + matchedTarget + "' does not exist for '" + request + "'");
+      }
+      return resolved;
+    }
+    if (matchedTarget.charAt(0) === "#") return resolveModuleId(matchedTarget, fromPath, conditions);
+    var inner = resolveModuleId(matchedTarget, fromPath, conditions);
+    if (!inner) {
+      throw packageError("MODULE_NOT_FOUND", "Import target '" + matchedTarget + "' could not be resolved for '" + request + "'");
+    }
+    return inner;
+  }
+  function resolveModuleId(request, fromPath, conditions) {
+    var activeConditions = conditions || ["require", "node", "default"];
+    if (request.charAt(0) === "#") return resolvePackageImports(request, fromPath, activeConditions);
     if (request.charAt(0) === "/") {
       return findModuleCandidate(normalizeModulePath(request));
     }
     if (request === "." || request === ".." || request.indexOf("./") === 0 || request.indexOf("../") === 0) {
       return findModuleCandidate(joinModulePath(dirnameOf(fromPath), request));
     }
+    var spec = splitPackageRequest(request);
+    if (spec) {
+      var nearest = findNearestPackage(fromPath);
+      if (nearest && nearest.pkg && nearest.pkg.name === spec.name && nearest.pkg.exports !== undefined) {
+        return resolvePackageExportsPath(nearest.dir, nearest.pkg.exports, spec.subpath, activeConditions);
+      }
+      var dir = dirnameOf(fromPath);
+      while (true) {
+        var pkgDir = joinModulePath(dir, "node_modules/" + spec.name);
+        var pkg = readVirtualPackage(pkgDir);
+        if (pkg && pkg.exports !== undefined) {
+          return resolvePackageExportsPath(pkgDir, pkg.exports, spec.subpath, activeConditions);
+        }
+        if (!dir) break;
+        var parentDir = dirnameOf(dir);
+        if (parentDir === dir) break;
+        dir = parentDir;
+      }
+    }
     var direct = findModuleCandidate(normalizeModulePath(request));
     if (direct) return direct;
-    var dir = dirnameOf(fromPath);
+    var baseDir = dirnameOf(fromPath);
     while (true) {
-      var candidate = joinModulePath(dir, "node_modules/" + request);
+      var candidate = joinModulePath(baseDir, "node_modules/" + request);
       var hit = findModuleCandidate(candidate);
       if (hit) return hit;
-      if (!dir) break;
-      var parent = dirnameOf(dir);
-      if (parent === dir) break;
-      dir = parent;
+      if (!baseDir) break;
+      var parent = dirnameOf(baseDir);
+      if (parent === baseDir) break;
+      baseDir = parent;
     }
     return null;
   }
@@ -2039,8 +2655,42 @@ internal object V8NodeCompat {
       i++;
     }
   }
+  function etaRewriteImportSyntax(source) {
+    var out = [];
+    var cursor = 0;
+    var i = 0;
+    var len = source.length;
+    while (i < len) {
+      var ch = source.charAt(i);
+      if (ch === "'" || ch === "\"") { i = etaSkipString(source, i); continue; }
+      if (ch === "`") { i = etaSkipTemplate(source, i); continue; }
+      if (ch === "/" && (source.charAt(i + 1) === "/" || source.charAt(i + 1) === "*")) { i = etaSkipComment(source, i); continue; }
+      if (ch === "i" && source.slice(i, i + 6) === "import" && !/[A-Za-z0-9_]/.test(source.charAt(i + 6)) &&
+          (i === 0 || !/[A-Za-z0-9_.]/.test(source.charAt(i - 1)))) {
+        var probe = i + 6;
+        while (probe < len && /\s/.test(source.charAt(probe))) probe++;
+        if (source.charAt(probe) === "." && source.slice(probe, probe + 5) === ".meta") {
+          out.push(source.slice(cursor, i));
+          out.push("__etaImportMeta");
+          cursor = probe + 5;
+          i = cursor;
+          continue;
+        }
+        if (source.charAt(probe) === "(") {
+          out.push(source.slice(cursor, i));
+          out.push("__etaDynamicImport");
+          cursor = i + 6;
+          i = cursor;
+          continue;
+        }
+      }
+      i++;
+    }
+    out.push(source.slice(cursor));
+    return out.join("");
+  }
   function etaTransformEsm(source, path) {
-    etaCheckDynamicImport(source, path);
+    source = etaRewriteImportSyntax(source);
     var len = source.length;
     var out = [];
     var cursor = 0;
@@ -2063,8 +2713,22 @@ internal object V8NodeCompat {
         var dynProbe = i + 6;
         while (dynProbe < len && /\s/.test(source.charAt(dynProbe))) dynProbe++;
         var dynNext = source.charAt(dynProbe);
-        if (dynNext === "(" || dynNext === ".") {
-          throw etaEsmError(path, "dynamic import() and import.meta are not supported by the synchronous V8 loader");
+        if (dynNext === ".") {
+          if (source.slice(dynProbe, dynProbe + 5) === ".meta") {
+            out.push(source.slice(cursor, i));
+            out.push("__etaImportMeta");
+            cursor = dynProbe + 5;
+            i = cursor;
+            continue;
+          }
+          throw etaEsmError(path, "unsupported import.meta property");
+        }
+        if (dynNext === "(") {
+          out.push(source.slice(cursor, i));
+          out.push("__etaDynamicImport");
+          cursor = i + 6;
+          i = cursor;
+          continue;
         }
       }
       if (brace === 0 && paren === 0 && bracket === 0 &&
@@ -2073,7 +2737,7 @@ internal object V8NodeCompat {
         for (var j = i - 1; j >= 0; j--) {
           var prev = source.charAt(j);
           if (prev === " " || prev === "\t" || prev === "\r") continue;
-          lineStart = prev === "\n" || prev === ";";
+          lineStart = prev === "\n" || prev === ";" || prev === "}";
           break;
         }
         if (lineStart && source.slice(i, i + 6) === "import" && !/[A-Za-z0-9_]/.test(source.charAt(i + 6))) {
@@ -2113,7 +2777,10 @@ internal object V8NodeCompat {
       i++;
     }
     out.push(source.slice(cursor));
-    return "\"use strict\";\nObject.defineProperty(exports, \"__esModule\", { value: true });\n" + out.join("");
+    return "\"use strict\";\nObject.defineProperty(exports, \"__esModule\", { value: true });\n" +
+      "var __etaImportMeta = { url: \"eta://plugin/\" + " + JSON.stringify(String(path || "")) + " };\n" +
+      "function __etaDynamicImport(spec) { return Promise.resolve().then(function () { return require(spec); }); }\n" +
+      out.join("");
   }
   function isEsmModulePath(path) {
     if (path.slice(-4) === ".mjs") return true;
@@ -2145,10 +2812,11 @@ internal object V8NodeCompat {
       if (path.slice(-5) === ".json") {
         module.exports = JSON.parse(String(source));
       } else {
-        var localRequire = createRequire(path);
+        var esmModule = isEsmModulePath(path);
+        var localRequire = createRequire(path, esmModule);
         var dir = dirnameOf(path);
         var moduleCode = String(source);
-        if (isEsmModulePath(path)) moduleCode = etaTransformEsm(moduleCode, path) + "\n//# sourceURL=" + path;
+        if (esmModule) moduleCode = etaTransformEsm(moduleCode, path) + "\n//# sourceURL=" + path;
         else moduleCode = moduleCode + "\n//# sourceURL=" + path;
         try {
           var fn = new Function("exports", "require", "module", "__filename", "__dirname", moduleCode);
@@ -2167,19 +2835,20 @@ internal object V8NodeCompat {
       throw error;
     }
   }
-  function createRequire(fromPath) {
+  function createRequire(fromPath, esm) {
     var basePath = normalizeModulePath(fromPath || "__entry__.js");
+    var resolutionConditions = esm ? ["node", "import", "default"] : ["node", "require", "default"];
     function localRequire(id) {
       if (typeof id !== "string" || !id) throw new TypeError("require() id must be a non-empty string");
       var name = id.indexOf("node:") === 0 ? id.slice(5) : id;
       if (hasOwn(builtins, name)) return builtins[name];
       if (name === "fs" || name === "fs/promises" || name === "child_process" || name === "net" || name === "http" ||
           name === "https" || name === "http2" || name === "tls" || name === "dgram" || name === "cluster" ||
-          name === "worker_threads" || name === "crypto" || name === "zlib" || name === "vm") {
+          name === "worker_threads" || name === "zlib" || name === "vm") {
         throw unsupported("require('" + name + "')",
           "Eta V8 Node-compat exposes sync builtin shims only; use hostCall with granted capabilities for network/storage");
       }
-      var resolved = resolveModuleId(name, basePath);
+      var resolved = resolveModuleId(name, basePath, resolutionConditions);
       if (resolved) return loadModule(resolved);
       var relative = name === "." || name === ".." || name.charAt(0) === "/" ||
         name.indexOf("./") === 0 || name.indexOf("../") === 0;
@@ -2193,7 +2862,7 @@ internal object V8NodeCompat {
     localRequire.resolve = function (id) {
       var name = String(id || "").replace(/^node:/, "");
       if (hasOwn(builtins, name)) return name;
-      var resolved = resolveModuleId(name, basePath);
+      var resolved = resolveModuleId(name, basePath, resolutionConditions);
       if (resolved) return resolved;
       var error = new Error("MODULE_NOT_FOUND: Cannot resolve module '" + id + "' from '" + basePath + "'");
       error.code = "MODULE_NOT_FOUND";
@@ -2281,7 +2950,7 @@ internal object V8NodeCompat {
   root.__etaFinish = __etaFinish;
   root.__etaAsyncStep = __etaAsyncStep;
   root.__etaAsyncReset = __etaAsyncReset;
-  root.__etaNodeCompat = { version: "0.5.0", builtins: Object.keys(builtins), syncOnly: false, esm: true, asyncPump: true, fetch: true };
+  root.__etaNodeCompat = { version: "0.6.0", builtins: Object.keys(builtins), syncOnly: false, esm: true, asyncPump: true, fetch: true, crypto: true, packageExports: true };
 })(typeof globalThis !== "undefined" ? globalThis : this);
 """
 

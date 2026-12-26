@@ -1,0 +1,32 @@
+{
+  "manifest": {
+    "id": "demo.node.exports",
+    "name": "V8 Node Exports Demo",
+    "version": "1.0.0",
+    "runtime": "V8",
+    "defaultEnabled": false,
+    "essential": false,
+    "capabilities": ["agent_tools"],
+    "requires": [],
+    "maxCrashes": 1
+  },
+  "v8ModuleRoots": ["lib", "node_modules"],
+  "tools": [
+    {
+      "name": "node_package_exports",
+      "script": "tools/exports.js",
+      "risk": "READ_ONLY",
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "node_package_exports",
+          "description": "Resolve package.json exports conditions, subpath patterns, dynamic import and import.meta inside V8.",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      }
+    }
+  ]
+}
