@@ -1458,7 +1458,8 @@ private fun AgentChatBottomBar(
                 showBackToBottom = showBackToBottom,
                 onBackToBottom = onBackToBottom,
                 backdrop = glassBackdrop,
-                statusHidden = dictationActive || queuedMessages.isNotEmpty(),
+                statusHidden = dictationActive || queuedMessages.isNotEmpty() ||
+                    WindowInsets.ime.getBottom(LocalDensity.current) > 0,
                 isRunning = isStreaming,
                 modifier = Modifier.fillMaxWidth(),
             )

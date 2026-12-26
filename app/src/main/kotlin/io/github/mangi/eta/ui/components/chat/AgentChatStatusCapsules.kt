@@ -1,9 +1,12 @@
 package io.github.mangi.eta.ui.components.chat
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.rotate
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.EnterTransition
@@ -332,26 +335,72 @@ private fun PlanCapsule(
             anchorContent = content,
             backdrop = backdrop,
             content = {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Checklist,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.agent_status_plan_title),
+                            style = MiuixTheme.textStyles.title3,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = detail,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
-                        text = stringResource(R.string.agent_status_plan_title),
-                        style = MiuixTheme.textStyles.title3,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = detail,
+                        text = "$done/$total",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(MiuixTheme.colorScheme.primary),
                     )
                 }
                 if (subagents.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.08f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -360,20 +409,20 @@ private fun PlanCapsule(
                                 open = false
                                 subagents.firstOrNull()?.let(onOpenSubagent)
                             }
-                            .padding(vertical = 3.dp),
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Hub,
                             contentDescription = null,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(15.dp),
                             tint = MiuixTheme.colorScheme.primary,
                         )
                         Text(
                             text = stringResource(R.string.agent_status_plan_subagents, subagents.size),
                             modifier = Modifier.weight(1f),
-                            style = MiuixTheme.textStyles.footnote2,
+                            style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -381,16 +430,17 @@ private fun PlanCapsule(
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(15.dp),
                             tint = MiuixTheme.colorScheme.primary.copy(alpha = 0.72f),
                         )
                     }
                 }
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 330.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     plan.items.forEach { item -> PlanRow(item) }
                 }
@@ -401,25 +451,33 @@ private fun PlanCapsule(
 
 @Composable
 private fun PlanRow(item: PlanItem) {
+    val doing = item.status == PlanStatus.DOING
     val done = item.status == PlanStatus.DONE
     val color = when (item.status) {
-        PlanStatus.DONE -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f)
+        PlanStatus.DONE -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
         PlanStatus.BLOCKED -> StatusError
         else -> MiuixTheme.colorScheme.onSurface
     }
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (doing) MiuixTheme.colorScheme.primary.copy(alpha = 0.07f) else Color.Transparent)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PlanStatusMark(item.status)
+        Box(modifier = Modifier.padding(top = 2.dp)) {
+            PlanStatusMark(item.status)
+        }
         Text(
             text = item.title,
             modifier = Modifier.weight(1f),
-            style = MiuixTheme.textStyles.body2,
+            style = MiuixTheme.textStyles.body2.copy(
+                fontWeight = if (doing) FontWeight.Medium else FontWeight.Normal,
+            ),
             color = color,
-            textDecoration = if (done) TextDecoration.LineThrough else null,
-            maxLines = 2,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -427,30 +485,52 @@ private fun PlanRow(item: PlanItem) {
 
 @Composable
 private fun PlanStatusMark(status: PlanStatus) {
+    val size = 18.dp
     when (status) {
-        PlanStatus.DONE -> Icon(
-            imageVector = Icons.Rounded.Check,
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
-        )
+        PlanStatus.DONE -> Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+                tint = MiuixTheme.colorScheme.primary,
+            )
+        }
         PlanStatus.DOING -> Box(
             modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(MiuixTheme.colorScheme.primary),
-        )
+                .size(size)
+                .border(2.dp, MiuixTheme.colorScheme.primary.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.primary),
+            )
+        }
         PlanStatus.BLOCKED -> Box(
             modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(StatusError),
-        )
+                .size(size)
+                .border(2.dp, StatusError.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(StatusError),
+            )
+        }
         PlanStatus.PENDING -> Box(
             modifier = Modifier
-                .size(11.dp)
-                .clip(CircleShape)
-                .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                .size(size)
+                .border(1.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape),
         )
     }
 }
@@ -600,6 +680,7 @@ private fun CapsulePopup(
     backdrop: Backdrop?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val popupWidth = (LocalConfiguration.current.screenWidthDp * 0.88f).coerceIn(296f, 430f).dp
     if (backdrop != null) {
         // 复用 Miuix 自带的胶囊→面板弹性形变动画，锚点即胶囊本身。
         TopLayer {
@@ -609,14 +690,14 @@ private fun CapsulePopup(
                 anchor = anchor,
                 backdrop = backdrop,
                 sizing = GlassPopupSizing(
-                    minWidth = 240.dp,
-                    maxWidth = 340.dp,
-                    maxHeight = 420.dp,
+                    minWidth = popupWidth,
+                    maxWidth = popupWidth,
+                    maxHeight = 480.dp,
                     // 留足底部安全边距，迫使面板从胶囊向上展开，而不是压到输入框上。
                     safeMargin = 96.dp,
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 anchorContent = anchorContent,
                 content = content,
             )
@@ -653,8 +734,8 @@ private fun CapsulePopup(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 240.dp, max = 340.dp)
-                    .heightIn(max = 420.dp)
+                    .width(popupWidth)
+                    .heightIn(max = 448.dp)
                     .dropShadow(
                         shape = RoundedCornerShape(18.dp),
                         shadow = Shadow(radius = 16.dp, color = Color.Black, alpha = 0.12f),
