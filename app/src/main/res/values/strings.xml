@@ -3634,6 +3634,9 @@
     <string name="evolution_failure_empty_title">No failure lessons yet</string>
     <string name="evolution_failure_empty_summary">Failures from real tool calls are distilled here and fed back into future rounds to avoid repeating mistakes.</string>
 
+  <string name="plugins_quota_toggle_expand">View all quota categories</string>
+  <string name="plugins_quota_toggle_collapse">Collapse quota categories</string>
+  <string name="plugins_quota_summary">%1$d of %2$d contribution categories used</string>
   <string name="plugins_quota_title">Contribution quotas</string>
   <string name="plugins_quota_usage">%1$d / %2$d</string>
   <string name="plugins_quota_tools">Agent tools</string>

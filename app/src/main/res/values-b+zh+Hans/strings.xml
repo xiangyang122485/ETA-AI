@@ -3611,6 +3611,9 @@
   <string name="plugins_replaced">已替换 %1$s；启用前请检查插件授权</string>
   <string name="plugins_review_title">查看 %1$s %2$s</string>
 
+  <string name="plugins_quota_toggle_expand">查看全部配额类别</string>
+  <string name="plugins_quota_toggle_collapse">收起配额类别</string>
+  <string name="plugins_quota_summary">已使用 %1$d 类贡献，共 %2$d 类上限</string>
   <string name="plugins_quota_title">贡献配额</string>
   <string name="plugins_quota_usage">%1$d / %2$d</string>
   <string name="plugins_quota_tools">Agent 工具</string>
