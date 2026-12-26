@@ -9,6 +9,7 @@ import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.knowledge.KnowledgeDocument
 import io.github.mangi.eta.agent.knowledge.KnowledgeException
+import io.github.mangi.eta.agent.knowledge.KnowledgeStore
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -50,6 +51,15 @@ internal class AgentKnowledgeStore(
         }
         Prefs.reconcileAgentPreferences(EtaApp.serviceInstance)
         state = state.copy(enabled = enabled, notice = null)
+    }
+
+    fun setParserKey(key: String) {
+        val saved = runCatching { KnowledgeRepository.setParserKey(key) }.getOrDefault(false)
+        if (!saved) {
+            state = state.copy(notice = appContext.getString(R.string.knowledge_notice_switch_save_failed))
+            return
+        }
+        state = state.copy(parserKey = key.trim(), notice = null)
     }
 
     fun importFile(uri: String, displayName: String, mime: String?) {
@@ -119,10 +129,11 @@ internal class AgentKnowledgeStore(
         scope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 runCatching {
-                    Triple(
-                        KnowledgeRepository.documents(),
-                        KnowledgeRepository.usage(),
-                        Prefs.isEnabled(Prefs.Keys.AGENT_KNOWLEDGE_TOOLS),
+                    KnowledgeLoadSnapshot(
+                        documents = KnowledgeRepository.documents(),
+                        usage = KnowledgeRepository.usage(),
+                        enabled = Prefs.isEnabled(Prefs.Keys.AGENT_KNOWLEDGE_TOOLS),
+                        parserKey = KnowledgeRepository.parserKey(),
                     )
                 }
             }
@@ -133,10 +144,11 @@ internal class AgentKnowledgeStore(
                 }
                 state = state.copy(
                     isLoading = false,
-                    documents = loaded?.first ?: state.documents,
-                    usageBytes = loaded?.second?.bytes ?: state.usageBytes,
-                    maxBytes = loaded?.second?.maxBytes ?: state.maxBytes,
-                    enabled = loaded?.third ?: state.enabled,
+                    documents = loaded?.documents ?: state.documents,
+                    usageBytes = loaded?.usage?.bytes ?: state.usageBytes,
+                    maxBytes = loaded?.usage?.maxBytes ?: state.maxBytes,
+                    enabled = loaded?.enabled ?: state.enabled,
+                    parserKey = loaded?.parserKey ?: state.parserKey,
                     notice = notice ?: if (loaded == null) {
                         appContext.getString(R.string.knowledge_notice_load_failed)
                     } else null,
@@ -145,3 +157,10 @@ internal class AgentKnowledgeStore(
         }
     }
 }
+
+private data class KnowledgeLoadSnapshot(
+    val documents: List<KnowledgeDocument>,
+    val usage: KnowledgeStore.Usage,
+    val enabled: Boolean,
+    val parserKey: String,
+)

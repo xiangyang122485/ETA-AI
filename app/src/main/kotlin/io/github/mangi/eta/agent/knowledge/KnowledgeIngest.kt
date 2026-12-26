@@ -17,6 +17,7 @@ internal class KnowledgeIngest(
     private val webFetch: (JSONObject) -> JSONObject = {
         throw KnowledgeException("KNOWLEDGE_WEB_UNAVAILABLE", "本轮没有可用的网页抓取通道")
     },
+    private val pluginParser: ((File, String, String?) -> KnowledgeTextExtractor.Extracted?)? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     /** 用户导入或 Agent 收录一份本地文件；[sourceLocator] 只作出处记录，副本落私有目录。 */
@@ -29,7 +30,9 @@ internal class KnowledgeIngest(
     ): KnowledgeDocument {
         val copy = store.importCopy(displayName, mime, open)
         return try {
-            val extracted = KnowledgeTextExtractor.extract(File(copy.storedPath), displayName, mime)
+            val sourceFile = File(copy.storedPath)
+            val extracted = pluginParser?.invoke(sourceFile, displayName, mime)
+                ?: KnowledgeTextExtractor.extract(sourceFile, displayName, mime)
             finish(copy, extracted.format, extracted.segments, extracted.notes, displayName, sourceLocator, mime, origin)
         } catch (failure: Throwable) {
             store.cleanupOrphanedFiles()

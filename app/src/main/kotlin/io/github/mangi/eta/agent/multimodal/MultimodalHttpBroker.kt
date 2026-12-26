@@ -67,6 +67,7 @@ internal object MultimodalHttpBroker {
     const val MAX_HEADER_TOTAL_BYTES = 8192
     const val MAX_REQUEST_BODY_BYTES = 128 * 1024
     const val MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024
+    const val MAX_DOCUMENT_UPLOAD_BYTES = 32 * 1024 * 1024
     const val MAX_RESPONSE_BYTES = 192 * 1024
     const val MAX_RESULT_BYTES = 512 * 1024
     const val MAX_DELAY_MS = 10_000
@@ -141,11 +142,11 @@ internal object MultimodalHttpBroker {
             throw BrokerException("HTTP_URL_BLOCKED", "目标地址不是公网地址，已拒绝访问")
         }
         var headers = parseHeaders(payload.optJSONObject("headers"))
-        val audioBody = parseAudioBody(payload, audioResolver)
-        val body = if (audioBody != null) {
+        val uploadBody = parseUploadBody(payload, audioResolver)
+        val body = if (uploadBody != null) {
             headers = headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) } +
-                ("Content-Type" to audioBody.second)
-            audioBody.first
+                ("Content-Type" to uploadBody.second)
+            uploadBody.first
         } else {
             parseBody(payload, method)
         }
@@ -246,42 +247,53 @@ internal object MultimodalHttpBroker {
     }
 
     /**
-     * 语音识别插件的音频多部分请求：`audio` 对象引用宿主发放的一次性音频句柄，
-     * 由宿主把 WAV 作为 multipart 文件字段上传，避免大音频走 JSON/base64 与 128 KiB 限制。
+     * 插件的一次性二进制句柄上传：`audio` 用于语音识别 WAV，`document` 用于知识库导入文件。
+     * 两者互斥，且不能与 `body` 同时使用；宿主负责解析句柄并把字节组装成 multipart 文件字段，
+     * 避免大音频/文档走 JSON/base64 与 128 KiB 请求体限制。
      */
-    private fun parseAudioBody(payload: JSONObject, audioResolver: (String) -> ByteArray?): Pair<ByteArray, String>? {
-        if (!payload.has("audio") || payload.isNull("audio")) return null
-        if (payload.has("body") && !payload.isNull("body")) {
-            throw BrokerException("HTTP_AUDIO_INVALID", "audio 与 body 不能同时使用")
+    private fun parseUploadBody(payload: JSONObject, resolver: (String) -> ByteArray?): Pair<ByteArray, String>? {
+        val hasAudio = payload.has("audio") && !payload.isNull("audio")
+        val hasDocument = payload.has("document") && !payload.isNull("document")
+        if (!hasAudio && !hasDocument) return null
+        if (hasAudio && hasDocument) {
+            throw BrokerException("HTTP_UPLOAD_INVALID", "audio 与 document 不能同时使用")
         }
-        val raw = payload.opt("audio") as? JSONObject
-            ?: throw BrokerException("HTTP_AUDIO_INVALID", "audio 必须是 JSON 对象")
+        val kind = if (hasAudio) "audio" else "document"
+        val prefix = if (hasAudio) "HTTP_AUDIO" else "HTTP_DOCUMENT"
+        val label = if (hasAudio) "音频" else "文件"
+        val unknownCode = if (hasAudio) "HTTP_AUDIO_INVALID" else "HTTP_UPLOAD_INVALID"
+        if (payload.has("body") && !payload.isNull("body")) {
+            throw BrokerException(if (hasAudio) "HTTP_AUDIO_INVALID" else "HTTP_UPLOAD_INVALID", "$kind 与 body 不能同时使用")
+        }
+        val raw = payload.opt(kind) as? JSONObject
+            ?: throw BrokerException(if (hasAudio) "HTTP_AUDIO_INVALID" else "HTTP_UPLOAD_INVALID", "$kind 必须是 JSON 对象")
         val handle = raw.optString("handle").trim()
         if (handle.isEmpty() || handle.length > 128) {
-            throw BrokerException("HTTP_AUDIO_INVALID", "音频句柄无效")
+            throw BrokerException(unknownCode, "${label}句柄无效")
         }
-        val bytes = audioResolver(handle)
-            ?: throw BrokerException("HTTP_AUDIO_INVALID", "音频句柄无效或已过期")
-        if (bytes.isEmpty() || bytes.size > MAX_AUDIO_UPLOAD_BYTES) {
-            throw BrokerException("HTTP_AUDIO_TOO_LARGE", "音频大小超过限制")
+        val bytes = resolver(handle)
+            ?: throw BrokerException(unknownCode, "${label}句柄无效或已过期")
+        val maxBytes = if (hasAudio) MAX_AUDIO_UPLOAD_BYTES else MAX_DOCUMENT_UPLOAD_BYTES
+        if (bytes.isEmpty() || bytes.size > maxBytes) {
+            throw BrokerException("${prefix}_TOO_LARGE", "${label}大小超过限制")
         }
         val field = raw.optString("field", "file").trim()
         if (!FIELD_NAME_PATTERN.matches(field)) {
-            throw BrokerException("HTTP_AUDIO_INVALID", "音频字段名不合法")
+            throw BrokerException("${prefix}_INVALID", "${label}字段名不合法")
         }
-        val filename = raw.optString("filename", "speech.wav").trim()
+        val filename = raw.optString("filename", if (hasAudio) "speech.wav" else "document.bin").trim()
         if (!FIELD_NAME_PATTERN.matches(filename)) {
-            throw BrokerException("HTTP_AUDIO_INVALID", "音频文件名不合法")
+            throw BrokerException("${prefix}_INVALID", "${label}文件名不合法")
         }
-        val contentType = raw.optString("contentType", "audio/wav").trim().lowercase()
+        val contentType = raw.optString("contentType", if (hasAudio) "audio/wav" else "application/octet-stream").trim().lowercase()
         if (!CONTENT_TYPE_PATTERN.matches(contentType)) {
-            throw BrokerException("HTTP_AUDIO_INVALID", "音频 MIME 类型不合法")
+            throw BrokerException("${prefix}_INVALID", "${label} MIME 类型不合法")
         }
         val fields = raw.optJSONObject("fields")
         if (fields != null && fields.length() > 16) {
-            throw BrokerException("HTTP_AUDIO_INVALID", "附加上传字段超过 16 个")
+            throw BrokerException("${prefix}_INVALID", "附加上传字段超过 16 个")
         }
-        val boundary = "----EtaAudio" + UUID.randomUUID().toString().replace("-", "")
+        val boundary = "----EtaUpload" + UUID.randomUUID().toString().replace("-", "")
         val out = ByteArrayOutputStream()
         fun writeText(text: String) {
             out.write(text.toByteArray(Charsets.UTF_8))
@@ -291,15 +303,15 @@ internal object MultimodalHttpBroker {
             while (keys.hasNext()) {
                 val key = keys.next()
                 if (!FIELD_NAME_PATTERN.matches(key)) {
-                    throw BrokerException("HTTP_AUDIO_INVALID", "上传字段名不合法：${key.take(40)}")
+                    throw BrokerException("${prefix}_INVALID", "上传字段名不合法：${key.take(40)}")
                 }
                 val value = when (val item = fields.opt(key)) {
                     is String -> item
                     is Number, is Boolean -> item.toString()
-                    else -> throw BrokerException("HTTP_AUDIO_INVALID", "上传字段 $key 必须是字符串或数字")
+                    else -> throw BrokerException("${prefix}_INVALID", "上传字段 $key 必须是字符串或数字")
                 }
                 if (value.length > 2048 || value.any { it == '\r' || it == '\n' || it == '\u0000' }) {
-                    throw BrokerException("HTTP_AUDIO_INVALID", "上传字段 $key 内容不合法")
+                    throw BrokerException("${prefix}_INVALID", "上传字段 $key 内容不合法")
                 }
                 writeText("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n$value\r\n")
             }

@@ -1952,6 +1952,11 @@
     <string name="knowledge_notice_imported">已匯入「%1$s」。</string>
     <string name="knowledge_notice_load_failed">讀不到知識庫。</string>
     <string name="knowledge_notice_switch_save_failed">開關沒能儲存，請重試。</string>
+    <string name="knowledge_parser_title">外掛文件解析接管</string>
+    <string name="knowledge_parser_none">關閉（使用內建解析）</string>
+    <string name="knowledge_parser_note">新匯入的資料先由所選外掛解析；失敗、停用或移除時自動回退內建解析。</string>
+    <string name="knowledge_parser_empty">還沒有啟用提供文件解析的外部外掛。</string>
+    <string name="knowledge_parser_missing">所選外掛解析器目前無法使用，將回退內建解析。</string>
     <string name="knowledge_pending_title">待確認</string>
     <string name="knowledge_refresh">重新整理</string>
     <string name="knowledge_usage_summary">%1$d 份資料 · %2$s / %3$s</string>

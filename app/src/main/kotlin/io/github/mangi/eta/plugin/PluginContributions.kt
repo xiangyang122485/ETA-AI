@@ -166,6 +166,13 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.ASR),
         externalRequiredCapabilities = setOf(PluginCapability.ASR, PluginCapability.NETWORK),
     )
+
+    /** 核心知识库的文档解析扩展点；外部插件可接管导入文件解析并自动回退内置链路。 */
+    internal val KNOWLEDGE_PARSERS = ExtensionPoint<KnowledgeParserContribution>(
+        "knowledge.document_parsers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.KNOWLEDGE),
+        externalRequiredCapabilities = setOf(PluginCapability.KNOWLEDGE, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {
@@ -189,6 +196,7 @@ internal data class EtapTtsProviderDefinition(val id: String, val script: String
 internal data class EtapWebSearchProviderDefinition(val id: String, val name: String, val script: String)
 internal data class EtapWebFetchProviderDefinition(val id: String, val name: String, val script: String)
 internal data class EtapAsrProviderDefinition(val id: String, val name: String, val script: String)
+internal data class EtapKnowledgeParserDefinition(val id: String, val name: String, val script: String)
 
 internal fun interface EtapTtsProviderRegistrar {
     fun register(definition: EtapTtsProviderDefinition)
@@ -204,6 +212,10 @@ internal fun interface EtapWebFetchProviderRegistrar {
 
 internal fun interface EtapAsrProviderRegistrar {
     fun register(definition: EtapAsrProviderDefinition)
+}
+
+internal fun interface EtapKnowledgeParserRegistrar {
+    fun register(definition: EtapKnowledgeParserDefinition)
 }
 
 internal fun interface EtapExecutionBackendRegistrar {

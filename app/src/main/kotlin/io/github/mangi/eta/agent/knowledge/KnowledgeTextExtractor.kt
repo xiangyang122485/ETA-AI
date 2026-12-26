@@ -44,6 +44,27 @@ internal object KnowledgeTextExtractor {
         val notes: List<String>,
     )
 
+    /** 提供给插件解析器的格式提示；读不出格式时按纯文本处理，不阻断插件接管。 */
+    fun formatHint(file: File): KnowledgeFormat {
+        return try {
+            val header = ByteArray(DocumentPlan.HEADER_BYTES)
+            val read = file.inputStream().use { it.read(header) }
+            val head = if (read > 0) header.copyOf(read) else ByteArray(0)
+            val entryNames = if (DocumentPlan.looksLikeArchive(head)) {
+                ZipFile(file).use { DocumentPlan.entryNames(it).names }
+            } else null
+            when (DocumentPlan.formatOf(head, entryNames)) {
+                DocumentFormat.Pdf -> KnowledgeFormat.Pdf
+                DocumentFormat.Word -> KnowledgeFormat.Word
+                DocumentFormat.Presentation -> KnowledgeFormat.Presentation
+                DocumentFormat.Spreadsheet -> KnowledgeFormat.Spreadsheet
+                else -> KnowledgeFormat.Text
+            }
+        } catch (_: Exception) {
+            KnowledgeFormat.Text
+        }
+    }
+
     fun extract(file: File, displayName: String, mime: String?): Extracted {
         val header = ByteArray(DocumentPlan.HEADER_BYTES)
         val read = try {

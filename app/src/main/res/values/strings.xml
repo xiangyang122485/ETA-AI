@@ -2074,6 +2074,11 @@
     <string name="knowledge_notice_imported">Imported “%1$s”.</string>
     <string name="knowledge_notice_load_failed">Could not read the knowledge library.</string>
     <string name="knowledge_notice_switch_save_failed">Could not save the switch. Please try again.</string>
+    <string name="knowledge_parser_title">Plugin document parser</string>
+    <string name="knowledge_parser_none">Off (use built-in parser)</string>
+    <string name="knowledge_parser_note">New imports are parsed by the selected plugin first; failures, disabled or removed plugins fall back to the built-in pipeline.</string>
+    <string name="knowledge_parser_empty">No external plugin with a document parser is enabled.</string>
+    <string name="knowledge_parser_missing">The selected parser is unavailable; imports fall back to the built-in pipeline.</string>
     <string name="knowledge_pending_title">Awaiting confirmation</string>
     <string name="knowledge_refresh">Refresh</string>
     <string name="knowledge_usage_summary">%1$d documents · %2$s / %3$s</string>

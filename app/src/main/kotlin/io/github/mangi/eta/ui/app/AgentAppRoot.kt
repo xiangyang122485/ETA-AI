@@ -1383,6 +1383,7 @@ fun AgentAppRoot(
                                     AgentKnowledgeAction.NavigateBack -> popRoute()
                                     AgentKnowledgeAction.Refresh -> knowledge.refresh()
                                     is AgentKnowledgeAction.ToggleEnabled -> knowledge.setEnabled(action.enabled)
+                                    is AgentKnowledgeAction.SetParserKey -> knowledge.setParserKey(action.key)
                                     is AgentKnowledgeAction.ImportFile ->
                                         knowledge.importFile(action.uri, action.displayName, action.mime)
                                     is AgentKnowledgeAction.Confirm -> knowledge.confirm(action.id)

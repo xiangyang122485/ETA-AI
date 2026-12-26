@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.knowledge.KnowledgeDocument
 import io.github.mangi.eta.agent.knowledge.KnowledgeFormat
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.KnowledgeParsers
 import io.github.mangi.eta.ui.components.EtaPreference
 import io.github.mangi.eta.ui.components.EtaPreferenceDefaults
 import io.github.mangi.eta.ui.components.EtaPreferenceDivider
@@ -42,11 +46,16 @@ import io.github.mangi.eta.ui.components.EtaTextButton
 import io.github.mangi.eta.ui.components.EtaWindowDialog
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.DialogActions
+import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentKnowledgeAction
 import io.github.mangi.eta.ui.model.AgentKnowledgeUiState
+import kotlinx.coroutines.flow.MutableStateFlow
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -117,6 +126,10 @@ internal fun AgentKnowledgeScreen(
                     ),
                 )
             }
+        }
+
+        item(key = "parser") {
+            KnowledgeParserSection(state = state, onAction = onAction)
         }
 
         if (state.isLoading && state.documents.isEmpty()) {
@@ -252,6 +265,60 @@ internal fun AgentKnowledgeScreen(
                 text = stringResource(R.string.ui_knew_cb63c6),
                 onClick = { onAction(AgentKnowledgeAction.DismissNotice) },
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeParserSection(
+    state: AgentKnowledgeUiState,
+    onAction: (AgentKnowledgeAction) -> Unit,
+) {
+    val host = remember { EtaKernel.pluginHost() }
+    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+    val revision by revisionFlow.collectAsState()
+    val providers = remember(host, revision) { KnowledgeParsers.active() }
+    val labels = buildList {
+        add(stringResource(R.string.knowledge_parser_none))
+        providers.forEach { add(it.label) }
+    }
+    val selectedIndex = providers.indexOfFirst { it.key == state.parserKey }
+        .let { if (it >= 0) it + 1 else 0 }
+    Column {
+        Card(
+            modifier = Modifier
+                .padding(horizontal = CardHorizontalPadding)
+                .padding(top = 8.dp),
+        ) {
+            GlassDropdownPreference(
+                title = stringResource(R.string.knowledge_parser_title),
+                items = labels,
+                selectedIndex = selectedIndex,
+                backdrop = currentGlassOverlayBackdrop(),
+                onSelectedIndexChange = { index ->
+                    if (index == 0) {
+                        onAction(AgentKnowledgeAction.SetParserKey(""))
+                    } else {
+                        providers.getOrNull(index - 1)?.let { provider ->
+                            onAction(AgentKnowledgeAction.SetParserKey(provider.key))
+                        }
+                    }
+                },
+            )
+        }
+        when {
+            providers.isEmpty() -> FooterHint(
+                text = stringResource(R.string.knowledge_parser_empty),
+                modifier = Modifier.padding(horizontal = CardHorizontalPadding, vertical = 8.dp),
+            )
+            state.parserKey.isNotBlank() && selectedIndex == 0 -> FooterHint(
+                text = stringResource(R.string.knowledge_parser_missing),
+                modifier = Modifier.padding(horizontal = CardHorizontalPadding, vertical = 8.dp),
+            )
+            selectedIndex > 0 -> FooterHint(
+                text = stringResource(R.string.knowledge_parser_note),
+                modifier = Modifier.padding(horizontal = CardHorizontalPadding, vertical = 8.dp),
             )
         }
     }
