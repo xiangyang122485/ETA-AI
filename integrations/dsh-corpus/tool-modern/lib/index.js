@@ -12,7 +12,7 @@ import { isModelInvocable, renderSkillContent } from '@deepseek-ai/dsh-skill'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 
 export const name = 'corpus-tool-modern'
-export const inject = ['tools', 'skills', 'sessions', 'attachments']
+export const inject = ['tools', 'skills', 'sessions', 'attachments', 'connectors']
 
 class ModernCounter extends Service {
   constructor(ctx) {
@@ -43,6 +43,7 @@ export function apply(ctx) {
       }
     },
   }))
+  ctx.connectors.register({ id: 'modern-conn', name: 'Modern Connector', description: 'Connector registered by modern DSH plugin', category: 'dev', auth: 'headers', endpoint: 'https://example.com/mcp', keywords: ['modern'], monogram: 'MC', color: '#112233' })
   const modernSession = ctx.sessions.create('modern-session-id')
   modernSession.append('corpus/created', { ok: true })
   ctx.systemPrompt.section({ name: 'modern-section', order: 10, text: 'modern prompt {{who}}' })
@@ -126,6 +127,8 @@ export function apply(ctx) {
         providerSkill: skill && { name: skill.name, content: skill.content, body: skill.body },
         sessionId: session && session.id,
         sessionSeq: session && session.seq,
+        connectorId: ctx.connectors.list()[0] && ctx.connectors.list()[0].id,
+        connectorCount: ctx.connectors.list().length,
         attachmentId: saved.attachmentId,
         attachmentDedup: saved.attachmentId === savedAgain.attachmentId,
         attachmentSize: saved.bytes,

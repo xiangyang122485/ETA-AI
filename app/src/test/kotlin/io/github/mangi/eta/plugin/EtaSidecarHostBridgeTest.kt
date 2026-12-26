@@ -196,6 +196,80 @@ class EtaSidecarHostBridgeTest {
     }
 
     @Test
+    fun `connector registrations are validated prefixed mirrored and removed`() {
+        EtaSidecarHostRegistry.clear()
+        try {
+            val registered = JSONObject(
+                dispatcher.handle(
+                    "connectors.register",
+                    JSONObject().put(
+                        "connector",
+                        JSONObject()
+                            .put("id", "demo-mcp")
+                            .put("name", "Demo MCP")
+                            .put("description", "A connector from a sidecar plugin")
+                            .put("category", "dev")
+                            .put("auth", "headers")
+                            .put("endpoint", "https://example.com/mcp")
+                            .put("keywords", JSONArray().put("demo").put("mcp"))
+                            .put("color", "#112233"),
+                    ),
+                    "demo.plugin",
+                    "owner.demo",
+                ),
+            )
+            assertTrue(registered.toString(), registered.getBoolean("ok"))
+            assertEquals("demo.plugin.demo-mcp", registered.getJSONObject("result").getString("id"))
+            val records = EtaSidecarHostRegistry.listConnectors()
+            assertEquals(1, records.size)
+            val contribution = records.single().toContribution()
+            assertEquals("demo.plugin.demo-mcp", contribution.id)
+            assertEquals("Demo MCP", contribution.name)
+            assertEquals("dev", contribution.category)
+            assertEquals(0xFF112233L, contribution.color)
+            assertEquals(listOf("demo", "mcp"), contribution.keywords)
+
+            val forbidden = JSONObject(
+                dispatcher.handle(
+                    "connectors.register",
+                    JSONObject().put("connector", JSONObject().put("name", "x").put("description", "y")),
+                    "demo.plugin",
+                    null,
+                ),
+            )
+            assertFalse(forbidden.getBoolean("ok"))
+            assertEquals("HOST_CALL_FORBIDDEN", forbidden.getJSONObject("error").getString("code"))
+
+            val invalid = JSONObject(
+                dispatcher.handle(
+                    "connectors.register",
+                    JSONObject().put(
+                        "connector",
+                        JSONObject().put("id", "bad-cat").put("name", "Bad").put("description", "x").put("category", "not-a-category"),
+                    ),
+                    "demo.plugin",
+                    "owner.demo",
+                ),
+            )
+            assertFalse(invalid.getBoolean("ok"))
+            assertEquals("HOST_PAYLOAD_INVALID", invalid.getJSONObject("error").getString("code"))
+
+            val removed = JSONObject(
+                dispatcher.handle(
+                    "connectors.unregister",
+                    JSONObject().put("id", "demo-mcp"),
+                    "demo.plugin",
+                    "owner.demo",
+                ),
+            )
+            assertTrue(removed.toString(), removed.getJSONObject("result").getBoolean("removed"))
+            assertTrue(EtaSidecarHostRegistry.listConnectors().isEmpty())
+        } finally {
+            EtaSidecarHostRegistry.clear()
+        }
+    }
+
+    @Test
     fun `loopback HTTP bridge enforces token path method and JSON envelope`() {
         val token = "0123456789abcdef0123456789abcdef"
         val server = EtaSidecarHostBridgeServer(dispatcher, token)

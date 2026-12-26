@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 function codedError(code, message) {
@@ -748,6 +748,7 @@ function createHostStore() {
     providers: new Map(),
     skillProviders: new Map(),
     attachments: new Map(),
+    connectors: new Map(),
     hostSkills: new Map(),
     hostAgents: new Map(),
     hostSessions: new Map(),
@@ -762,6 +763,7 @@ function resetHostStore() {
   pluginHostStore.providers.clear();
   pluginHostStore.skillProviders.clear();
   pluginHostStore.attachments.clear();
+  pluginHostStore.connectors.clear();
   pluginHostStore.hostSkills.clear();
   pluginHostStore.hostAgents.clear();
   pluginHostStore.hostSessions.clear();
@@ -776,6 +778,7 @@ function createHostServiceSnapshot(store = pluginHostStore) {
     subagentProviders: names(store.providers),
     skillProviders: names(store.skillProviders),
     attachments: names(store.attachments),
+    connectors: names(store.connectors),
     counts: {
       sessions: store.sessions.size,
       agents: store.agents.size,
@@ -783,6 +786,7 @@ function createHostServiceSnapshot(store = pluginHostStore) {
       subagentProviders: store.providers.size,
       skillProviders: store.skillProviders.size,
       attachments: store.attachments.size,
+      connectors: store.connectors.size,
     },
     hostCatalog: {
       skills: store.hostSkills.size,
@@ -1268,7 +1272,60 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return removed;
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService };
+  const connectorsService = {
+    list() {
+      const prefix = `${meta.id}:`;
+      return Array.from(shared.connectors.entries())
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, connector]) => cloneJson(connector));
+    },
+    get(id) {
+      const name = safeId(id, '');
+      if (!name) return undefined;
+      return cloneJson(shared.connectors.get(`${meta.id}:${name}`));
+    },
+    has(id) { return !!connectorsService.get(id); },
+    register(input) {
+      const items = Array.isArray(input) ? input : [input];
+      if (items.length === 0 || items.length > 16) throw codedError('HOST_SERVICE_INVALID', 'connectors.register expects 1-16 entries');
+      const disposers = [];
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') throw codedError('HOST_SERVICE_INVALID', 'connector must be an object');
+        const id = safeId(raw.id, '');
+        if (!/^[a-z][a-z0-9._-]{1,63}$/.test(id)) throw codedError('HOST_SERVICE_INVALID', 'connector id must match ^[a-z][a-z0-9._-]{1,63}$');
+        const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 48) : id;
+        if (!raw.description && !raw.summary) throw codedError('HOST_SERVICE_INVALID', 'connector description is required');
+        const copy = cloneJson(raw) || {};
+        copy.id = id;
+        copy.name = name;
+        const key = `${meta.id}:${id}`;
+        if (shared.connectors.has(key)) throw codedError('HOST_SERVICE_DUPLICATE', `connector already registered: ${id}`);
+        if (shared.connectors.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar connectors');
+        shared.connectors.set(key, copy);
+        mirrorHost('connectors.register', { connector: copy });
+        let disposed = false;
+        const dispose = track(() => {
+          if (disposed) return;
+          disposed = true;
+          if (shared.connectors.get(key) === copy) {
+            shared.connectors.delete(key);
+            mirrorHost('connectors.unregister', { id });
+          }
+        });
+        disposers.push(dispose);
+      }
+      return () => { for (const dispose of disposers) { try { dispose(); } catch {} } };
+    },
+    unregister(id) {
+      const name = safeId(id, '');
+      if (!name) return false;
+      const key = `${meta.id}:${name}`;
+      const removed = shared.connectors.delete(key);
+      if (removed) mirrorHost('connectors.unregister', { id: name });
+      return removed;
+    },
+  };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -1714,7 +1771,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {

@@ -24,7 +24,7 @@ internal object DshPackageCompat {
     private const val MAX_PROMPT_CHARS = 4_000
     private const val MAX_ID_LENGTH = 64
     private const val MAX_PATCH_CONFIG_BYTES = 8 * 1024
-    private val CORDIS_BUILTIN_SERVICES = setOf("tools", "systemPrompt", "logger", "sessions", "agents", "subagents", "skills", "attachments")
+    private val CORDIS_BUILTIN_SERVICES = setOf("tools", "systemPrompt", "logger", "sessions", "agents", "subagents", "skills", "attachments", "connectors")
 
     data class Conversion(
         val converted: Boolean,

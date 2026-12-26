@@ -2714,12 +2714,23 @@ internal object McpConnectorCatalog {
             ?.activeExtensions(ExtensionPoints.CONNECTOR_CATALOG)
             .orEmpty()
             .map { it.toCatalogEntry() }
+        val sidecar = runCatching {
+            io.github.mangi.eta.plugin.EtaSidecarHostRegistry.listConnectors()
+                .filter { record ->
+                    io.github.mangi.eta.plugin.EtaSidecarHostBridgeAuthorization.authorize(
+                        record.ownerId,
+                        record.pluginId,
+                        io.github.mangi.eta.plugin.PluginCapability.SIDECAR_PLUGIN,
+                    )
+                }
+                .map { it.toContribution().toCatalogEntry() }
+        }.getOrDefault(emptyList())
         val base = if (providerContributions != null) {
             providerContributions.map { it.toCatalogEntry() } + BUILTIN.filter { it.id == "custom" }
         } else {
             BUILTIN
         }
-        return (base + external).distinctBy { it.id }
+        return (base + external + sidecar).distinctBy { it.id }
     }
 
     internal fun publishProviderCatalog(

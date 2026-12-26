@@ -136,6 +136,15 @@ internal object EtaSidecarHostRegistry {
     private const val MAX_REFERENCE_CHARS = 500
     private const val MAX_AGENT_PROMPT_CHARS = 24_000
     private const val MAX_AGENT_TOOLS = 64
+    private const val MAX_CONNECTORS_PER_PLUGIN = 16
+    private const val MAX_TOTAL_CONNECTORS = 64
+    private const val MAX_CONNECTOR_NAME_CHARS = 48
+    private const val MAX_CONNECTOR_DESCRIPTION_CHARS = 2_000
+    private const val MAX_CONNECTOR_TEMPLATE_CHARS = 4_000
+    private const val MAX_CONNECTOR_KEYWORDS = 16
+    private const val MAX_CONNECTOR_KEYWORD_CHARS = 40
+    private val CONNECTOR_CATEGORIES = setOf("office", "email", "dev", "data", "collab", "design", "commerce", "cloud", "bot", "local")
+    private val CONNECTOR_AUTHS = setOf("oauth", "bearer", "headers", "url_key", "public", "command", "manual", "custom")
     private val ORIGIN_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     private val PLUGIN_ID_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val FORBIDDEN_AGENT_PROFILE_PATTERN = Regex("[^a-z0-9-]")
@@ -159,9 +168,41 @@ internal object EtaSidecarHostRegistry {
         val profile: SubagentProfile,
     )
 
+    data class ConnectorRecord(
+        val ownerId: String,
+        val pluginId: String,
+        val connectorId: String,
+        val rawId: String,
+        val payload: JSONObject,
+    ) {
+        fun toContribution(): ConnectorCatalogContribution = ConnectorCatalogContribution(
+            id = connectorId,
+            name = payload.optString("name").take(48),
+            description = payload.optString("description").take(2_000),
+            category = payload.optString("category", "local").ifBlank { "local" },
+            auth = payload.optString("auth", "headers").ifBlank { "headers" },
+            keywords = parseConnectorKeywords(payload.optJSONArray("keywords")),
+            endpoint = payload.optString("endpoint"),
+            monogram = payload.optString("monogram"),
+            color = parseConnectorColor(payload.opt("color")),
+            domestic = payload.optBoolean("domestic", false),
+            tokenUrl = payload.optString("tokenUrl"),
+            hint = payload.optString("hint"),
+            headersTemplate = payload.optString("headersTemplate"),
+            keyParam = payload.optString("keyParam", "key").ifBlank { "key" },
+            command = payload.optString("command"),
+            environmentTemplate = payload.optString("environmentTemplate"),
+            optionalEnvironmentTemplate = payload.optString("optionalEnvironmentTemplate"),
+            cookieLoginUrl = payload.optString("cookieLoginUrl"),
+            cookieEnvKey = payload.optString("cookieEnvKey"),
+            oauthCallbackPath = payload.optString("oauthCallbackPath", "/auth/callback").ifBlank { "/auth/callback" },
+        )
+    }
+
     private val lock = Any()
     private val skills = LinkedHashMap<Key, SkillRecord>()
     private val agents = LinkedHashMap<Key, AgentRecord>()
+    private val connectors = LinkedHashMap<Key, ConnectorRecord>()
 
     fun registerSkill(ownerId: String, pluginId: String, payload: JSONObject): SkillRecord {
         requireOrigin(ownerId, pluginId)
@@ -288,10 +329,98 @@ internal object EtaSidecarHostRegistry {
         agents.values.filter { ownerId == null || it.ownerId == ownerId }
     }
 
+    fun registerConnector(ownerId: String, pluginId: String, payload: JSONObject): ConnectorRecord {
+        requireOrigin(ownerId, pluginId)
+        val name = firstNonBlank(payload, "name")?.take(MAX_CONNECTOR_NAME_CHARS)
+            ?: throw IllegalArgumentException("connector name is required")
+        if (name.any { it.isISOControl() }) throw IllegalArgumentException("connector name contains control characters")
+        val rawId = firstNonBlank(payload, "id", "name")
+            ?: throw IllegalArgumentException("connector id is required")
+        val slug = slugify(rawId, 48, allowDot = true)
+            ?: throw IllegalArgumentException("connector id cannot be normalized")
+        val connectorId = "$pluginId.$slug".take(96)
+        val description = firstNonBlank(payload, "description", "summary").orEmpty().take(MAX_CONNECTOR_DESCRIPTION_CHARS)
+        val category = firstNonBlank(payload, "category")?.lowercase() ?: "local"
+        if (category !in CONNECTOR_CATEGORIES) throw IllegalArgumentException("connector category is invalid: $category")
+        val auth = firstNonBlank(payload, "auth")?.lowercase() ?: "headers"
+        if (auth !in CONNECTOR_AUTHS) throw IllegalArgumentException("connector auth is invalid: $auth")
+        val endpoint = firstNonBlank(payload, "endpoint").orEmpty()
+        if (endpoint.isNotEmpty() && (!endpoint.startsWith("https://") || endpoint.length > 2_000 || endpoint.any { it.isISOControl() })) {
+            throw IllegalArgumentException("connector endpoint must be https")
+        }
+        val command = firstNonBlank(payload, "command").orEmpty().take(MAX_CONNECTOR_TEMPLATE_CHARS)
+        if (auth == "command" && command.isBlank()) throw IllegalArgumentException("command connector requires command")
+        val tokenUrl = firstNonBlank(payload, "tokenUrl").orEmpty()
+        if (tokenUrl.isNotEmpty() && (!tokenUrl.startsWith("https://") || tokenUrl.length > 1_000)) {
+            throw IllegalArgumentException("connector tokenUrl must be https")
+        }
+        val cookieLoginUrl = firstNonBlank(payload, "cookieLoginUrl").orEmpty()
+        if (cookieLoginUrl.isNotEmpty() && (!cookieLoginUrl.startsWith("https://") || cookieLoginUrl.length > 1_000)) {
+            throw IllegalArgumentException("connector cookieLoginUrl must be https")
+        }
+        val oauthCallbackPath = firstNonBlank(payload, "oauthCallbackPath") ?: "/auth/callback"
+        if (!oauthCallbackPath.startsWith("/") || oauthCallbackPath.length > 200 || oauthCallbackPath.any { it.isWhitespace() || it.isISOControl() }) {
+            throw IllegalArgumentException("connector oauthCallbackPath is invalid")
+        }
+        val normalized = JSONObject()
+            .put("id", connectorId)
+            .put("rawId", rawId.take(80))
+            .put("name", name)
+            .put("description", description)
+            .put("category", category)
+            .put("auth", auth)
+            .put("endpoint", endpoint)
+            .put("monogram", firstNonBlank(payload, "monogram").orEmpty().take(4))
+            .put("color", parseConnectorColor(payload.opt("color")))
+            .put("domestic", payload.optBoolean("domestic", false))
+            .put("tokenUrl", tokenUrl)
+            .put("hint", firstNonBlank(payload, "hint").orEmpty().take(MAX_CONNECTOR_DESCRIPTION_CHARS))
+            .put("headersTemplate", firstNonBlank(payload, "headersTemplate").orEmpty().take(MAX_CONNECTOR_TEMPLATE_CHARS))
+            .put("keyParam", firstNonBlank(payload, "keyParam")?.take(40) ?: "key")
+            .put("command", command)
+            .put("environmentTemplate", firstNonBlank(payload, "environmentTemplate").orEmpty().take(MAX_CONNECTOR_TEMPLATE_CHARS))
+            .put("optionalEnvironmentTemplate", firstNonBlank(payload, "optionalEnvironmentTemplate").orEmpty().take(MAX_CONNECTOR_TEMPLATE_CHARS))
+            .put("cookieLoginUrl", cookieLoginUrl)
+            .put("cookieEnvKey", firstNonBlank(payload, "cookieEnvKey").orEmpty().take(80))
+            .put("oauthCallbackPath", oauthCallbackPath)
+            .put("keywords", JSONArray(parseConnectorKeywords(payload.optJSONArray("keywords"))))
+        val record = ConnectorRecord(ownerId, pluginId, connectorId, rawId, normalized)
+        val key = Key(ownerId, pluginId, connectorId)
+        synchronized(lock) {
+            if (!connectors.containsKey(key)) {
+                val perPlugin = connectors.keys.count { it.ownerId == ownerId && it.pluginId == pluginId }
+                if (perPlugin >= MAX_CONNECTORS_PER_PLUGIN || connectors.size >= MAX_TOTAL_CONNECTORS) {
+                    throw EtaSidecarHostBridgeException("HOST_SERVICE_LIMIT", "too many sidecar connectors")
+                }
+            }
+            connectors[key] = record
+        }
+        return record
+    }
+
+    fun unregisterConnector(ownerId: String, pluginId: String, idOrName: String): Boolean {
+        val target = idOrName.trim()
+        if (target.isEmpty()) return false
+        synchronized(lock) {
+            val key = connectors.entries.firstOrNull { (key, value) ->
+                key.ownerId == ownerId && key.pluginId == pluginId &&
+                    (value.connectorId == target || value.rawId == target ||
+                        value.payload.optString("name").equals(target, ignoreCase = true))
+            }?.key ?: return false
+            connectors.remove(key)
+            return true
+        }
+    }
+
+    fun listConnectors(ownerId: String? = null): List<ConnectorRecord> = synchronized(lock) {
+        connectors.values.filter { ownerId == null || it.ownerId == ownerId }
+    }
+
     fun clear() {
         synchronized(lock) {
             skills.clear()
             agents.clear()
+            connectors.clear()
         }
     }
 
@@ -331,6 +460,34 @@ internal object EtaSidecarHostRegistry {
         val room = 48 - prefix.length - suffix.length
         val base = slug.take(room).trim('-').ifEmpty { "agent" }
         return (prefix + base + suffix).replace(FORBIDDEN_AGENT_PROFILE_PATTERN, "-").take(48)
+    }
+
+    private fun parseConnectorKeywords(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val result = ArrayList<String>(minOf(array.length(), MAX_CONNECTOR_KEYWORDS))
+        for (index in 0 until array.length()) {
+            if (result.size >= MAX_CONNECTOR_KEYWORDS) break
+            val value = array.optString(index).trim()
+            if (value.isEmpty()) continue
+            if (value.length <= MAX_CONNECTOR_KEYWORD_CHARS && value.none { it.isISOControl() }) result += value
+        }
+        return result
+    }
+
+    private fun parseConnectorColor(raw: Any?): Long {
+        if (raw is Number) return raw.toLong() and 0xFFFFFFFFL
+        if (raw is String) {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("#")) {
+                val hex = trimmed.removePrefix("#")
+                if (hex.length == 6 || hex.length == 8) {
+                    val parsed = hex.toLongOrNull(16) ?: return 0xFF5B6CFFL
+                    return if (hex.length == 6) parsed or 0xFF000000L else parsed and 0xFFFFFFFFL
+                }
+            }
+            trimmed.toLongOrNull()?.let { return it and 0xFFFFFFFFL }
+        }
+        return 0xFF5B6CFFL
     }
 
     private fun firstNonBlank(payload: JSONObject, vararg keys: String): String? {
@@ -439,6 +596,23 @@ internal class EtaSidecarHostBridgeDispatcher(
                 val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
                 val id = requireParam(params, "id").take(120)
                 JSONObject().put("removed", EtaSidecarHostRegistry.unregisterAgent(owner.first, owner.second, id))
+            }
+            "connectors.register" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val connector = params.optJSONObject("connector")
+                    ?: throw IllegalArgumentException("connector must be an object")
+                val record = EtaSidecarHostRegistry.registerConnector(owner.first, owner.second, connector)
+                JSONObject()
+                    .put("registered", true)
+                    .put("id", record.connectorId)
+                    .put("name", record.payload.optString("name"))
+                    .put("pluginId", record.pluginId)
+                    .put("owner", record.ownerId)
+            }
+            "connectors.unregister" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                JSONObject().put("removed", EtaSidecarHostRegistry.unregisterConnector(owner.first, owner.second, id))
             }
             else -> throw EtaSidecarHostBridgeException("HOST_METHOD_UNKNOWN", "unknown host method: $method")
         }
