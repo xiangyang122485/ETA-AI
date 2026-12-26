@@ -29,6 +29,7 @@ PROVIDER_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs)$")
 SIDECAR_FILE_RE = re.compile(r"^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs|json)$")
+SIDECAR_BINARY_RE = re.compile(r"^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(node|wasm)$")
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
     "sidecar", "sidecar_plugin",
@@ -68,8 +69,9 @@ def package_files(directory: Path) -> dict[str, bytes]:
             continue
         if (relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative)
                 and not PROVIDER_SCRIPT_RE.fullmatch(relative)
-                and not SIDECAR_FILE_RE.fullmatch(relative)):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js 模块；skills/*.md 作为源码说明忽略）")
+                and not SIDECAR_FILE_RE.fullmatch(relative)
+                and not SIDECAR_BINARY_RE.fullmatch(relative)):
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js/.cjs/.json/.node/.wasm 模块；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -190,11 +192,13 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 if total_bytes > 24 * 1024 * 1024:
                     errors.append(f"sidecarPlugins[{index}] 模块总大小超过 24 MiB")
                 for module_path in module_paths:
-                    if not SIDECAR_FILE_RE.fullmatch(module_path):
+                    is_binary = SIDECAR_BINARY_RE.fullmatch(module_path)
+                    if not is_binary and not SIDECAR_FILE_RE.fullmatch(module_path):
                         errors.append(f"sidecarPlugins[{index}] 模块路径非法：{module_path}")
                         break
-                    if len(files[module_path]) > 2 * 1024 * 1024:
-                        errors.append(f"sidecarPlugins[{index}] 模块超过 2 MiB：{module_path}")
+                    limit = 8 * 1024 * 1024 if is_binary else 2 * 1024 * 1024
+                    if len(files[module_path]) > limit:
+                        errors.append(f"sidecarPlugins[{index}] 模块超过大小上限：{module_path}")
                         break
             elif len(files[entry]) > 2 * 1024 * 1024:
                 errors.append(f"sidecarPlugins[{index}] 脚本超过 2 MiB")

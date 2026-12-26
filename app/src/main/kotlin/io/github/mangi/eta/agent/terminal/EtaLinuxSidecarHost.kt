@@ -209,14 +209,16 @@ internal object EtaLinuxSidecarHost {
             tokenFile.setReadable(true, true)
             tokenFile.setWritable(true, true)
         }
+        val bundles = collectEtapSidecarBundles(app)
         val desired = EtaSidecarPluginDeployer.desiredFiles(
-            bundles = collectEtapSidecarBundles(app),
+            bundles = bundles,
             sampleManifest = readAsset(app, SAMPLE_MANIFEST_ASSET),
             sampleScript = readAsset(app, SAMPLE_SCRIPT_ASSET),
         )
+        val desiredBinary = EtaSidecarPluginDeployer.desiredBinaryFiles(bundles)
         val pluginsDir = File(dir, "plugins")
         if (!pluginsDir.isDirectory && !pluginsDir.mkdirs()) throw IOException("无法创建侧车插件目录")
-        val desiredTop = desired.keys.map { it.substringBefore('/') }.toSet()
+        val desiredTop = (desired.keys + desiredBinary.keys).map { it.substringBefore('/') }.toSet()
         pluginsDir.listFiles()?.forEach { child ->
             if (child.name !in desiredTop) child.deleteRecursively()
         }
@@ -225,7 +227,7 @@ internal object EtaLinuxSidecarHost {
                 val relative = file.relativeTo(pluginsDir).path.replace(File.separatorChar, '/')
                 val pluginRelative = relative.substringAfter('/', "")
                 val npmInstalled = pluginRelative.startsWith("node_modules/") || pluginRelative.contains("/node_modules/")
-                if (relative !in desired && !npmInstalled) file.delete()
+                if (relative !in desired && relative !in desiredBinary && !npmInstalled) file.delete()
             }
             top.walkBottomUp().filter { it != top && it.isDirectory && it.listFiles().isNullOrEmpty() }.forEach { it.delete() }
         }
@@ -242,7 +244,19 @@ internal object EtaLinuxSidecarHost {
                 Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
             }
         }
-        return EtaSidecarPluginDeployer.digest(desired)
+        for ((relative, content) in desiredBinary) {
+            val target = File(pluginsDir, relative).canonicalFile
+            if (!target.toPath().startsWith(rootPath)) throw IOException("侧车插件路径越界")
+            val parent = target.parentFile ?: throw IOException("侧车插件目录无效")
+            if (!parent.isDirectory && !parent.mkdirs()) throw IOException("无法创建侧车插件目录")
+            if (!target.isFile || runCatching { target.readBytes() }.getOrNull()?.contentEquals(content) != true) {
+                target.writeBytes(content)
+            }
+            runCatching {
+                Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+            }
+        }
+        return EtaSidecarPluginDeployer.digest(desired, desiredBinary)
     }
 
     /**
@@ -280,6 +294,7 @@ internal object EtaLinuxSidecarHost {
                         compat = plugin.compat,
                         entry = plugin.entry,
                         files = plugin.files,
+                        binaryFiles = plugin.binaryFiles,
                         config = SidecarPluginConfigRepository.effectiveConfig(
                             app,
                             status.ownerId,

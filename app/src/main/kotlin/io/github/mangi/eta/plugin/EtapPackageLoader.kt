@@ -159,6 +159,7 @@ internal data class EtapSidecarPluginDefinition(
     val compat: String = "eta",
     val entry: String = "index.mjs",
     val files: Map<String, String> = emptyMap(),
+    val binaryFiles: Map<String, ByteArray> = emptyMap(),
     val config: String = "{}",
     val installDependencies: Boolean = false,
     val allowInstallScripts: Boolean = false,
@@ -597,6 +598,7 @@ internal object EtapPackageLoader {
     const val MAX_SIDECAR_PLUGINS = 8
     const val MAX_SIDECAR_SERVICES = 8
     const val MAX_SIDECAR_SCRIPT_BYTES = 2 * 1024 * 1024
+    const val MAX_SIDECAR_BINARY_BYTES = 8 * 1024 * 1024
     const val MAX_SIDECAR_BUNDLE_FILES = 1024
     const val MAX_SIDECAR_BUNDLE_BYTES = 24 * 1024 * 1024
     const val MAX_SIDECAR_TOTAL_BYTES = 32 * 1024 * 1024
@@ -633,9 +635,11 @@ internal object EtapPackageLoader {
     private val MULTIMODAL_PROVIDER_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
     private val SIDECAR_ANY_FILE = Regex("^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
+    private val SIDECAR_ANY_BINARY = Regex("^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(node|wasm)$")
     private val SIDECAR_DIRECTORY_PATH = Regex("^sidecar/([A-Za-z0-9@._+-]{1,80}/)+$")
     private val SIDECAR_RELATIVE_ENTRY = Regex("^[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
     private val SIDECAR_RELATIVE_FILE = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
+    private val SIDECAR_RELATIVE_BINARY = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(node|wasm)$")
     private val SIDECAR_PLUGIN_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_TOOL_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
     private val SIDECAR_TOOL_AGENT_NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
@@ -684,7 +688,7 @@ internal object EtapPackageLoader {
                     continue
                 }
                 require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || MULTIMODAL_PROVIDER_SCRIPT_PATH.matches(entry.name) ||
-                    ((SIDECAR_SCRIPT_PATH.matches(entry.name) || SIDECAR_ANY_FILE.matches(entry.name)) &&
+                    ((SIDECAR_SCRIPT_PATH.matches(entry.name) || SIDECAR_ANY_FILE.matches(entry.name) || SIDECAR_ANY_BINARY.matches(entry.name)) &&
                         isSafeSidecarRelativePath(entry.name.removePrefix("sidecar/"))) ||
                     THEME_ASSET_PATH.matches(entry.name) || isSafeV8ModuleFile(entry.name)) {
                     "ETAP_ENTRY_PATH_INVALID"
@@ -1865,6 +1869,7 @@ internal object EtapPackageLoader {
                 }
                 val relativePath = scriptPath.removePrefix("sidecar/")
                 val bundleFiles: Map<String, String>
+                val bundleBinaryFiles: Map<String, ByteArray>
                 val entryRelative: String
                 val script: String
                 if (relativePath.contains('/')) {
@@ -1881,22 +1886,33 @@ internal object EtapPackageLoader {
                     }
                     var bundleBytes = 0
                     val modules = LinkedHashMap<String, String>()
+                    val binaries = LinkedHashMap<String, ByteArray>()
                     modulePaths.forEach { modulePath ->
                         val relative = modulePath.removePrefix(prefix)
-                        require(SIDECAR_RELATIVE_FILE.matches(relative) && isSafeSidecarRelativePath(relative) && usedEntries.add(modulePath)) {
+                        val isBinary = relative.endsWith(".node") || relative.endsWith(".wasm")
+                        require((if (isBinary) SIDECAR_RELATIVE_BINARY.matches(relative) else SIDECAR_RELATIVE_FILE.matches(relative)) &&
+                            isSafeSidecarRelativePath(relative) && usedEntries.add(modulePath)
+                        ) {
                             "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID"
                         }
-                        val bytes = readBounded(zip.getInputStream(entries.getValue(modulePath)), MAX_SIDECAR_SCRIPT_BYTES, expanded)
+                        val limit = if (isBinary) MAX_SIDECAR_BINARY_BYTES else MAX_SIDECAR_SCRIPT_BYTES
+                        val bytes = readBounded(zip.getInputStream(entries.getValue(modulePath)), limit, expanded)
                         bundleBytes += bytes.size
                         sidecarTotalBytes += bytes.size
                         require(bundleBytes <= MAX_SIDECAR_BUNDLE_BYTES && sidecarTotalBytes <= MAX_SIDECAR_TOTAL_BYTES) {
                             "ETAP_SIDECAR_PLUGIN_BUNDLE_TOO_LARGE"
                         }
-                        val source = decodeUtf8(bytes)
-                        require(source.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID" }
-                        modules[relative] = source
+                        if (isBinary) {
+                            require(bytes.isNotEmpty()) { "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID" }
+                            binaries[relative] = bytes
+                        } else {
+                            val source = decodeUtf8(bytes)
+                            require(source.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID" }
+                            modules[relative] = source
+                        }
                     }
                     bundleFiles = modules
+                    bundleBinaryFiles = binaries
                     script = modules.getValue(entryRelative)
                 } else {
                     require(usedEntries.add(scriptPath)) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" }
@@ -1906,6 +1922,7 @@ internal object EtapPackageLoader {
                     require(sidecarTotalBytes <= MAX_SIDECAR_TOTAL_BYTES) { "ETAP_SIDECAR_PLUGIN_BUNDLE_TOO_LARGE" }
                     script = decodeUtf8(bytes).also { require(it.isNotBlank()) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" } }
                     bundleFiles = emptyMap()
+                    bundleBinaryFiles = emptyMap()
                     entryRelative = scriptPath.removePrefix("sidecar/")
                 }
                 fun serviceList(key: String): List<String> {
@@ -1958,6 +1975,7 @@ internal object EtapPackageLoader {
                     compat = compat,
                     entry = entryRelative,
                     files = bundleFiles,
+                    binaryFiles = bundleBinaryFiles,
                     config = config,
                     installDependencies = installDependencies,
                     allowInstallScripts = allowInstallScripts,
@@ -3421,12 +3439,17 @@ internal object EtapPackageLoader {
             require(SIDECAR_PLUGIN_ID.matches(plugin.id) && sidecarPluginIdsForValidation.add(plugin.id) &&
                 plugin.script.isNotBlank() && plugin.script.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_SCRIPT_BYTES &&
                 SIDECAR_RELATIVE_ENTRY.matches(plugin.entry) && isSafeSidecarRelativePath(plugin.entry) && plugin.entry in pluginFiles &&
-                pluginFiles.size <= MAX_SIDECAR_BUNDLE_FILES &&
-                pluginFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <= MAX_SIDECAR_BUNDLE_BYTES &&
+                pluginFiles.size + plugin.binaryFiles.size <= MAX_SIDECAR_BUNDLE_FILES &&
+                (pluginFiles.values.sumOf { it.toByteArray(Charsets.UTF_8).size } +
+                    plugin.binaryFiles.values.sumOf { it.size }) <= MAX_SIDECAR_BUNDLE_BYTES &&
                 pluginFiles.all { (path, source) ->
                     SIDECAR_RELATIVE_FILE.matches(path) && isSafeSidecarRelativePath(path) && source.isNotBlank() &&
                         source.toByteArray(Charsets.UTF_8).size <= MAX_SIDECAR_SCRIPT_BYTES &&
                         (!path.endsWith(".json") || runCatching { org.json.JSONTokener(source).nextValue() }.isSuccess)
+                } &&
+                plugin.binaryFiles.all { (path, bytes) ->
+                    SIDECAR_RELATIVE_BINARY.matches(path) && isSafeSidecarRelativePath(path) &&
+                        path !in pluginFiles && bytes.size in 1..MAX_SIDECAR_BINARY_BYTES
                 } &&
                 (!plugin.allowInstallScripts || plugin.installDependencies) &&
                 plugin.script == pluginFiles[plugin.entry] &&
