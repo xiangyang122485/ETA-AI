@@ -680,6 +680,9 @@ private fun AgentChatScaffold(
                     historyLoadState = historyLoadState,
                     onLoadEarlierMessages = onLoadEarlierMessages,
                     onHistoryViewportChanged = onHistoryViewportChanged,
+                    connectorSuggestion = connectorSuggestion,
+                    onOpenConnectorSuggestion = onOpenConnectorSuggestion,
+                    onDismissConnectorSuggestion = onDismissConnectorSuggestion,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -726,6 +729,9 @@ internal fun AgentConversationMessages(
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     onLoadEarlierMessages: () -> Unit = {},
     onHistoryViewportChanged: (Boolean) -> Unit = {},
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val messagePluginHost = EtaKernel.pluginHost()
@@ -803,7 +809,8 @@ internal fun AgentConversationMessages(
             }
     }
     val earlierMessagesItemCount = if (hasEarlierMessages) 1 else 0
-    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount
+    val suggestionItemCount = if (connectorSuggestion != null) 1 else 0
+    val bottomItemIndex = timelineEntries.size + earlierMessagesItemCount + suggestionItemCount
     val isUserDragging by scrollState.interactionSource.collectIsDraggedAsState()
     val isAtBottom by remember(scrollState) {
         derivedStateOf { !scrollState.canScrollForward }
@@ -1154,6 +1161,16 @@ internal fun AgentConversationMessages(
                         }
                     }
                 }
+                connectorSuggestion?.let { suggestion ->
+                    item(key = "connector_suggestion_${suggestion.id}") {
+                        ConnectorSuggestionBanner(
+                            suggestion = suggestion,
+                            onOpen = onOpenConnectorSuggestion,
+                            onDismiss = onDismissConnectorSuggestion,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 item(key = ChatBottomSentinelKey) {
                     Spacer(
                         modifier = Modifier
@@ -1451,14 +1468,6 @@ private fun AgentChatBottomBar(
                 onAction = onChatSlotAction,
                 modifier = Modifier.padding(bottom = 6.dp),
             )
-            connectorSuggestion?.let { suggestion ->
-                ConnectorSuggestionBanner(
-                    suggestion = suggestion,
-                    onOpen = onOpenConnectorSuggestion,
-                    onDismiss = onDismissConnectorSuggestion,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-            }
             AgentChatInputBar(
                 input = input,
                 isCompacting = isCompacting,
