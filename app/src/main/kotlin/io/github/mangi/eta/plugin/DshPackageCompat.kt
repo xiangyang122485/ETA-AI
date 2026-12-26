@@ -270,19 +270,22 @@ internal object DshPackageCompat {
         if (cordisEntry != null) {
             val dependencies = (packageJson.optJSONObject("dependencies")?.length() ?: 0) +
                 (packageJson.optJSONObject("optionalDependencies")?.length() ?: 0)
+            val ownSourceText = ownSources.joinToString("\n")
             val provides = Regex("\\bctx\\.provide\\(\\s*['\"]([a-z][a-z0-9._-]{1,79})['\"]")
-                .findAll(ownSources.joinToString("\n"))
+                .findAll(ownSourceText)
                 .map { it.groupValues[1] }
                 .filterNot { it in setOf("tools", "systemPrompt", "logger") }
                 .distinct()
                 .take(8)
                 .toList()
+            val requires = extractInjectRequires(ownSourceText)
             val pluginJson = JSONObject()
                 .put("id", cordisPluginId)
                 .put("entry", "sidecar/module/$cordisEntry")
                 .put("compat", "cordis")
                 .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS)
             if (provides.isNotEmpty()) pluginJson.put("provides", JSONArray(provides))
+            if (requires.isNotEmpty()) pluginJson.put("requires", JSONArray(requires))
             if (dependencies > 0) {
                 pluginJson.put("installDependencies", true).put("allowInstallScripts", true)
             }
@@ -494,6 +497,24 @@ internal object DshPackageCompat {
         }
         if (content.any { it == 0.toByte() }) return
         target.text[name] = content.toString(Charsets.UTF_8)
+    }
+
+    private fun extractInjectRequires(source: String): List<String> {
+        val required = LinkedHashSet<String>()
+        val patterns = listOf(
+            Regex("\\b(?:const|let|var)\\s+inject\\s*=\\s*\\[([^\\]]{0,800})\\]"),
+            Regex("\\b(?:const|let|var)\\s+inject\\s*=\\s*\\{[\\s\\S]{0,400}?\\brequired\\s*:\\s*\\[([^\\]]{0,800})\\]"),
+        )
+        patterns.forEach { pattern ->
+            pattern.findAll(source).forEach { match ->
+                Regex("['\"]([a-z][a-z0-9._-]{1,79})['\"]")
+                    .findAll(match.groupValues[1])
+                    .map { it.groupValues[1] }
+                    .filterNot { it in setOf("tools", "systemPrompt", "logger") }
+                    .forEach { if (required.size < 8) required.add(it) }
+            }
+        }
+        return required.toList()
     }
 
     private fun sanitizeBase(raw: String): String {

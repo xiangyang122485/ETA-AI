@@ -276,3 +276,120 @@ module.exports = {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('incremental reload updates target and dependents while preserving unrelated plugin state', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-sidecar-hot-'));
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  const dataDir = path.join(root, 'plugin-data');
+  const token = 'hot-reload-token';
+  const writeManifest = (id, extra) => {
+    fs.writeFileSync(path.join(pluginsDir, id, 'plugin.json'), JSON.stringify({
+      id, name: id, version: '1.0.0', entry: 'index.mjs', compat: 'cordis', ...extra,
+    }));
+  };
+  const providerSource = `import { label } from './label.mjs';\nexport function apply(ctx) {\n  ctx.provide('demo.value', { value: label });\n  ctx.tools.register({ name: 'value', description: 'provider value', execute: () => ctx.get('demo.value').value });\n}\n`;
+  writePlugin(pluginsDir, 'demo.provider', { 'index.mjs': providerSource, 'label.mjs': `export const label = 'v1';\n` });
+  writeManifest('demo.provider', { provides: ['demo.value'] });
+  writePlugin(pluginsDir, 'demo.consumer', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.inject(['demo.value'], (child) => {\n    ctx.tools.register({ name: 'read-value', description: 'consumer read', execute: () => child['demo.value'].value });\n  });\n}\n`,
+  });
+  writeManifest('demo.consumer', { requires: ['demo.value'] });
+  writePlugin(pluginsDir, 'demo.other', {
+    'index.mjs': `let count = 0;\nexport function apply(ctx) {\n  ctx.tools.register({ name: 'count', description: 'increment state', execute: () => ++count });\n}\n`,
+  });
+  const port = await freePort();
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir, '--data-dir', dataDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.provider', tool: 'value', args: {} })).result, 'v1');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.consumer', tool: 'read-value', args: {} })).result, 'v1');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.other', tool: 'count', args: {} })).result, 1);
+
+    fs.writeFileSync(path.join(pluginsDir, 'demo.provider', 'label.mjs'), `export const label = 'v2';\n`);
+    const reloaded = await rpc('plugins.reload', { plugins: ['demo.provider'] });
+    assert.equal(reloaded.ok, true);
+    assert.equal(reloaded.result.mode, 'incremental');
+    assert.deepEqual(reloaded.result.reloaded, ['demo.consumer', 'demo.provider']);
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.provider', tool: 'value', args: {} })).result, 'v2');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.consumer', tool: 'read-value', args: {} })).result, 'v2');
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.other', tool: 'count', args: {} })).result, 2);
+    assert.equal(fs.readdirSync(path.join(dataDir, '.reload')).length, 3);
+
+    fs.rmSync(path.join(pluginsDir, 'demo.consumer'), { recursive: true, force: true });
+    const removed = await rpc('plugins.reload', { plugins: ['demo.consumer'] });
+    assert.equal(removed.ok, true);
+    assert.equal(removed.result.count, 2);
+    assert.equal(removed.result.plugins.some((plugin) => plugin.id === 'demo.consumer'), false);
+    assert.equal((await rpc('plugins.invokeTool', { plugin: 'demo.other', tool: 'count', args: {} })).result, 3);
+    assert.equal(fs.readdirSync(path.join(dataDir, '.reload')).length, 2);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('deferred cordis inject resolves when a later plugin provides the service', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-sidecar-inject-'));
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  const token = 'inject-retry-token';
+  writePlugin(pluginsDir, 'demo.a.waiter', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.inject(['demo.late'], (child) => {\n    ctx.tools.register({ name: 'late-value', description: 'value from late provider', execute: () => child['demo.late'].value });\n  });\n}\n`,
+  });
+  writePlugin(pluginsDir, 'demo.b.emitter', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.on('demo.multi', (value) => value === 'skip' ? null : value + '-a');\n  ctx.on('demo.multi', (value) => Promise.resolve(value + '-b'));\n  ctx.tools.register({ name: 'parallel', description: 'parallel event', execute: (args) => ctx.parallel('demo.multi', args.value) });\n  ctx.tools.register({ name: 'bail', description: 'bail event', execute: (args) => ctx.bail('demo.multi', args.value) });\n}\n`,
+  });
+  writePlugin(pluginsDir, 'demo.z.provider', {
+    'index.mjs': `export function apply(ctx) {\n  ctx.provide('demo.late', { value: 'ready' });\n}\n`,
+  });
+  const port = await freePort();
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const listed = await rpc('plugins.list', {});
+    const waiter = listed.result.plugins.find((plugin) => plugin.id === 'demo.a.waiter');
+    assert.ok(waiter);
+    assert.equal(waiter.state, 'loaded');
+    const late = await rpc('plugins.invokeTool', { plugin: 'demo.a.waiter', tool: 'late-value', args: {} });
+    assert.equal(late.ok, true, JSON.stringify(late.error));
+    assert.equal(late.result, 'ready');
+
+    const parallel = await rpc('plugins.invokeTool', { plugin: 'demo.b.emitter', tool: 'parallel', args: { value: 'v' } });
+    assert.equal(parallel.ok, true);
+    assert.deepEqual(parallel.result, ['v-a', 'v-b']);
+    const bail = await rpc('plugins.invokeTool', { plugin: 'demo.b.emitter', tool: 'bail', args: { value: 'skip' } });
+    assert.equal(bail.ok, true);
+    assert.equal(bail.result, 'skip-b');
+
+    const diagnostics = await rpc('node.diagnostics', {});
+    assert.equal(diagnostics.ok, true);
+    assert.equal(typeof diagnostics.result.runtime.arch, 'string');
+    assert.equal(typeof diagnostics.result.runtime.toolchain, 'object');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

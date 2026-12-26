@@ -112,6 +112,33 @@ internal object EtaSidecarPluginDeployer {
         return sha.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
+    /** 按插件目录分别计算摘要，键为 plugin.json 里的插件 id；用于单插件热重载的增量目标计算。 */
+    fun pluginDigests(files: Map<String, String>, binaryFiles: Map<String, ByteArray> = emptyMap()): Map<String, String> {
+        val folders = (files.keys + binaryFiles.keys)
+            .map { it.substringBefore('/') }
+            .filter { it.isNotBlank() }
+            .toSortedSet()
+        val result = sortedMapOf<String, String>()
+        folders.forEach { folder ->
+            val prefix = "$folder/"
+            val folderFiles = files.filterKeys { it.startsWith(prefix) }
+            val folderBinary = binaryFiles.filterKeys { it.startsWith(prefix) }
+            val id = folderFiles["${prefix}plugin.json"]
+                ?.let { runCatching { JSONObject(it).optString("id") }.getOrNull() }
+                ?.takeIf { it.isNotBlank() }
+                ?: folder
+            result[id] = digest(folderFiles, folderBinary)
+        }
+        return result
+    }
+
+    /** 返回新增、内容变化或已移除的插件 id 列表（稳定排序）。 */
+    fun changedPluginIds(previous: Map<String, String>, current: Map<String, String>): List<String> =
+        (previous.keys + current.keys)
+            .filter { previous[it] != current[it] }
+            .distinct()
+            .sorted()
+
     private fun manifestJson(bundle: Bundle): String {
         val config = runCatching { JSONObject(bundle.config.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
         return JSONObject()

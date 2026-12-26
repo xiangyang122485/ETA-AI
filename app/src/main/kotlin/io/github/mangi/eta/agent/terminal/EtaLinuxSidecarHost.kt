@@ -18,6 +18,8 @@ import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** 内置 Linux 侧车宿主的可观察状态；与 HTTP 探活状态互补，用来区分具体缺失项。 */
 internal data class EtaLinuxSidecarHostState(
@@ -36,10 +38,18 @@ internal data class EtaLinuxSidecarHostState(
  * 进程复用终端的分离任务托管器，App 重启后按 taskId 重新认领，关闭开关时停止进程。
  */
 internal object EtaLinuxSidecarHost {
+    private data class SidecarDeployment(
+        val digest: String,
+        val pluginDigests: Map<String, String>,
+        val scriptChanged: Boolean,
+        val tokenChanged: Boolean,
+    )
+
     private const val PREFS = "eta_sidecar_host"
     private const val KEY_TASK_ID = "task_id"
     private const val KEY_DISTRIBUTION = "distribution"
     private const val KEY_PLUGINS_DIGEST = "plugins_digest"
+    private const val KEY_PLUGIN_DIGESTS = "plugin_digests"
     private const val RECORDS_FILE = "sidecar-daemon.json"
     private const val SCRIPT_ASSET = "sidecar/eta-sidecar.mjs"
     private const val HOST_DIR = "/opt/eta-sidecar"
@@ -87,7 +97,7 @@ internal object EtaLinuxSidecarHost {
         if (!envReady) return baseState.copy(error = "LINUX_ENVIRONMENT_NOT_READY", detail = rootfs.absolutePath)
         if (!nodeReady) return baseState.copy(error = "NODE_RUNTIME_MISSING", detail = distribution.wireName)
 
-        val deployedDigest = try {
+        val deployment = try {
             prepareRootfs(app, rootfs, token)
         } catch (prepError: Throwable) {
             return baseState.copy(
@@ -105,14 +115,48 @@ internal object EtaLinuxSidecarHost {
             val status = runCatching {
                 supervisor.list().firstOrNull { it.task.id == existingId && it.task.environment == distribution.terminalEnvironment }
             }.getOrNull()
-            val digestMatches = prefs.getString(KEY_PLUGINS_DIGEST, null) == deployedDigest
-            if (status?.running == true && digestMatches &&
+            val digestMatches = prefs.getString(KEY_PLUGINS_DIGEST, null) == deployment.digest
+            val previousPlugins = decodePluginDigests(prefs.getString(KEY_PLUGIN_DIGESTS, null))
+            val hotReloadable = !deployment.scriptChanged && !deployment.tokenChanged
+            if (status?.running == true && hotReloadable &&
                 waitForHealth(normalizedEndpoint, token, EXISTING_HEALTH_POLL_ATTEMPTS)
             ) {
-                return baseState.copy(running = true, taskId = existingId)
+                if (digestMatches && previousPlugins == deployment.pluginDigests) {
+                    return baseState.copy(running = true, taskId = existingId)
+                }
+                if (digestMatches && previousPlugins == null) {
+                    prefs.edit()
+                        .putString(KEY_PLUGIN_DIGESTS, encodePluginDigests(deployment.pluginDigests))
+                        .apply()
+                    return baseState.copy(running = true, taskId = existingId)
+                }
+                val targets = previousPlugins?.let {
+                    EtaSidecarPluginDeployer.changedPluginIds(it, deployment.pluginDigests)
+                }
+                val params = if (targets != null && targets.isNotEmpty()) {
+                    JSONObject().put("plugins", JSONArray(targets)).toString()
+                } else {
+                    "{}"
+                }
+                val reloaded = runCatching {
+                    EtaNodeSidecarKernel(
+                        endpoint = normalizedEndpoint,
+                        token = token,
+                        timeoutMs = EtaNodeSidecarKernel.PLUGIN_CALL_TIMEOUT_MS,
+                    ).call("plugins.reload", params)
+                }.isSuccess
+                if (reloaded) {
+                    prefs.edit()
+                        .putString(KEY_TASK_ID, existingId)
+                        .putString(KEY_DISTRIBUTION, distribution.wireName)
+                        .putString(KEY_PLUGINS_DIGEST, deployment.digest)
+                        .putString(KEY_PLUGIN_DIGESTS, encodePluginDigests(deployment.pluginDigests))
+                        .apply()
+                    return baseState.copy(running = true, taskId = existingId)
+                }
             }
             runCatching { supervisor.stop(existingId) }
-            prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
+            prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).remove(KEY_PLUGIN_DIGESTS).apply()
         }
 
         val command = "exec node $GUEST_SCRIPT --port $port --token-file $GUEST_TOKEN_FILE --plugins $GUEST_PLUGINS_DIR --data-dir $GUEST_DATA_DIR"
@@ -139,7 +183,8 @@ internal object EtaLinuxSidecarHost {
         prefs.edit()
             .putString(KEY_TASK_ID, task.id)
             .putString(KEY_DISTRIBUTION, distribution.wireName)
-            .putString(KEY_PLUGINS_DIGEST, deployedDigest)
+            .putString(KEY_PLUGINS_DIGEST, deployment.digest)
+            .putString(KEY_PLUGIN_DIGESTS, encodePluginDigests(deployment.pluginDigests))
             .apply()
 
         val deadlineAttempts = HEALTH_POLL_ATTEMPTS
@@ -151,7 +196,7 @@ internal object EtaLinuxSidecarHost {
             if (record?.completedAt != null || record?.exitCode != null) {
                 val tail = runCatching { supervisor.readLogs(task.id, 1600).text }.getOrDefault("").trim()
                 runCatching { supervisor.stop(task.id) }
-                prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
+                prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).remove(KEY_PLUGIN_DIGESTS).apply()
                 return baseState.copy(
                     error = "START_FAILED",
                     detail = tail.ifBlank { "进程提前退出（exit=${record.exitCode}）" }.take(160),
@@ -179,7 +224,7 @@ internal object EtaLinuxSidecarHost {
             val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution)
             runCatching { supervisor(app, rootfs).stop(taskId) }
         }
-        prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).apply()
+        prefs.edit().remove(KEY_TASK_ID).remove(KEY_DISTRIBUTION).remove(KEY_PLUGINS_DIGEST).remove(KEY_PLUGIN_DIGESTS).apply()
     }
 
     private fun supervisor(app: Context, rootfs: File): DetachedTaskSupervisor = DetachedTaskSupervisor(
@@ -188,17 +233,21 @@ internal object EtaLinuxSidecarHost {
         linuxRootfsPath = rootfs.absolutePath,
     )
 
-    /** 写入侧车脚本、令牌和插件目录，返回本次部署内容的稳定摘要。 */
-    private fun prepareRootfs(app: Context, rootfs: File, token: String): String {
+    /** 写入侧车脚本、令牌和插件目录，返回部署摘要与按插件划分的摘要。 */
+    private fun prepareRootfs(app: Context, rootfs: File, token: String): SidecarDeployment {
         val dir = File(rootfs, "opt/eta-sidecar")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建侧车目录")
         val script = File(dir, "eta-sidecar.mjs")
         val source = readAsset(app, SCRIPT_ASSET)
-        if (!script.isFile || runCatching { script.readText() }.getOrNull() != source) {
+        val previousScript = if (script.isFile) runCatching { script.readText() }.getOrNull() else null
+        val scriptChanged = previousScript != source
+        if (scriptChanged) {
             script.writeText(source)
         }
         val tokenFile = File(dir, "token")
-        if (!tokenFile.isFile || runCatching { tokenFile.readText().trim() }.getOrNull() != token) {
+        val previousToken = runCatching { tokenFile.readText().trim() }.getOrNull()
+        val tokenChanged = previousToken != token
+        if (tokenChanged) {
             tokenFile.writeText(token)
         }
         runCatching {
@@ -256,7 +305,32 @@ internal object EtaLinuxSidecarHost {
                 Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
             }
         }
-        return EtaSidecarPluginDeployer.digest(desired, desiredBinary)
+        val pluginDigests = EtaSidecarPluginDeployer.pluginDigests(desired, desiredBinary)
+        return SidecarDeployment(
+            digest = EtaSidecarPluginDeployer.digest(desired, desiredBinary),
+            pluginDigests = pluginDigests,
+            scriptChanged = scriptChanged,
+            tokenChanged = tokenChanged,
+        )
+    }
+
+    private fun encodePluginDigests(digests: Map<String, String>): String {
+        val json = JSONObject()
+        digests.toSortedMap().forEach { (id, digest) -> json.put(id, digest) }
+        return json.toString()
+    }
+
+    private fun decodePluginDigests(raw: String?): Map<String, String>? {
+        if (raw.isNullOrBlank()) return null
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val result = sortedMapOf<String, String>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = json.optString(key)
+            if (key.isNotBlank() && value.isNotBlank()) result[key] = value
+        }
+        return result
     }
 
     /**
