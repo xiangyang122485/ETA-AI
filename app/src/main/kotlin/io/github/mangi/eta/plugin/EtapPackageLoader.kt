@@ -197,6 +197,7 @@ internal data class LoadedEtapPackage(
     val ttsProviders: List<EtapTtsProviderDefinition> = emptyList(),
     val webSearchProviders: List<EtapWebSearchProviderDefinition> = emptyList(),
     val webFetchProviders: List<EtapWebFetchProviderDefinition> = emptyList(),
+    val asrProviders: List<EtapAsrProviderDefinition> = emptyList(),
     val multimodalProviders: List<EtapMultimodalProviderDefinition> = emptyList(),
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
@@ -309,6 +310,11 @@ internal data class LoadedEtapPackage(
             webFetchProviders.forEach { definition ->
                 val registrar = context as? EtapWebFetchProviderRegistrar
                     ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP web fetch host registrar is unavailable")
+                registrar.register(definition)
+            }
+            asrProviders.forEach { definition ->
+                val registrar = context as? EtapAsrProviderRegistrar
+                    ?: throw PluginException("RUNTIME_UNAVAILABLE", "ETAP ASR host registrar is unavailable")
                 registrar.register(definition)
             }
             multimodalProviders.forEach { definition ->
@@ -538,6 +544,7 @@ internal object EtapPackageLoader {
     const val MAX_MULTIMODAL_PROVIDERS = 8
     const val MAX_WEB_SEARCH_PROVIDERS = 4
     const val MAX_WEB_FETCH_PROVIDERS = 4
+    const val MAX_ASR_PROVIDERS = 4
     const val MAX_SKILLS = 16
     const val MAX_SKILL_PROVIDERS = 4
     const val MAX_WEB_ROUTES = 16
@@ -685,6 +692,7 @@ internal object EtapPackageLoader {
                 PluginCapability.TTS,
                 PluginCapability.WEB_SEARCH,
                 PluginCapability.WEB_FETCH,
+                PluginCapability.ASR,
                 PluginCapability.EXECUTION_BACKEND,
                 PluginCapability.AGENT_TOOLS,
                 PluginCapability.AGENT_OBSERVER,
@@ -730,7 +738,8 @@ internal object EtapPackageLoader {
                     PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                     PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                     PluginCapability.WEB_SEARCH in manifest.capabilities ||
-                    PluginCapability.WEB_FETCH in manifest.capabilities
+                    PluginCapability.WEB_FETCH in manifest.capabilities ||
+                    PluginCapability.ASR in manifest.capabilities
             ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
             require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
                 PluginCapability.NETWORK in manifest.capabilities
@@ -741,6 +750,9 @@ internal object EtapPackageLoader {
             require(PluginCapability.WEB_FETCH !in manifest.capabilities ||
                 PluginCapability.NETWORK in manifest.capabilities
             ) { "ETAP_WEB_FETCH_CAPABILITY_PAIR_INVALID" }
+            require(PluginCapability.ASR !in manifest.capabilities ||
+                PluginCapability.NETWORK in manifest.capabilities
+            ) { "ETAP_ASR_CAPABILITY_PAIR_INVALID" }
             require(!manifest.essential && manifest.entry == null) {
                 "ETAP_MANIFEST_POLICY_INVALID"
             }
@@ -1068,6 +1080,41 @@ internal object EtapPackageLoader {
                 EtapWebFetchProviderDefinition(id, name, script)
             }
             require((PluginCapability.WEB_FETCH in manifest.capabilities) == webFetchProviders.isNotEmpty()) {
+                "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
+            }
+            val asrProvidersJson = packageJson.optJSONArray("asrProviders")
+            require(!packageJson.has("asrProviders") || asrProvidersJson != null) {
+                "ETAP_ASR_PROVIDERS_INVALID"
+            }
+            require((asrProvidersJson?.length() ?: 0) <= MAX_ASR_PROVIDERS) {
+                "ETAP_ASR_PROVIDER_COUNT_INVALID"
+            }
+            val asrProviderIds = mutableSetOf<String>()
+            val asrProviders = (0 until (asrProvidersJson?.length() ?: 0)).map { providerIndex ->
+                val provider = asrProvidersJson!!.opt(providerIndex) as? JSONObject
+                    ?: error("ETAP_ASR_PROVIDER_INVALID")
+                requireKeys(provider, setOf("id", "name", "script"), setOf("id", "name", "script"))
+                require(provider.opt("id") is String && provider.opt("name") is String && provider.opt("script") is String) {
+                    "ETAP_ASR_PROVIDER_INVALID"
+                }
+                val id = provider.getString("id")
+                val name = provider.getString("name")
+                val scriptPath = provider.getString("script")
+                require(Regex("^[a-z][a-z0-9._-]{1,63}$").matches(id) && asrProviderIds.add(id)) {
+                    "ETAP_ASR_PROVIDER_ID_INVALID"
+                }
+                require(name.isNotBlank() && name.length <= 48 &&
+                    name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+                ) { "ETAP_ASR_PROVIDER_NAME_INVALID" }
+                require(PROVIDER_SCRIPT_PATH.matches(scriptPath) && usedScripts.add(scriptPath) && usedEntries.add(scriptPath)) {
+                    "ETAP_ASR_SCRIPT_INVALID"
+                }
+                val scriptEntry = entries[scriptPath] ?: error("ETAP_ASR_SCRIPT_MISSING")
+                val script = decodeUtf8(readBounded(zip.getInputStream(scriptEntry), scriptLimit, expanded))
+                require(script.isNotBlank() && script.length <= scriptLimit) { "ETAP_ASR_SCRIPT_INVALID" }
+                EtapAsrProviderDefinition(id, name, script)
+            }
+            require((PluginCapability.ASR in manifest.capabilities) == asrProviders.isNotEmpty()) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
             val multimodalProvidersJson = packageJson.optJSONArray("multimodalProviders")
@@ -2392,6 +2439,7 @@ internal object EtapPackageLoader {
                 ttsProviders = ttsProviders,
                 webSearchProviders = webSearchProviders,
                 webFetchProviders = webFetchProviders,
+                asrProviders = asrProviders,
                 multimodalProviders = multimodalProviders,
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
@@ -2678,6 +2726,7 @@ internal object EtapPackageLoader {
             PluginCapability.TTS,
             PluginCapability.WEB_SEARCH,
             PluginCapability.WEB_FETCH,
+            PluginCapability.ASR,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.AGENT_TOOLS,
             PluginCapability.AGENT_HOOKS,
@@ -2728,7 +2777,8 @@ internal object EtapPackageLoader {
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
-                PluginCapability.WEB_FETCH in manifest.capabilities
+                PluginCapability.WEB_FETCH in manifest.capabilities ||
+                PluginCapability.ASR in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
@@ -2739,6 +2789,9 @@ internal object EtapPackageLoader {
         require(PluginCapability.WEB_FETCH !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
         ) { "ETAP_WEB_FETCH_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.ASR !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_ASR_CAPABILITY_PAIR_INVALID" }
         require(packageDefinition.schedulerTasks.isEmpty() ||
             PluginCapability.BACKGROUND_EVENTS in manifest.capabilities
         ) { "ETAP_SCHEDULER_CAPABILITY_PAIR_INVALID" }
@@ -2769,6 +2822,16 @@ internal object EtapPackageLoader {
                 provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
                 provider.script.isNotBlank() && provider.script.length <= scriptLimit
             ) { "ETAP_WEB_FETCH_PROVIDER_INVALID" }
+        }
+        require(packageDefinition.asrProviders.size <= MAX_ASR_PROVIDERS &&
+            (PluginCapability.ASR in manifest.capabilities) == packageDefinition.asrProviders.isNotEmpty() &&
+            (packageDefinition.asrProviders.isEmpty() || PluginCapability.NETWORK in manifest.capabilities)
+        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
+        packageDefinition.asrProviders.forEach { provider ->
+            require(PAYLOAD_ID.matches(provider.id) && provider.name.isNotBlank() && provider.name.length <= 48 &&
+                provider.name.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } &&
+                provider.script.isNotBlank() && provider.script.length <= scriptLimit
+            ) { "ETAP_ASR_PROVIDER_INVALID" }
         }
         require(packageDefinition.multimodalProviders.size <= MAX_MULTIMODAL_PROVIDERS) {
             "ETAP_MULTIMODAL_PROVIDER_COUNT_INVALID"
@@ -3122,7 +3185,8 @@ internal object EtapPackageLoader {
                         PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                         PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                         PluginCapability.WEB_SEARCH in manifest.capabilities ||
-                        PluginCapability.WEB_FETCH in manifest.capabilities) &&
+                        PluginCapability.WEB_FETCH in manifest.capabilities ||
+                        PluginCapability.ASR in manifest.capabilities) &&
                 (PluginCapability.MCP in manifest.capabilities) == packageDefinition.mcpServers.isNotEmpty() &&
                 (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
                 packageDefinition.providerAdapters.size <= MAX_PROVIDER_ADAPTERS &&

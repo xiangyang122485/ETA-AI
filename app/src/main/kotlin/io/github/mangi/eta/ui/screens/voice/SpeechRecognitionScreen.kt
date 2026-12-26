@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -16,6 +17,8 @@ import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.StatusError
@@ -30,6 +33,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.SpeechLifecycle
 import io.github.mangi.eta.ui.components.rememberSpeechPermission
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
 internal fun SpeechRecognitionScreen(
@@ -106,6 +110,9 @@ internal fun SpeechRecognitionScreen(
                     if (asrNoteRes != null) SpeechNote(stringResource(asrNoteRes))
                 }
             }
+            item(key = "plugin") {
+                PluginAsrSection(store)
+            }
             item(key = "connection") {
                 SpeechConnectionSection(store, synthesis = false, onOpenModelMarket = onOpenModelMarket)
             }
@@ -124,7 +131,7 @@ internal fun SpeechRecognitionScreen(
                     }
                 }
             }
-            if (showLanguage) {
+            if (showLanguage || settings.asrPluginKey.isNotBlank()) {
                 item(key = "language") {
                     SpeechGroupCard {
                         SpeechFieldColumn {
@@ -138,7 +145,7 @@ internal fun SpeechRecognitionScreen(
                 }
             }
             item(key = "result") {
-                SpeechResultSection(store, streaming = capabilities.streaming)
+                SpeechResultSection(store, streaming = capabilities.streaming && settings.asrPluginKey.isBlank())
             }
             if (capabilities.requiresOss) {
                 item(key = "oss") {
@@ -243,5 +250,57 @@ private fun SpeechRecognitionTestSection(store: SpeechSettingsStore) {
             )
         }
         SpeechNote(stringResource(R.string.speech_test_note))
+    }
+}
+
+private data class ActiveAsrPlugin(val key: String, val label: String)
+
+private fun activeAsrPlugins(): List<ActiveAsrPlugin> {
+    val host = EtaKernel.pluginHost() ?: return emptyList()
+    return host.activeExtensionsWithOwner(ExtensionPoints.ASR_PROVIDERS).map { (ownerId, contribution) ->
+        ActiveAsrPlugin(
+            key = "$ownerId/${contribution.id}",
+            label = "$ownerId · ${contribution.name}",
+        )
+    }
+}
+
+@Composable
+private fun PluginAsrSection(store: SpeechSettingsStore) {
+    val settings = store.settings
+    val host = remember { EtaKernel.pluginHost() }
+    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+    val revision by revisionFlow.collectAsState()
+    val plugins = remember(host, revision) { activeAsrPlugins() }
+    val labels = buildList {
+        add(stringResource(R.string.speech_asr_plugin_none))
+        plugins.forEach { add(it.label) }
+    }
+    val selectedIndex = plugins.indexOfFirst { it.key == settings.asrPluginKey }
+        .let { if (it >= 0) it + 1 else 0 }
+    Column {
+        SpeechGroupCard(title = stringResource(R.string.speech_group_plugin)) {
+            GlassDropdownPreference(
+                title = stringResource(R.string.speech_asr_plugin),
+                items = labels,
+                selectedIndex = selectedIndex,
+                backdrop = currentGlassOverlayBackdrop(),
+                onSelectedIndexChange = { index ->
+                    if (index == 0) {
+                        store.edit(settings.copy(asrPluginKey = ""))
+                    } else {
+                        plugins.getOrNull(index - 1)?.let { plugin ->
+                            store.edit(settings.copy(asrPluginKey = plugin.key))
+                        }
+                    }
+                },
+            )
+        }
+        when {
+            plugins.isEmpty() -> SpeechNote(stringResource(R.string.speech_asr_plugin_empty))
+            settings.asrPluginKey.isNotBlank() && selectedIndex == 0 ->
+                SpeechNote(stringResource(R.string.speech_asr_plugin_missing))
+            selectedIndex > 0 -> SpeechNote(stringResource(R.string.speech_asr_plugin_note))
+        }
     }
 }

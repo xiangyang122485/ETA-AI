@@ -153,6 +153,8 @@ internal fun validateSpeechSettings(
                 validateLocalSpeech(settings)
         }
     } else {
+        // 选中插件语音识别接管时，由插件自身设置负责模型与凭据；失败时由识别链路回退到内置服务。
+        if (settings.asrPluginKey.isNotBlank()) return
         val resolved = SpeechModelCatalog.resolveAsr(settings)
         when (settings.asr) {
         AsrProvider.OPENAI_COMPATIBLE -> {

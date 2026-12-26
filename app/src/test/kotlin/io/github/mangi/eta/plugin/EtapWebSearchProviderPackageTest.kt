@@ -56,7 +56,7 @@ class EtapWebSearchProviderPackageTest {
     fun webSearchUsesNetworkBrokerOnlyWithBothGrantsAndActiveGeneration() {
         var calls = 0
         val host = host(
-            broker = { payload, isCancelled ->
+            broker = { payload, isCancelled, _ ->
                 assertTrue(!isCancelled())
                 calls++
                 EtaHostRpc.success(JSONObject().put("status", 200).put("contentType", "application/json").put("body", "{}"))
@@ -85,7 +85,7 @@ class EtapWebSearchProviderPackageTest {
     }
 
     private fun host(
-        broker: ((String, () -> Boolean) -> String)? = null,
+        broker: ((String, () -> Boolean, (String) -> ByteArray?) -> String)? = null,
     ): PluginHost = PluginHost(
         store = MemoryPluginStateStore(),
         grantedCapabilities = setOf(PluginCapability.WEB_SEARCH, PluginCapability.NETWORK),

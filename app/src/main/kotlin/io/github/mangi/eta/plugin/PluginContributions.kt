@@ -159,6 +159,13 @@ object ExtensionPoints {
         requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.WEB_FETCH),
         externalRequiredCapabilities = setOf(PluginCapability.WEB_FETCH, PluginCapability.NETWORK),
     )
+
+    /** 核心语音识别的 ASR 服务扩展点；外部插件可接管录音转写并自动回退。 */
+    internal val ASR_PROVIDERS = ExtensionPoint<AsrProviderContribution>(
+        "voice.asr_providers",
+        requiredCapabilities = setOf(PluginCapability.SERVICES, PluginCapability.ASR),
+        externalRequiredCapabilities = setOf(PluginCapability.ASR, PluginCapability.NETWORK),
+    )
 }
 
 fun interface PluginTtsProvider {
@@ -181,6 +188,7 @@ data class PluginTtsRequest(
 internal data class EtapTtsProviderDefinition(val id: String, val script: String)
 internal data class EtapWebSearchProviderDefinition(val id: String, val name: String, val script: String)
 internal data class EtapWebFetchProviderDefinition(val id: String, val name: String, val script: String)
+internal data class EtapAsrProviderDefinition(val id: String, val name: String, val script: String)
 
 internal fun interface EtapTtsProviderRegistrar {
     fun register(definition: EtapTtsProviderDefinition)
@@ -192,6 +200,10 @@ internal fun interface EtapWebSearchProviderRegistrar {
 
 internal fun interface EtapWebFetchProviderRegistrar {
     fun register(definition: EtapWebFetchProviderDefinition)
+}
+
+internal fun interface EtapAsrProviderRegistrar {
+    fun register(definition: EtapAsrProviderDefinition)
 }
 
 internal fun interface EtapExecutionBackendRegistrar {

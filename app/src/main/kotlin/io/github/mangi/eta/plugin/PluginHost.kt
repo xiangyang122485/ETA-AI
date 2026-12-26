@@ -55,6 +55,7 @@ internal object PluginCrashGuard {
 private const val MAX_EXTERNAL_SERVICE_CALL_DEPTH = 4
 
 private data class ExternalServiceTarget(val providerId: String, val generation: Long, val script: String)
+private data class AudioUploadGrant(val ownerId: String, val generation: Long, val bytes: ByteArray)
 
 class PluginHost internal constructor(
     private val store: PluginStateStore,
@@ -69,13 +70,15 @@ class PluginHost internal constructor(
     private val ttsContributionFactory: ((String, String, Long, String) -> PluginTtsProviderContribution)? = null,
     private val webSearchContributionFactory: ((String, String, String, String, Long) -> WebSearchProviderContribution)? = null,
     private val webFetchContributionFactory: ((String, String, String, String, Long) -> WebFetchProviderContribution)? = null,
+    private val asrContributionFactory: ((String, String, String, String, Long) -> AsrProviderContribution)? = null,
     private val multimodalProviderContributionFactory: ((String, Long, EtapMultimodalProviderDefinition) -> List<MultimodalProviderContribution>)? = null,
     private val executionBackendBroker: EtapExecutionBackendBroker = EtapExecutionBackendBroker(),
     private val executionBackendExecutorFactory: ((String, Long, EtapExecutionBackendDeclaration) -> EtapExecutionBackendExecutor)? = null,
     private val runtimeResolutionContextProvider: (() -> PluginRuntimeResolutionContext)? = null,
     private val secretStore: EtapPluginSecretStore = MemoryEtapPluginSecretStore(),
-    private val networkRequestBroker: ((String, () -> Boolean) -> String)? = null,
+    private val networkRequestBroker: ((String, () -> Boolean, (String) -> ByteArray?) -> String)? = null,
 ) {
+    private val audioUploads = java.util.concurrent.ConcurrentHashMap<String, AudioUploadGrant>()
     enum class PluginState { REGISTERED, ENABLED, DISABLED, CRASHED, UNAVAILABLE }
     enum class ExternalPackageUninstallResult { UNINSTALLED, NOT_INSTALLED }
 
@@ -405,6 +408,7 @@ class PluginHost internal constructor(
             PluginCapability.TTS,
             PluginCapability.WEB_SEARCH,
             PluginCapability.WEB_FETCH,
+            PluginCapability.ASR,
             PluginCapability.EXECUTION_BACKEND,
             PluginCapability.SECRETS,
             PluginCapability.SIDECAR_PLUGIN,
@@ -433,7 +437,8 @@ class PluginHost internal constructor(
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
                 PluginCapability.WEB_SEARCH in manifest.capabilities ||
-                PluginCapability.WEB_FETCH in manifest.capabilities
+                PluginCapability.WEB_FETCH in manifest.capabilities ||
+                PluginCapability.ASR in manifest.capabilities
         ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
@@ -444,6 +449,9 @@ class PluginHost internal constructor(
         require(PluginCapability.WEB_FETCH !in manifest.capabilities ||
             PluginCapability.NETWORK in manifest.capabilities
         ) { "ETAP_WEB_FETCH_CAPABILITY_PAIR_INVALID" }
+        require(PluginCapability.ASR !in manifest.capabilities ||
+            PluginCapability.NETWORK in manifest.capabilities
+        ) { "ETAP_ASR_CAPABILITY_PAIR_INVALID" }
         require(PluginCapability.STORAGE !in manifest.capabilities ||
             packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
         ) { "ETAP_CAPABILITY_SET_INVALID" }
@@ -504,7 +512,7 @@ class PluginHost internal constructor(
                 packageDefinition.providerAdapters.isNotEmpty() || packageDefinition.browserSessionProviders.isNotEmpty() ||
                 packageDefinition.serviceProviders.isNotEmpty() || packageDefinition.runtimeFamilies.isNotEmpty() ||
                 packageDefinition.ttsProviders.isNotEmpty() || packageDefinition.webSearchProviders.isNotEmpty() ||
-                packageDefinition.webFetchProviders.isNotEmpty(),
+                packageDefinition.webFetchProviders.isNotEmpty() || packageDefinition.asrProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
                 packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() ||
@@ -1228,15 +1236,17 @@ class PluginHost internal constructor(
                 val capabilities = entry.manifest.capabilities
                 val grants = effectiveGrants(ownerId)
                 val networkProvider = PluginCapability.MULTIMODAL_GENERATION in capabilities ||
-                    PluginCapability.WEB_SEARCH in capabilities || PluginCapability.WEB_FETCH in capabilities
+                    PluginCapability.WEB_SEARCH in capabilities || PluginCapability.WEB_FETCH in capabilities ||
+                    PluginCapability.ASR in capabilities
                 val networkProviderGranted = PluginCapability.MULTIMODAL_GENERATION in grants ||
-                    PluginCapability.WEB_SEARCH in grants || PluginCapability.WEB_FETCH in grants
+                    PluginCapability.WEB_SEARCH in grants || PluginCapability.WEB_FETCH in grants ||
+                    PluginCapability.ASR in grants
                 if (!networkProvider || PluginCapability.NETWORK !in capabilities ||
                     !networkProviderGranted || PluginCapability.NETWORK !in grants
                 ) {
                     return EtaHostRpc.failure(
                         "CAPABILITY_DENIED",
-                        "plugin $ownerId needs network with multimodal_generation, web_search, or web_fetch grants for ${MultimodalHttpBroker.METHOD_NAME}",
+                        "plugin $ownerId needs network with multimodal_generation, web_search, web_fetch, or asr grants for ${MultimodalHttpBroker.METHOD_NAME}",
                     )
                 }
                 if (!isActive(ownerId, generation)) {
@@ -1263,7 +1273,15 @@ class PluginHost internal constructor(
             }
         }
         if (useNetworkBroker) {
-            return networkRequestBroker?.invoke(payloadJson, isCancelled)
+            val audioResolver: (String) -> ByteArray? = { handle ->
+                synchronized(this) {
+                    val grant = audioUploads[handle]
+                    if (grant != null && grant.ownerId == ownerId && grant.generation == generation &&
+                        isActive(ownerId, generation)
+                    ) grant.bytes else null
+                }
+            }
+            return networkRequestBroker?.invoke(payloadJson, isCancelled, audioResolver)
                 ?: EtaHostRpc.failure("NETWORK_BROKER_UNAVAILABLE", "宿主网络代理不可用")
         }
         return EtaHostRpc.dispatch(EtaCoreKernel.services, ownerId, method, payloadJson)
@@ -1316,6 +1334,41 @@ class PluginHost internal constructor(
         } catch (failure: Throwable) {
             recordCrash(ownerId, generation, failure)
             throw failure
+        }
+    }
+
+    internal fun executeEtapAsrProviderScript(
+        ownerId: String,
+        generation: Long,
+        script: String,
+        argumentsJson: String,
+        audio: ByteArray,
+        isCancelled: () -> Boolean,
+    ): String {
+        synchronized(this) {
+            val entry = entries[ownerId] ?: throw PluginException("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
+            val required = setOf(PluginCapability.ASR, PluginCapability.NETWORK)
+            if (required.any { it !in entry.manifest.capabilities || it !in effectiveGrants(ownerId) }) {
+                throw PluginException("CAPABILITY_DENIED", "plugin ${entry.manifest.id} is not granted ASR provider access")
+            }
+            if (!isActive(ownerId, generation)) {
+                throw PluginException("PLUGIN_DISABLED", "plugin $ownerId is not active")
+            }
+        }
+        require(audio.isNotEmpty()) { "ASR_AUDIO_EMPTY" }
+        val handle = "asr-" + java.util.UUID.randomUUID()
+        audioUploads[handle] = AudioUploadGrant(ownerId, generation, audio)
+        return try {
+            val args = JSONObject(argumentsJson)
+            val audioMeta = args.optJSONObject("audio") ?: JSONObject()
+            audioMeta.put("handle", handle)
+            args.put("audio", audioMeta)
+            executePluginScript(ownerId, generation, script, args.toString(), includeSecrets = true, isCancelled = isCancelled)
+        } catch (failure: Throwable) {
+            recordCrash(ownerId, generation, failure)
+            throw failure
+        } finally {
+            audioUploads.remove(handle)
         }
     }
 
@@ -2352,6 +2405,7 @@ class PluginHost internal constructor(
             ContributionQuota("multimodal_providers", def.multimodalProviders.size, EtapPackageLoader.MAX_MULTIMODAL_PROVIDERS),
             ContributionQuota("web_search_providers", def.webSearchProviders.size, EtapPackageLoader.MAX_WEB_SEARCH_PROVIDERS),
             ContributionQuota("web_fetch_providers", def.webFetchProviders.size, EtapPackageLoader.MAX_WEB_FETCH_PROVIDERS),
+            ContributionQuota("asr_providers", def.asrProviders.size, EtapPackageLoader.MAX_ASR_PROVIDERS),
             ContributionQuota("execution_backends", def.executionBackends.size, EtapPackageLoader.MAX_EXECUTION_BACKENDS),
             ContributionQuota("sidecar_plugins", def.sidecarPlugins.size, EtapPackageLoader.MAX_SIDECAR_PLUGINS),
         )
@@ -2567,7 +2621,7 @@ class PluginHost internal constructor(
         private val defaultConfigJson: String = "{}",
         override val ownerId: String = manifest.id,
         override val implementationId: String = manifest.id,
-    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapWebSearchProviderRegistrar, EtapWebFetchProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
+    ) : PluginContext, EtapScriptExecutionContext, EtapTtsProviderRegistrar, EtapWebSearchProviderRegistrar, EtapWebFetchProviderRegistrar, EtapAsrProviderRegistrar, EtapExecutionBackendRegistrar, EtapMultimodalProviderRegistrar {
         override fun register(definition: EtapExecutionBackendDefinition) {
             synchronized(this@PluginHost) {
                 requireCurrentContext()
@@ -2618,6 +2672,32 @@ class PluginHost internal constructor(
                 val contribution = factory(definition.id, definition.name, ownerId, definition.script, activationGeneration)
                 validateContribution(ExtensionPoints.WEB_FETCH_PROVIDERS, contribution)
                 contributions.getOrPut(ExtensionPoints.WEB_FETCH_PROVIDERS) { mutableListOf() }.add(ownerId to contribution)
+            }
+        }
+
+        override fun register(definition: EtapAsrProviderDefinition) {
+            synchronized(this@PluginHost) {
+                requireCurrentContext()
+                if (PluginCapability.ASR !in manifest.capabilities ||
+                    PluginCapability.NETWORK !in manifest.capabilities
+                ) {
+                    throw PluginException("CAPABILITY_NOT_DECLARED", "plugin ${manifest.id} did not declare ASR provider capabilities")
+                }
+                val grants = effectiveGrants(ownerId)
+                if (PluginCapability.ASR !in grants || PluginCapability.NETWORK !in grants) return
+                val factory = asrContributionFactory
+                    ?: throw PluginException("ASR_UNAVAILABLE", "ASR host factory is unavailable")
+                val existingIds = contributions[ExtensionPoints.ASR_PROVIDERS]
+                    .orEmpty()
+                    .filter { it.first == ownerId }
+                    .map { (it.second as AsrProviderContribution).id }
+                    .toSet()
+                if (definition.id in existingIds) {
+                    throw PluginException("ASR_DUPLICATE", "ASR provider ${definition.id} is already registered")
+                }
+                val contribution = factory(definition.id, definition.name, ownerId, definition.script, activationGeneration)
+                validateContribution(ExtensionPoints.ASR_PROVIDERS, contribution)
+                contributions.getOrPut(ExtensionPoints.ASR_PROVIDERS) { mutableListOf() }.add(ownerId to contribution)
             }
         }
 

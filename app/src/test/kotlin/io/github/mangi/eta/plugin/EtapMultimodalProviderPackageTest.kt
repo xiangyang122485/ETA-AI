@@ -59,7 +59,7 @@ class EtapMultimodalProviderPackageTest {
         var calls = 0
         var lastPayload = ""
         val host = host(
-            broker = { payload, isCancelled ->
+            broker = { payload, isCancelled, _ ->
                 assertTrue(!isCancelled())
                 calls++
                 lastPayload = payload
@@ -108,7 +108,7 @@ class EtapMultimodalProviderPackageTest {
     }
 
     private fun host(
-        broker: ((String, () -> Boolean) -> String)? = null,
+        broker: ((String, () -> Boolean, (String) -> ByteArray?) -> String)? = null,
     ): PluginHost = PluginHost(
         store = MemoryPluginStateStore(),
         grantedCapabilities = setOf(PluginCapability.MULTIMODAL_GENERATION, PluginCapability.NETWORK),
