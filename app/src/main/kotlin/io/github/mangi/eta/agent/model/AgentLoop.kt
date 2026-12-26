@@ -4,6 +4,7 @@ import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.memory.AgentMemoryCommitGuard
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
+import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
@@ -794,20 +795,22 @@ internal class AgentLoop(
                 if (parallelBatch.size == 1) {
                     record(executeWithBudget(round, parallelBatch.single()))
                 } else {
-                    val allowed = mutableListOf<AgentModelClient.ToolCall>()
-                    parallelBatch.forEach { call ->
-                        if (consumeStep()) allowed += call
-                        // 被预算拦下的调用等其余并行结果就位后按原顺序补上，保证工具结果顺序与调用一致。
-                    }
-                    val executed = if (allowed.isEmpty()) {
-                        emptyList()
-                    } else {
-                        executeParallelSubagents(round, allowed)
-                    }
-                    val executedById = executed.associateBy { it.call.id }
-                    parallelBatch.forEach { call ->
-                        record(executedById[call.id] ?: budgetRejection(round, call))
-                    }
+                    val allowed = collectBudgeted(parallelBatch)
+                    val executed = if (allowed.isEmpty()) emptyList() else executeParallelSubagents(round, allowed)
+                    fillParallelOutcomes(round, parallelBatch, executed).forEach { record(it) }
+                }
+            } else if (isParallelSafeCall(current)) {
+                val parallelBatch = mutableListOf<AgentModelClient.ToolCall>()
+                while (index < toolCalls.size && isParallelSafeCall(toolCalls[index])) {
+                    parallelBatch += toolCalls[index].copy(round = round)
+                    index += 1
+                }
+                if (parallelBatch.size == 1) {
+                    record(executeWithBudget(round, parallelBatch.single()))
+                } else {
+                    val allowed = collectBudgeted(parallelBatch)
+                    val executed = if (allowed.isEmpty()) emptyList() else executeParallelSafeTools(round, allowed)
+                    fillParallelOutcomes(round, parallelBatch, executed).forEach { record(it) }
                 }
             } else {
                 record(executeWithBudget(round, current.copy(round = round)))
@@ -815,6 +818,66 @@ internal class AgentLoop(
             }
         }
         return outcomes
+    }
+
+    private fun collectBudgeted(batch: List<AgentModelClient.ToolCall>): List<AgentModelClient.ToolCall> {
+        val allowed = mutableListOf<AgentModelClient.ToolCall>()
+        batch.forEach { call ->
+            if (consumeStep()) allowed += call
+        }
+        return allowed
+    }
+
+    private fun fillParallelOutcomes(
+        round: Int,
+        batch: List<AgentModelClient.ToolCall>,
+        executed: List<ToolOutcome>,
+    ): List<ToolOutcome> {
+        val executedById = executed.associateBy { it.call.id }
+        // 被预算拦下或并发异常漏掉的调用按原顺序补 reject，保证工具结果顺序与调用一致。
+        return batch.map { call -> executedById[call.id] ?: budgetRejection(round, call) }
+    }
+
+    private fun isParallelSafeCall(toolCall: AgentModelClient.ToolCall): Boolean {
+        if (toolCall.name !in availableToolNames) return false
+        if (workflowAllowedToolNames?.let { !isToolAllowedBySet(toolCall.name, it) } == true) return false
+        return AgentToolParallelism.isReadOnlyParallelSafe(toolCall.name)
+    }
+
+    /** 模型调用 connector_recommend(suggest) 时直接用广告位卡片呈现，不在工具 trace 里多占一行。 */
+    private fun hidesToolTrace(toolCall: AgentModelClient.ToolCall): Boolean =
+        toolCall.name == AgentConnectorToolCatalog.TOOL_NAME &&
+            runCatching {
+                JSONObject(toolCall.argumentsJson.ifBlank { "{}" }).optString("action").trim().lowercase() == "suggest"
+            }.getOrDefault(false)
+
+    private fun executeParallelSafeTools(
+        round: Int,
+        calls: List<AgentModelClient.ToolCall>,
+    ): List<ToolOutcome> = runBlocking(Dispatchers.IO) {
+        supervisorScope {
+            calls.map { toolCall ->
+                async {
+                    try {
+                        executeTool(round, toolCall)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (throwable: Throwable) {
+                        if (runController.isCancelled) throw AgentRunCancelledException()
+                        ToolOutcome(
+                            toolCall,
+                            AgentModelClient.ToolResult(
+                                content = JSONObject()
+                                    .put("ok", false)
+                                    .put("code", "TOOL_ERROR")
+                                    .put("message", throwable.message ?: throwable.javaClass.simpleName)
+                                    .toString(),
+                            ),
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
     }
 
     private fun consumeStep(): Boolean {
@@ -963,15 +1026,19 @@ internal class AgentLoop(
             }
         }
         val roundCall = if (toolCall.round == round) toolCall else toolCall.copy(round = round)
-        onEvent(
-            AgentEvent.ToolStarted(
-                round = round,
-                toolCallId = roundCall.id,
-                name = roundCall.name,
-                argsPreview = traceFormatter.summarizeArguments(roundCall),
-                command = traceFormatter.displayCommand(roundCall),
-            )
-        )
+        if (!hidesToolTrace(roundCall)) {
+            synchronized(toolBatchLock) {
+                onEvent(
+                    AgentEvent.ToolStarted(
+                        round = round,
+                        toolCallId = roundCall.id,
+                        name = roundCall.name,
+                        argsPreview = traceFormatter.summarizeArguments(roundCall),
+                        command = traceFormatter.displayCommand(roundCall),
+                    )
+                )
+            }
+        }
 
         val toolStartMs = monotonicNowMs()
         val executedResult = try {
@@ -998,12 +1065,14 @@ internal class AgentLoop(
                 sensitive = true,
             )
         } else executedResult
-        turnMetrics.recordToolMs((monotonicNowMs() - toolStartMs).coerceAtLeast(0L))
-        if (result.sensitive || AgentSensitiveToolPolicy.isPrivateAtRest(roundCall.name, roundCall.argumentsJson)) {
-            sensitiveToolCallIds += roundCall.id
+        val elapsedMs = (monotonicNowMs() - toolStartMs).coerceAtLeast(0L)
+        synchronized(toolBatchLock) {
+            turnMetrics.recordToolMs(elapsedMs)
+            if (result.sensitive || AgentSensitiveToolPolicy.isPrivateAtRest(roundCall.name, roundCall.argumentsJson)) {
+                sensitiveToolCallIds += roundCall.id
+            }
+            emitToolFinished(round, roundCall, result, elapsedMs)
         }
-
-        emitToolFinished(round, roundCall, result, (monotonicNowMs() - toolStartMs).coerceAtLeast(0L))
         val committedResult = if (
             roundCall.name.startsWith("plugin_") && !pluginToolIsCurrent(roundCall.name)
         ) {
@@ -1065,20 +1134,22 @@ internal class AgentLoop(
         ) {
             memoryCommitToolRan = true
         }
-        onEvent(
-            AgentEvent.ToolFinished(
-                round = round,
-                toolCallId = toolCall.id,
-                name = toolCall.name,
-                resultSummary = traceFormatter.summarizeResult(toolCall, result),
-                imageCount = result.images.size,
-                imageBytes = result.images.sumOf { it.bytes },
-                // 模型实际拿到的正文长度：摘要只是聊天行上那一句，两者不许共用一个数
-                resultChars = result.content.length,
-                success = traceFormatter.isSuccessResult(result),
-                command = result.command,
+        if (!hidesToolTrace(toolCall)) {
+            onEvent(
+                AgentEvent.ToolFinished(
+                    round = round,
+                    toolCallId = toolCall.id,
+                    name = toolCall.name,
+                    resultSummary = traceFormatter.summarizeResult(toolCall, result),
+                    imageCount = result.images.size,
+                    imageBytes = result.images.sumOf { it.bytes },
+                    // 模型实际拿到的正文长度：摘要只是聊天行上那一句，两者不许共用一个数
+                    resultChars = result.content.length,
+                    success = traceFormatter.isSuccessResult(result),
+                    command = result.command,
+                )
             )
-        )
+        }
     }
 
     /**

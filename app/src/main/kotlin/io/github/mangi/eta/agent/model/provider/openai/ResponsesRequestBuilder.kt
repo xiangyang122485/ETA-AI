@@ -43,6 +43,7 @@ internal object ResponsesRequestBuilder {
         if (responseTools.length() > 0) {
             request.put("tools", responseTools)
             request.put("tool_choice", if (purpose == ProviderRequestPurpose.COMPACTION) "none" else "auto")
+            if (purpose != ProviderRequestPurpose.COMPACTION) request.put("parallel_tool_calls", true)
         } else {
             request.remove("tools")
             request.remove("tool_choice")
