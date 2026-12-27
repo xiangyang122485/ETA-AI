@@ -2169,6 +2169,19 @@ internal class AgentAppState(
      * 版本号用来让输入框接受外部写入，普通打字不会走这里，不会每字符重建聊天界面。
      * [draftWasCleared] 为假时提交方没动过输入框（建议芯片替用户发），这时写回会覆盖用户正在框里打的草稿，所以干脆不写。
      */
+    /** DSH Go 原生插件的 insert 效果：把文本追加进当前草稿并让输入框同步。 */
+    fun insertDraftText(text: String) {
+        if (!homeState.isConversationLoaded || text.isEmpty()) return
+        if (homeState.input.length + text.length > 200_000) return
+        updateCurrentConversation(
+            state = homeState.copy(
+                input = homeState.input + text,
+                inputSyncVersion = homeState.inputSyncVersion + 1,
+            ),
+            updateTimestamp = false,
+        )
+    }
+
     private fun keepRejectedDraft(submittedText: String?, draftWasCleared: Boolean) {
         if (!draftWasCleared) return
         val text = submittedText ?: return

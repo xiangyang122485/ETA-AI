@@ -235,6 +235,7 @@ internal fun AgentChatBody(
     connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
     onOpenConnectorSuggestion: () -> Unit = {},
     onDismissConnectorSuggestion: () -> Unit = {},
+    onDshGoInsertText: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val showFileChanges = Prefs.isEnabled(Prefs.Keys.AGENT_SHOW_FILE_CHANGES)
@@ -345,6 +346,8 @@ internal fun AgentChatBody(
                 hasMessages = visibleMessages.isNotEmpty() || hasEarlierMessages,
                 scrollState = scrollState,
                 input = input,
+                conversationId = conversationId,
+                onDshGoInsertText = onDshGoInsertText,
                 modelPickerState = modelPickerState,
                 isCompacting = isCompacting,
                 isBranching = isBranching,
@@ -452,6 +455,8 @@ private fun AgentChatScaffold(
     hasMessages: Boolean,
     scrollState: LazyListState,
     input: String,
+    conversationId: String?,
+    onDshGoInsertText: (String) -> Unit,
     modelPickerState: AgentModelPickerUiState,
     isCompacting: Boolean,
     isBranching: Boolean,
@@ -579,6 +584,8 @@ private fun AgentChatScaffold(
         bottomBar = {
             AgentChatBottomBar(
                 input = input,
+                conversationId = conversationId,
+                onDshGoInsertText = onDshGoInsertText,
                 imeAvoidanceEnabled = !isDrawerOpen,
                 isCompacting = isCompacting,
                 contextUsage = contextUsage,
@@ -1330,6 +1337,8 @@ internal fun resolveFinalResultMessageIds(
 private fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
     input: String,
+    conversationId: String?,
+    onDshGoInsertText: (String) -> Unit,
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
@@ -1466,6 +1475,13 @@ private fun AgentChatBottomBar(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
+            DshGoComposerActionsRow(
+                ownerId = "dshgo-chat-ui",
+                draft = input,
+                conversationId = conversationId,
+                onInsertText = onDshGoInsertText,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
             AgentChatInputBar(
                 input = input,
                 isCompacting = isCompacting,

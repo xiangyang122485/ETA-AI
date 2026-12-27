@@ -787,6 +787,7 @@ fun AgentAppRoot(
                                         is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
                                         is AgentHomeAction.ContextSourceSelected -> agentState.selectContextSource(action.descriptor)
                                         is AgentHomeAction.WorkflowSelected -> agentState.selectWorkflow(action.workflowKey)
+                                        is AgentHomeAction.InsertDraftText -> agentState.insertDraftText(action.text)
                                         is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text, action.draftWasCleared) }
                                         is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text, action.draftWasCleared) }
                                         is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }

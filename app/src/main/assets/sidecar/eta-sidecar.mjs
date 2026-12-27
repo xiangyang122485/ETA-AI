@@ -5997,6 +5997,485 @@ class Config { constructor(value) { if (value && typeof value === 'object') Obje
 function x(value) { return value; }
 Object.assign(module.exports, { Config, x });
 `;
+
+const DSH_SUBPROCESS_SHIM_ESM = `
+const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i;
+const DSH_ENV_PREFIX = 'DSH_';
+function scrubbedParentEnv() {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value;
+  }
+  return env;
+}
+class SubprocessRuntime {}
+export { SENSITIVE_ENV_PATTERN, DSH_ENV_PREFIX, scrubbedParentEnv, SubprocessRuntime };
+export default SubprocessRuntime;
+`;
+const DSH_SUBPROCESS_SHIM_CJS = `'use strict';
+const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i;
+const DSH_ENV_PREFIX = 'DSH_';
+function scrubbedParentEnv() {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value;
+  }
+  return env;
+}
+class SubprocessRuntime {}
+module.exports = { SENSITIVE_ENV_PATTERN, DSH_ENV_PREFIX, scrubbedParentEnv, SubprocessRuntime };
+module.exports.default = SubprocessRuntime;
+`;
+const DSH_LAUNCH_ENV_SHIM_ESM = `
+const DSH_LAUNCH_ENVIRONMENT_KEY = 'launchEnvironment';
+const ORDER = ['process', 'project-env', 'user-env'];
+function createLaunchEnvironmentSnapshot(layers) {
+  const map = new Map();
+  for (const layer of Array.isArray(layers) ? layers : []) {
+    if (!layer || typeof layer !== 'object') continue;
+    map.set(layer.source, { path: layer.path, values: new Map(Object.entries(layer.values || {})) });
+  }
+  function getFrom(name, sources) {
+    for (const source of ORDER) {
+      if (Array.isArray(sources) && !sources.includes(source)) continue;
+      const layer = map.get(source);
+      if (!layer) continue;
+      const value = layer.values.get(name);
+      if (value === undefined) continue;
+      const entry = { value, source };
+      if (layer.path !== undefined) entry.path = layer.path;
+      return entry;
+    }
+    return undefined;
+  }
+  return { get(name) { return getFrom(name, ORDER); }, getFrom };
+}
+function launchEnvironmentOf(ctx) {
+  try {
+    const snap = ctx && typeof ctx.get === 'function' ? ctx.get(DSH_LAUNCH_ENVIRONMENT_KEY) : ctx && ctx[DSH_LAUNCH_ENVIRONMENT_KEY];
+    if (snap && typeof snap.get === 'function') return snap;
+  } catch {}
+  return createLaunchEnvironmentSnapshot([{ source: 'process', values: process.env }]);
+}
+function launchedThroughSsh(environment) {
+  if (!environment || typeof environment.getFrom !== 'function') return false;
+  return ['SSH_CONNECTION', 'SSH_TTY'].some((name) => {
+    const entry = environment.getFrom(name, ['process']);
+    return !!(entry && entry.value !== undefined && entry.value !== '');
+  });
+}
+export { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot, launchEnvironmentOf, launchedThroughSsh };
+export default { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot, launchEnvironmentOf, launchedThroughSsh };
+`;
+const DSH_LAUNCH_ENV_SHIM_CJS = `'use strict';
+const DSH_LAUNCH_ENVIRONMENT_KEY = 'launchEnvironment';
+const ORDER = ['process', 'project-env', 'user-env'];
+function createLaunchEnvironmentSnapshot(layers) {
+  const map = new Map();
+  for (const layer of Array.isArray(layers) ? layers : []) {
+    if (!layer || typeof layer !== 'object') continue;
+    map.set(layer.source, { path: layer.path, values: new Map(Object.entries(layer.values || {})) });
+  }
+  function getFrom(name, sources) {
+    for (const source of ORDER) {
+      if (Array.isArray(sources) && !sources.includes(source)) continue;
+      const layer = map.get(source);
+      if (!layer) continue;
+      const value = layer.values.get(name);
+      if (value === undefined) continue;
+      const entry = { value, source };
+      if (layer.path !== undefined) entry.path = layer.path;
+      return entry;
+    }
+    return undefined;
+  }
+  return { get(name) { return getFrom(name, ORDER); }, getFrom };
+}
+function launchEnvironmentOf(ctx) {
+  try {
+    const snap = ctx && typeof ctx.get === 'function' ? ctx.get(DSH_LAUNCH_ENVIRONMENT_KEY) : ctx && ctx[DSH_LAUNCH_ENVIRONMENT_KEY];
+    if (snap && typeof snap.get === 'function') return snap;
+  } catch {}
+  return createLaunchEnvironmentSnapshot([{ source: 'process', values: process.env }]);
+}
+function launchedThroughSsh(environment) {
+  if (!environment || typeof environment.getFrom !== 'function') return false;
+  return ['SSH_CONNECTION', 'SSH_TTY'].some((name) => {
+    const entry = environment.getFrom(name, ['process']);
+    return !!(entry && entry.value !== undefined && entry.value !== '');
+  });
+}
+module.exports = { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot, launchEnvironmentOf, launchedThroughSsh };
+module.exports.default = module.exports;
+`;
+const DSH_HOME_PATHS_SHIM_ESM = `
+import os from 'node:os';
+import path from 'node:path';
+const DSH_HOME_DIR_NAME = '.dsh';
+const DEFAULT_DSH_HOME_DISPLAY = '~/.dsh';
+const DSH_HOME_ENV = 'DSH_HOME';
+const AGENTS_HOME_DIR_NAME = '.agents';
+const DEFAULT_AGENTS_HOME_DISPLAY = '~/.agents';
+const AGENTS_HOME_ENV = 'DSH_AGENTS_HOME';
+function defaultDshHome() { return path.join(os.homedir(), DSH_HOME_DIR_NAME); }
+function defaultAgentsHome() { return path.join(os.homedir(), AGENTS_HOME_DIR_NAME); }
+function expandHomePath(value) {
+  if (value === '~') return os.homedir();
+  if (typeof value === 'string' && (value.startsWith('~/') || value.startsWith('~\\\\'))) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+function resolveRoot(configured, env, envName, fallback) {
+  const fromEnv = env && env[envName];
+  const selected = configured !== undefined ? configured : (typeof fromEnv === 'string' && fromEnv.trim() ? fromEnv : fallback());
+  return path.resolve(expandHomePath(selected));
+}
+function resolveDshHome(configured, env) { return resolveRoot(configured, env || process.env, DSH_HOME_ENV, defaultDshHome); }
+function resolveAgentsHome(configured, env) { return resolveRoot(configured, env || process.env, AGENTS_HOME_ENV, defaultAgentsHome); }
+function dshHomePath(...segments) { return path.join(resolveDshHome(), ...segments); }
+function dshCachePath(optionsOrSegment, ...segments) {
+  let home = resolveDshHome();
+  let parts = segments;
+  if (typeof optionsOrSegment === 'string') parts = [optionsOrSegment, ...segments];
+  else if (optionsOrSegment && typeof optionsOrSegment === 'object') {
+    if (optionsOrSegment.dshHome) home = path.resolve(expandHomePath(optionsOrSegment.dshHome));
+  }
+  return path.join(home, 'cache', ...parts);
+}
+function dshPath(location, ...segments) {
+  const base = typeof location === 'string' ? { category: location } : (location || {});
+  const home = base.dshHome ? path.resolve(expandHomePath(base.dshHome)) : resolveDshHome();
+  const category = base.category || 'data';
+  const table = { config: 'config', data: 'data', state: 'state', cache: 'cache', backup: 'backup' };
+  return path.join(home, table[category] || category, ...segments);
+}
+async function canonicalizeWatchPath(value) { return path.resolve(String(value || '.')); }
+function dshHomeDisplay(resolvedHome) { return path.resolve(resolvedHome || defaultDshHome()) === path.resolve(defaultDshHome()) ? DEFAULT_DSH_HOME_DISPLAY : '$DSH_HOME'; }
+function agentsHomeDisplay(resolvedHome) { return path.resolve(resolvedHome || defaultAgentsHome()) === path.resolve(defaultAgentsHome()) ? DEFAULT_AGENTS_HOME_DISPLAY : '$DSH_AGENTS_HOME'; }
+export { DSH_HOME_DIR_NAME, DEFAULT_DSH_HOME_DISPLAY, DSH_HOME_ENV, AGENTS_HOME_DIR_NAME, DEFAULT_AGENTS_HOME_DISPLAY, AGENTS_HOME_ENV, defaultDshHome, defaultAgentsHome, expandHomePath, resolveDshHome, resolveAgentsHome, dshHomePath, dshCachePath, dshPath, canonicalizeWatchPath, dshHomeDisplay, agentsHomeDisplay };
+export default { resolveDshHome, resolveAgentsHome, defaultDshHome, defaultAgentsHome, expandHomePath };
+`;
+const DSH_HOME_PATHS_SHIM_CJS = `'use strict';
+const os = require('node:os');
+const path = require('node:path');
+const DSH_HOME_DIR_NAME = '.dsh';
+const DEFAULT_DSH_HOME_DISPLAY = '~/.dsh';
+const DSH_HOME_ENV = 'DSH_HOME';
+const AGENTS_HOME_DIR_NAME = '.agents';
+const DEFAULT_AGENTS_HOME_DISPLAY = '~/.agents';
+const AGENTS_HOME_ENV = 'DSH_AGENTS_HOME';
+function defaultDshHome() { return path.join(os.homedir(), DSH_HOME_DIR_NAME); }
+function defaultAgentsHome() { return path.join(os.homedir(), AGENTS_HOME_DIR_NAME); }
+function expandHomePath(value) {
+  if (value === '~') return os.homedir();
+  if (typeof value === 'string' && (value.startsWith('~/') || value.startsWith('~\\\\'))) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+function resolveRoot(configured, env, envName, fallback) {
+  const fromEnv = env && env[envName];
+  const selected = configured !== undefined ? configured : (typeof fromEnv === 'string' && fromEnv.trim() ? fromEnv : fallback());
+  return path.resolve(expandHomePath(selected));
+}
+function resolveDshHome(configured, env) { return resolveRoot(configured, env || process.env, DSH_HOME_ENV, defaultDshHome); }
+function resolveAgentsHome(configured, env) { return resolveRoot(configured, env || process.env, AGENTS_HOME_ENV, defaultAgentsHome); }
+function dshHomePath(...segments) { return path.join(resolveDshHome(), ...segments); }
+function dshCachePath(optionsOrSegment, ...segments) {
+  let home = resolveDshHome();
+  let parts = segments;
+  if (typeof optionsOrSegment === 'string') parts = [optionsOrSegment, ...segments];
+  else if (optionsOrSegment && typeof optionsOrSegment === 'object' && optionsOrSegment.dshHome) home = path.resolve(expandHomePath(optionsOrSegment.dshHome));
+  return path.join(home, 'cache', ...parts);
+}
+function dshPath(location, ...segments) {
+  const base = typeof location === 'string' ? { category: location } : (location || {});
+  const home = base.dshHome ? path.resolve(expandHomePath(base.dshHome)) : resolveDshHome();
+  const category = base.category || 'data';
+  return path.join(home, category, ...segments);
+}
+async function canonicalizeWatchPath(value) { return path.resolve(String(value || '.')); }
+function dshHomeDisplay(resolvedHome) { return path.resolve(resolvedHome || defaultDshHome()) === path.resolve(defaultDshHome()) ? DEFAULT_DSH_HOME_DISPLAY : '$DSH_HOME'; }
+function agentsHomeDisplay(resolvedHome) { return path.resolve(resolvedHome || defaultAgentsHome()) === path.resolve(defaultAgentsHome()) ? DEFAULT_AGENTS_HOME_DISPLAY : '$DSH_AGENTS_HOME'; }
+module.exports = { DSH_HOME_DIR_NAME, DEFAULT_DSH_HOME_DISPLAY, DSH_HOME_ENV, AGENTS_HOME_DIR_NAME, DEFAULT_AGENTS_HOME_DISPLAY, AGENTS_HOME_ENV, defaultDshHome, defaultAgentsHome, expandHomePath, resolveDshHome, resolveAgentsHome, dshHomePath, dshCachePath, dshPath, canonicalizeWatchPath, dshHomeDisplay, agentsHomeDisplay };
+module.exports.default = module.exports;
+`;
+const DSH_ATOMIC_WRITE_SHIM_ESM = `
+import { randomBytes } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+class FileLockError extends Error {
+  constructor(lockPath, message) { super(message || 'file lock timeout: ' + lockPath); this.name = 'FileLockError'; this.code = 'FILE_LOCK_TIMEOUT'; this.lockPath = lockPath; }
+}
+async function writeFileAtomic(filename, content, options) {
+  await mkdir(path.dirname(filename), { recursive: true, mode: options && options.dirMode });
+  const temp = filename + '.' + randomBytes(6).toString('hex') + '.tmp';
+  try {
+    await writeFile(temp, content, { mode: options && options.mode !== undefined ? options.mode : 0o600, flag: 'wx' });
+    await rename(temp, filename);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}
+async function withFileLock(filename, operation, options) {
+  const lockPath = filename + '.lock';
+  const waitMs = options && typeof options.waitMs === 'number' ? options.waitMs : 5000;
+  const deadline = Date.now() + waitMs;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      await writeFile(lockPath, String(process.pid) + '\\n', { mode: 0o600, flag: 'wx' });
+      acquired = true;
+    } catch (error) {
+      if (error && error.code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) throw new FileLockError(lockPath);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  try { return await operation(); } finally { await rm(lockPath, { force: true }); }
+}
+export { FileLockError, writeFileAtomic, withFileLock };
+export default { FileLockError, writeFileAtomic, withFileLock };
+`;
+const DSH_ATOMIC_WRITE_SHIM_CJS = `'use strict';
+const crypto = require('node:crypto');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+class FileLockError extends Error {
+  constructor(lockPath, message) { super(message || 'file lock timeout: ' + lockPath); this.name = 'FileLockError'; this.code = 'FILE_LOCK_TIMEOUT'; this.lockPath = lockPath; }
+}
+async function writeFileAtomic(filename, content, options) {
+  await fsp.mkdir(path.dirname(filename), { recursive: true, mode: options && options.dirMode });
+  const temp = filename + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+  try {
+    await fsp.writeFile(temp, content, { mode: options && options.mode !== undefined ? options.mode : 0o600, flag: 'wx' });
+    await fsp.rename(temp, filename);
+  } catch (error) {
+    await fsp.rm(temp, { force: true });
+    throw error;
+  }
+}
+async function withFileLock(filename, operation, options) {
+  const lockPath = filename + '.lock';
+  const waitMs = options && typeof options.waitMs === 'number' ? options.waitMs : 5000;
+  const deadline = Date.now() + waitMs;
+  let acquired = false;
+  while (!acquired) {
+    try { await fsp.writeFile(lockPath, String(process.pid) + '\\n', { mode: 0o600, flag: 'wx' }); acquired = true; }
+    catch (error) {
+      if (error && error.code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) throw new FileLockError(lockPath);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  try { return await operation(); } finally { await fsp.rm(lockPath, { force: true }); }
+}
+module.exports = { FileLockError, writeFileAtomic, withFileLock };
+module.exports.default = module.exports;
+`;
+const DSH_HTTP_PROXY_SHIM_ESM = `
+const LOOPBACK_NO_PROXY = ['localhost', '127.0.0.1', '::1', '[::1]'];
+const POLICY_ENV_NAMES = { httpProxy: ['http_proxy', 'HTTP_PROXY'], httpsProxy: ['https_proxy', 'HTTPS_PROXY'], noProxy: ['no_proxy', 'NO_PROXY'] };
+const PROXY_ENV_NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY', 'all_proxy', 'ALL_PROXY'];
+const DIRECT_POLICY = { noProxy: '', source: 'none' };
+function envGet(env, name) { if (!env) return undefined; if (typeof env.get === 'function') return env.get(name); return env[name] !== undefined ? { value: env[name] } : undefined; }
+function resolveProxyPolicy(env) {
+  const http = envGet(env, 'http_proxy') || envGet(env, 'HTTP_PROXY');
+  const https = envGet(env, 'https_proxy') || envGet(env, 'HTTPS_PROXY');
+  const no = envGet(env, 'no_proxy') || envGet(env, 'NO_PROXY');
+  const policy = { noProxy: no && no.value ? no.value : '', source: http || https ? 'env' : 'none' };
+  if (http && /^https?:\\/\\//i.test(http.value)) policy.httpProxy = http.value;
+  if (https && /^https?:\\/\\//i.test(https.value)) policy.httpsProxy = https.value;
+  return { policy, diagnostics: [] };
+}
+function isSupportedProxyUrl(value) { return typeof value === 'string' && /^https?:\\/\\//i.test(value); }
+function isLoopbackHost(hostname) { return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(String(hostname || '').toLowerCase()); }
+function bypassesProxy(noProxy, url) { if (!noProxy) return false; const host = url && url.hostname ? url.hostname.toLowerCase() : ''; return String(noProxy).split(',').some((item) => { const p = item.trim().toLowerCase(); return p && (host === p || host.endsWith('.' + p.replace(/^\\./, ''))); }); }
+function proxyForUrl(policy, url) { if (!policy || policy.source !== 'env' || !url) return undefined; if (isLoopbackHost(url.hostname) || bypassesProxy(policy.noProxy, url)) return undefined; return url.protocol === 'https:' ? (policy.httpsProxy || policy.httpProxy) : policy.httpProxy; }
+function proxyRouteFor(url) { const result = resolveProxyPolicy((name) => process.env[name] !== undefined ? { value: process.env[name] } : undefined); return { policy: result.policy, proxy: proxyForUrl(result.policy, url), diagnostics: result.diagnostics }; }
+function proxyEnvironmentForChild() { const out = {}; for (const name of PROXY_ENV_NAMES) out[name] = process.env[name]; return out; }
+function clearedProxyEnv() { const out = {}; for (const name of PROXY_ENV_NAMES) out[name] = undefined; return out; }
+async function installProxyFromEnvironment() { return undefined; }
+async function createRouteDispatcher() { return { close: async () => {} }; }
+export { LOOPBACK_NO_PROXY, POLICY_ENV_NAMES, PROXY_ENV_NAMES, DIRECT_POLICY, resolveProxyPolicy, isSupportedProxyUrl, isLoopbackHost, bypassesProxy, proxyForUrl, proxyRouteFor, proxyEnvironmentForChild, clearedProxyEnv, installProxyFromEnvironment, createRouteDispatcher };
+export default { resolveProxyPolicy, proxyForUrl, proxyRouteFor, proxyEnvironmentForChild, clearedProxyEnv, installProxyFromEnvironment, createRouteDispatcher };
+`;
+const DSH_HTTP_PROXY_SHIM_CJS = `'use strict';
+const LOOPBACK_NO_PROXY = ['localhost', '127.0.0.1', '::1', '[::1]'];
+const POLICY_ENV_NAMES = { httpProxy: ['http_proxy', 'HTTP_PROXY'], httpsProxy: ['https_proxy', 'HTTPS_PROXY'], noProxy: ['no_proxy', 'NO_PROXY'] };
+const PROXY_ENV_NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY', 'all_proxy', 'ALL_PROXY'];
+const DIRECT_POLICY = { noProxy: '', source: 'none' };
+function envGet(env, name) { if (!env) return undefined; if (typeof env.get === 'function') return env.get(name); return env[name] !== undefined ? { value: env[name] } : undefined; }
+function resolveProxyPolicy(env) {
+  const http = envGet(env, 'http_proxy') || envGet(env, 'HTTP_PROXY');
+  const https = envGet(env, 'https_proxy') || envGet(env, 'HTTPS_PROXY');
+  const no = envGet(env, 'no_proxy') || envGet(env, 'NO_PROXY');
+  const policy = { noProxy: no && no.value ? no.value : '', source: http || https ? 'env' : 'none' };
+  if (http && /^https?:\\/\\//i.test(http.value)) policy.httpProxy = http.value;
+  if (https && /^https?:\\/\\//i.test(https.value)) policy.httpsProxy = https.value;
+  return { policy, diagnostics: [] };
+}
+function isSupportedProxyUrl(value) { return typeof value === 'string' && /^https?:\\/\\//i.test(value); }
+function isLoopbackHost(hostname) { return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(String(hostname || '').toLowerCase()); }
+function bypassesProxy(noProxy, url) { if (!noProxy) return false; const host = url && url.hostname ? url.hostname.toLowerCase() : ''; return String(noProxy).split(',').some((item) => { const p = item.trim().toLowerCase(); return p && (host === p || host.endsWith('.' + p.replace(/^\\./, ''))); }); }
+function proxyForUrl(policy, url) { if (!policy || policy.source !== 'env' || !url) return undefined; if (isLoopbackHost(url.hostname) || bypassesProxy(policy.noProxy, url)) return undefined; return url.protocol === 'https:' ? (policy.httpsProxy || policy.httpProxy) : policy.httpProxy; }
+function proxyRouteFor(url) { const result = resolveProxyPolicy((name) => process.env[name] !== undefined ? { value: process.env[name] } : undefined); return { policy: result.policy, proxy: proxyForUrl(result.policy, url), diagnostics: result.diagnostics }; }
+function proxyEnvironmentForChild() { const out = {}; for (const name of PROXY_ENV_NAMES) out[name] = process.env[name]; return out; }
+function clearedProxyEnv() { const out = {}; for (const name of PROXY_ENV_NAMES) out[name] = undefined; return out; }
+async function installProxyFromEnvironment() { return undefined; }
+async function createRouteDispatcher() { return { close: async () => {} }; }
+module.exports = { LOOPBACK_NO_PROXY, POLICY_ENV_NAMES, PROXY_ENV_NAMES, DIRECT_POLICY, resolveProxyPolicy, isSupportedProxyUrl, isLoopbackHost, bypassesProxy, proxyForUrl, proxyRouteFor, proxyEnvironmentForChild, clearedProxyEnv, installProxyFromEnvironment, createRouteDispatcher };
+module.exports.default = module.exports;
+`;
+const DSH_SESSION_TITLE_SHIM_ESM = `
+function cleanTitleText(input) {
+  return String(input == null ? '' : input).replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim();
+}
+function truncateTitleUtf8(input, maxBytes) {
+  const text = String(input == null ? '' : input);
+  const limit = Math.max(1, Number(maxBytes) || 64);
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, 'utf8');
+    if (bytes + size > limit) break;
+    out += ch; bytes += size;
+  }
+  return out;
+}
+function normalizeSessionTitle(input, maxBytes) { return truncateTitleUtf8(cleanTitleText(input), maxBytes).trimEnd(); }
+function fallbackSessionTitle(input, maxWords, maxBytes) {
+  const words = cleanTitleText(input).split(' ').filter(Boolean).slice(0, Math.max(1, Number(maxWords) || 8));
+  return truncateTitleUtf8(words.join(' '), maxBytes).trimEnd();
+}
+export { normalizeSessionTitle, fallbackSessionTitle, truncateTitleUtf8 };
+export default { normalizeSessionTitle, fallbackSessionTitle, truncateTitleUtf8 };
+`;
+const DSH_SESSION_TITLE_SHIM_CJS = `'use strict';
+function cleanTitleText(input) { return String(input == null ? '' : input).replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim(); }
+function truncateTitleUtf8(input, maxBytes) { const text = String(input == null ? '' : input); const limit = Math.max(1, Number(maxBytes) || 64); let out = ''; let bytes = 0; for (const ch of text) { const size = Buffer.byteLength(ch, 'utf8'); if (bytes + size > limit) break; out += ch; bytes += size; } return out; }
+function normalizeSessionTitle(input, maxBytes) { return truncateTitleUtf8(cleanTitleText(input), maxBytes).trimEnd(); }
+function fallbackSessionTitle(input, maxWords, maxBytes) { const words = cleanTitleText(input).split(' ').filter(Boolean).slice(0, Math.max(1, Number(maxWords) || 8)); return truncateTitleUtf8(words.join(' '), maxBytes).trimEnd(); }
+module.exports = { normalizeSessionTitle, fallbackSessionTitle, truncateTitleUtf8 };
+module.exports.default = module.exports;
+`;
+const DSH_MCP_CLIENT_SHIM_ESM = `
+class McpLocalError extends Error { constructor(message, code) { super(message || 'MCP error'); this.name = 'McpLocalError'; this.code = code || 'MCP_ERROR'; } }
+class McpToolError extends Error { constructor(message, code) { super(message || 'MCP tool error'); this.name = 'McpToolError'; this.code = code || 'MCP_TOOL_ERROR'; } }
+function createMcpToolDefinition(ctx, options) {
+  const opts = options || {};
+  const rawName = opts.rawName || opts.name || 'mcp_tool';
+  return {
+    name: opts.name || rawName,
+    description: opts.description || '',
+    parameters: opts.inputSchema || opts.parameters || { type: 'object', properties: {} },
+    async execute(args, exec) {
+      if (typeof opts.rawResult === 'function') return await opts.rawResult(args, exec);
+      if (typeof opts.call === 'function') return await opts.call(args, exec);
+      if (typeof opts.execute === 'function') return await opts.execute(args, exec);
+      throw new McpToolError('MCP client is not connected in Eta sidecar', 'MCP_NOT_CONNECTED');
+    },
+    projectContent() { return undefined; },
+  };
+}
+class McpClientHost { constructor() { this.servers = new Map(); } }
+export { McpLocalError, McpToolError, createMcpToolDefinition, McpClientHost };
+export const name = 'mcp-client';
+export const inject = ['tools'];
+export async function apply() {}
+export default { name, inject, apply, createMcpToolDefinition, McpClientHost };
+`;
+const DSH_MCP_CLIENT_SHIM_CJS = `'use strict';
+class McpLocalError extends Error { constructor(message, code) { super(message || 'MCP error'); this.name = 'McpLocalError'; this.code = code || 'MCP_ERROR'; } }
+class McpToolError extends Error { constructor(message, code) { super(message || 'MCP tool error'); this.name = 'McpToolError'; this.code = code || 'MCP_TOOL_ERROR'; } }
+function createMcpToolDefinition(ctx, options) {
+  const opts = options || {};
+  const rawName = opts.rawName || opts.name || 'mcp_tool';
+  return {
+    name: opts.name || rawName,
+    description: opts.description || '',
+    parameters: opts.inputSchema || opts.parameters || { type: 'object', properties: {} },
+    async execute(args, exec) {
+      if (typeof opts.rawResult === 'function') return await opts.rawResult(args, exec);
+      if (typeof opts.call === 'function') return await opts.call(args, exec);
+      if (typeof opts.execute === 'function') return await opts.execute(args, exec);
+      throw new McpToolError('MCP client is not connected in Eta sidecar', 'MCP_NOT_CONNECTED');
+    },
+    projectContent() { return undefined; },
+  };
+}
+class McpClientHost { constructor() { this.servers = new Map(); } }
+module.exports = { McpLocalError, McpToolError, createMcpToolDefinition, McpClientHost, name: 'mcp-client', inject: ['tools'], apply: async function apply() {} };
+module.exports.default = module.exports;
+`;
+const COSMOKIT_SHIM_ESM = `
+const VOLATILE = Symbol.for('cosmokit.volatile');
+function noop() {}
+function isNullable(v) { return v === null || v === undefined; }
+function isNonNullable(v) { return !isNullable(v); }
+function isPlainObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function filterKeys(object, filter) { return Object.fromEntries(Object.entries(object || {}).filter(([key, value]) => filter(key, value))); }
+function mapValues(object, transform) { return Object.fromEntries(Object.entries(object || {}).map(([key, value]) => [key, transform(value, key)])); }
+function pick(source, keys, forced) { if (!keys) return { ...(source || {}) }; const out = {}; for (const key of keys) if (forced || source[key] !== undefined) out[key] = source[key]; return out; }
+function omit(source, keys) { const out = { ...(source || {}) }; for (const key of keys || []) delete out[key]; return out; }
+function defineProperty(object, key, value) { return Object.defineProperty(object, key, { writable: true, value, enumerable: false }); }
+function contain(a, b) { return b.every((item) => a.includes(item)); }
+function intersection(a, b) { return a.filter((item) => b.includes(item)); }
+function difference(a, b) { return a.filter((item) => !b.includes(item)); }
+function union(a, b) { return Array.from(new Set([...a, ...b])); }
+function deduplicate(array, key) { const seen = new Set(); return array.filter((item) => { const k = key ? key(item) : item; if (seen.has(k)) return false; seen.add(k); return true; }); }
+function makeArray(value) { return Array.isArray(value) ? value : (value === undefined || value === null ? [] : [value]); }
+function is(a, b) { return Object.is(a, b); }
+function clone(value) { try { return structuredClone(value); } catch { try { return JSON.parse(JSON.stringify(value)); } catch { return value; } } }
+function deepEqual(a, b) { if (Object.is(a, b)) return true; try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; } }
+function createVolatile(value) { const fn = function volatile() { return value; }; defineProperty(fn, VOLATILE, true); defineProperty(fn, 'value', value); return fn; }
+function isVolatile(value) { return !!(value && value[VOLATILE]); }
+function updateVolatile(target, key, value) { if (target && typeof target === 'object') target[key] = value; return target; }
+function volatileEntries(object) { return Object.entries(object || {}).filter(([, value]) => isVolatile(value)); }
+function sanitize(value) { return String(value == null ? '' : value).replace(/[^A-Za-z0-9_.-]/g, '_'); }
+function camelize(s) { return String(s || '').replace(/[-_\\s]+(.)?/g, (_, c) => c ? c.toUpperCase() : ''); }
+function hyphenate(s) { return String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase(); }
+function capitalize(s) { const t = String(s || ''); return t ? t[0].toUpperCase() + t.slice(1) : t; }
+function uncapitalize(s) { const t = String(s || ''); return t ? t[0].toLowerCase() + t.slice(1) : t; }
+function paramCase(s) { return hyphenate(String(s || '').replace(/[_\\s]+/g, '-')); }
+function snakeCase(s) { return hyphenate(s).replace(/-/g, '_'); }
+function clone2(v) { return clone(v); }
+export { noop, isNullable, isNonNullable, isPlainObject, filterKeys, mapValues, mapValues as valueMap, pick, omit, defineProperty, contain, intersection, difference, union, deduplicate, makeArray, is, clone, deepEqual, createVolatile, isVolatile, updateVolatile, volatileEntries, sanitize, camelize, camelize as camelCase, hyphenate, capitalize, uncapitalize, paramCase, snakeCase };
+export default { isVolatile, createVolatile };
+`;
+const COSMOKIT_SHIM_CJS = `'use strict';
+const VOLATILE = Symbol.for('cosmokit.volatile');
+function noop() {}
+function isNullable(v) { return v === null || v === undefined; }
+function isNonNullable(v) { return !isNullable(v); }
+function isPlainObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function filterKeys(object, filter) { return Object.fromEntries(Object.entries(object || {}).filter(([key, value]) => filter(key, value))); }
+function mapValues(object, transform) { return Object.fromEntries(Object.entries(object || {}).map(([key, value]) => [key, transform(value, key)])); }
+function pick(source, keys, forced) { if (!keys) return { ...(source || {}) }; const out = {}; for (const key of keys) if (forced || source[key] !== undefined) out[key] = source[key]; return out; }
+function omit(source, keys) { const out = { ...(source || {}) }; for (const key of keys || []) delete out[key]; return out; }
+function defineProperty(object, key, value) { return Object.defineProperty(object, key, { writable: true, value, enumerable: false }); }
+function contain(a, b) { return b.every((item) => a.includes(item)); }
+function intersection(a, b) { return a.filter((item) => b.includes(item)); }
+function difference(a, b) { return a.filter((item) => !b.includes(item)); }
+function union(a, b) { return Array.from(new Set([...a, ...b])); }
+function deduplicate(array, key) { const seen = new Set(); return array.filter((item) => { const k = key ? key(item) : item; if (seen.has(k)) return false; seen.add(k); return true; }); }
+function makeArray(value) { return Array.isArray(value) ? value : (value === undefined || value === null ? [] : [value]); }
+function is(a, b) { return Object.is(a, b); }
+function clone(value) { try { return structuredClone(value); } catch { try { return JSON.parse(JSON.stringify(value)); } catch { return value; } } }
+function deepEqual(a, b) { if (Object.is(a, b)) return true; try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; } }
+function createVolatile(value) { const fn = function volatile() { return value; }; defineProperty(fn, VOLATILE, true); defineProperty(fn, 'value', value); return fn; }
+function isVolatile(value) { return !!(value && value[VOLATILE]); }
+function updateVolatile(target, key, value) { if (target && typeof target === 'object') target[key] = value; return target; }
+function volatileEntries(object) { return Object.entries(object || {}).filter(([, value]) => isVolatile(value)); }
+function sanitize(value) { return String(value == null ? '' : value).replace(/[^A-Za-z0-9_.-]/g, '_'); }
+function camelize(s) { return String(s || '').replace(/[-_\\s]+(.)?/g, (_, c) => c ? c.toUpperCase() : ''); }
+function hyphenate(s) { return String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase(); }
+function capitalize(s) { const t = String(s || ''); return t ? t[0].toUpperCase() + t.slice(1) : t; }
+function uncapitalize(s) { const t = String(s || ''); return t ? t[0].toLowerCase() + t.slice(1) : t; }
+function paramCase(s) { return hyphenate(String(s || '').replace(/[_\\s]+/g, '-')); }
+function snakeCase(s) { return hyphenate(s).replace(/-/g, '_'); }
+module.exports = { noop, isNullable, isNonNullable, isPlainObject, filterKeys, mapValues, valueMap: mapValues, pick, omit, defineProperty, contain, intersection, difference, union, deduplicate, makeArray, is, clone, deepEqual, createVolatile, isVolatile, updateVolatile, volatileEntries, sanitize, camelize, camelCase: camelize, hyphenate, capitalize, uncapitalize, paramCase, snakeCase };
+module.exports.default = module.exports;
+`;
+
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -6056,6 +6535,14 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-skill-filesystem', esm: DSH_SKILL_FS_SHIM_ESM, cjs: DSH_SKILL_FS_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-app-boot', esm: DSH_APP_BOOT_SHIM_ESM, cjs: DSH_APP_BOOT_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-compaction-image-offload', esm: DSH_EMPTY_SHIM_ESM, cjs: DSH_EMPTY_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-subprocess', esm: DSH_SUBPROCESS_SHIM_ESM, cjs: DSH_SUBPROCESS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-launch-environment', esm: DSH_LAUNCH_ENV_SHIM_ESM, cjs: DSH_LAUNCH_ENV_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-home-paths', esm: DSH_HOME_PATHS_SHIM_ESM, cjs: DSH_HOME_PATHS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-atomic-write', esm: DSH_ATOMIC_WRITE_SHIM_ESM, cjs: DSH_ATOMIC_WRITE_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-http-proxy', esm: DSH_HTTP_PROXY_SHIM_ESM, cjs: DSH_HTTP_PROXY_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-session-title', esm: DSH_SESSION_TITLE_SHIM_ESM, cjs: DSH_SESSION_TITLE_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-mcp-client', esm: DSH_MCP_CLIENT_SHIM_ESM, cjs: DSH_MCP_CLIENT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/cosmokit', esm: COSMOKIT_SHIM_ESM, cjs: COSMOKIT_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {

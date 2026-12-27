@@ -96,6 +96,7 @@ internal fun AgentHomeScreen(
                     selectedWorkflowId = selectedWorkflowId,
                     onSelectWorkflow = { onAction(AgentHomeAction.WorkflowSelected(it)) },
                     onSubmit = { text -> onAction(AgentHomeAction.SubmitMessage(text, draftWasCleared = true)) },
+                    onDshGoInsertText = { text -> onAction(AgentHomeAction.InsertDraftText(text)) },
                     onInterruptAndSubmit = { text ->
                         onAction(AgentHomeAction.InterruptAndSubmitMessage(text, draftWasCleared = true))
                     },
