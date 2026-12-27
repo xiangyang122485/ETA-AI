@@ -1158,3 +1158,59 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('goals service supports create, edit, pause, resume, block and complete with revision checks', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-goals-'));
+  writePlugin(root, 'goals.probe', {
+    'index.mjs': `import { GoalId } from '@deepseek-ai/dsh-goal';
+export const inject = ['goals', 'agents', 'sessions', 'tools'];
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'goals_probe', description: 'probe goals service', parameters: {},
+    execute() {
+      const session = ctx.sessions.create('goal.session');
+      const agent = { id: 'goal.session', session, status: 'idle' };
+      const empty = ctx.goals.get(agent) ?? null;
+      const created = ctx.goals.create(agent, { objective: 'ship plugin compat', maxGoalRounds: 4 });
+      const edited = ctx.goals.edit(agent, { id: GoalId(created.id), revision: created.revision }, { objective: 'ship full compat', maxGoalRounds: 6 });
+      const paused = ctx.goals.pause(agent, { id: edited.id, revision: edited.revision });
+      const resumed = ctx.goals.resume(agent, { id: paused.id, revision: paused.revision });
+      const blocked = ctx.goals.block(agent, { id: resumed.id, revision: resumed.revision }, { code: 'model-reported', message: 'needs credentials' });
+      const completed = ctx.goals.complete(agent, { id: blocked.id, revision: blocked.revision });
+      let staleCode = '';
+      try { ctx.goals.complete(agent, { id: completed.id, revision: blocked.revision }); } catch (error) { staleCode = error.code; }
+      let duplicateCode = '';
+      try { ctx.goals.create(agent, { objective: 'second' }); } catch (error) { duplicateCode = error.code; }
+      return {
+        empty, created, edited, paused, resumed, blocked, completed, staleCode, duplicateCode,
+        currentInitiator: ctx.agents.currentInitiator() ?? null,
+        roots: ctx.agents.roots().length,
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'goals.probe', tool: 'goals_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.empty, null);
+    assert.equal(result.result.created.phase, 'active');
+    assert.equal(result.result.created.activation, 'armed');
+    assert.equal(result.result.edited.objective, 'ship full compat');
+    assert.equal(result.result.edited.maxGoalRounds, 6);
+    assert.equal(result.result.edited.revision, 2);
+    assert.equal(result.result.paused.phase, 'paused');
+    assert.equal(result.result.resumed.phase, 'active');
+    assert.deepEqual(result.result.blocked.blockedReason, { code: 'model-reported', message: 'needs credentials' });
+    assert.equal(result.result.completed.phase, 'complete');
+    assert.equal(result.result.completed.revision, 6);
+    assert.equal(result.result.staleCode, 'GOAL_REVISION_CONFLICT');
+    assert.equal(result.result.duplicateCode, 'GOAL_EXISTS');
+    assert.equal(result.result.currentInitiator, null);
+    assert.equal(result.result.roots, 0);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

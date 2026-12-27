@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'goals', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1070,12 +1070,14 @@ const pluginHostStore = createHostStore();
 const pluginInvocationSessions = new Map();
 const pluginInvocationAgents = new Map();
 const sidecarPtyChildren = new Set();
+const sidecarGoalStore = new Map();
 function resetHostStore() {
   pluginHostStore.sessions.clear();
   pluginInvocationSessions.clear();
   pluginInvocationAgents.clear();
   for (const child of sidecarPtyChildren) { try { child.kill('SIGKILL'); } catch {} }
   sidecarPtyChildren.clear();
+  sidecarGoalStore.clear();
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
@@ -1749,6 +1751,8 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     close(id) { return sessionsService.delete(id); },
   };
   const agentsService = {
+    currentInitiator() { return undefined; },
+    roots() { return []; },
     list() {
       const result = Array.from(shared.agents.values()).map((agent) => cloneJson(agent));
       for (const [id, agent] of shared.hostAgents.entries()) {
@@ -3121,6 +3125,68 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return shared.sessions.has(sessionId);
     },
   };
+  const goalService = {
+    get(agent) {
+      const key = agent && agent.session && agent.session.id ? agent.session.id : (agent && agent.id) || '';
+      const goal = sidecarGoalStore.get(key);
+      return goal ? cloneJson(goal) : undefined;
+    },
+    create(agent, input = {}) {
+      const key = agent && agent.session && agent.session.id ? agent.session.id : (agent && agent.id) || '';
+      if (!key) throw codedError('GOAL_AGENT_REQUIRED', 'goal requires an owning agent session');
+      if (sidecarGoalStore.has(key)) throw codedError('GOAL_EXISTS', 'a goal already exists for this session');
+      const objective = typeof input.objective === 'string' ? input.objective.trim() : '';
+      if (!objective) throw codedError('GOAL_INVALID_OBJECTIVE', 'goal objective must be non-empty');
+      const maxGoalRounds = Number.isSafeInteger(input.maxGoalRounds) && input.maxGoalRounds > 0 ? input.maxGoalRounds : 10;
+      const goal = {
+        id: `goal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        revision: 1,
+        objective,
+        phase: 'active',
+        roundsStarted: 0,
+        maxGoalRounds,
+        activation: 'armed',
+      };
+      sidecarGoalStore.set(key, goal);
+      return cloneJson(goal);
+    },
+    edit(agent, ref, replacements = {}) {
+      const goal = this._require(agent, ref);
+      if (typeof replacements.objective === 'string' && replacements.objective.trim()) goal.objective = replacements.objective.trim();
+      if (Number.isSafeInteger(replacements.maxGoalRounds) && replacements.maxGoalRounds > 0) goal.maxGoalRounds = replacements.maxGoalRounds;
+      goal.revision += 1;
+      return cloneJson(goal);
+    },
+    pause(agent, ref) {
+      const goal = this._require(agent, ref);
+      goal.phase = 'paused'; goal.activation = 'disarmed'; goal.revision += 1;
+      return cloneJson(goal);
+    },
+    resume(agent, ref) {
+      const goal = this._require(agent, ref);
+      if (goal.phase === 'complete') throw codedError('GOAL_TERMINAL', 'completed goal cannot be resumed');
+      goal.phase = 'active'; goal.activation = 'armed'; goal.revision += 1;
+      return cloneJson(goal);
+    },
+    complete(agent, ref) {
+      const goal = this._require(agent, ref);
+      goal.phase = 'complete'; goal.activation = 'disarmed'; goal.revision += 1;
+      return cloneJson(goal);
+    },
+    block(agent, ref, blockedReason) {
+      const goal = this._require(agent, ref);
+      goal.phase = 'blocked'; goal.activation = 'disarmed'; goal.revision += 1;
+      goal.blockedReason = { code: blockedReason && blockedReason.code ? String(blockedReason.code) : 'blocked', message: blockedReason && blockedReason.message ? String(blockedReason.message) : '' };
+      return cloneJson(goal);
+    },
+    _require(agent, ref) {
+      const key = agent && agent.session && agent.session.id ? agent.session.id : (agent && agent.id) || '';
+      const goal = sidecarGoalStore.get(key);
+      if (!goal) throw codedError('GOAL_NOT_FOUND', 'no goal exists for this session');
+      if (ref && (String(ref.id) !== goal.id || !Number.isSafeInteger(ref.revision) || ref.revision !== goal.revision)) throw codedError('GOAL_REVISION_CONFLICT', 'goal id/revision does not match the current goal');
+      return goal;
+    },
+  };
   const ptyOwners = new WeakMap();
   const ptyEnvironment = (extra) => {
     const env = {};
@@ -3303,7 +3369,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return sidecarWebFetch({ url }, signal);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, goals: goalService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -3787,7 +3853,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'goals'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -4548,6 +4614,8 @@ const DSH_WORKSPACE_SHIM_ESM = "function WorkspaceId(value) { return value === u
 const DSH_WORKSPACE_SHIM_CJS = "'use strict';\nfunction WorkspaceId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { WorkspaceId };\nmodule.exports.default = module.exports;\n";
 const DSH_SESSION_QUERY_SHIM_ESM = "class SessionQueryError extends Error {\n  constructor(message, code, options) { super(message || 'session query error'); this.name = 'SessionQueryError'; this.code = code || 'SESSION_QUERY_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n}\nfunction extractSessionEventText(event) {\n  const data = event && event.data !== undefined ? event.data : event;\n  if (typeof data === 'string') return data;\n  if (!data || typeof data !== 'object') return '';\n  const content = data.content !== undefined ? data.content : (data.message && data.message.content !== undefined ? data.message.content : data.text);\n  if (typeof content === 'string') return content;\n  if (Array.isArray(content)) return content.map((part) => typeof part === 'string' ? part : (part && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\\n');\n  return typeof data.text === 'string' ? data.text : '';\n}\nexport { SessionQueryError, extractSessionEventText };\nexport default { SessionQueryError, extractSessionEventText };\n";
 const DSH_SESSION_QUERY_SHIM_CJS = "'use strict';\nclass SessionQueryError extends Error {\n  constructor(message, code, options) { super(message || 'session query error'); this.name = 'SessionQueryError'; this.code = code || 'SESSION_QUERY_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n}\nfunction extractSessionEventText(event) {\n  const data = event && event.data !== undefined ? event.data : event;\n  if (typeof data === 'string') return data;\n  if (!data || typeof data !== 'object') return '';\n  const content = data.content !== undefined ? data.content : (data.message && data.message.content !== undefined ? data.message.content : data.text);\n  if (typeof content === 'string') return content;\n  if (Array.isArray(content)) return content.map((part) => typeof part === 'string' ? part : (part && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\\n');\n  return typeof data.text === 'string' ? data.text : '';\n}\nmodule.exports = { SessionQueryError, extractSessionEventText };\nmodule.exports.default = module.exports;\n";
+const DSH_GOAL_SHIM_ESM = "function GoalId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { GoalId };\nexport default { GoalId };\n";
+const DSH_GOAL_SHIM_CJS = "'use strict';\nfunction GoalId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { GoalId };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -4592,6 +4660,7 @@ const DSH_SHIM_PACKAGES = [
   { name: '@joplin/turndown-plugin-gfm', esm: TURNDOWN_GFM_SHIM_ESM, cjs: TURNDOWN_GFM_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-workspace', esm: DSH_WORKSPACE_SHIM_ESM, cjs: DSH_WORKSPACE_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-session-query', esm: DSH_SESSION_QUERY_SHIM_ESM, cjs: DSH_SESSION_QUERY_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-goal', esm: DSH_GOAL_SHIM_ESM, cjs: DSH_GOAL_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {
@@ -5015,7 +5084,7 @@ function createToolInvocationAgent(pluginId, toolName, params) {
   if (pluginInvocationAgents.has(sessionId)) return pluginInvocationAgents.get(sessionId);
   const existing = pluginHostStore.sessions.get(sessionId) || pluginInvocationSessions.get(sessionId);
   if (existing) {
-    const cached = { id: sessionId, session: existing, inject() {}, requestHeader() { return undefined; }, requestContext() { return undefined; } };
+    const cached = { id: sessionId, status: 'idle', session: existing, inject() {}, requestHeader() { return undefined; }, requestContext() { return undefined; } };
     cached.ctx = { effect(fn) { try { const disposer = typeof fn === 'function' ? fn() : undefined; return typeof disposer === 'function' ? disposer : () => {}; } catch { return () => {}; } }, on() {} };
     pluginInvocationAgents.set(sessionId, cached);
     return cached;
@@ -5040,6 +5109,7 @@ function createToolInvocationAgent(pluginId, toolName, params) {
   };
   const agent = {
     id: sessionId,
+    status: 'idle',
     session,
     inject() {},
     requestHeader() { return undefined; },
