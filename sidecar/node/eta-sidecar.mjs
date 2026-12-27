@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'goals', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -3231,7 +3231,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       }
       sidecarPtyChildren.add(child);
       const session = {
-        id, owner, child, cwd, raw: '', dropped: false, exited: false, exitCode: null, signal: null,
+        id, owner, child, cwd, name: options && typeof options.name === 'string' && options.name ? options.name : (options && typeof options.type === 'string' && options.type ? options.type : 'shell'), type: options && typeof options.type === 'string' && options.type ? options.type : 'shell', pid: child.pid, raw: '', dropped: false, exited: false, exitCode: null, signal: null,
         lastDataAt: Date.now(), startedAt: Date.now(), waiters: new Set(),
       };
       const append = (chunk) => {
@@ -3251,12 +3251,16 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       ownerMap.set(id, session);
       return { sessionId: id };
     },
+    _session(owner, id) {
+      const ownerMap = owner && ptyOwners.get(owner);
+      return ownerMap ? ownerMap.get(id) || null : null;
+    },
     list(owner) {
       const ownerMap = owner && ptyOwners.get(owner);
       if (!ownerMap) return [];
       const result = [];
       for (const session of ownerMap.values()) {
-        result.push({ sessionId: session.id, status: session.exited ? 'exited' : 'running', exitCode: session.exitCode, signal: session.signal, cwd: session.cwd });
+        result.push({ sessionId: session.id, name: session.name, type: session.type, pid: session.pid, status: session.exited ? 'exited' : 'running', exitCode: session.exitCode, signal: session.signal, cwd: session.cwd });
       }
       return result;
     },
@@ -3332,6 +3336,73 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return true;
     },
   };
+  const ptySnapshot = (session) => ({
+    sessionId: session.id,
+    name: session.name,
+    type: session.type,
+    pid: session.pid,
+    status: session.exited ? { kind: 'exited', exitCode: session.exitCode, signal: session.signal } : { kind: 'running' },
+  });
+  const terminalsService = {
+    async spawn(owner, options = {}, signal) {
+      const spawned = await ptyService.spawn(owner, {
+        ...(options && options.cwd !== undefined ? { cwd: options.cwd } : {}),
+        ...(options && options.type !== undefined ? { type: options.type } : {}),
+        ...(options && options.name !== undefined ? { name: options.name } : {}),
+        ...(options && options.env !== undefined ? { env: options.env } : {}),
+      }, signal);
+      const session = ptyService._session(owner, spawned.sessionId);
+      return { ...ptySnapshot(session), motd: '' };
+    },
+    startSend(owner, id, request = {}) {
+      const operation = ptyService.startSend(owner, id, {
+        text: request.text,
+        submit: request.submit,
+        ...(request.signal ? { signal: request.signal } : {}),
+      });
+      let cancelled = false;
+      const done = operation.done.then((result) => {
+        const sessionStatus = result.sessionStatus.kind === 'exited'
+          ? { kind: 'exited', exitCode: result.sessionStatus.exitCode, signal: result.sessionStatus.signal }
+          : { kind: 'running' };
+        const waitReason = cancelled ? 'timeout' : (result.sessionStatus.kind === 'exited' ? 'session_exit' : (result.waitReason === 'timeout' ? 'timeout' : 'inferred_idle'));
+        return { viewport: result.viewport, waitReason, sessionStatus, truncated: result.truncated };
+      });
+      return {
+        done,
+        readOutput() { const out = operation.readOutput(); return { delta: out.delta, truncated: out.truncated }; },
+        cancel() {
+          cancelled = true;
+          ptyService.kill(owner, id, 'terminal send cancelled').catch(() => {});
+        },
+      };
+    },
+    read(owner, id, options = {}) {
+      const count = Number.isInteger(options.count) && options.count > 0 ? Math.min(options.count, 1000) : 500;
+      const page = ptyService.read(owner, id, { offset: options.offset, count });
+      const lines = page.text.length ? page.text.split('\n').length : 0;
+      const lineEnd = page.lineEnd;
+      const lineBegin = Math.max(0, lineEnd - lines);
+      return { text: page.text, totalLines: page.totalLines, lineBegin, lineEnd, truncated: page.truncated };
+    },
+    signal(owner, id, name) {
+      const allowed = ['SIGINT', 'SIGTERM', 'SIGKILL', 'SIGTSTP', 'SIGHUP'];
+      if (!allowed.includes(name)) throw codedError('INVALID_ARGUMENT', `unsupported terminal signal: ${name}`);
+      const session = ptyService._session(owner, id);
+      if (!session) throw codedError('PTY_SESSION_NOT_FOUND', `pty session not found: ${id}`);
+      if (session.exited) throw codedError('PTY_SESSION_EXITED', 'terminal session has already exited');
+      try { session.child.kill(name); } catch (error) { throw codedError('PTY_SIGNAL_FAILED', String(error && error.message ? error.message : error).slice(0, 200)); }
+      return { delivered: true, targetPgid: session.pid };
+    },
+    list(owner) {
+      const ownerMap = owner && ptyOwners.get(owner);
+      if (!ownerMap) return [];
+      return [...ownerMap.values()].map(ptySnapshot);
+    },
+    kill(owner, id) {
+      return ptyService.kill(owner, id, 'terminal_close');
+    },
+  };
   const webService = {
     async search(request, signal) {
       const query = String(request && request.query !== undefined ? request.query : '').trim();
@@ -3369,7 +3440,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return sidecarWebFetch({ url }, signal);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, goals: goalService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -3853,7 +3924,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'goals'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -4616,6 +4687,8 @@ const DSH_SESSION_QUERY_SHIM_ESM = "class SessionQueryError extends Error {\n  c
 const DSH_SESSION_QUERY_SHIM_CJS = "'use strict';\nclass SessionQueryError extends Error {\n  constructor(message, code, options) { super(message || 'session query error'); this.name = 'SessionQueryError'; this.code = code || 'SESSION_QUERY_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n}\nfunction extractSessionEventText(event) {\n  const data = event && event.data !== undefined ? event.data : event;\n  if (typeof data === 'string') return data;\n  if (!data || typeof data !== 'object') return '';\n  const content = data.content !== undefined ? data.content : (data.message && data.message.content !== undefined ? data.message.content : data.text);\n  if (typeof content === 'string') return content;\n  if (Array.isArray(content)) return content.map((part) => typeof part === 'string' ? part : (part && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\\n');\n  return typeof data.text === 'string' ? data.text : '';\n}\nmodule.exports = { SessionQueryError, extractSessionEventText };\nmodule.exports.default = module.exports;\n";
 const DSH_GOAL_SHIM_ESM = "function GoalId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { GoalId };\nexport default { GoalId };\n";
 const DSH_GOAL_SHIM_CJS = "'use strict';\nfunction GoalId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { GoalId };\nmodule.exports.default = module.exports;\n";
+const DSH_TERMINAL_SHIM_ESM = "function TerminalSessionId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { TerminalSessionId };\nexport default { TerminalSessionId };\n";
+const DSH_TERMINAL_SHIM_CJS = "'use strict';\nfunction TerminalSessionId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { TerminalSessionId };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -4661,6 +4734,7 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-workspace', esm: DSH_WORKSPACE_SHIM_ESM, cjs: DSH_WORKSPACE_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-session-query', esm: DSH_SESSION_QUERY_SHIM_ESM, cjs: DSH_SESSION_QUERY_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-goal', esm: DSH_GOAL_SHIM_ESM, cjs: DSH_GOAL_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-terminal', esm: DSH_TERMINAL_SHIM_ESM, cjs: DSH_TERMINAL_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {

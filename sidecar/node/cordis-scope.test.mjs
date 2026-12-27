@@ -1214,3 +1214,69 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('terminals service exposes snapshot-based lifecycle over lightweight pty', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-terminals-'));
+  writePlugin(root, 'terminals.probe', {
+    'index.mjs': `export const inject = ['terminals', 'tools'];
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'terminals_probe', description: 'probe terminals service', parameters: {},
+    async execute() {
+      const owner = { id: 'term-owner' };
+      const opened = await ctx.terminals.spawn(owner, { type: 'shell', name: 'probe' });
+      const op = ctx.terminals.startSend(owner, opened.sessionId, { text: 'export TERM_P=ok; printf "term-visible\\\\n"', submit: true });
+      const sent = await op.done;
+      const listed = ctx.terminals.list(owner);
+      let page = ctx.terminals.read(owner, opened.sessionId, { offset: 0, count: 100 });
+      for (let i = 0; i < 40 && !page.text.includes('term-visible'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        page = ctx.terminals.read(owner, opened.sessionId, { offset: 0, count: 100 });
+      }
+      const op2 = ctx.terminals.startSend(owner, opened.sessionId, { text: 'printf "TERM_STATE=%s\\\\n" "$TERM_P"', submit: true });
+      const sent2 = await op2.done;
+      for (let i = 0; i < 40; i += 1) {
+        page = ctx.terminals.read(owner, opened.sessionId, { offset: 0, count: 100 });
+        if (page.text.includes('TERM_STATE=ok')) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const closed = await ctx.terminals.kill(owner, opened.sessionId);
+      return {
+        opened,
+        waitReason: sent.waitReason,
+        statusKind: sent.sessionStatus.kind,
+        listed,
+        hasVisible: page.text.includes('term-visible'),
+        hasState: page.text.includes('TERM_STATE=ok'),
+        lineBegin: page.lineBegin, lineEnd: page.lineEnd, totalLines: page.totalLines,
+        closed,
+        listedAfter: ctx.terminals.list(owner).length,
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'terminals.probe', tool: 'terminals_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.match(result.result.opened.sessionId, /^pty-/);
+    assert.equal(result.result.opened.name, 'probe');
+    assert.equal(result.result.opened.type, 'shell');
+    assert.equal(result.result.opened.status.kind, 'running');
+    assert.equal(typeof result.result.opened.pid, 'number');
+    assert.equal(result.result.opened.motd, '');
+    assert.equal(result.result.waitReason, 'inferred_idle');
+    assert.equal(result.result.statusKind, 'running');
+    assert.equal(result.result.listed.length, 1);
+    assert.equal(result.result.listed[0].sessionId, result.result.opened.sessionId);
+    assert.equal(result.result.hasVisible, true);
+    assert.equal(result.result.hasState, true);
+    assert.equal(result.result.lineEnd, result.result.totalLines);
+    assert.equal(result.result.closed, true);
+    assert.equal(result.result.listedAfter, 0);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
