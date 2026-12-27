@@ -388,7 +388,7 @@ class EtaSidecarRuntime(
         const val MAX_SIDECAR_RUNTIME_TOOLS = 64
         private const val MAX_SIDECAR_TOOL_PARAMS_BYTES = 32 * 1024
         private val SIDECAR_TOOL_NAME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$")
-        val PUBLIC_METHODS = setOf("node.info", "node.diagnostics", "node.logs", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload", "llm.providers", "llm.models", "llm.stream", "dshgo.contributions", "dshgo.view", "dshgo.invoke", "dshgo.hooks")
+        val PUBLIC_METHODS = setOf("node.info", "node.diagnostics", "node.logs", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload", "llm.providers", "llm.models", "llm.stream", "dshgo.contributions", "dshgo.view", "dshgo.invoke", "dshgo.hooks", "dshgo.pending")
     }
 }
 

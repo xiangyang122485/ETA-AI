@@ -6748,6 +6748,116 @@ async function dshGoView(params = {}) {
   return { v: 1, pluginId: record.pluginId, pkg: record.pkg, id, view: JSON.parse(JSON.stringify(view)), data, rev: dshGoRevision };
 }
 
+
+const dshGoPendingStore = new Map();
+
+function dshGoClampText(value, max) {
+  const text = typeof value === 'string' ? value : (value === undefined || value === null ? '' : String(value));
+  return text.length > max ? text.slice(0, max) : text;
+}
+
+function dshGoNormalizeEffects(raw, options = {}) {
+  const deferred = options.deferred === true;
+  const list = Array.isArray(raw) ? raw : (raw === undefined || raw === null ? [] : [raw]);
+  const out = [];
+  const pushShorthand = (key, value) => {
+    if (key === 'insert') out.push({ type: 'insert', text: dshGoClampText(value, 2000) });
+    else if (key === 'toast') out.push({ type: 'toast', text: dshGoClampText(value, 40) });
+    else if (key === 'copy') out.push({ type: 'copy', text: dshGoClampText(value, 8000) });
+    else if (key === 'link') {
+      const url = typeof value === 'string' ? value : '';
+      if (/^https:\/\//i.test(url) && url.length <= 2048) out.push({ type: 'link', url });
+    } else if (key === 'open') {
+      if (!deferred && typeof value === 'string' && value.length <= 128) out.push({ type: 'open', page: value });
+    } else if (key === 'command') {
+      if (!deferred) {
+        if (typeof value === 'string') out.push({ type: 'command', name: value.slice(0, 64) });
+        else if (value && typeof value === 'object' && typeof value.name === 'string') {
+          const effect = { type: 'command', name: value.name.slice(0, 64) };
+          if (typeof value.args === 'string') effect.args = value.args.slice(0, 500);
+          out.push(effect);
+        }
+      }
+    } else if (key === 'refresh') {
+      if (!deferred) {
+        const effect = { type: 'refresh' };
+        if (typeof value === 'string' && value) effect.id = value.slice(0, 64);
+        out.push(effect);
+      }
+    } else if (key === 'patch') {
+      if (value && typeof value === 'object') {
+        try {
+          if (Buffer.byteLength(JSON.stringify(value)) <= 16 * 1024) out.push({ type: 'patch', data: value });
+        } catch {}
+      }
+    }
+  };
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.type === 'string') {
+      const type = item.type;
+      if (type === 'insert') out.push({ type, text: dshGoClampText(item.text, 2000) });
+      else if (type === 'toast') out.push({ type, text: dshGoClampText(item.text, 40) });
+      else if (type === 'copy') out.push({ type, text: dshGoClampText(item.text, 8000) });
+      else if (type === 'link') {
+        if (!deferred && typeof item.url === 'string' && /^https:\/\//i.test(item.url) && item.url.length <= 2048) out.push({ type, url: item.url });
+      } else if (type === 'open') {
+        if (!deferred && typeof item.page === 'string' && item.page.length <= 128) out.push({ type, page: item.page });
+      } else if (type === 'command') {
+        if (!deferred && typeof item.name === 'string') {
+          const effect = { type, name: item.name.slice(0, 64) };
+          if (typeof item.args === 'string') effect.args = item.args.slice(0, 500);
+          out.push(effect);
+        }
+      } else if (type === 'refresh') {
+        if (!deferred) {
+          const effect = { type };
+          if (typeof item.id === 'string' && item.id) effect.id = item.id.slice(0, 64);
+          out.push(effect);
+        }
+      } else if (type === 'patch') {
+        if (item.data && typeof item.data === 'object') {
+          try {
+            if (Buffer.byteLength(JSON.stringify(item.data)) <= 16 * 1024) {
+              const effect = { type, data: item.data };
+              if (typeof item.id === 'string' && item.id) effect.id = item.id.slice(0, 64);
+              out.push(effect);
+            }
+          } catch {}
+        }
+      }
+    } else {
+      for (const key of Object.keys(item)) pushShorthand(key, item[key]);
+    }
+    if (out.length >= 4) break;
+  }
+  return out.slice(0, 4);
+}
+
+function dshGoSettlePending(record, pendingId, raw) {
+  const entry = dshGoPendingStore.get(pendingId);
+  if (!entry || entry.settled) return;
+  entry.settled = true;
+  try {
+    const effects = dshGoNormalizeEffects(raw, { deferred: true });
+    entry.result = { status: 'done', pending: pendingId, effects };
+  } catch {
+    entry.result = { status: 'void', pending: pendingId, reason: 'error' };
+  }
+  const timer = setTimeout(() => dshGoPendingStore.delete(pendingId), 60_000);
+  if (timer && typeof timer.unref === 'function') timer.unref();
+}
+
+function dshGoPendingFor(params = {}) {
+  const record = dshGoRecordFor(params);
+  const pendingId = typeof params.pending === 'string' ? params.pending : (typeof params.id === 'string' ? params.id : '');
+  const entry = dshGoPendingStore.get(pendingId);
+  if (!entry || (record && entry.owner !== record.pluginId)) return { v: 1, done: false };
+  if (!entry.settled) return { v: 1, done: false, pending: pendingId, label: entry.label };
+  dshGoPendingStore.delete(pendingId);
+  return { v: 1, done: true, ...entry.result };
+}
+
 async function dshGoInvoke(params = {}) {
   const record = dshGoRecordFor(params);
   if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
@@ -6763,7 +6873,7 @@ async function dshGoInvoke(params = {}) {
     const staticEffect = declared ? ['composer.actions', 'message.actions', 'composer.tools', 'session.actions']
       .flatMap((surface) => (Array.isArray(declared.contributes[surface]) ? declared.contributes[surface] : []))
       .find((entry) => entry && entry.id === id)?.effect : undefined;
-    if (staticEffect !== undefined) return { v: 1, pluginId: record.pluginId, id, effects: Array.isArray(staticEffect) ? staticEffect : [staticEffect] };
+    if (staticEffect !== undefined) return { v: 1, pluginId: record.pluginId, id, effects: dshGoNormalizeEffects(staticEffect) };
     throw codedError('DSH_GO_HANDLER_NOT_FOUND', 'no handler registered for contribution');
   }
   const scope = dshGoParseEventScope(params.scope);
@@ -6788,8 +6898,41 @@ async function dshGoInvoke(params = {}) {
       }),
     ]);
     if (raw === undefined || raw === null) return { v: 1, pluginId: record.pluginId, id, effects: [] };
-    const effects = Array.isArray(raw) ? raw : [raw];
-    return { v: 1, pluginId: record.pluginId, id, effects: JSON.parse(JSON.stringify(effects.slice(0, 4))) };
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && raw.pending !== undefined && raw.result !== undefined) {
+      const pendingSpec = raw.pending === true ? {} : (raw.pending && typeof raw.pending === 'object' ? raw.pending : {});
+      const pendingId = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      const label = dshGoClampText(pendingSpec.label || '处理中', 16);
+      const timeoutMs = Math.max(1000, Math.min(60000, Number(pendingSpec.timeoutMs) || 30000));
+      const entry = { owner: record.pluginId, label, settled: false, result: null };
+      dshGoPendingStore.set(pendingId, entry);
+      const pendingController = new AbortController();
+      const pendingTimer = setTimeout(() => {
+        if (entry.settled) return;
+        entry.settled = true;
+        entry.result = { status: 'void', pending: pendingId, reason: 'timeout' };
+        try { pendingController.abort(); } catch {}
+        const cleanup = setTimeout(() => dshGoPendingStore.delete(pendingId), 60_000);
+        if (cleanup && typeof cleanup.unref === 'function') cleanup.unref();
+      }, timeoutMs);
+      if (pendingTimer && typeof pendingTimer.unref === 'function') pendingTimer.unref();
+      const finishPending = (value) => {
+        if (entry.settled) return;
+        clearTimeout(pendingTimer);
+        dshGoSettlePending(record, pendingId, value);
+      };
+      Promise.resolve().then(() => {
+        if (typeof raw.result === 'function') return raw.result(pendingController.signal);
+        return raw.result;
+      }).then(finishPending).catch(() => {
+        if (entry.settled) return;
+        clearTimeout(pendingTimer);
+        entry.settled = true;
+        entry.result = { status: 'void', pending: pendingId, reason: 'error' };
+      });
+      return { v: 1, pluginId: record.pluginId, id, effects: [], pending: { id: pendingId, label, timeoutMs } };
+    }
+    const effects = dshGoNormalizeEffects(raw);
+    return { v: 1, pluginId: record.pluginId, id, effects: JSON.parse(JSON.stringify(effects)) };
   } finally {
     clearTimeout(timer);
   }
@@ -6979,6 +7122,8 @@ const server = http.createServer((req, res) => {
         send(res, 200, { ok: true, result: await dshGoInvoke(params) });
       } else if (method === 'dshgo.hooks') {
         send(res, 200, { ok: true, result: await dshGoHook(params) });
+      } else if (method === 'dshgo.pending') {
+        send(res, 200, { ok: true, result: dshGoPendingFor(params) });
       } else if (method === 'node.diagnostics') {
         send(res, 200, { ok: true, result: { runtime: runtimeDiagnostics(), plugins: pluginStates.filter((state) => state.state === 'loaded').length } });
       } else if (method === 'node.logs') {
