@@ -690,3 +690,118 @@ export async function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('jobs service runs producer handles, consumes output once, and reports settlement', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-jobs-service-'));
+  writePlugin(root, 'jobs.probe', {
+    'index.mjs': `export const inject = ['jobs', 'tools'];
+export function apply(ctx) {
+  const completed = [];
+  ctx.jobs.attachController('jobs-probe');
+  ctx.jobs.onJobDone((snapshot, owner) => completed.push({ id: snapshot.id, status: snapshot.status, reported: snapshot.reported, owner: owner && owner.id }));
+  ctx.tools.register({
+    name: 'jobs_start', description: 'start job', parameters: {},
+    async execute(_args, exec) {
+      return ctx.jobs.start({
+        kind: 'probe', label: 'probe job', owner: exec.agent, description: 'demo description', outputLimitBytes: 4096,
+        run(handle) {
+          handle.append('one');
+          handle.append('two');
+          handle.updateProgress('1/1');
+          return { cancel() {}, done: Promise.resolve({ status: 'completed', detail: 'ok', result: 'final', exitCode: 0 }) };
+        },
+      });
+    },
+  });
+  ctx.tools.register({
+    name: 'jobs_read', description: 'read job', parameters: {},
+    async execute(args, exec) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const first = ctx.jobs.read(args.id, exec.agent);
+      const second = ctx.jobs.read(args.id, exec.agent);
+      let foreign = false;
+      try { ctx.jobs.read(args.id, {}); } catch (error) { foreign = error.code === 'JOB_FOREIGN_SESSION'; }
+      return { first, second, foreign, completed, listCount: ctx.jobs.list(exec.agent).length, snapshot: ctx.jobs.get(args.id, exec.agent) };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const sessionId = 'jobs-probe-session';
+    const started = await sidecar.rpc('plugins.invokeTool', { plugin: 'jobs.probe', tool: 'jobs_start', args: {}, sessionId });
+    assert.equal(started.ok, true, JSON.stringify(started));
+    assert.match(started.result, /^probe-[a-z0-9]+$/);
+    const read = await sidecar.rpc('plugins.invokeTool', { plugin: 'jobs.probe', tool: 'jobs_read', args: { id: started.result }, sessionId });
+    assert.equal(read.ok, true, JSON.stringify(read));
+    assert.equal(read.result.first.text, 'onetwo');
+    assert.equal(read.result.first.result, 'final');
+    assert.equal(read.result.first.job.status, 'completed');
+    assert.equal(read.result.first.job.detail, 'ok');
+    assert.equal(read.result.first.job.exitCode, 0);
+    assert.equal(read.result.second.text, '');
+    assert.equal(read.result.second.result, undefined);
+    assert.equal(read.result.foreign, true);
+    assert.equal(read.result.listCount, 1);
+    assert.equal(read.result.snapshot.id, started.result);
+    assert.equal(read.result.completed.length, 1);
+    assert.equal(read.result.completed[0].id, started.result);
+    assert.equal(read.result.completed[0].status, 'completed');
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('tasks service bridges legacy background bash handles into jobs visibility and output reads', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-tasks-bash-'));
+  writePlugin(root, 'tasks.probe', {
+    'index.mjs': `export const inject = ['jobs', 'tasks', 'bash', 'tools'];
+export function apply(ctx) {
+  ctx.jobs.attachController('tasks-probe');
+  ctx.tools.register({
+    name: 'task_start', description: 'start task', parameters: {},
+    async execute(_args, exec) {
+      return ctx.tasks.start({
+        kind: 'bash', label: 'probe bg', owner: exec.agent,
+        run() {
+          const proc = ctx.bash.start({ command: 'printf first; sleep 0.5; printf second' });
+          return {
+            cancel: () => proc.kill(),
+            done: proc.done.then(() => ({ status: proc.status === 'killed' ? 'killed' : 'completed', detail: proc.signal ? 'signal: ' + proc.signal : 'exit code: ' + (proc.exitCode ?? 0) })),
+            readOutput: () => proc.readOutput().delta,
+          };
+        },
+      });
+    },
+  });
+  ctx.tools.register({
+    name: 'task_read', description: 'read task', parameters: {},
+    async execute(args, exec) {
+      if (args.wait) await ctx.tasks.wait(args.id, args.timeout || 3000, exec.agent);
+      const read = ctx.tasks.read(args.id, exec.agent);
+      return { text: read.text, job: read.snapshot, visibleInJobs: ctx.jobs.list(exec.agent).some((item) => item.id === args.id) };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const sessionId = 'tasks-probe-session';
+    const started = await sidecar.rpc('plugins.invokeTool', { plugin: 'tasks.probe', tool: 'task_start', args: {}, sessionId });
+    assert.equal(started.ok, true, JSON.stringify(started));
+    assert.match(started.result, /^bash-[a-z0-9]+$/);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const first = await sidecar.rpc('plugins.invokeTool', { plugin: 'tasks.probe', tool: 'task_read', args: { id: started.result }, sessionId });
+    assert.equal(first.ok, true, JSON.stringify(first));
+    const final = await sidecar.rpc('plugins.invokeTool', { plugin: 'tasks.probe', tool: 'task_read', args: { id: started.result, wait: true }, sessionId });
+    assert.equal(final.ok, true, JSON.stringify(final));
+    assert.equal(first.result.text + final.result.text, 'firstsecond');
+    assert.equal(final.result.job.status, 'completed');
+    assert.equal(final.result.job.detail, 'exit code: 0');
+    assert.equal(final.result.visibleInJobs, true);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

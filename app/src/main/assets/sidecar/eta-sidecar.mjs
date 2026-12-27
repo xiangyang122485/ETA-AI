@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -775,6 +775,276 @@ function createPluginEventBus() {
   };
 }
 
+
+function createSidecarJobRegistry() {
+  const records = new Map();
+  const completedListeners = new Set();
+  const controllers = new Set();
+  const RETAIN_BYTES = 256 * 1024;
+  const SETTLED_RETAIN_BYTES = 64 * 1024;
+  const MAX_JOBS = 64;
+  const isTerminalStatus = (status) => status === 'completed' || status === 'killed' || status === 'failed';
+  const ownerKey = (owner) => (owner && typeof owner === 'object' && owner.id !== undefined ? String(owner.id) : (owner === undefined || owner === null ? '' : String(owner)));
+  const visibleTo = (job, caller) => !job.owner || (caller !== undefined && caller !== null && ownerKey(job.owner) === ownerKey(caller));
+  const requireJob = (id) => {
+    const key = typeof id === 'string' ? id : String(id || '');
+    const job = records.get(key);
+    if (!job) throw codedError('JOB_NOT_FOUND', `job not found: ${key}`);
+    return job;
+  };
+  const assertAccess = (job, caller) => {
+    if (!job.owner) return;
+    if (caller === undefined || caller === null || ownerKey(job.owner) !== ownerKey(caller)) throw codedError('JOB_FOREIGN_SESSION', `job ${job.id} belongs to another session`);
+  };
+  const trimJob = (job, cap) => {
+    while (job.chunks.length > 1) {
+      const firstBytes = Buffer.byteLength(job.chunks[0].text, 'utf8');
+      if (job.retainedBytes - firstBytes < cap) break;
+      const dropped = job.chunks.shift();
+      job.retainedBytes -= firstBytes;
+      const nextAt = job.chunks.length ? job.chunks[0].at : job.totalBytes;
+      job.earliest = nextAt;
+      void dropped;
+    }
+    if (job.chunks.length === 1 && job.retainedBytes > cap) {
+      const first = job.chunks[0];
+      const buf = Buffer.from(first.text, 'utf8');
+      const drop = buf.length - cap;
+      const kept = buf.subarray(drop).toString('utf8');
+      const keptBytes = Buffer.byteLength(kept, 'utf8');
+      first.text = kept;
+      first.at = first.at + (buf.length - keptBytes);
+      job.retainedBytes = keptBytes;
+      job.earliest = first.at;
+    }
+    if (job.chunks.length === 0) job.earliest = job.totalBytes;
+  };
+  const view = (job) => {
+    const snapshot = {
+      id: job.id,
+      kind: job.kind,
+      label: job.label,
+      status: job.status,
+      startedAt: job.startedAt,
+      reported: job.reported === true,
+      output: { total: job.totalBytes, earliest: job.earliest },
+    };
+    if (job.description !== undefined) snapshot.description = job.description;
+    if (job.owner !== undefined) snapshot.owner = ownerKey(job.owner);
+    if (job.outputLimitBytes !== undefined) snapshot.outputLimitBytes = job.outputLimitBytes;
+    if (job.progress !== undefined) snapshot.progress = job.progress;
+    if (job.detail !== undefined) snapshot.detail = job.detail;
+    if (job.exitCode !== undefined && job.exitCode !== null) snapshot.exitCode = job.exitCode;
+    if (job.finishedAt !== undefined) snapshot.finishedAt = job.finishedAt;
+    return snapshot;
+  };
+  const appendText = (job, text, channel) => {
+    if (typeof text !== 'string' || !text || isTerminalStatus(job.status)) return;
+    const bytes = Buffer.byteLength(text, 'utf8');
+    job.chunks.push({ at: job.totalBytes, text, ...(channel ? { channel: String(channel) } : {}) });
+    job.totalBytes += bytes;
+    job.retainedBytes += bytes;
+    trimJob(job, RETAIN_BYTES);
+    job.earliest = job.chunks.length ? job.chunks[0].at : job.totalBytes;
+  };
+  const refreshOutput = (job) => {
+    if (!job.handle || typeof job.handle.readOutput !== 'function' || job.settled) return;
+    try {
+      const out = job.handle.readOutput();
+      const text = typeof out === 'string' ? out : (out && typeof out.delta === 'string' ? out.delta : (out && typeof out.text === 'string' ? out.text : ''));
+      if (text) appendText(job, text);
+    } catch {}
+  };
+  const readJob = (job) => {
+    refreshOutput(job);
+    const from = job.modelCursor;
+    const lossy = from < job.earliest;
+    const chunks = [];
+    for (const chunk of job.chunks) {
+      const end = chunk.at + Buffer.byteLength(chunk.text, 'utf8');
+      if (end > from) chunks.push({ at: chunk.at, text: chunk.text, ...(chunk.channel ? { channel: chunk.channel } : {}) });
+    }
+    const text = chunks.map((chunk) => chunk.text).join('');
+    job.modelCursor = job.totalBytes;
+    const result = job.resultDelivered ? undefined : job.result;
+    if (result !== undefined) job.resultDelivered = true;
+    if (isTerminalStatus(job.status)) job.reported = true;
+    const snapshot = view(job);
+    return { text, snapshot, chunks, lossy, ...(result !== undefined ? { result } : {}), job: snapshot };
+  };
+  const settleJob = (job, outcome, cause) => {
+    if (job.settled) return;
+    refreshOutput(job);
+    const candidate = outcome && typeof outcome === 'object' ? outcome : {};
+    let status = isTerminalStatus(candidate.status) ? candidate.status : (cause === 'kill' ? 'killed' : 'failed');
+    if (job.status === 'stopping' && job.settleCause === 'kill' && status === 'completed') status = 'killed';
+    let detail = candidate.detail !== undefined ? String(candidate.detail) : undefined;
+    if (status === 'killed' && job.killReason) detail = detail ? `${detail}: ${job.killReason}` : job.killReason;
+    if (candidate.exitCode !== undefined && candidate.exitCode !== null) job.exitCode = candidate.exitCode;
+    if (typeof candidate.result === 'string') job.result = candidate.result;
+    job.status = status;
+    job.detail = detail;
+    job.finishedAt = Date.now();
+    job.settled = true;
+    job.settleCause = job.settleCause || cause || 'producer';
+    trimJob(job, SETTLED_RETAIN_BYTES);
+    const snapshot = view(job);
+    for (const resolve of Array.from(job.waiters)) {
+      job.waiters.delete(resolve);
+      try { resolve(snapshot); } catch {}
+    }
+    for (const listener of Array.from(completedListeners)) {
+      try { listener(snapshot, job.owner); } catch (error) { console.warn('[eta-sidecar] jobs done listener failed', String(error)); }
+    }
+  };
+  const startJob = (spec, legacy) => {
+    const input = spec && typeof spec === 'object' ? spec : {};
+    if (!controllers.size) throw codedError('JOB_CONTROLLER_UNAVAILABLE', 'background jobs unavailable: no job controller serves this owner (load @deepseek-ai/dsh-tool-jobs)');
+    const kind = typeof input.kind === 'string' && input.kind.trim() ? input.kind.trim() : '';
+    const label = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : '';
+    if (!kind) throw new Error('invalid job kind: expected a non-empty string');
+    if (!label) throw new Error('invalid job label: expected a non-empty string');
+    if (records.size >= MAX_JOBS) throw codedError('JOB_LIMIT_REACHED', `background job limit reached (limit: ${MAX_JOBS}); collect and kill unneeded jobs before retrying`);
+    const prefix = kind.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40) || 'job';
+    let id = '';
+    do { id = `${prefix}-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`; } while (records.has(id));
+    const description = typeof input.description === 'string' && input.description.trim() ? input.description.trim() : undefined;
+    const limit = Number.isSafeInteger(input.outputLimitBytes) && input.outputLimitBytes > 0 ? input.outputLimitBytes : undefined;
+    const job = {
+      id, kind, label, description, owner: input.owner, outputLimitBytes: limit,
+      status: 'running', startedAt: Date.now(), chunks: [], retainedBytes: 0, totalBytes: 0, earliest: 0,
+      modelCursor: 0, resultDelivered: false, reported: false, result: undefined, detail: undefined,
+      exitCode: undefined, finishedAt: undefined, progress: undefined, killReason: undefined,
+      settleCause: undefined, settled: false, waiters: new Set(), handle: null,
+    };
+    records.set(id, job);
+    let hooks;
+    try {
+      if (legacy) {
+        if (typeof input.run !== 'function') throw new Error('task run must be a function');
+        hooks = input.run();
+      } else {
+        if (typeof input.run !== 'function') throw new Error('job run must be a function');
+        const producer = {
+          id,
+          append: (text, options) => appendText(job, text, options && options.channel),
+          updateProgress: (line) => { if (!isTerminalStatus(job.status)) job.progress = String(line); },
+        };
+        hooks = input.run(producer);
+      }
+      if (!hooks || typeof hooks !== 'object') throw new Error('job run must return hooks');
+      const done = Promise.resolve(hooks.done).then(
+        (outcome) => outcome || { status: 'completed' },
+        (error) => ({ status: 'failed', detail: String(error && error.message ? error.message : error) }),
+      );
+      job.handle = {
+        cancel: typeof hooks.cancel === 'function' ? hooks.cancel.bind(hooks) : () => {},
+        done,
+        ...(typeof hooks.readOutput === 'function' ? { readOutput: hooks.readOutput.bind(hooks) } : {}),
+      };
+    } catch (error) {
+      records.delete(id);
+      throw error;
+    }
+    job.handle.done.then((outcome) => settleJob(job, outcome, job.settleCause || 'producer'));
+    return id;
+  };
+  const killJob = (job, reason) => {
+    if (isTerminalStatus(job.status)) return 'already-finished';
+    if (job.handle && typeof job.handle.cancel === 'function') job.handle.cancel(reason);
+    job.status = 'stopping';
+    if (reason !== undefined) job.killReason = String(reason);
+    job.settleCause = 'kill';
+    return 'requested';
+  };
+  const waitJob = (job, timeoutMs, signal) => {
+    const ms = Number(timeoutMs);
+    if (!Number.isFinite(ms) || ms <= 0) throw new Error(`invalid wait timeout: expected a positive number of milliseconds, got ${JSON.stringify(timeoutMs)}`);
+    if (isTerminalStatus(job.status)) return Promise.resolve(view(job));
+    if (signal && signal.aborted) {
+      const error = new Error('wait aborted');
+      error.name = 'AbortError';
+      return Promise.reject(error);
+    }
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        job.waiters.delete(onSettled);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const onSettled = () => { if (done) return; done = true; cleanup(); resolve(view(job)); };
+      const onAbort = () => { if (done) return; done = true; cleanup(); const error = new Error('wait aborted'); error.name = 'AbortError'; reject(error); };
+      const timer = setTimeout(() => { if (done) return; done = true; cleanup(); resolve(view(job)); }, ms);
+      job.waiters.add(onSettled);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+  };
+  const makeFacade = (trackDisposer, legacy) => {
+    const facade = {
+      get events() { return { subscribe: () => () => {} }; },
+      start(spec) { return startJob(spec, legacy); },
+      list(caller) { return Array.from(records.values()).filter((job) => visibleTo(job, caller)).map(view); },
+      get(id, caller) { const job = requireJob(id); assertAccess(job, caller); return view(job); },
+      read(id, caller) { const job = requireJob(id); assertAccess(job, caller); return readJob(job); },
+      readAt(id, from, caller) {
+        const job = requireJob(id); assertAccess(job, caller);
+        refreshOutput(job);
+        const offset = Number(from);
+        if (!Number.isInteger(offset) || offset < 0) throw new Error(`invalid read offset: expected a non-negative integer, got ${JSON.stringify(from)}`);
+        const lossy = offset < job.earliest;
+        const chunks = job.chunks.filter((chunk) => chunk.at + Buffer.byteLength(chunk.text, 'utf8') > offset).map((chunk) => ({ at: chunk.at, text: chunk.text, ...(chunk.channel ? { channel: chunk.channel } : {}) }));
+        return { chunks, next: job.totalBytes, lossy };
+      },
+      kill(id, caller, reason) { const job = requireJob(id); assertAccess(job, caller); return killJob(job, reason); },
+      wait(id, timeoutMs, caller, signal) { const job = requireJob(id); assertAccess(job, caller); return waitJob(job, timeoutMs, signal); },
+      detach() {},
+      remove(id, caller) {
+        const job = requireJob(id); assertAccess(job, caller);
+        if (!isTerminalStatus(job.status)) throw codedError('JOB_STILL_RUNNING', `job ${id} is still running`);
+        records.delete(id);
+      },
+      attachController(name) {
+        const token = { name: typeof name === 'string' ? name : 'controller' };
+        controllers.add(token);
+        let active = true;
+        const dispose = () => { if (!active) return; active = false; controllers.delete(token); };
+        if (typeof trackDisposer === 'function') trackDisposer(dispose);
+        return dispose;
+      },
+      onJobDone(listener) {
+        if (typeof listener !== 'function') throw new Error('jobs.onJobDone requires a function');
+        completedListeners.add(listener);
+        let active = true;
+        const dispose = () => { if (!active) return; active = false; completedListeners.delete(listener); };
+        if (typeof trackDisposer === 'function') trackDisposer(dispose);
+        return dispose;
+      },
+    };
+    if (legacy) {
+      facade.onTaskDone = facade.onJobDone;
+    }
+    return facade;
+  };
+  return {
+    jobsFacade(trackDisposer) { return makeFacade(trackDisposer, false); },
+    tasksFacade(trackDisposer) { return makeFacade(trackDisposer, true); },
+    clear() {
+      for (const job of Array.from(records.values())) {
+        if (isTerminalStatus(job.status)) continue;
+        try { if (job.handle && typeof job.handle.cancel === 'function') job.handle.cancel('sidecar reset'); } catch {}
+        job.status = job.settleCause === 'kill' ? 'killed' : 'failed';
+        job.detail = 'sidecar reset';
+        job.finishedAt = Date.now();
+        job.settled = true;
+      }
+      records.clear();
+      completedListeners.clear();
+      controllers.clear();
+    },
+  };
+}
+
 function createHostStore() {
   return {
     sessions: new Map(),
@@ -791,6 +1061,7 @@ function createHostStore() {
     hostSkills: new Map(),
     hostAgents: new Map(),
     hostSessions: new Map(),
+    jobs: null,
     counter: 0,
   };
 }
@@ -810,6 +1081,7 @@ function resetHostStore() {
   pluginHostStore.hostSkills.clear();
   pluginHostStore.hostAgents.clear();
   pluginHostStore.hostSessions.clear();
+  if (pluginHostStore.jobs) pluginHostStore.jobs.clear();
   pluginHostStore.counter = 0;
 }
 function createHostServiceSnapshot(store = pluginHostStore) {
@@ -1845,6 +2117,104 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         });
       });
     },
+    start(request) {
+      const req = request || {};
+      const command = typeof req.command === 'string' ? req.command : '';
+      if (!command.trim()) throw codedError('BASH_COMMAND_INVALID', 'command is required');
+      const workdir = typeof req.workdir === 'string' && req.workdir ? req.workdir : process.cwd();
+      const env = { ...process.env };
+      if (req.dshEnv && typeof req.dshEnv === 'object') {
+        for (const [key, value] of Object.entries(req.dshEnv)) {
+          if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') env[key] = String(value);
+        }
+      }
+      const MAX_BUFFER = 256 * 1024;
+      const state = { status: 'running', exitCode: null, signal: null };
+      let child = null;
+      let outPending = '';
+      let errPending = '';
+      let lossy = false;
+      let settled = false;
+      let timedOut = false;
+      let timer = null;
+      let resolveDone;
+      const done = new Promise((resolve) => { resolveDone = resolve; });
+      const trimPending = (text) => {
+        if (Buffer.byteLength(text, 'utf8') <= MAX_BUFFER) return text;
+        const buf = Buffer.from(text, 'utf8');
+        lossy = true;
+        return buf.subarray(buf.length - MAX_BUFFER).toString('utf8');
+      };
+      const append = (which, text) => {
+        if (!text) return;
+        if (which === 'out') outPending = trimPending(outPending + text);
+        else errPending = trimPending(errPending + text);
+      };
+      const finish = (code, signal, error) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (error) {
+          state.status = 'killed';
+          state.exitCode = null;
+          state.signal = null;
+          append('err', `spawn error: ${String(error && error.message ? error.message : error)}\n`);
+        } else {
+          if (state.status === 'running') state.status = signal ? 'killed' : 'completed';
+          state.exitCode = typeof code === 'number' ? code : null;
+          state.signal = signal || null;
+        }
+        resolveDone();
+      };
+      try {
+        child = spawn('bash', ['-c', command], { cwd: workdir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', (chunk) => append('out', chunk));
+        child.stderr.on('data', (chunk) => append('err', chunk));
+        child.on('error', (error) => finish(null, null, error));
+        child.on('close', (code, signal) => finish(code, signal, null));
+        const explicitTimeout = Number(req.timeoutMs);
+        if (Number.isFinite(explicitTimeout) && explicitTimeout > 0) {
+          timer = setTimeout(() => {
+            timedOut = true;
+            if (state.status === 'running') state.status = 'killed';
+            try { if (child) child.kill('SIGKILL'); } catch {}
+          }, Math.min(explicitTimeout, 3600000));
+        }
+      } catch (error) {
+        finish(null, null, error);
+      }
+      const proc = {
+        get status() { return state.status; },
+        get exitCode() { return state.exitCode; },
+        get signal() { return state.signal; },
+        get timedOut() { return timedOut; },
+        get aborted() { return false; },
+        sandbox: undefined,
+        done,
+        kill() {
+          if (state.status !== 'running') return false;
+          state.status = 'killed';
+          try { if (child) child.kill('SIGKILL'); } catch {}
+          return true;
+        },
+        readOutput() {
+          const out = outPending;
+          const err = errPending;
+          outPending = '';
+          errPending = '';
+          const wasLossy = lossy;
+          lossy = false;
+          const separator = out.length > 0 && !out.endsWith('\n') ? '\n' : '';
+          return {
+            delta: out + (err.length > 0 ? `${separator}[stderr]\n${err}` : ''),
+            lossy: wasLossy,
+          };
+        },
+      };
+      return proc;
+    },
   };
   const bashEnvService = {
     collect(exec) {
@@ -1861,7 +2231,10 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     estimateContent(content) { return Math.max(1, Math.ceil(countTextChars(content) / 4)); },
   };
 
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService };
+  const jobRegistry = shared.jobs || (shared.jobs = createSidecarJobRegistry());
+  const jobsService = jobRegistry.jobsFacade(trackDisposer);
+  const tasksService = jobRegistry.tasksFacade(trackDisposer);
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -2344,7 +2717,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -3088,6 +3461,11 @@ const DSH_FS_SHIM_ESM = "\nfunction FsTargetKey(key) { return key; }\nfunction F
 const DSH_FS_SHIM_CJS = "'use strict';\n\nfunction FsTargetKey(key) { return key; }\nfunction FsVersion(value) { return value; }\nclass FsError extends Error {\n  constructor(message, code, options) { super(message || 'filesystem error'); this.name = 'FsError'; this.code = code || 'FS_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'FsError' && typeof value.code === 'string'); }\n}\nclass FileSystem {\n  constructor(ctx) { this.ctx = ctx; this.name = 'fs'; }\n  get sandboxMode() { return undefined; }\n}\nFileSystem.inject = [];\nFileSystem.Config = {};\n\nmodule.exports = FileSystem;\nmodule.exports.FileSystem = FileSystem;\nmodule.exports.FsError = FsError;\nmodule.exports.FsTargetKey = FsTargetKey;\nmodule.exports.FsVersion = FsVersion;\nmodule.exports.default = FileSystem;\n";
 const DIFF_SHIM_ESM = "\nfunction splitLines(text) { const value = String(text === undefined || text === null ? '' : text); return value.length === 0 ? [] : value.split('\\n'); }\nfunction structuredPatch(oldFileName, newFileName, oldStr, newStr, oldHeader, newHeader, options) {\n  const oldLines = splitLines(oldStr);\n  const newLines = splitLines(newStr);\n  if (oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])) return { oldFileName, newFileName, oldHeader, newHeader, hunks: [] };\n  let prefix = 0;\n  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1;\n  let suffix = 0;\n  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix += 1;\n  const context = options && Number.isInteger(options.context) ? Math.max(0, options.context) : 3;\n  const start = Math.max(0, prefix - context);\n  const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + context);\n  const newEnd = Math.min(newLines.length, newLines.length - suffix + context);\n  const lines = [];\n  for (let i = start; i < prefix; i += 1) lines.push(' ' + oldLines[i]);\n  for (let i = prefix; i < oldLines.length - suffix; i += 1) lines.push('-' + oldLines[i]);\n  for (let i = prefix; i < newLines.length - suffix; i += 1) lines.push('+' + newLines[i]);\n  for (let i = oldLines.length - suffix; i < oldEnd; i += 1) lines.push(' ' + oldLines[i]);\n  return {\n    oldFileName, newFileName, oldHeader, newHeader,\n    hunks: [{\n      oldStart: start + 1, oldLines: Math.max(0, oldLines.length - suffix - start),\n      newStart: start + 1, newLines: Math.max(0, newLines.length - suffix - Math.min(oldLines.length - suffix, prefix)),\n      lines,\n    }],\n  };\n}\nfunction createPatch(fileName, oldStr, newStr, oldHeader, newHeader, options) { return structuredPatch(fileName, fileName, oldStr, newStr, oldHeader, newHeader, options).hunks.length ? '' : ''; }\n\nexport { structuredPatch, createPatch };\nexport default { structuredPatch, createPatch };\n";
 const DIFF_SHIM_CJS = "'use strict';\n\nfunction splitLines(text) { const value = String(text === undefined || text === null ? '' : text); return value.length === 0 ? [] : value.split('\\n'); }\nfunction structuredPatch(oldFileName, newFileName, oldStr, newStr, oldHeader, newHeader, options) {\n  const oldLines = splitLines(oldStr);\n  const newLines = splitLines(newStr);\n  if (oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])) return { oldFileName, newFileName, oldHeader, newHeader, hunks: [] };\n  let prefix = 0;\n  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1;\n  let suffix = 0;\n  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix += 1;\n  const context = options && Number.isInteger(options.context) ? Math.max(0, options.context) : 3;\n  const start = Math.max(0, prefix - context);\n  const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + context);\n  const newEnd = Math.min(newLines.length, newLines.length - suffix + context);\n  const lines = [];\n  for (let i = start; i < prefix; i += 1) lines.push(' ' + oldLines[i]);\n  for (let i = prefix; i < oldLines.length - suffix; i += 1) lines.push('-' + oldLines[i]);\n  for (let i = prefix; i < newLines.length - suffix; i += 1) lines.push('+' + newLines[i]);\n  for (let i = oldLines.length - suffix; i < oldEnd; i += 1) lines.push(' ' + oldLines[i]);\n  return {\n    oldFileName, newFileName, oldHeader, newHeader,\n    hunks: [{\n      oldStart: start + 1, oldLines: Math.max(0, oldLines.length - suffix - start),\n      newStart: start + 1, newLines: Math.max(0, newLines.length - suffix - Math.min(oldLines.length - suffix, prefix)),\n      lines,\n    }],\n  };\n}\nfunction createPatch(fileName, oldStr, newStr, oldHeader, newHeader, options) { return structuredPatch(fileName, fileName, oldStr, newStr, oldHeader, newHeader, options).hunks.length ? '' : ''; }\n\nmodule.exports = { structuredPatch, createPatch };\nmodule.exports.default = module.exports;\n";
+
+const DSH_OUTPUT_RETENTION_SHIM_ESM = "\nconst encoder = new TextEncoder();\nconst decoder = new TextDecoder();\nfunction assertBudget(value, name) {\n  if (!Number.isInteger(value) || value < 0) throw new Error(name + ' must be a non-negative integer');\n}\nfunction trimTrailingPartialUtf8(bytes) {\n  let i = bytes.length - 1;\n  while (i >= 0 && (bytes[i] & 0xc0) === 0x80 && bytes.length - i <= 3) i--;\n  if (i < 0) return bytes;\n  const lead = bytes[i];\n  const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 0;\n  if (expected === 0) return bytes;\n  return bytes.length - i < expected ? bytes.subarray(0, i) : bytes;\n}\nfunction trimLeadingContinuationUtf8(bytes) {\n  let i = 0;\n  while (i < bytes.length && (bytes[i] & 0xc0) === 0x80) i++;\n  return bytes.subarray(i);\n}\nfunction concat(chunks) {\n  let length = 0;\n  for (const chunk of chunks) length += chunk.length;\n  const out = new Uint8Array(length);\n  let offset = 0;\n  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }\n  return out;\n}\nclass ItemRetainer {\n  constructor(strategy) {\n    const maxItems = strategy && strategy.maxItems;\n    assertBudget(maxItems, 'maxItems');\n    this.maxItems = maxItems; this.items = []; this.seen = 0; this.omittedCount = 0;\n  }\n  push(item) {\n    this.seen++;\n    if (this.items.length < this.maxItems) { this.items.push(item); return { kept: true, truncated: false }; }\n    this.omittedCount++;\n    return { kept: false, truncated: true };\n  }\n  finish() {\n    const truncated = this.omittedCount > 0;\n    return { items: this.items.slice(), truncated, seen: this.seen, kept: this.items.length, omitted: truncated ? { kind: 'exact', count: this.omittedCount } : { kind: 'none' } };\n  }\n}\nclass TextRetainer {\n  constructor(strategy) {\n    const kind = strategy && strategy.kind;\n    if (kind === 'head') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = strategy.maxBytes; this.suffixCap = 0; }\n    else if (kind === 'tail') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = 0; this.suffixCap = strategy.maxBytes; }\n    else if (kind === 'headTail') { assertBudget(strategy.headBytes, 'headBytes'); assertBudget(strategy.tailBytes, 'tailBytes'); this.prefixCap = strategy.headBytes; this.suffixCap = strategy.tailBytes; }\n    else throw new Error('invalid text retention strategy');\n    this.prefixChunks = []; this.prefixHeld = 0; this.suffixChunks = []; this.suffixHeld = 0; this.total = 0;\n  }\n  omittedAt(total) {\n    const prefixLen = Math.min(total, this.prefixCap);\n    const suffixLen = Math.min(total - prefixLen, this.suffixCap);\n    return total - prefixLen - suffixLen;\n  }\n  push(chunk) {\n    const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;\n    const before = this.total; this.total += bytes.length;\n    const room = this.prefixCap - this.prefixHeld;\n    const take = Math.max(0, Math.min(room, bytes.length));\n    if (take > 0) { this.prefixChunks.push(bytes.subarray(0, take)); this.prefixHeld += take; }\n    if (this.suffixCap > 0) {\n      this.suffixChunks.push(bytes); this.suffixHeld += bytes.length;\n      let head = this.suffixChunks[0];\n      while (head !== undefined && this.suffixHeld - head.length >= this.suffixCap) {\n        this.suffixChunks.shift(); this.suffixHeld -= head.length; head = this.suffixChunks[0];\n      }\n      if (head !== undefined && this.suffixHeld > this.suffixCap) {\n        const excess = this.suffixHeld - this.suffixCap;\n        this.suffixChunks[0] = head.subarray(excess); this.suffixHeld -= excess;\n      }\n    }\n    return { kept: this.omittedAt(this.total) === this.omittedAt(before), truncated: this.omittedAt(this.total) > 0 };\n  }\n  finish() {\n    const prefixLen = Math.min(this.total, this.prefixCap);\n    const suffixLen = Math.min(this.total - prefixLen, this.suffixCap);\n    const prefix = concat(this.prefixChunks);\n    const suffix = concat(this.suffixChunks).subarray(this.suffixHeld - suffixLen);\n    const budgetOmitted = this.omittedAt(this.total);\n    const keptPrefix = budgetOmitted > 0 ? trimTrailingPartialUtf8(prefix) : prefix;\n    const keptSuffix = budgetOmitted > 0 ? trimLeadingContinuationUtf8(suffix) : suffix;\n    const text = budgetOmitted > 0 ? decoder.decode(keptPrefix) + decoder.decode(keptSuffix) : decoder.decode(concat([prefix, suffix]));\n    const omitted = this.total - keptPrefix.length - keptSuffix.length;\n    return { text, truncated: omitted > 0, omittedBytes: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' } };\n  }\n}\nfunction describeOmitted(omitted, unit) {\n  if (!omitted || omitted.kind === 'none') return '';\n  if (omitted.kind === 'exact') return 'Omitted ' + omitted.count + ' ' + unit + '.';\n  return 'More ' + unit + ' were omitted.';\n}\nfunction formatRetentionNotice(notice, recovery) {\n  return [describeOmitted(notice.omitted, notice.unit), recovery(notice)].filter((part) => part && part.length > 0).join(' ');\n}\nfunction truncateWithoutSplittingSurrogatePair(text, maxChars) {\n  if (text.length <= maxChars) return text;\n  const capped = text.slice(0, maxChars);\n  return /[\\uD800-\\uDBFF]$/.test(capped) ? capped.slice(0, -1) : capped;\n}\n\nexport { ItemRetainer, TextRetainer, describeOmitted, formatRetentionNotice, truncateWithoutSplittingSurrogatePair };\nexport default { ItemRetainer, TextRetainer, describeOmitted, formatRetentionNotice, truncateWithoutSplittingSurrogatePair };\n";
+const DSH_OUTPUT_RETENTION_SHIM_CJS = "'use strict';\n\nconst encoder = new TextEncoder();\nconst decoder = new TextDecoder();\nfunction assertBudget(value, name) {\n  if (!Number.isInteger(value) || value < 0) throw new Error(name + ' must be a non-negative integer');\n}\nfunction trimTrailingPartialUtf8(bytes) {\n  let i = bytes.length - 1;\n  while (i >= 0 && (bytes[i] & 0xc0) === 0x80 && bytes.length - i <= 3) i--;\n  if (i < 0) return bytes;\n  const lead = bytes[i];\n  const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 0;\n  if (expected === 0) return bytes;\n  return bytes.length - i < expected ? bytes.subarray(0, i) : bytes;\n}\nfunction trimLeadingContinuationUtf8(bytes) {\n  let i = 0;\n  while (i < bytes.length && (bytes[i] & 0xc0) === 0x80) i++;\n  return bytes.subarray(i);\n}\nfunction concat(chunks) {\n  let length = 0;\n  for (const chunk of chunks) length += chunk.length;\n  const out = new Uint8Array(length);\n  let offset = 0;\n  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }\n  return out;\n}\nclass ItemRetainer {\n  constructor(strategy) {\n    const maxItems = strategy && strategy.maxItems;\n    assertBudget(maxItems, 'maxItems');\n    this.maxItems = maxItems; this.items = []; this.seen = 0; this.omittedCount = 0;\n  }\n  push(item) {\n    this.seen++;\n    if (this.items.length < this.maxItems) { this.items.push(item); return { kept: true, truncated: false }; }\n    this.omittedCount++;\n    return { kept: false, truncated: true };\n  }\n  finish() {\n    const truncated = this.omittedCount > 0;\n    return { items: this.items.slice(), truncated, seen: this.seen, kept: this.items.length, omitted: truncated ? { kind: 'exact', count: this.omittedCount } : { kind: 'none' } };\n  }\n}\nclass TextRetainer {\n  constructor(strategy) {\n    const kind = strategy && strategy.kind;\n    if (kind === 'head') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = strategy.maxBytes; this.suffixCap = 0; }\n    else if (kind === 'tail') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = 0; this.suffixCap = strategy.maxBytes; }\n    else if (kind === 'headTail') { assertBudget(strategy.headBytes, 'headBytes'); assertBudget(strategy.tailBytes, 'tailBytes'); this.prefixCap = strategy.headBytes; this.suffixCap = strategy.tailBytes; }\n    else throw new Error('invalid text retention strategy');\n    this.prefixChunks = []; this.prefixHeld = 0; this.suffixChunks = []; this.suffixHeld = 0; this.total = 0;\n  }\n  omittedAt(total) {\n    const prefixLen = Math.min(total, this.prefixCap);\n    const suffixLen = Math.min(total - prefixLen, this.suffixCap);\n    return total - prefixLen - suffixLen;\n  }\n  push(chunk) {\n    const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;\n    const before = this.total; this.total += bytes.length;\n    const room = this.prefixCap - this.prefixHeld;\n    const take = Math.max(0, Math.min(room, bytes.length));\n    if (take > 0) { this.prefixChunks.push(bytes.subarray(0, take)); this.prefixHeld += take; }\n    if (this.suffixCap > 0) {\n      this.suffixChunks.push(bytes); this.suffixHeld += bytes.length;\n      let head = this.suffixChunks[0];\n      while (head !== undefined && this.suffixHeld - head.length >= this.suffixCap) {\n        this.suffixChunks.shift(); this.suffixHeld -= head.length; head = this.suffixChunks[0];\n      }\n      if (head !== undefined && this.suffixHeld > this.suffixCap) {\n        const excess = this.suffixHeld - this.suffixCap;\n        this.suffixChunks[0] = head.subarray(excess); this.suffixHeld -= excess;\n      }\n    }\n    return { kept: this.omittedAt(this.total) === this.omittedAt(before), truncated: this.omittedAt(this.total) > 0 };\n  }\n  finish() {\n    const prefixLen = Math.min(this.total, this.prefixCap);\n    const suffixLen = Math.min(this.total - prefixLen, this.suffixCap);\n    const prefix = concat(this.prefixChunks);\n    const suffix = concat(this.suffixChunks).subarray(this.suffixHeld - suffixLen);\n    const budgetOmitted = this.omittedAt(this.total);\n    const keptPrefix = budgetOmitted > 0 ? trimTrailingPartialUtf8(prefix) : prefix;\n    const keptSuffix = budgetOmitted > 0 ? trimLeadingContinuationUtf8(suffix) : suffix;\n    const text = budgetOmitted > 0 ? decoder.decode(keptPrefix) + decoder.decode(keptSuffix) : decoder.decode(concat([prefix, suffix]));\n    const omitted = this.total - keptPrefix.length - keptSuffix.length;\n    return { text, truncated: omitted > 0, omittedBytes: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' } };\n  }\n}\nfunction describeOmitted(omitted, unit) {\n  if (!omitted || omitted.kind === 'none') return '';\n  if (omitted.kind === 'exact') return 'Omitted ' + omitted.count + ' ' + unit + '.';\n  return 'More ' + unit + ' were omitted.';\n}\nfunction formatRetentionNotice(notice, recovery) {\n  return [describeOmitted(notice.omitted, notice.unit), recovery(notice)].filter((part) => part && part.length > 0).join(' ');\n}\nfunction truncateWithoutSplittingSurrogatePair(text, maxChars) {\n  if (text.length <= maxChars) return text;\n  const capped = text.slice(0, maxChars);\n  return /[\\uD800-\\uDBFF]$/.test(capped) ? capped.slice(0, -1) : capped;\n}\n\nmodule.exports = { ItemRetainer, TextRetainer, describeOmitted, formatRetentionNotice, truncateWithoutSplittingSurrogatePair };\nmodule.exports.default = module.exports;\n";
+const DSH_JOBS_SHIM_ESM = "\nfunction JobId(value) { return value; }\nconst JOB_ERROR_CODES = Object.freeze({\n  NOT_FOUND: 'JOB_NOT_FOUND', FOREIGN_SESSION: 'JOB_FOREIGN_SESSION', CONTROLLER_UNAVAILABLE: 'JOB_CONTROLLER_UNAVAILABLE',\n  LIMIT_REACHED: 'JOB_LIMIT_REACHED', STILL_RUNNING: 'JOB_STILL_RUNNING', INVALID_SPEC: 'JOB_INVALID_SPEC',\n});\nclass JobError extends Error {\n  constructor(message, code, options) {\n    super(message || 'job error');\n    this.name = 'JobError';\n    this.code = code || 'JOB_ERROR';\n    if (options && options.cause !== undefined) this.cause = options.cause;\n  }\n}\nclass JobRegistry {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'jobs'; }\n}\n\nexport { JobId, JobError, JOB_ERROR_CODES, JobRegistry };\nexport default JobRegistry;\n";
+const DSH_JOBS_SHIM_CJS = "'use strict';\n\nfunction JobId(value) { return value; }\nconst JOB_ERROR_CODES = Object.freeze({\n  NOT_FOUND: 'JOB_NOT_FOUND', FOREIGN_SESSION: 'JOB_FOREIGN_SESSION', CONTROLLER_UNAVAILABLE: 'JOB_CONTROLLER_UNAVAILABLE',\n  LIMIT_REACHED: 'JOB_LIMIT_REACHED', STILL_RUNNING: 'JOB_STILL_RUNNING', INVALID_SPEC: 'JOB_INVALID_SPEC',\n});\nclass JobError extends Error {\n  constructor(message, code, options) {\n    super(message || 'job error');\n    this.name = 'JobError';\n    this.code = code || 'JOB_ERROR';\n    if (options && options.cause !== undefined) this.cause = options.cause;\n  }\n}\nclass JobRegistry {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'jobs'; }\n}\n\nmodule.exports = { JobId, JobError, JOB_ERROR_CODES, JobRegistry };\nmodule.exports.default = JobRegistry;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -3122,6 +3500,8 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-bash', esm: DSH_BASH_SHIM_ESM, cjs: DSH_BASH_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-shell', esm: DSH_BASH_SHIM_ESM, cjs: DSH_BASH_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-fs', esm: DSH_FS_SHIM_ESM, cjs: DSH_FS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-output-retention', esm: DSH_OUTPUT_RETENTION_SHIM_ESM, cjs: DSH_OUTPUT_RETENTION_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-jobs', esm: DSH_JOBS_SHIM_ESM, cjs: DSH_JOBS_SHIM_CJS, force: true, wildcard: true },
   { name: 'diff', esm: DIFF_SHIM_ESM, cjs: DIFF_SHIM_CJS, force: false, wildcard: true },
 ];
 
@@ -3564,7 +3944,7 @@ function createToolInvocationAgent(pluginId, toolName, params) {
     deriveMessages() { return events.slice(); },
   };
   const agent = {
-    id: `sidecar-agent:${pluginId}:${toolName}`,
+    id: requestedId ? `sidecar-agent:${requestedId}` : `sidecar-agent:${pluginId}:${toolName}`,
     session,
     inject() {},
     requestHeader() { return undefined; },
