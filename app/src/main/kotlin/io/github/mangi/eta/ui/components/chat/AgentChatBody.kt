@@ -662,6 +662,8 @@ private fun AgentChatScaffold(
             } else {
                 AgentConversationMessages(
                     visibleMessages = visibleMessages,
+                    conversationId = conversationId,
+                    onDshGoInsertText = onDshGoInsertText,
                     scrollState = scrollState,
                     isStreaming = isStreaming,
                     topInset = topInset,
@@ -710,6 +712,8 @@ private fun AgentChatScaffold(
 @OptIn(ExperimentalLayoutApi::class)
 internal fun AgentConversationMessages(
     visibleMessages: List<AgentChatMessageUi>,
+    conversationId: String? = null,
+    onDshGoInsertText: (String) -> Unit = {},
     scrollState: LazyListState,
     isStreaming: Boolean,
     bottomInset: Dp,
@@ -746,6 +750,7 @@ internal fun AgentConversationMessages(
     val slotEntries = remember(messagePluginHost, messageSlotRevision) {
         messagePluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
     }
+    val dshGoMessageActions = rememberDshGoSurfaceActions("dshgo-chat-ui", "message.actions")
     val slotContext = LocalContext.current
     val slotScope = rememberCoroutineScope()
     val onSlotAction: (String) -> Unit = remember(messagePluginHost, slotContext) {
@@ -1045,6 +1050,20 @@ internal fun AgentConversationMessages(
     // 滚动层保持整屏，输入器作为后绘制浮层；输入器高度进入列表的
     // afterContentPadding，确保跟到底部时最后一行停在输入器上方。
     val messagesBackdrop = if (assistantOverlay) null else rememberGlassBackdrop()
+    val dshGoTurnNotes = rememberDshGoTurnNotes("dshgo-chat-ui", conversationId)
+    val dshGoTurnNumberByMessageId = remember(timelineEntries) {
+        val map = HashMap<String, Int>()
+        var turn = 0
+        for (entry in timelineEntries) {
+            if (entry !is AgentTimelineEntry.Message) continue
+            when (val item = entry.message) {
+                is UserMessageUi -> turn += 1
+                is AgentMessageUi -> if (turn > 0) map[item.id] = turn
+                else -> Unit
+            }
+        }
+        map
+    }
     CompositionLocalProvider(LocalOnChatItemExpand provides onExpandItem) {
         Box(modifier = modifier.clipToBounds()) {
             LazyColumn(
@@ -1149,6 +1168,34 @@ internal fun AgentConversationMessages(
                                     onAction = onSlotAction,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                                 )
+                            }
+                            if (!assistantOverlay && message is AgentMessageUi) {
+                                val turnNotes = dshGoTurnNumberByMessageId[message.id]?.let(dshGoTurnNotes::get).orEmpty()
+                                if (turnNotes.isNotEmpty()) {
+                                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+                                        turnNotes.forEach { note ->
+                                            Text(
+                                                text = "· ${note.text}",
+                                                style = MiuixTheme.textStyles.body2,
+                                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (dshGoMessageActions.isNotEmpty() && message.content.isNotBlank()) {
+                                    DshGoMessageActionsRow(
+                                        actions = dshGoMessageActions,
+                                        ownerId = "dshgo-chat-ui",
+                                        messageId = message.id,
+                                        messageText = message.content,
+                                        draft = "",
+                                        conversationId = conversationId,
+                                        onInsertText = onDshGoInsertText,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -1475,6 +1522,14 @@ private fun AgentChatBottomBar(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
+            DshGoComposerStripRow(
+                ownerId = "dshgo-chat-ui",
+                draft = input,
+                conversationId = conversationId,
+                isStreaming = isStreaming,
+                onInsertText = onDshGoInsertText,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
             DshGoComposerActionsRow(
                 ownerId = "dshgo-chat-ui",
                 draft = input,

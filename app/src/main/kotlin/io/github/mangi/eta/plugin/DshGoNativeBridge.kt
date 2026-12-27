@@ -95,11 +95,13 @@ object DshGoNativeBridge {
         pluginId: String,
         panelId: String,
         scope: JSONObject = JSONObject(),
+        surface: String = "panel",
     ): JSONObject {
         val params = JSONObject()
             .put("pluginId", pluginId)
             .put("id", panelId)
             .put("scope", scope)
+            .put("surface", surface)
         return payload(call(ownerId, "dshgo.data", params))
     }
 

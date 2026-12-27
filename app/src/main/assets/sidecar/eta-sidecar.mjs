@@ -7187,10 +7187,40 @@ function dshGoStaticView(record, panelId) {
 const dshGoLiveDataStore = new Map();
 const DSH_GO_DATA_IDLE_MS = 15000;
 
+function dshGoDataKeyId(surface, id) {
+  return !surface || surface === 'panel' ? id : `${surface}:${id}`;
+}
+
 function dshGoDataKey(pluginId, id, scope) {
   const normalized = dshGoParseEventScope(scope);
   const pairs = Object.keys(normalized).sort().map((key) => [key, normalized[key]]);
   return `${pluginId}::${id}::${JSON.stringify(pairs)}`;
+}
+
+function dshGoNormalizeStripValue(value) {
+  if (!value || typeof value !== 'object') return { text: null };
+  const rawText = typeof value.text === 'string' ? value.text : '';
+  const text = rawText.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
+  const out = { text: text || null };
+  if (typeof value.icon === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value.icon)) out.icon = value.icon;
+  if (['good', 'warn', 'bad', 'info', 'muted'].includes(value.tone)) out.tone = value.tone;
+  return out;
+}
+
+function dshGoNormalizeTurnNotes(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {};
+  const keys = Object.keys(value).sort((a, b) => Number(a) - Number(b)).slice(-64);
+  for (const key of keys) {
+    const item = value[key];
+    if (!item || typeof item !== 'object') continue;
+    const text = String(item.text == null ? '' : item.text).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!text) continue;
+    const note = { text };
+    if (['good', 'warn', 'bad', 'info', 'muted'].includes(item.tone)) note.tone = item.tone;
+    out[key] = note;
+  }
+  return out;
 }
 
 function dshGoCloneJson(value, maxBytes = 32 * 1024) {
@@ -7273,12 +7303,46 @@ async function dshGoCollectData(record, id, dataFn, scope, caps, timeoutMs = 150
   });
 }
 
-function dshGoLiveDataSnapshot(params = {}) {
+async function dshGoLiveDataSnapshot(params = {}) {
   const record = dshGoRecordFor(params);
   if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
   const id = dshGoSafeId(params.id, '');
   if (!id) throw codedError('DSH_GO_VIEW_ID_INVALID', 'panel id is required');
-  const key = dshGoDataKey(record.pluginId, id, params.scope);
+  const surface = typeof params.surface === 'string' && params.surface ? params.surface : 'panel';
+  const keyId = dshGoDataKeyId(surface, id);
+  const key = dshGoDataKey(record.pluginId, keyId, params.scope);
+  if (!dshGoLiveDataStore.has(key)) {
+    const scope = dshGoParseEventScope(params.scope);
+    const caps = { protocol: 1, app: 'eta-sidecar', locale: typeof params.locale === 'string' ? params.locale : 'zh-CN', surfaces: [], components: [] };
+    if (surface === 'strip') {
+      const registered = record.strips.get(id);
+      if (registered && typeof registered.data === 'function') {
+        await dshGoCollectData(record, keyId, (dataScope, emit, dataCaps) => registered.data(dataScope, (value) => emit(dshGoNormalizeStripValue(value)), dataCaps), scope, caps);
+      }
+    } else if (surface === 'turnNote') {
+      const dataFn = record.turnNotes.get(id);
+      if (typeof dataFn === 'function') {
+        await dshGoCollectData(record, keyId, (dataScope, emit, dataCaps) => {
+          const push = (value) => emit(dshGoNormalizeTurnNotes(value));
+          const result = dataFn(dataScope, push, dataCaps);
+          if (result && typeof result.then === 'function') {
+            return result.then((resolved) => {
+              if (typeof resolved === 'function') return resolved;
+              if (resolved && typeof resolved === 'object') push(resolved);
+              return undefined;
+            });
+          }
+          if (result && typeof result === 'object' && typeof result !== 'function') push(result);
+          return typeof result === 'function' ? result : undefined;
+        }, scope, caps);
+      }
+    } else if (surface === 'micro') {
+      const registered = record.micro.get(id);
+      if (registered && typeof registered.data === 'function') {
+        await dshGoCollectData(record, keyId, registered.data, scope, caps);
+      }
+    }
+  }
   const entry = dshGoLiveDataStore.get(key);
   if (!entry) return { v: 1, active: false, data: null, updatedAt: 0, rev: dshGoRevision };
   dshGoTouchLiveData(entry);
@@ -7306,7 +7370,7 @@ async function dshGoView(params = {}) {
   }
   if (view === undefined || view === null) view = dshGoStaticView(record, id);
   if (view === undefined || view === null) throw codedError('DSH_GO_VIEW_NOT_FOUND', 'no view registered for panel');
-  const data = panel?.data ? await dshGoCollectData(record, id, panel.data, scope, caps) : null;
+  const data = panel?.data ? await dshGoCollectData(record, dshGoDataKeyId('panel', id), panel.data, scope, caps) : null;
   return { v: 1, pluginId: record.pluginId, pkg: record.pkg, id, view: JSON.parse(JSON.stringify(view)), data, rev: dshGoRevision };
 }
 
@@ -7685,7 +7749,7 @@ const server = http.createServer((req, res) => {
       } else if (method === 'dshgo.hooks') {
         send(res, 200, { ok: true, result: await dshGoHook(params) });
       } else if (method === 'dshgo.data') {
-        send(res, 200, { ok: true, result: dshGoLiveDataSnapshot(params) });
+        send(res, 200, { ok: true, result: await dshGoLiveDataSnapshot(params) });
       } else if (method === 'dshgo.pending') {
         send(res, 200, { ok: true, result: dshGoPendingFor(params) });
       } else if (method === 'node.diagnostics') {
