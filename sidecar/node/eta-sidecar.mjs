@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -2842,7 +2842,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     });
   };
   const workspaceRegistryService = {
-    archivedSessionIds: new Set(),
+    archivedSessionIds: [],
     list() { return sidecarWorkspaces(); },
     get(id) {
       const key = typeof id === 'string' ? id : String(id === undefined || id === null ? '' : id);
@@ -2865,6 +2865,41 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         }
       }
       return { lastPromptAt };
+    },
+  };
+  const sessionControllerService = {
+    async resolveAgent(id) {
+      const raw = typeof id === 'string' ? id.trim() : '';
+      const sessionId = raw.startsWith('sidecar-agent:') ? raw.slice('sidecar-agent:'.length) : raw;
+      const session = sessionId ? shared.sessions.get(sessionId) : undefined;
+      if (!session) {
+        return { error: codedError('SESSION_NOT_FOUND', `session "${sessionId || raw}" is not active in the sidecar`) };
+      }
+      const agent = {
+        id: `sidecar-agent:${sessionId}`,
+        session,
+        steer(message) {
+          const normalized = message && typeof message === 'object' ? cloneJson(message) : null;
+          if (!normalized) return undefined;
+          if (!normalized.id) normalized.id = `msg-${Date.now().toString(36)}-${++shared.counter}`;
+          session.append('user/message', {
+            id: normalized.id,
+            role: normalized.role || 'user',
+            content: normalized.content || [],
+            ...(normalized.source !== undefined ? { source: normalized.source } : {}),
+          });
+          return normalized;
+        },
+        inject() {},
+        requestHeader() { return undefined; },
+        requestContext() { return undefined; },
+      };
+      return { agent };
+    },
+    has(id) {
+      const raw = typeof id === 'string' ? id.trim() : '';
+      const sessionId = raw.startsWith('sidecar-agent:') ? raw.slice('sidecar-agent:'.length) : raw;
+      return shared.sessions.has(sessionId);
     },
   };
   const webService = {
@@ -2904,7 +2939,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return sidecarWebFetch({ url }, signal);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -3388,7 +3423,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {

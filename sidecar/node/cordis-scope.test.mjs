@@ -984,3 +984,50 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('session controller resolves active sidecar sessions and steers user messages', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-session-control-'));
+  writePlugin(root, 'session.control.probe', {
+    'index.mjs': `import { createUserMessage } from '@deepseek-ai/dsh-llm';
+export const inject = ['sessions', 'sessionController', 'workspaceRegistry', 'tools'];
+export function apply(ctx) {
+  const session = ctx.sessions.create('control.target');
+  ctx.tools.register({
+    name: 'control_probe', description: 'probe session controller', parameters: {},
+    async execute() {
+      const found = await ctx.sessionController.resolveAgent('control.target');
+      const missing = await ctx.sessionController.resolveAgent('missing.target');
+      if ('error' in found) return { found: found.error.code, missing: missing.error.code };
+      const message = createUserMessage({ content: [{ type: 'text', text: 'steer hello' }], source: { kind: 'agent-message', form: 'relay', senderSessionId: 'probe.caller' } });
+      const returned = found.agent.steer(message);
+      return {
+        agentId: found.agent.id,
+        sessionId: found.agent.session.id,
+        messageId: returned.id,
+        missing: missing.error.code,
+        events: session.events.map((event) => ({ type: event.type, text: event.data.content[0].text, source: event.data.source })),
+        archivedSupportsIncludes: Array.isArray(ctx.workspaceRegistry.archivedSessionIds) && typeof ctx.workspaceRegistry.archivedSessionIds.includes === 'function',
+        archived: Array.from(ctx.workspaceRegistry.archivedSessionIds),
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'session.control.probe', tool: 'control_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.agentId, 'sidecar-agent:control.target');
+    assert.equal(result.result.sessionId, 'control.target');
+    assert.equal(result.result.missing, 'SESSION_NOT_FOUND');
+    assert.match(result.result.messageId, /^msg-/);
+    assert.equal(result.result.events.length, 1);
+    assert.equal(result.result.events[0].type, 'user/message');
+    assert.equal(result.result.events[0].text, 'steer hello');
+    assert.equal(result.result.events[0].source.kind, 'agent-message');
+    assert.equal(result.result.archivedSupportsIncludes, true);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
