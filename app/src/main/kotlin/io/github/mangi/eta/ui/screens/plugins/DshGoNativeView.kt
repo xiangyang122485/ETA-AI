@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.plugin.DshGoNativeBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -115,6 +116,30 @@ private fun dshGoAction(node: JSONObject): DshGoViewAction? {
         return DshGoViewAction(id, args)
     }
     return null
+}
+
+private fun dshGoMergePatch(target: JSONObject?, patch: Any?): JSONObject {
+    val merged = JSONObject()
+    if (target != null) {
+        val keys = target.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = target.opt(key)
+            if (value != null && value != JSONObject.NULL) merged.put(key, value)
+        }
+    }
+    if (patch !is JSONObject) return merged
+    val keys = patch.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val value = patch.opt(key)
+        when {
+            value == null || value == JSONObject.NULL -> merged.remove(key)
+            value is JSONObject -> merged.put(key, dshGoMergePatch(merged.optJSONObject(key), value))
+            else -> merged.put(key, value)
+        }
+    }
+    return merged
 }
 
 private fun dshGoToneColor(tone: String): Color = when (tone.lowercase()) {
@@ -512,14 +537,19 @@ internal fun DshGoPanelView(
     modifier: Modifier = Modifier,
     onEffect: (JSONObject) -> Unit = {},
 ) {
-    var view by remember(ownerId, pluginId, panelId) { mutableStateOf<JSONObject?>(null) }
-    var data by remember(ownerId, pluginId, panelId) { mutableStateOf<JSONObject?>(null) }
-    var error by remember(ownerId, pluginId, panelId) { mutableStateOf<String?>(null) }
+    var activePanelId by remember(ownerId, pluginId, panelId) { mutableStateOf(panelId) }
+    var reloadToken by remember(ownerId, pluginId, panelId) { mutableStateOf(0) }
+    var view by remember(ownerId, pluginId, activePanelId, reloadToken) { mutableStateOf<JSONObject?>(null) }
+    var data by remember(ownerId, pluginId, activePanelId, reloadToken) { mutableStateOf<JSONObject?>(null) }
+    var error by remember(ownerId, pluginId, activePanelId, reloadToken) { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(ownerId, pluginId, panelId) {
+    LaunchedEffect(ownerId, pluginId, activePanelId, reloadToken) {
+        view = null
+        data = null
+        error = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { DshGoNativeBridge.view(ownerId, pluginId, panelId, scope) }
+            runCatching { DshGoNativeBridge.view(ownerId, pluginId, activePanelId, scope) }
         }
         result.onSuccess { payload ->
             view = payload.optJSONObject("view")
@@ -527,6 +557,23 @@ internal fun DshGoPanelView(
             error = if (view == null) "插件没有返回可用视图" else null
         }.onFailure { failure ->
             error = failure.message ?: failure.javaClass.simpleName
+        }
+    }
+
+    LaunchedEffect(ownerId, pluginId, activePanelId, view != null) {
+        if (view == null) return@LaunchedEffect
+        while (true) {
+            delay(1500)
+            val result = withContext(Dispatchers.IO) {
+                runCatching { DshGoNativeBridge.data(ownerId, pluginId, activePanelId, scope) }
+            }
+            result.onSuccess { snapshot ->
+                if (snapshot.optBoolean("active", false)) {
+                    val next = snapshot.optJSONObject("data")
+                    if (next != null) data = next
+                    else if (snapshot.opt("data") == JSONObject.NULL) data = null
+                }
+            }
         }
     }
 
@@ -544,7 +591,7 @@ internal fun DshGoPanelView(
                             DshGoNativeBridge.invoke(
                                 ownerId = ownerId,
                                 pluginId = pluginId,
-                                contributionId = panelId,
+                                contributionId = activePanelId,
                                 action = action.id,
                                 value = action.args,
                                 scope = scope,
@@ -552,8 +599,24 @@ internal fun DshGoPanelView(
                         }
                     }
                     result.onSuccess { effects ->
-                        for (i in 0 until effects.length()) {
-                            effects.optJSONObject(i)?.let { onEffect(it) }
+                        for (index in 0 until effects.length()) {
+                            val effect = effects.optJSONObject(index) ?: continue
+                            when (effect.optString("type")) {
+                                "refresh" -> {
+                                    val target = effect.optString("id")
+                                    if (target.isNotBlank() && target != activePanelId) activePanelId = target
+                                    reloadToken += 1
+                                }
+                                "patch" -> data = dshGoMergePatch(data, effect.opt("data"))
+                                "open" -> {
+                                    val page = effect.optString("page")
+                                    if (page.startsWith("panel:")) {
+                                        val target = page.removePrefix("panel:")
+                                        if (target.isNotBlank()) activePanelId = target
+                                    } else onEffect(effect)
+                                }
+                                else -> onEffect(effect)
+                            }
                         }
                     }
                 }

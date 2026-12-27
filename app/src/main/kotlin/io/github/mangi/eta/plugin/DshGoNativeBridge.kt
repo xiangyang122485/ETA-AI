@@ -70,6 +70,19 @@ object DshGoNativeBridge {
         return payload(call(ownerId, "dshgo.hooks", params))
     }
 
+    fun data(
+        ownerId: String,
+        pluginId: String,
+        panelId: String,
+        scope: JSONObject = JSONObject(),
+    ): JSONObject {
+        val params = JSONObject()
+            .put("pluginId", pluginId)
+            .put("id", panelId)
+            .put("scope", scope)
+        return payload(call(ownerId, "dshgo.data", params))
+    }
+
     fun pending(
         ownerId: String,
         pluginId: String,

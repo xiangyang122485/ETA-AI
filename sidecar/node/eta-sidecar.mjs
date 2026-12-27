@@ -76,7 +76,7 @@ const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi']);
-const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks'];
+const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending'];
 
 const nodeLogRing = [];
 const NODE_LOG_LIMIT = 300;
@@ -6697,30 +6697,105 @@ function dshGoStaticView(record, panelId) {
   }
 }
 
-async function dshGoCollectData(dataFn, scope, caps, timeoutMs = 1500) {
+const dshGoLiveDataStore = new Map();
+const DSH_GO_DATA_IDLE_MS = 15000;
+
+function dshGoDataKey(pluginId, id, scope) {
+  const normalized = dshGoParseEventScope(scope);
+  const pairs = Object.keys(normalized).sort().map((key) => [key, normalized[key]]);
+  return `${pluginId}::${id}::${JSON.stringify(pairs)}`;
+}
+
+function dshGoCloneJson(value, maxBytes = 32 * 1024) {
+  try {
+    const cleaned = value === undefined ? null : value;
+    const text = JSON.stringify(cleaned);
+    if (text === undefined) return null;
+    if (Buffer.byteLength(text) > maxBytes) return undefined;
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function dshGoDisposeLiveData(key) {
+  const entry = dshGoLiveDataStore.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  try { if (typeof entry.cancel === 'function') entry.cancel(); } catch {}
+  dshGoLiveDataStore.delete(key);
+}
+
+function dshGoTouchLiveData(entry) {
+  entry.updatedAt = Date.now();
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => {
+    if (entry.cancelKey && dshGoLiveDataStore.get(entry.cancelKey) === entry) dshGoDisposeLiveData(entry.cancelKey);
+  }, DSH_GO_DATA_IDLE_MS);
+  if (entry.timer && typeof entry.timer.unref === 'function') entry.timer.unref();
+}
+
+async function dshGoCollectData(record, id, dataFn, scope, caps, timeoutMs = 1500) {
   if (typeof dataFn !== 'function') return null;
+  const key = dshGoDataKey(record.pluginId, id, scope);
+  dshGoDisposeLiveData(key);
   return await new Promise((resolve) => {
     let settled = false;
-    let cancel;
-    const finish = (value) => {
+    let firstTimer;
+    const entry = {
+      pluginId: record.pluginId,
+      id,
+      scope: dshGoParseEventScope(scope),
+      data: null,
+      updatedAt: 0,
+      cancel: null,
+      timer: null,
+      cancelKey: key,
+    };
+    const finishFirst = (value) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      try { if (typeof cancel === 'function') cancel(); } catch {}
-      try { resolve(value === undefined ? null : JSON.parse(JSON.stringify(value))); } catch { resolve(null); }
+      clearTimeout(firstTimer);
+      resolve(value);
     };
-    const timer = setTimeout(() => finish(null), timeoutMs);
-    const emit = (value) => finish(value);
+    const emit = (value) => {
+      const clean = dshGoCloneJson(value);
+      if (clean !== undefined) {
+        entry.data = clean;
+        dshGoTouchLiveData(entry);
+      }
+      finishFirst(entry.data);
+    };
+    dshGoLiveDataStore.set(key, entry);
+    dshGoTouchLiveData(entry);
+    firstTimer = setTimeout(() => finishFirst(entry.data), timeoutMs);
+    if (firstTimer && typeof firstTimer.unref === 'function') firstTimer.unref();
     try {
-      const result = dataFn(scope, emit, caps);
-      if (typeof result === 'function') cancel = result;
+      const result = dataFn(entry.scope, emit, caps);
+      if (typeof result === 'function') entry.cancel = result;
       else if (result && typeof result.then === 'function') {
-        result.then((maybeCancel) => { if (typeof maybeCancel === 'function') { if (settled) { try { maybeCancel(); } catch {} } else cancel = maybeCancel; } }).catch(() => {});
+        result.then((maybeCancel) => {
+          if (typeof maybeCancel !== 'function') return;
+          if (dshGoLiveDataStore.get(key) === entry) entry.cancel = maybeCancel;
+          else { try { maybeCancel(); } catch {} }
+        }).catch(() => {});
       }
     } catch {
-      finish(null);
+      finishFirst(null);
     }
   });
+}
+
+function dshGoLiveDataSnapshot(params = {}) {
+  const record = dshGoRecordFor(params);
+  if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
+  const id = dshGoSafeId(params.id, '');
+  if (!id) throw codedError('DSH_GO_VIEW_ID_INVALID', 'panel id is required');
+  const key = dshGoDataKey(record.pluginId, id, params.scope);
+  const entry = dshGoLiveDataStore.get(key);
+  if (!entry) return { v: 1, active: false, data: null, updatedAt: 0, rev: dshGoRevision };
+  dshGoTouchLiveData(entry);
+  return { v: 1, active: true, data: entry.data, updatedAt: entry.updatedAt, rev: dshGoRevision };
 }
 
 async function dshGoView(params = {}) {
@@ -6744,7 +6819,7 @@ async function dshGoView(params = {}) {
   }
   if (view === undefined || view === null) view = dshGoStaticView(record, id);
   if (view === undefined || view === null) throw codedError('DSH_GO_VIEW_NOT_FOUND', 'no view registered for panel');
-  const data = panel?.data ? await dshGoCollectData(panel.data, scope, caps) : null;
+  const data = panel?.data ? await dshGoCollectData(record, id, panel.data, scope, caps) : null;
   return { v: 1, pluginId: record.pluginId, pkg: record.pkg, id, view: JSON.parse(JSON.stringify(view)), data, rev: dshGoRevision };
 }
 
@@ -7122,6 +7197,8 @@ const server = http.createServer((req, res) => {
         send(res, 200, { ok: true, result: await dshGoInvoke(params) });
       } else if (method === 'dshgo.hooks') {
         send(res, 200, { ok: true, result: await dshGoHook(params) });
+      } else if (method === 'dshgo.data') {
+        send(res, 200, { ok: true, result: dshGoLiveDataSnapshot(params) });
       } else if (method === 'dshgo.pending') {
         send(res, 200, { ok: true, result: dshGoPendingFor(params) });
       } else if (method === 'node.diagnostics') {

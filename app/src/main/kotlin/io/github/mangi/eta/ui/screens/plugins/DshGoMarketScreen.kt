@@ -431,6 +431,14 @@ internal fun DshGoMarketScreen(
                                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Eta 插件", effect.optString("text")))
                                 Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
                             }
+                            "link" -> {
+                                val url = effect.optString("url")
+                                if (url.startsWith("https://")) {
+                                    runCatching {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                    }.onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+                                }
+                            }
                         }
                     },
                 )
