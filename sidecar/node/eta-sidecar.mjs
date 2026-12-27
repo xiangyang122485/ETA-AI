@@ -75,7 +75,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending', 'dshgo.client', 'dshgo.media', 'dshgo.mcpServers'];
 
 const nodeLogRing = [];
@@ -291,6 +291,98 @@ function listPlugins() {
   }));
 }
 
+function dshPackageEntryRelative(dir, pkg) {
+  const pick = (value) => {
+    if (typeof value === 'string') return value;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const key of ['import', 'default', 'node', 'require', 'browser', 'module']) {
+        if (value[key] !== undefined) {
+          const picked = pick(value[key]);
+          if (picked) return picked;
+        }
+      }
+    }
+    return '';
+  };
+  let relative = '';
+  if (pkg.exports !== undefined) {
+    if (typeof pkg.exports === 'string') relative = pkg.exports;
+    else if (pkg.exports && typeof pkg.exports === 'object') {
+      if (Object.prototype.hasOwnProperty.call(pkg.exports, '.')) relative = pick(pkg.exports['.']);
+      else if (!Object.keys(pkg.exports).some((key) => key.startsWith('./'))) relative = pick(pkg.exports);
+    }
+  }
+  if (!relative) relative = typeof pkg.module === 'string' ? pkg.module : (typeof pkg.main === 'string' ? pkg.main : '');
+  if (!relative) {
+    for (const candidate of ['lib/index.js', 'index.js', 'dist/index.js']) {
+      if (fs.existsSync(path.join(dir, candidate))) { relative = candidate; break; }
+    }
+  }
+  if (!relative) return '';
+  const clean = String(relative).replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean || clean.startsWith('/') || clean.startsWith('../') || clean.split('/').includes('..')) return '';
+  return clean;
+}
+
+/**
+ * 原生 DeepSeek Harness（Cordis）插件包：没有 Eta 的 plugin.json 时直接读取 package.json。
+ * 与 DSH 的 `dsh` 字段保持同构，只做根入口解析并把 apply/inject 交给 Cordis 运行时。
+ */
+function readDshPackageManifest(dir, directoryName) {
+  const pkgPath = path.join(dir, 'package.json');
+  let stat;
+  try { stat = fs.statSync(pkgPath); } catch { return null; }
+  if (!stat.isFile() || stat.size < 2 || stat.size > PLUGIN_MANIFEST_LIMIT) return null;
+  let pkg;
+  try { pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')); } catch { return null; }
+  if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) return null;
+  if (pkg.etaPlugin === true) return null;
+  if (typeof pkg.name !== 'string' || !pkg.name.trim()) return null;
+  const dshMeta = pkg.dsh && typeof pkg.dsh === 'object' && !Array.isArray(pkg.dsh) ? pkg.dsh : null;
+  const dshGoMeta = pkg.dshGo && typeof pkg.dshGo === 'object' ? pkg.dshGo : null;
+  // 只接收 DSH / Cordis 生态声明的包（dsh 或 dshGo 字段，或 exports["."] 且依赖 @deepseek-ai/cordis）。
+  const deps = Object.assign({}, pkg.dependencies || {}, pkg.peerDependencies || {});
+  const hasCordis = Object.prototype.hasOwnProperty.call(deps, '@deepseek-ai/cordis') || Object.prototype.hasOwnProperty.call(deps, 'cordis');
+  if (!dshMeta && !dshGoMeta && !hasCordis) return null;
+  const relative = dshPackageEntryRelative(dir, pkg);
+  if (!relative) throw codedError('PLUGIN_ENTRY_MISSING', 'package.json has no loadable root entry');
+  const entryPath = path.resolve(dir, relative);
+  if (!entryPath.startsWith(path.resolve(dir) + path.sep)) throw codedError('PLUGIN_ENTRY_INVALID', 'entry escapes plugin directory');
+  let entryStat;
+  try { entryStat = fs.statSync(entryPath); } catch { throw codedError('PLUGIN_ENTRY_MISSING', 'entry file is missing'); }
+  if (!entryStat.isFile() || entryStat.size < 1 || entryStat.size > PLUGIN_ENTRY_LIMIT) throw codedError('PLUGIN_ENTRY_INVALID', 'entry file size is invalid');
+  const config = {};
+  const rawConfig = dshMeta && dshMeta.config && typeof dshMeta.config === 'object' && !Array.isArray(dshMeta.config) ? dshMeta.config : null;
+  if (rawConfig) {
+    try {
+      const text = JSON.stringify(rawConfig);
+      if (text && Buffer.byteLength(text, 'utf8') <= 8192) Object.assign(config, JSON.parse(text));
+    } catch {}
+  }
+  return {
+    id: directoryName,
+    owner: null,
+    name: typeof pkg.name === 'string' && pkg.name.trim() ? pkg.name.trim().slice(0, 120) : directoryName,
+    version: typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim().slice(0, 64) : '0.0.0',
+    description: typeof pkg.description === 'string' ? pkg.description.slice(0, 240) : '',
+    dir,
+    entryPath,
+    timeoutMs: 3000,
+    compat: 'cordis',
+    provides: [],
+    requires: [],
+    config,
+    installDependencies: false,
+    allowInstallScripts: false,
+    dshPackage: {
+      name: pkg.name.trim(),
+      hasBundlePatch: !!(dshMeta && dshMeta.bundle && dshMeta.bundle.patch),
+      hasClient: !!(pkg.exports && typeof pkg.exports === 'object' && Object.prototype.hasOwnProperty.call(pkg.exports, './client')) || !!(dshMeta && dshMeta.client && typeof dshMeta.client === 'object'),
+      capabilities: dshMeta && Array.isArray(dshMeta.capabilities) ? dshMeta.capabilities.filter((item) => typeof item === 'string').slice(0, 16) : [],
+    },
+  };
+}
+
 function readManifest(dir, directoryName) {
   if (!PLUGIN_ID_PATTERN.test(directoryName)) {
     throw codedError('PLUGIN_DIRECTORY_INVALID', 'plugin directory name is invalid');
@@ -300,6 +392,8 @@ function readManifest(dir, directoryName) {
   try {
     stat = fs.statSync(manifestPath);
   } catch {
+    const dshManifest = readDshPackageManifest(dir, directoryName);
+    if (dshManifest) return dshManifest;
     throw codedError('PLUGIN_MANIFEST_MISSING', 'plugin.json is missing');
   }
   if (!stat.isFile() || stat.size < 2 || stat.size > PLUGIN_MANIFEST_LIMIT) {
@@ -4409,7 +4503,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     list() { return []; },
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: dshGoUi.connection, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track) };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: dshGoUi.connection, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; } }, storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, load() { return Promise.resolve(undefined); } }, shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } } };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -4908,7 +5002,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
