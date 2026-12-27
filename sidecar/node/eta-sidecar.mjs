@@ -1067,8 +1067,10 @@ function createHostStore() {
   };
 }
 const pluginHostStore = createHostStore();
+const pluginInvocationSessions = new Map();
 function resetHostStore() {
   pluginHostStore.sessions.clear();
+  pluginInvocationSessions.clear();
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
@@ -1690,8 +1692,8 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       }
       return result;
     },
-    create(options = {}) {
-      if (typeof options === 'string') options = { id: options };
+    create(options = {}, extraOptions = {}) {
+      if (typeof options === 'string') options = Object.assign({}, extraOptions && typeof extraOptions === 'object' ? extraOptions : {}, { id: options });
       if (shared.sessions.size >= 128) throw codedError('HOST_SERVICE_LIMIT', 'too many sidecar sessions');
       const id = safeId(options && options.id, `session-${++shared.counter}`);
       if (shared.sessions.has(id)) throw codedError('HOST_SERVICE_DUPLICATE', `session already exists: ${id}`);
@@ -1707,6 +1709,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         cwd,
         ...(Number.isSafeInteger(meta.delegationDepth) ? { delegationDepth: meta.delegationDepth } : {}),
         ...(typeof meta.origin === 'string' && meta.origin ? { origin: meta.origin } : {}),
+        ...(typeof meta.parentSession === 'string' && meta.parentSession ? { parentSession: meta.parentSession } : {}),
       });
       const session = {
         id,
@@ -2850,6 +2853,104 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
     has(id) { return Boolean(workspaceRegistryService.get(id)); },
   };
+  const sessionQueryEventText = (event) => {
+    const data = event && event.data !== undefined ? event.data : event;
+    if (typeof data === 'string') return data;
+    if (!data || typeof data !== 'object') return '';
+    const content = data.content !== undefined ? data.content : (data.message && data.message.content !== undefined ? data.message.content : data.text);
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) return content.map((part) => typeof part === 'string' ? part : (part && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\n');
+    return typeof data.text === 'string' ? data.text : '';
+  };
+  const sessionQueryRecord = (rawId) => {
+    let id = rawId === undefined || rawId === null ? '' : String(rawId);
+    if (id.startsWith('sidecar-agent:') && !shared.sessions.has(id) && !pluginInvocationSessions.has(id) && !shared.hostSessions.has(id)) id = id.slice('sidecar-agent:'.length);
+    const live = shared.sessions.get(id) || pluginInvocationSessions.get(id);
+    if (live) {
+      const header = cloneJson(live.header || { id, cwd: process.cwd(), createdAt: live.createdAt || Date.now() });
+      return { id, header, events: live.events, live: true, persisted: false, session: live };
+    }
+    const hosted = shared.hostSessions.get(id);
+    if (hosted) {
+      const meta = hosted.meta && typeof hosted.meta === 'object' ? hosted.meta : {};
+      const header = {
+        id,
+        cwd: typeof meta.cwd === 'string' && meta.cwd ? meta.cwd : process.cwd(),
+        createdAt: Number.isFinite(meta.createdAt) ? meta.createdAt : Date.now(),
+        ...(typeof meta.parentSession === 'string' && meta.parentSession ? { parentSession: meta.parentSession } : {}),
+        ...(typeof meta.origin === 'string' && meta.origin ? { origin: meta.origin } : {}),
+      };
+      return { id, header, events: Array.isArray(hosted.events) ? hosted.events : [], live: false, persisted: true, session: null };
+    }
+    return null;
+  };
+  const sessionQueryRecords = () => {
+    const ids = new Set([...shared.sessions.keys(), ...shared.hostSessions.keys()]);
+    return [...ids].map(sessionQueryRecord).filter(Boolean);
+  };
+  const sessionQueryEventView = (event) => ({
+    seq: event.seq,
+    time: event.time,
+    type: event.type,
+    surface: event.surface || 'current',
+    data: event.data,
+  });
+  const sessionQueryEventMatches = (event, filters, query) => {
+    for (const filter of Array.isArray(filters) ? filters : []) {
+      if (!filter || typeof filter !== 'object') continue;
+      if (filter.kind === 'seq') {
+        if (Number.isFinite(filter.from) && event.seq < filter.from) return false;
+        if (Number.isFinite(filter.to) && event.seq > filter.to) return false;
+      } else if (filter.kind === 'time') {
+        if (Number.isFinite(filter.from) && event.time < filter.from) return false;
+        if (Number.isFinite(filter.to) && event.time > filter.to) return false;
+      } else if (filter.kind === 'type') {
+        if (Array.isArray(filter.values) && !filter.values.includes(event.type)) return false;
+      } else if (filter.kind === 'surface') {
+        if (Array.isArray(filter.values) && !filter.values.includes(event.surface || 'current')) return false;
+      }
+    }
+    if (query) {
+      const lower = String(query).toLowerCase();
+      if (!sessionQueryEventText(event).toLowerCase().includes(lower) && !String(event.type || '').toLowerCase().includes(lower)) return false;
+    }
+    return true;
+  };
+  const sessionQuerySessionMatches = (record, filters) => {
+    for (const filter of Array.isArray(filters) ? filters : []) {
+      if (!filter || typeof filter !== 'object') continue;
+      if (filter.kind === 'id') {
+        if (Array.isArray(filter.values) && !filter.values.includes(record.header.id)) return false;
+      } else if (filter.kind === 'cwd') {
+        if (Array.isArray(filter.values) && !filter.values.includes(record.header.cwd)) return false;
+      } else if (filter.kind === 'parent') {
+        if (Array.isArray(filter.values) && !filter.values.includes(record.header.parentSession === undefined ? null : record.header.parentSession)) return false;
+      } else if (filter.kind === 'created-at') {
+        if (Number.isFinite(filter.from) && record.header.createdAt < filter.from) return false;
+        if (Number.isFinite(filter.to) && record.header.createdAt > filter.to) return false;
+      } else if (filter.kind === 'availability') {
+        if (Array.isArray(filter.values)) {
+          const ok = (filter.values.includes('live') && record.live) || (filter.values.includes('persisted') && record.persisted);
+          if (!ok) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const sessionQuerySnippet = (text, query) => {
+    const flat = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!query) return flat.slice(0, 200);
+    const index = flat.toLowerCase().indexOf(String(query).toLowerCase());
+    const start = Math.max(0, index - 60);
+    return flat.slice(start, start + 200);
+  };
+  const sessionQueryCursorOffset = (cursor) => {
+    if (cursor === undefined || cursor === null) return 0;
+    const match = /^offset:(\d+)$/.exec(String(cursor));
+    if (!match) throw codedError('SESSION_QUERY_INVALID_CURSOR', 'invalid session query cursor');
+    return Number(match[1]);
+  };
+  const sessionQueryHeaderPayload = (record) => ({ header: cloneJson(record.header), live: record.live, persisted: record.persisted });
   const sessionQueryService = {
     async listSessions(signal) {
       if (signal && signal.aborted) throw codedError('ABORTED', 'session listing aborted');
@@ -2866,6 +2967,119 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       }
       return { lastPromptAt };
     },
+    async filterSessions(filters, signal) {
+      if (signal && signal.aborted) throw codedError('ABORTED', 'session filtering aborted');
+      return sessionQueryRecords().filter((record) => sessionQuerySessionMatches(record, filters)).map((record) => ({ header: cloneJson(record.header), live: record.live, persisted: record.persisted }));
+    },
+    async readTitleSnapshots(ids, signal) {
+      if (signal && signal.aborted) throw codedError('ABORTED', 'session title read aborted');
+      return (Array.isArray(ids) ? ids : []).map((id) => {
+        const record = sessionQueryRecord(String(id));
+        if (!record) return { status: 'rejected', sessionId: String(id), reason: 'SESSION_QUERY_SESSION_NOT_FOUND' };
+        let title;
+        const meta = record.session && record.session.meta && typeof record.session.meta === 'object' ? record.session.meta : {};
+        if (typeof meta.title === 'string' && meta.title) title = { title: meta.title };
+        return { status: 'ok', sessionId: record.header.id, value: { session: cloneJson(record.header), ...(title ? { title } : {}) } };
+      });
+    },
+    async searchSessions(request, options = {}) {
+      const signal = options && options.signal;
+      if (signal && signal.aborted) throw codedError('ABORTED', 'session search aborted');
+      const query = request && typeof request.query === 'string' ? request.query.trim() : '';
+      if (!query) throw codedError('SESSION_QUERY_INVALID_QUERY', 'session-search query must contain non-whitespace text');
+      const offset = sessionQueryCursorOffset(request && request.cursor);
+      const pageSize = 50;
+      const hits = [];
+      for (const record of sessionQueryRecords()) {
+        if (!sessionQuerySessionMatches(record, request && request.sessionFilters)) continue;
+        let best = null;
+        for (const event of record.events) {
+          if (!sessionQueryEventMatches(event, request && request.eventFilters, query)) continue;
+          const text = sessionQueryEventText(event);
+          best = { seq: event.seq, type: event.type, surface: event.surface || 'current', time: event.time, snippet: sessionQuerySnippet(text, query) };
+          break;
+        }
+        if (!best && record.header.id.includes(query)) {
+          best = { seq: 0, type: 'session', surface: 'current', time: record.header.createdAt, snippet: record.header.id };
+        }
+        if (!best) continue;
+        hits.push({ header: cloneJson(record.header), live: record.live, persisted: record.persisted, bestMatch: best });
+      }
+      const items = hits.slice(offset, offset + pageSize);
+      const nextCursor = offset + pageSize < hits.length ? `offset:${offset + pageSize}` : undefined;
+      return { items, ...(nextCursor ? { nextCursor } : {}) };
+    },
+    async searchEvents(request, options = {}) {
+      const signal = options && options.signal;
+      if (signal && signal.aborted) throw codedError('ABORTED', 'event search aborted');
+      const id = request && request.sessionId ? String(request.sessionId) : '';
+      const record = sessionQueryRecord(id);
+      if (!record) throw codedError('SESSION_QUERY_SESSION_NOT_FOUND', `session not found: ${id}`);
+      const query = request && typeof request.query === 'string' ? request.query.trim() : '';
+      if (!query) throw codedError('SESSION_QUERY_INVALID_QUERY', 'event-search query must contain non-whitespace text');
+      const offset = sessionQueryCursorOffset(request && request.cursor);
+      const pageSize = 50;
+      const matches = record.events.filter((event) => sessionQueryEventMatches(event, request && request.filters, query)).map((event) => ({
+        seq: event.seq, type: event.type, surface: event.surface || 'current', time: event.time, snippet: sessionQuerySnippet(sessionQueryEventText(event), query),
+      }));
+      const items = matches.slice(offset, offset + pageSize);
+      const nextCursor = offset + pageSize < matches.length ? `offset:${offset + pageSize}` : undefined;
+      return { session: cloneJson(record.header), items, ...(nextCursor ? { nextCursor } : {}) };
+    },
+    async traceSession(id, signal) {
+      if (signal && signal.aborted) throw codedError('ABORTED', 'session trace aborted');
+      const record = sessionQueryRecord(String(id));
+      if (!record) throw codedError('SESSION_QUERY_SESSION_NOT_FOUND', `session not found: ${id}`);
+      const all = sessionQueryRecords();
+      const ancestors = [];
+      const seen = new Set([record.header.id]);
+      let parentId = record.header.parentSession;
+      while (parentId && !seen.has(parentId)) {
+        const parent = all.find((item) => item.header.id === parentId);
+        if (!parent) break;
+        seen.add(parent.header.id);
+        ancestors.push(sessionQueryHeaderPayload(parent));
+        parentId = parent.header.parentSession;
+      }
+      const childrenOf = (parentId, visited) => {
+        const result = [];
+        for (const child of all) {
+          if (child.header.parentSession !== parentId || visited.has(child.header.id)) continue;
+          visited.add(child.header.id);
+          result.push({ session: sessionQueryHeaderPayload(child), descendants: childrenOf(child.header.id, visited) });
+        }
+        return result;
+      };
+      const descendants = childrenOf(record.header.id, new Set([record.header.id]));
+      return { target: sessionQueryHeaderPayload(record), ancestors, descendants, complete: true };
+    },
+    async traceEvent(request, signal) {
+      if (signal && signal.aborted) throw codedError('ABORTED', 'event trace aborted');
+      const id = request && request.sessionId ? String(request.sessionId) : '';
+      const record = sessionQueryRecord(id);
+      if (!record) throw codedError('SESSION_QUERY_SESSION_NOT_FOUND', `session not found: ${id}`);
+      const seq = Number(request && request.seq);
+      const event = record.events.find((item) => item.seq === seq);
+      if (!event) throw codedError('SESSION_QUERY_EVENT_NOT_FOUND', `event not found: ${seq} in ${id}`);
+      return {
+        session: cloneJson(record.header),
+        target: { seq: event.seq, type: event.type, surface: event.surface || 'current', time: event.time },
+        replacementChain: [], replacedEventSeqs: [], sourceEventSeqs: [], derivedEventSeqs: [],
+      };
+    },
+    async readEvent(request, signal) {
+      if (signal && signal.aborted) throw codedError('ABORTED', 'event read aborted');
+      const id = request && request.sessionId ? String(request.sessionId) : '';
+      const record = sessionQueryRecord(id);
+      if (!record) throw codedError('SESSION_QUERY_SESSION_NOT_FOUND', `session not found: ${id}`);
+      const seq = Number(request && request.seq);
+      const index = record.events.findIndex((item) => item.seq === seq);
+      if (index < 0) throw codedError('SESSION_QUERY_EVENT_NOT_FOUND', `event not found: ${seq} in ${id}`);
+      const before = Number.isInteger(request && request.before) && request.before > 0 ? Math.min(request.before, 20) : 0;
+      const after = Number.isInteger(request && request.after) && request.after > 0 ? Math.min(request.after, 20) : 0;
+      const windowEvents = record.events.slice(Math.max(0, index - before), index + after + 1).map(sessionQueryEventView);
+      return { session: cloneJson(record.header), target: windowEvents[index - Math.max(0, index - before)], events: windowEvents };
+    },
   };
   const sessionControllerService = {
     async resolveAgent(id) {
@@ -2876,7 +3090,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         return { error: codedError('SESSION_NOT_FOUND', `session "${sessionId || raw}" is not active in the sidecar`) };
       }
       const agent = {
-        id: `sidecar-agent:${sessionId}`,
+        id: sessionId,
         session,
         steer(message) {
           const normalized = message && typeof message === 'object' ? cloneJson(message) : null;
@@ -4647,13 +4861,15 @@ async function invokePlugin(params) {
 
 function createToolInvocationAgent(pluginId, toolName, params) {
   const requestedId = params && typeof params.sessionId === 'string' && PLUGIN_ID_PATTERN.test(params.sessionId) ? params.sessionId : '';
-  if (requestedId && pluginHostStore.sessions.has(requestedId)) {
-    return { id: `sidecar-agent:${requestedId}`, session: pluginHostStore.sessions.get(requestedId), inject() {} };
+  const sessionId = requestedId || `${pluginId}:${toolName}`;
+  const existing = pluginHostStore.sessions.get(sessionId) || pluginInvocationSessions.get(sessionId);
+  if (existing) {
+    return { id: sessionId, session: existing, inject() {} };
   }
   const events = [];
   const session = {
-    id: requestedId || `sidecar-session:${pluginId}:${toolName}`,
-    header: { cwd: process.cwd() },
+    id: sessionId,
+    header: { id: sessionId, cwd: process.cwd(), createdAt: Date.now() },
     meta: { cwd: process.cwd() },
     createdAt: Date.now(),
     append(type, data) {
@@ -4669,13 +4885,13 @@ function createToolInvocationAgent(pluginId, toolName, params) {
     deriveMessages() { return events.slice(); },
   };
   const agent = {
-    id: requestedId ? `sidecar-agent:${requestedId}` : `sidecar-agent:${pluginId}:${toolName}`,
+    id: sessionId,
     session,
     inject() {},
     requestHeader() { return undefined; },
     requestContext() { return undefined; },
   };
-  if (requestedId) pluginHostStore.sessions.set(requestedId, session);
+  pluginInvocationSessions.set(sessionId, session);
   return agent;
 }
 

@@ -1017,7 +1017,7 @@ export function apply(ctx) {
   try {
     const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'session.control.probe', tool: 'control_probe', args: {} });
     assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(result.result.agentId, 'sidecar-agent:control.target');
+    assert.equal(result.result.agentId, 'control.target');
     assert.equal(result.result.sessionId, 'control.target');
     assert.equal(result.result.missing, 'SESSION_NOT_FOUND');
     assert.match(result.result.messageId, /^msg-/);
@@ -1026,6 +1026,81 @@ export function apply(ctx) {
     assert.equal(result.result.events[0].text, 'steer hello');
     assert.equal(result.result.events[0].source.kind, 'agent-message');
     assert.equal(result.result.archivedSupportsIncludes, true);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('session query exposes filters, full-text search, traces, and event windows', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-session-query-'));
+  writePlugin(root, 'session.query.probe', {
+    'index.mjs': `export const inject = ['sessions', 'sessionQuery', 'tools'];
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'query_probe', description: 'probe session query', parameters: {},
+    async execute() {
+      const rootSession = ctx.sessions.create('query.root', { meta: { cwd: '/work', title: 'Root title' } });
+      rootSession.append('turn/start', {});
+      rootSession.append('user/message', { content: [{ type: 'text', text: 'find needle alpha' }] });
+      const child = ctx.sessions.create('query.child', { meta: { cwd: '/work', parentSession: 'query.root', origin: 'subagent' } });
+      child.append('user/message', { content: [{ type: 'text', text: 'child task' }] });
+      const other = ctx.sessions.create('query.other', { meta: { cwd: '/other' } });
+      other.append('assistant/message', { content: [{ type: 'text', text: 'needle alpha elsewhere' }] });
+      const filtered = await ctx.sessionQuery.filterSessions([{ kind: 'id', values: ['query.root', 'query.child'] }, { kind: 'cwd', values: ['/work'] }]);
+      const search = await ctx.sessionQuery.searchSessions({ query: 'needle alpha', sessionFilters: [{ kind: 'cwd', values: ['/work'] }], eventFilters: [] });
+      const events = await ctx.sessionQuery.searchEvents({ sessionId: 'query.root', query: 'needle', filters: [{ kind: 'type', values: ['user/message'] }] });
+      const trace = await ctx.sessionQuery.traceSession('query.root');
+      const eventTrace = await ctx.sessionQuery.traceEvent({ sessionId: 'query.root', seq: 2 });
+      const read = await ctx.sessionQuery.readEvent({ sessionId: 'query.root', seq: 2, before: 1 });
+      const titles = await ctx.sessionQuery.readTitleSnapshots(['query.root', 'query.missing']);
+      let missingCode = '';
+      try { await ctx.sessionQuery.traceSession('query.missing'); } catch (error) { missingCode = error.code; }
+      let badCursorCode = '';
+      try { await ctx.sessionQuery.searchSessions({ query: 'needle', cursor: 'bad' }); } catch (error) { badCursorCode = error.code; }
+      return {
+        filtered: filtered.map((item) => item.header.id).sort(),
+        searchItems: search.items.map((hit) => ({ id: hit.header.id, seq: hit.bestMatch.seq, type: hit.bestMatch.type, snippet: hit.bestMatch.snippet })),
+        eventItems: events.items.map((hit) => [hit.seq, hit.type]),
+        trace: {
+          target: trace.target.header.id,
+          ancestors: trace.ancestors.map((item) => item.header.id),
+          descendants: trace.descendants.map((node) => ({ id: node.session.header.id, children: node.descendants.length })),
+          complete: trace.complete,
+        },
+        eventTrace: { seq: eventTrace.target.seq, type: eventTrace.target.type, chain: eventTrace.replacementChain },
+        read: { targetSeq: read.target.seq, types: read.events.map((event) => event.type) },
+        titles: titles.map((item) => ({ status: item.status, sessionId: item.sessionId, title: item.status === 'ok' ? item.value.title?.title : item.reason })),
+        missingCode, badCursorCode,
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'session.query.probe', tool: 'query_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.result.filtered, ['query.child', 'query.root']);
+    assert.equal(result.result.searchItems.length, 1);
+    assert.equal(result.result.searchItems[0].id, 'query.root');
+    assert.equal(result.result.searchItems[0].seq, 2);
+    assert.match(result.result.searchItems[0].snippet, /needle alpha/);
+    assert.deepEqual(result.result.eventItems, [[2, 'user/message']]);
+    assert.deepEqual(result.result.trace, {
+      target: 'query.root',
+      ancestors: [],
+      descendants: [{ id: 'query.child', children: 0 }],
+      complete: true,
+    });
+    assert.deepEqual(result.result.eventTrace, { seq: 2, type: 'user/message', chain: [] });
+    assert.deepEqual(result.result.read, { targetSeq: 2, types: ['turn/start', 'user/message'] });
+    assert.deepEqual(result.result.titles, [
+      { status: 'ok', sessionId: 'query.root', title: 'Root title' },
+      { status: 'rejected', sessionId: 'query.missing', title: 'SESSION_QUERY_SESSION_NOT_FOUND' },
+    ]);
+    assert.equal(result.result.missingCode, 'SESSION_QUERY_SESSION_NOT_FOUND');
+    assert.equal(result.result.badCursorCode, 'SESSION_QUERY_INVALID_CURSOR');
   } finally {
     await sidecar.stop();
     fs.rmSync(root, { recursive: true, force: true });
