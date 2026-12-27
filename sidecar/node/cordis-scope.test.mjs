@@ -1355,3 +1355,43 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('llm service registers DSH model adapters and exposes models over RPC', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-llm-service-'));
+  writePlugin(root, 'provider.demo', {
+    'index.mjs': `export const inject = ['llm'];
+export function apply(ctx) {
+  const adapter = {
+    async listModels(provider) {
+      return [{ provider, id: 'demo-model', name: 'Demo Model', contextWindow: 8192, maxOutput: 1024 }];
+    },
+    async resolveModel(provider, model) {
+      return { provider, id: model, name: 'Demo Model' };
+    },
+    async prepareCall(provider, model) {
+      return { model: await this.resolveModel(provider, model), stream: () => null };
+    },
+  };
+  const registration = ctx.llm.registerAdapter(['demo-main', 'demo-region'], adapter);
+  registration.replace(['demo-main']);
+  ctx.llm.registerConfigurableProviders([{ provider: 'demo-main', displayName: 'Demo Models' }]);
+  ctx.llm.registerModelDiscovery('provider.demo', async () => adapter.listModels('demo-main'));
+  ctx.llm.emitAdaptersUpdated();
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const providers = await sidecar.rpc('llm.providers', {});
+    assert.equal(providers.ok, true, JSON.stringify(providers));
+    assert.deepEqual(providers.result.routes, ['demo-main']);
+    assert.equal(providers.result.configurableProviders[0].displayName, 'Demo Models');
+    assert.equal(providers.result.discovery, 1);
+    const models = await sidecar.rpc('llm.models', { provider: 'demo-main' });
+    assert.equal(models.ok, true, JSON.stringify(models));
+    assert.equal(models.result.models[0].id, 'demo-model');
+    assert.equal(models.result.models[0].contextWindow, 8192);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -74,8 +74,8 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'host']);
-const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host']);
+const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models'];
 
 const nodeLogRing = [];
 const NODE_LOG_LIMIT = 300;
@@ -1072,6 +1072,10 @@ const pluginInvocationAgents = new Map();
 const sidecarPtyChildren = new Set();
 const sidecarGoalStore = new Map();
 const sidecarAgentTeamBoards = new Map();
+const sidecarLlmAdapters = new Map();
+const sidecarLlmConfigurableProviders = new Map();
+const sidecarLlmDiscovery = new Map();
+let sidecarLlmRevision = 0;
 function resetHostStore() {
   pluginHostStore.sessions.clear();
   pluginInvocationSessions.clear();
@@ -1080,6 +1084,10 @@ function resetHostStore() {
   sidecarPtyChildren.clear();
   sidecarGoalStore.clear();
   sidecarAgentTeamBoards.clear();
+  sidecarLlmAdapters.clear();
+  sidecarLlmConfigurableProviders.clear();
+  sidecarLlmDiscovery.clear();
+  sidecarLlmRevision = 0;
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
@@ -3529,7 +3537,74 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return sidecarWebFetch({ url }, signal);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService };
+  const llmService = {
+    registerAdapter(routes, adapter) {
+      const list = (Array.isArray(routes) ? routes : [routes]).map(String).filter(Boolean);
+      if (list.length === 0) throw codedError('LLM_INVALID_ROUTES', 'registerAdapter requires at least one provider route');
+      if (!adapter || typeof adapter !== 'object') throw codedError('LLM_INVALID_ADAPTER', 'registerAdapter requires an adapter object');
+      if (typeof adapter.listModels !== 'function' && typeof adapter.prepareCall !== 'function' && typeof adapter.stream !== 'function') {
+        throw codedError('LLM_INVALID_ADAPTER', 'adapter must implement listModels, prepareCall or stream');
+      }
+      let owned = list.slice();
+      const applyRoutes = (next) => {
+        for (const route of owned) if (sidecarLlmAdapters.get(route) === adapter) sidecarLlmAdapters.delete(route);
+        owned = (Array.isArray(next) ? next : [next]).map(String).filter(Boolean);
+        for (const route of owned) sidecarLlmAdapters.set(route, adapter);
+        sidecarLlmRevision += 1;
+      };
+      applyRoutes(list);
+      const dispose = () => {
+        for (const route of owned) if (sidecarLlmAdapters.get(route) === adapter) sidecarLlmAdapters.delete(route);
+        owned = [];
+        sidecarLlmRevision += 1;
+      };
+      dispose.replace = (next) => { applyRoutes(next); };
+      return dispose;
+    },
+    registerConfigurableProviders(providers) {
+      const entries = (Array.isArray(providers) ? providers : [providers]).filter((entry) => entry && typeof entry === 'object' && typeof entry.provider === 'string');
+      for (const entry of entries) sidecarLlmConfigurableProviders.set(entry.provider, cloneJson(entry));
+      return () => { for (const entry of entries) sidecarLlmConfigurableProviders.delete(entry.provider); };
+    },
+    registerModelDiscovery(owner, discover) {
+      if (typeof discover !== 'function') throw codedError('LLM_INVALID_DISCOVERY', 'model discovery must be a function');
+      const key = String(owner || 'default');
+      sidecarLlmDiscovery.set(key, discover);
+      return () => { if (sidecarLlmDiscovery.get(key) === discover) sidecarLlmDiscovery.delete(key); };
+    },
+    emitAdaptersUpdated() {
+      sidecarLlmRevision += 1;
+      try { pluginHostStore.llmUpdatedAt = Date.now(); } catch {}
+    },
+    routes() {
+      return Array.from(sidecarLlmAdapters.keys());
+    },
+    providers() {
+      return { routes: Array.from(sidecarLlmAdapters.keys()), configurableProviders: Array.from(sidecarLlmConfigurableProviders.values()), revision: sidecarLlmRevision };
+    },
+    async listModels(provider) {
+      const route = typeof provider === 'string' && provider ? provider : (sidecarLlmAdapters.keys().next().value || '');
+      const adapter = sidecarLlmAdapters.get(route);
+      if (!adapter) throw codedError('LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${route}`);
+      if (typeof adapter.listModels !== 'function') return [];
+      const models = await adapter.listModels(route);
+      return Array.isArray(models) ? cloneJson(models) : [];
+    },
+    async resolveModel(provider, model) {
+      const adapter = sidecarLlmAdapters.get(String(provider || ''));
+      if (!adapter) throw codedError('LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${String(provider || '')}`);
+      if (typeof adapter.resolveModel !== 'function') return { provider, id: String(model) };
+      const resolved = await adapter.resolveModel(String(provider), String(model));
+      return cloneJson(resolved);
+    },
+    async prepareCall(provider, model) {
+      const adapter = sidecarLlmAdapters.get(String(provider || ''));
+      if (!adapter) throw codedError('LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${String(provider || '')}`);
+      if (typeof adapter.prepareCall !== 'function') throw codedError('LLM_PREPARE_UNAVAILABLE', 'adapter does not implement prepareCall');
+      return adapter.prepareCall(String(provider), String(model));
+    },
+  };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -4028,7 +4103,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -5491,6 +5566,19 @@ const server = http.createServer((req, res) => {
         send(res, 200, { ok: true, result: await invokePlugin(params) });
       } else if (method === 'plugins.invokeTool') {
         send(res, 200, { ok: true, result: await invokePluginTool(params) });
+      } else if (method === 'llm.providers') {
+        send(res, 200, { ok: true, result: { routes: Array.from(sidecarLlmAdapters.keys()), configurableProviders: Array.from(sidecarLlmConfigurableProviders.values()), revision: sidecarLlmRevision, discovery: sidecarLlmDiscovery.size } });
+      } else if (method === 'llm.models') {
+        const route = typeof params.provider === 'string' && params.provider ? params.provider : (sidecarLlmAdapters.keys().next().value || '');
+        const adapter = sidecarLlmAdapters.get(route);
+        if (!adapter) {
+          fail(res, 'LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${route}`);
+        } else if (typeof adapter.listModels !== 'function') {
+          send(res, 200, { ok: true, result: { provider: route, models: [] } });
+        } else {
+          const models = await adapter.listModels(route);
+          send(res, 200, { ok: true, result: { provider: route, models: Array.isArray(models) ? models : [] } });
+        }
       } else if (method === 'plugins.reload') {
         send(res, 200, { ok: true, result: await enqueueReload(() => reloadPlugins(params)) });
       } else if (method === 'node.diagnostics') {
