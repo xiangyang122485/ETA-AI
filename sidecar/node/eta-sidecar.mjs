@@ -781,6 +781,7 @@ function createHostStore() {
     agents: new Map(),
     skills: new Map(),
     providers: new Map(),
+    subagentRuns: new Map(),
     skillProviders: new Map(),
     attachments: new Map(),
     connectors: new Map(),
@@ -799,6 +800,7 @@ function resetHostStore() {
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
+  if (pluginHostStore.subagentRuns) pluginHostStore.subagentRuns.clear();
   pluginHostStore.skillProviders.clear();
   pluginHostStore.attachments.clear();
   pluginHostStore.connectors.clear();
@@ -976,17 +978,57 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       const name = safeId(providerName, '');
       const provider = shared.providers.get(name);
       if (!provider) throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent provider unavailable: ${name}`);
-      if (typeof provider.start === 'function') return provider.start(request);
-      if (typeof provider.spawn === 'function') return provider.spawn(Object.assign({ provider: name }, request || {}));
+      const run = typeof provider.start === 'function' ? await provider.start(request)
+        : (typeof provider.spawn === 'function' ? await provider.spawn(Object.assign({ provider: name }, request || {})) : null);
+      if (run && typeof run === 'object') {
+        for (const key of [run.sessionId, run.id, run.runId, run.subagentId]) {
+          if (typeof key === 'string' && key) { shared.subagentRuns.set(key, { provider: name, handle: run }); break; }
+        }
+      }
+      if (run) return run;
       throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent provider cannot start runs: ${name}`);
     },
     async startContinuable(options) {
       const name = safeId(options && options.provider, '');
       const provider = shared.providers.get(name);
       if (!provider) throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent provider unavailable: ${name}`);
-      if (typeof provider.startContinuable === 'function') return provider.startContinuable(options);
-      if (typeof provider.prepareContinuable === 'function') return provider.prepareContinuable(options);
+      const run = typeof provider.startContinuable === 'function' ? await provider.startContinuable(options)
+        : (typeof provider.prepareContinuable === 'function' ? await provider.prepareContinuable(options) : null);
+      if (run && typeof run === 'object') {
+        for (const key of [run.sessionId, run.id, run.runId, run.subagentId]) {
+          if (typeof key === 'string' && key) { shared.subagentRuns.set(key, { provider: name, handle: run }); break; }
+        }
+      }
+      if (run) return run;
       throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent provider does not support continuable runs: ${name}`);
+    },
+    async followup(parent, sessionId, message, options) {
+      const id = typeof sessionId === 'string' ? sessionId : String(sessionId && sessionId.id ? sessionId.id : sessionId || '');
+      if (!id) throw codedError('HOST_SERVICE_INVALID', 'subagent id is required');
+      const entry = shared.subagentRuns.get(id);
+      if (entry && entry.handle && typeof entry.handle.followup === 'function') {
+        const result = await entry.handle.followup(parent, message, options);
+        return typeof result === 'string' ? result : (result && (result.messageId || result.id) ? String(result.messageId || result.id) : 'msg-' + id);
+      }
+      for (const provider of shared.providers.values()) {
+        if (provider && typeof provider.followup === 'function') {
+          const result = await provider.followup(parent, id, message, options);
+          return typeof result === 'string' ? result : (result && (result.messageId || result.id) ? String(result.messageId || result.id) : 'msg-' + id);
+        }
+      }
+      throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent followup unavailable: ${id}`);
+    },
+    interrupt(sessionId, authority) {
+      const id = typeof sessionId === 'string' ? sessionId : String(sessionId && sessionId.id ? sessionId.id : sessionId || '');
+      const entry = shared.subagentRuns.get(id);
+      if (entry && entry.handle) {
+        const handler = entry.handle.interrupt || entry.handle.cancel || entry.handle.abort;
+        if (typeof handler === 'function') { handler.call(entry.handle, authority); return true; }
+      }
+      for (const provider of shared.providers.values()) {
+        if (provider && typeof provider.interrupt === 'function') { provider.interrupt(id, authority); return true; }
+      }
+      throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent interrupt unavailable: ${id}`);
     },
     async spawn(request) {
       const name = safeId(request && (request.provider || request.providerName), 'spawn');

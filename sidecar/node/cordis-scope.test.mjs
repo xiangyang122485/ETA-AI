@@ -295,6 +295,7 @@ import { DSH_ENV_PREFIX, parseExitStatus } from "@deepseek-ai/dsh-bash";
 import { canonicalPath, ESCALATION_TARGETS, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";
 import { FsError, FsTargetKey, FileSystem } from "@deepseek-ai/dsh-fs";
 import { structuredPatch } from "diff";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import { promises as fsPromises } from "node:fs";
 import path from "node:path";
 export const inject = ["tools", "systemPrompt"];
@@ -303,6 +304,7 @@ export function apply(ctx) {
   const order = ctx.systemPrompt.getSectionOrder("BEHAVIOR_PROGRESS_UPDATES");
   const contextOrder = ctx.systemPrompt.getContextOrder("WORKING_DIRECTORY");
   let providerEvents = 0;
+  const subagentControl = { followups: [], interrupts: [] };
   ctx.on("subagent/provider-added", () => { providerEvents += 1; });
   ctx.subagents.registerProvider({
     name: "demo-provider",
@@ -314,6 +316,13 @@ export function apply(ctx) {
         dispose: async () => {},
       };
     },
+    followup(parent, sessionId, message, options) {
+      subagentControl.followups.push([parent && parent.id, sessionId, message[0].text, options.source.kind]);
+      return "msg-demo";
+    },
+    interrupt(sessionId, authority) {
+      subagentControl.interrupts.push([sessionId, authority.kind, authority.agent && authority.agent.id]);
+    },
   });
   ctx.tools.register(defineTool({
     name: "subagent_probe",
@@ -322,7 +331,9 @@ export function apply(ctx) {
     execute: async () => {
       assertSubagentMaxDepth(2);
       const settled = await settleRun(await ctx.subagents.start("demo-provider", { label: "probe", prompt: [] }));
-      return { text: settled.output[0].text, providerEvents };
+      const messageId = await ctx.subagents.followup({ id: "parent-1" }, SessionId("run-demo"), [{ type: "text", text: "continue" }], { source: { kind: "coordinator" } });
+      ctx.subagents.interrupt(SessionId("run-demo"), { kind: "ancestor", agent: { id: "parent-1" } });
+      return { text: settled.output[0].text, providerEvents, messageId, followups: subagentControl.followups, interrupts: subagentControl.interrupts };
     },
   }));
   ctx.tools.register(defineTool({
@@ -454,7 +465,13 @@ export function apply() {}`,
     });
     const subagent = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'subagent_probe', args: {} });
     assert.equal(subagent.ok, true, JSON.stringify(subagent));
-    assert.deepEqual(subagent.result, { text: 'subagent ok probe', providerEvents: 1 });
+    assert.deepEqual(subagent.result, {
+      text: 'subagent ok probe',
+      providerEvents: 1,
+      messageId: 'msg-demo',
+      followups: [['parent-1', 'run-demo', 'continue', 'coordinator']],
+      interrupts: [['run-demo', 'ancestor', 'parent-1']],
+    });
     const bash = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'bash_probe', args: {} });
     assert.equal(bash.ok, true, JSON.stringify(bash));
     assert.equal(bash.result.text, 'ok-bash');
