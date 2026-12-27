@@ -29,6 +29,7 @@ import io.github.mangi.eta.plugin.DshGoMarketInstaller
 import io.github.mangi.eta.plugin.DshGoMarketParser
 import io.github.mangi.eta.plugin.DshGoMarketRisk
 import io.github.mangi.eta.plugin.DshGoMarketScope
+import io.github.mangi.eta.plugin.DshGoNativeBridge
 import io.github.mangi.eta.plugin.DshGoPreparedInstall
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.ui.components.DialogActions
@@ -41,6 +42,7 @@ import io.github.mangi.eta.ui.components.EtaWindowDialog
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SettingsTextField
 import java.io.File
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +97,7 @@ internal fun DshGoMarketScreen(
     var showCount by remember { mutableStateOf(80) }
     var tagDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<DshGoMarketEntry?>(null) }
+    var nativePanel by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var confirmInstall by remember { mutableStateOf<DshGoInstallConfirm?>(null) }
     var installing by remember { mutableStateOf(false) }
     var statuses by remember { mutableStateOf(EtaKernel.pluginHost()?.status().orEmpty()) }
@@ -394,7 +397,52 @@ internal fun DshGoMarketScreen(
             installing = installing,
             onDismiss = { selectedEntry = null },
             onInstall = { prepareInstall(entry) },
+            onOpenNativePanel = { pluginId, panelId, title ->
+                selectedEntry = null
+                nativePanel = Triple(pluginId, panelId, title)
+            },
         )
+    }
+
+    nativePanel?.let { panel ->
+        val (pluginId, panelId, title) = panel
+        EtaWindowDialog(
+            show = true,
+            title = title,
+            summary = "DSH Go 原生插件界面",
+            onDismissRequest = { nativePanel = null },
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+            ) {
+                DshGoPanelView(
+                    ownerId = "dshgo-market-ui",
+                    pluginId = pluginId,
+                    panelId = panelId,
+                    onEffect = { effect ->
+                        when (effect.optString("type")) {
+                            "toast", "insert" -> Toast.makeText(
+                                context,
+                                effect.optString("text").take(120),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            "copy" -> {
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Eta 插件", effect.optString("text")))
+                                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                DialogActions(
+                    confirmText = "关闭",
+                    onCancel = { nativePanel = null },
+                    onConfirm = { nativePanel = null },
+                )
+            }
+        }
     }
 
     confirmInstall?.let { confirm ->
@@ -490,8 +538,40 @@ private fun DshGoMarketDetailDialog(
     installing: Boolean,
     onDismiss: () -> Unit,
     onInstall: () -> Unit,
+    onOpenNativePanel: (String, String, String) -> Unit = { _, _, _ -> },
 ) {
     val alreadyInstalled = installedVersion == entry.latest.version
+    var nativePanels by remember(entry.name, installedVersion) { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
+    LaunchedEffect(entry.name, installedVersion) {
+        nativePanels = if (installedVersion == null) emptyList() else withContext(Dispatchers.IO) {
+            runCatching {
+                val root = DshGoNativeBridge.contributions("dshgo-market-ui")
+                val plugins = root.optJSONArray("plugins") ?: return@runCatching emptyList()
+                val found = mutableListOf<Triple<String, String, String>>()
+                for (index in 0 until plugins.length()) {
+                    val plugin = plugins.optJSONObject(index) ?: continue
+                    val pkg = plugin.optString("pkg")
+                    val pluginId = plugin.optString("pluginId")
+                    if (pkg != entry.name && pluginId != entry.name && !pluginId.startsWith(entry.name + ".")) continue
+                    val panels = plugin.optJSONObject("contributes")?.optJSONArray("panels") ?: continue
+                    for (panelIndex in 0 until panels.length()) {
+                        val panel = panels.optJSONObject(panelIndex) ?: continue
+                        val panelId = panel.optString("id").takeIf { it.isNotBlank() } ?: continue
+                        val rawTitle = panel.opt("title")
+                        val title = when (rawTitle) {
+                            is JSONObject -> rawTitle.optString("zh").ifBlank { rawTitle.optString("en") }.ifBlank {
+                                rawTitle.keys().let { if (it.hasNext()) rawTitle.optString(it.next()) else panelId }
+                            }
+                            is String -> rawTitle.ifBlank { panelId }
+                            else -> panelId
+                        }
+                        found.add(Triple(pluginId, panelId, title))
+                    }
+                }
+                found
+            }.getOrDefault(emptyList())
+        }
+    }
     EtaWindowDialog(
         show = true,
         title = entry.title(),
@@ -530,6 +610,12 @@ private fun DshGoMarketDetailDialog(
                 Text(text = "当前已安装此版本")
             }
             entry.plugin.homepage?.let { Text(text = "主页：$it") }
+            if (nativePanels.isNotEmpty()) {
+                Text(text = "原生界面（通用 DSH Go 协议）")
+                nativePanels.forEach { (pluginId, panelId, title) ->
+                    EtaTextButton(text = "打开 $title", onClick = { onOpenNativePanel(pluginId, panelId, title) })
+                }
+            }
         }
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             DialogActions(
