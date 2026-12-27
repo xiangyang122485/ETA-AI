@@ -651,12 +651,12 @@ export async function apply(ctx) {
   ctx.tools.register({
     name: 'fiber_probe', description: 'probe fiber API', parameters: {},
     execute: () => ({
-      sameChild: settledChild === child,
+      sameChild: settledChild && settledChild.fiber === child,
       childState: child.state,
       childStatus: child.status,
       childInject: Object.keys(child.inject),
       thenable: typeof child.then,
-      waitingSame: settledWaiting === waiting,
+      waitingSame: settledWaiting && settledWaiting.fiber === waiting,
       waitingState: waiting.state,
       waitingInject: Object.keys(waiting.inject),
       storeNames: Object.getOwnPropertySymbols(ctx.reflect.store).map((key) => ctx.reflect.store[key].name),
@@ -675,7 +675,7 @@ export async function apply(ctx) {
     assert.equal(result.result.childState, 2);
     assert.equal(result.result.childStatus, 'active');
     assert.deepEqual(result.result.childInject, ['tools']);
-    assert.equal(result.result.thenable, 'undefined');
+    assert.equal(result.result.thenable, 'function');
     assert.equal(result.result.waitingSame, true);
     assert.equal(result.result.waitingState, 0);
     assert.deepEqual(result.result.waitingInject, ['late-svc']);
