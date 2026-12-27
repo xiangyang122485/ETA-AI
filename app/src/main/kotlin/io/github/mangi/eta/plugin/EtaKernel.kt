@@ -424,6 +424,13 @@ internal object EtaKernel {
         etapRepository?.installedPackages()?.any { it.name == "$id.etap" } == true
     }
 
+    /** Lightweight metadata read for the market's installed/update badges. */
+    fun installedEtapManifests(): List<PluginManifest> = synchronized(this) {
+        etapRepository?.installedPackages()?.mapNotNull { file ->
+            runCatching { EtapPackageLoader.load(file).manifest }.getOrNull()
+        }.orEmpty()
+    }
+
     fun installAndEnableApprovedEtapPackage(
         archiveBytes: ByteArray,
     ): PluginManifest = synchronized(this) {

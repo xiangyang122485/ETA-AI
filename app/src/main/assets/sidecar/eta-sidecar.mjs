@@ -75,8 +75,8 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host']);
-const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream'];
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'dshGo']);
+const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks'];
 
 const nodeLogRing = [];
 const NODE_LOG_LIMIT = 300;
@@ -478,7 +478,7 @@ function ensurePluginDependencies(dir, meta) {
   if (Object.keys(dependencies).length === 0) return;
   const cacheDir = path.join(dataDir, '.npm-cache');
   try { fs.mkdirSync(cacheDir, { recursive: true }); } catch {}
-  const args = ['install', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error', '--no-update-notifier'];
+  const args = ['install', '--omit=dev', '--omit=peer', '--legacy-peer-deps', '--no-package-lock', '--no-audit', '--no-fund', '--loglevel=error', '--no-update-notifier'];
   if (!meta.allowInstallScripts) args.push('--ignore-scripts');
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const runNpm = (extraArgs = []) => spawnSync(npmCommand, [...args, ...extraArgs], {
@@ -1077,6 +1077,14 @@ const sidecarLlmAdapters = new Map();
 const sidecarLlmConfigurableProviders = new Map();
 const sidecarLlmDiscovery = new Map();
 let sidecarLlmRevision = 0;
+// DSH Go native-plugin bridge (protocol v1, host half only). Kept intentionally small:
+// we expose ctx.dshGo so native plugins register and their host-side logic runs, while the
+// Eta client reads contributions/views/invokes through explicit RPC instead of a React client.
+const dshGoHostStore = new Map();
+let dshGoRevision = 0;
+const sidecarCredentialStore = new Map();
+const sidecarLocaleDictionaries = new Map();
+let sidecarCredentialGeneration = 0;
 function resetHostStore() {
   pluginHostStore.sessions.clear();
   pluginInvocationSessions.clear();
@@ -1089,6 +1097,10 @@ function resetHostStore() {
   sidecarLlmConfigurableProviders.clear();
   sidecarLlmDiscovery.clear();
   sidecarLlmRevision = 0;
+  dshGoHostStore.clear();
+  dshGoRevision = 0;
+  sidecarCredentialStore.clear();
+  sidecarLocaleDictionaries.clear();
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
@@ -1814,6 +1826,381 @@ async function* streamSidecarLlm(options) {
     const message = error && error.message ? String(error.message) : String(error);
     yield { type: 'finish', reason: aborted ? { kind: 'aborted', failure: { code: 'ABORTED', message } } : { kind: 'error', failure: { code, message } } };
   }
+}
+
+function dshGoSafeId(value, fallback = '') {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(value) ? value : fallback;
+}
+
+function dshGoReadManifest(meta) {
+  const dir = meta && meta.dir;
+  if (!dir) return null;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const spec = pkg && pkg.dshGo;
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return null;
+    if (spec.v !== undefined && spec.v !== 1) return null;
+    const contributes = spec.contributes && typeof spec.contributes === 'object' && !Array.isArray(spec.contributes) ? spec.contributes : {};
+    return {
+      pkg: typeof pkg.name === 'string' && pkg.name ? pkg.name : (meta.name || meta.id),
+      title: spec.title,
+      icon: typeof spec.icon === 'string' ? spec.icon : undefined,
+      capabilities: Array.isArray(spec.capabilities) ? spec.capabilities.filter((item) => typeof item === 'string').slice(0, 16) : [],
+      wants: Array.isArray(spec.wants) ? spec.wants.filter((item) => typeof item === 'string').slice(0, 8) : [],
+      contributes,
+      assets: typeof spec.assets === 'string' && spec.assets ? spec.assets : undefined,
+      raw: spec,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function dshGoStorageFor(pluginId) {
+  const safe = pluginId.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'plugin';
+  const root = path.join(dataDir, 'dsh-go', 'plugin-storage', safe);
+  const read = (file) => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; }
+  };
+  const write = (file, value) => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
+      fs.renameSync(temp, file);
+    } catch {}
+  };
+  const makeScope = (file) => ({
+    get(key) {
+      if (typeof key !== 'string' || !key) return undefined;
+      const value = read(file)[key];
+      return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    },
+    set(key, value) {
+      if (typeof key !== 'string' || !key) throw codedError('DSH_GO_STORAGE_KEY_INVALID', 'storage key must be a non-empty string');
+      const serialized = JSON.stringify(value === undefined ? null : value);
+      if (serialized.length > 64 * 1024) throw codedError('DSH_GO_STORAGE_VALUE_TOO_LARGE', 'storage value exceeds 64 KiB');
+      const current = read(file);
+      if (!(key in current) && Object.keys(current).length >= 256) throw codedError('DSH_GO_STORAGE_LIMIT', 'storage scope has too many keys');
+      current[key] = JSON.parse(serialized);
+      write(file, current);
+      return true;
+    },
+    delete(key) {
+      const current = read(file);
+      if (!(key in current)) return false;
+      delete current[key];
+      write(file, current);
+      return true;
+    },
+    list() {
+      const current = read(file);
+      return Object.keys(current).sort().map((key) => ({ key, value: current[key] }));
+    },
+    clear() {
+      write(file, {});
+      return true;
+    },
+  });
+  const globalScope = makeScope(path.join(root, 'global.json'));
+  return {
+    ...globalScope,
+    session(sessionId) {
+      const id = typeof sessionId === 'string' ? sessionId : '';
+      if (!id) throw codedError('DSH_GO_STORAGE_SESSION_INVALID', 'sessionId is required');
+      const hash = crypto.createHash('sha256').update(id).digest('hex').slice(0, 40);
+      return makeScope(path.join(root, 'sessions', `${hash}.json`));
+    },
+  };
+}
+
+function dshGoParseEventScope(scope) {
+  const source = scope && typeof scope === 'object' ? scope : {};
+  const out = {};
+  for (const key of ['sessionId', 'turnId', 'messageId', 'callId', 'artifactId', 'hunk', 'cwd', 'backend']) {
+    if (typeof source[key] === 'string' && source[key]) out[key] = source[key].slice(0, 512);
+  }
+  return out;
+}
+
+function createDshGoService(meta, track) {
+  const manifest = dshGoReadManifest(meta);
+  const record = {
+    pluginId: meta.id,
+    dir: meta.dir || '',
+    pkg: manifest?.pkg || meta.name || meta.id,
+    manifest,
+    panels: new Map(),
+    strips: new Map(),
+    handlers: new Map(),
+    turnNotes: new Map(),
+    media: new Map(),
+    micro: new Map(),
+    onCapabilityHandlers: [],
+    mcpServers: new Map(),
+    eventHandlers: new Map(),
+    beforeSendHandlers: [],
+    attachments: new Map(),
+    issues: [],
+  };
+  if (dshGoHostStore.size >= 128 && !dshGoHostStore.has(meta.id)) throw codedError('DSH_GO_PLUGIN_LIMIT', 'too many DSH Go native plugins');
+  dshGoHostStore.set(meta.id, record);
+  dshGoRevision += 1;
+  track(() => {
+    if (dshGoHostStore.get(meta.id) === record) {
+      dshGoHostStore.delete(meta.id);
+      dshGoRevision += 1;
+    }
+    for (const attachment of record.attachments.values()) attachment.body = null;
+    record.attachments.clear();
+    record.panels.clear();
+    record.strips.clear();
+    record.handlers.clear();
+    record.turnNotes.clear();
+    record.media.clear();
+    record.micro.clear();
+    record.eventHandlers.clear();
+    record.mcpServers.clear();
+  });
+  const makeDisposer = (fn) => {
+    let disposed = false;
+    return track(() => {
+      if (disposed) return;
+      disposed = true;
+      try { fn(); } catch {}
+    });
+  };
+  const service = {
+    v: 1,
+    bridge: 'eta-sidecar-dshgo/1',
+    panel(id, definition) {
+      const key = dshGoSafeId(id, '');
+      if (!key || !definition || typeof definition !== 'object') return () => {};
+      record.panels.set(key, {
+        view: definition.view,
+        data: typeof definition.data === 'function' ? definition.data : undefined,
+        actions: definition.actions && typeof definition.actions === 'object' ? definition.actions : undefined,
+      });
+      dshGoRevision += 1;
+      return makeDisposer(() => { if (record.panels.delete(key)) dshGoRevision += 1; });
+    },
+    strip(id, definition) {
+      const key = dshGoSafeId(id, '');
+      if (!key) return () => {};
+      const data = typeof definition === 'function' ? definition : (definition && typeof definition.data === 'function' ? definition.data : undefined);
+      if (data) record.strips.set(key, { data });
+      return makeDisposer(() => record.strips.delete(key));
+    },
+    on(id, handler) {
+      const key = dshGoSafeId(id, '');
+      if (!key || typeof handler !== 'function') return () => {};
+      record.handlers.set(key, handler);
+      return makeDisposer(() => { if (record.handlers.get(key) === handler) record.handlers.delete(key); });
+    },
+    refresh(id, _scope) {
+      dshGoRevision += 1;
+    },
+    turnNote(id, dataFn) {
+      const key = dshGoSafeId(id, '');
+      if (!key || typeof dataFn !== 'function') return () => {};
+      record.turnNotes.set(key, dataFn);
+      return makeDisposer(() => { if (record.turnNotes.get(key) === dataFn) record.turnNotes.delete(key); });
+    },
+    media(id, factory) {
+      const key = dshGoSafeId(id, '');
+      if (!key || typeof factory !== 'function') return () => {};
+      record.media.set(key, factory);
+      return makeDisposer(() => { if (record.media.get(key) === factory) record.media.delete(key); });
+    },
+    micro(id, definition) {
+      const key = dshGoSafeId(id, '');
+      if (!key || !definition || typeof definition !== 'object') return () => {};
+      const data = typeof definition.data === 'function' ? definition.data : undefined;
+      if (data) record.micro.set(key, { data });
+      return makeDisposer(() => record.micro.delete(key));
+    },
+    onCapability(handler) {
+      if (typeof handler !== 'function') return () => {};
+      record.onCapabilityHandlers.push(handler);
+      return makeDisposer(() => {
+        const index = record.onCapabilityHandlers.indexOf(handler);
+        if (index >= 0) record.onCapabilityHandlers.splice(index, 1);
+      });
+    },
+    mcpServer(id, spec) {
+      const key = dshGoSafeId(id, '');
+      if (!key || !spec || typeof spec !== 'object' || spec.env !== undefined) {
+        record.issues.push({ code: 'invalid-field', message: 'mcpServer requires a safe id and no env' });
+        return () => {};
+      }
+      const entry = { id: key, name: String(spec.name || key).slice(0, 80), command: process.execPath, args: Array.isArray(spec.args) ? spec.args.map(String) : [], trusted: false };
+      record.mcpServers.set(key, entry);
+      return makeDisposer(() => { if (record.mcpServers.get(key) === entry) record.mcpServers.delete(key); });
+    },
+    onEvent(eventName, handler) {
+      if (typeof eventName !== 'string' || typeof handler !== 'function') return () => {};
+      const list = record.eventHandlers.get(eventName) || [];
+      list.push(handler);
+      record.eventHandlers.set(eventName, list);
+      return makeDisposer(() => {
+        const current = record.eventHandlers.get(eventName);
+        if (current) {
+          const index = current.indexOf(handler);
+          if (index >= 0) current.splice(index, 1);
+          if (current.length === 0) record.eventHandlers.delete(eventName);
+        }
+      });
+    },
+    onBeforeSend(handler) {
+      if (typeof handler !== 'function') return () => {};
+      record.beforeSendHandlers.push(handler);
+      return makeDisposer(() => {
+        const index = record.beforeSendHandlers.indexOf(handler);
+        if (index >= 0) record.beforeSendHandlers.splice(index, 1);
+      });
+    },
+    readPickedFile(_handle) {
+      throw codedError('DSH_GO_FILE_PICKER_UNAVAILABLE', 'Eta sidecar does not expose the DSH Go file picker yet');
+    },
+    stageAttachment(spec) {
+      if (!spec || typeof spec !== 'object' || !spec.body) throw codedError('DSH_GO_ATTACHMENT_INVALID', 'attachment body is required');
+      const body = Buffer.isBuffer(spec.body) ? spec.body : Buffer.from(spec.body);
+      if (body.length < 1 || body.length > 8 * 1024 * 1024) throw codedError('DSH_GO_ATTACHMENT_TOO_LARGE', 'attachment exceeds 8 MiB');
+      if (record.attachments.size >= 4) throw codedError('DSH_GO_ATTACHMENT_LIMIT', 'too many staged attachments');
+      const token = crypto.randomBytes(16).toString('hex');
+      record.attachments.set(token, { name: String(spec.name || 'attachment').slice(0, 128), body, mediaType: typeof spec.mediaType === 'string' ? spec.mediaType : 'application/octet-stream', expiresAt: Date.now() + 60_000 });
+      return `stage:${token}`;
+    },
+    storage: dshGoStorageFor(meta.id),
+  };
+  return new Proxy(service, {
+    get(target, prop, receiver) {
+      if (prop in target) return Reflect.get(target, prop, receiver);
+      if (prop === 'then') return undefined;
+      return () => () => {};
+    },
+  });
+}
+
+function createDshGoCredentialsService() {
+  const keyOf = (reference) => {
+    if (typeof reference === 'string') return reference;
+    if (reference && typeof reference === 'object') {
+      if (typeof reference.id === 'string') return reference.id;
+      if (typeof reference.reference === 'string') return reference.reference;
+      if (typeof reference.key === 'string') return reference.key;
+      try { return JSON.stringify(reference); } catch { return String(reference); }
+    }
+    return String(reference || '');
+  };
+  const resolve = async (reference) => {
+    const key = keyOf(reference);
+    if (!key || !sidecarCredentialStore.has(key)) return undefined;
+    return { reference, value: sidecarCredentialStore.get(key) };
+  };
+  return {
+    resolve,
+    get(reference) { const key = keyOf(reference); return sidecarCredentialStore.has(key) ? { reference, value: sidecarCredentialStore.get(key) } : undefined; },
+    set(reference, value) {
+      const key = keyOf(reference);
+      if (key) { sidecarCredentialStore.set(key, value); sidecarCredentialGeneration += 1; }
+      return { ok: true };
+    },
+    unset(reference) { const key = keyOf(reference); if (key) { sidecarCredentialStore.delete(key); sidecarCredentialGeneration += 1; } return { ok: true }; },
+    delete(reference) { return this.unset(reference); },
+    remove(reference) { return this.unset(reference); },
+    describe(references) {
+      const list = Array.isArray(references) ? references : (references === undefined ? [] : [references]);
+      return list.map((reference) => ({ reference, configured: sidecarCredentialStore.has(keyOf(reference)), present: sidecarCredentialStore.has(keyOf(reference)) }));
+    },
+    list() { return Array.from(sidecarCredentialStore.keys()).sort(); },
+    keys() { return Array.from(sidecarCredentialStore.keys()).sort(); },
+    generation() { return sidecarCredentialGeneration; },
+  };
+}
+
+function createDshGoLocaleService() {
+  const resolveDictionary = (ns) => sidecarLocaleDictionaries.get(ns) || {};
+  const translate = (ns, key, params) => {
+    const dict = resolveDictionary(ns || '');
+    const table = dict && typeof dict === 'object' ? (dict['zh'] || dict['en'] || dict) : null;
+    let text = table && typeof table[key] === 'string' ? table[key] : String(key);
+    if (params && typeof params === 'object') {
+      for (const [name, value] of Object.entries(params)) {
+        text = text.replace(new RegExp(`\\{${name}\\}`, 'g'), String(value));
+      }
+    }
+    return text;
+  };
+  return {
+    current() { return 'zh-CN'; },
+    get() { return 'zh-CN'; },
+    locale() { return 'zh-CN'; },
+    bind(ns) {
+      const t = (key, params) => translate(ns || '', key, params);
+      t.locale = () => 'zh-CN';
+      t.setLocale = () => {};
+      return t;
+    },
+    register(ns, dictionary) {
+      if (typeof ns === 'string' && dictionary && typeof dictionary === 'object') sidecarLocaleDictionaries.set(ns, dictionary);
+      return () => { sidecarLocaleDictionaries.delete(ns); };
+    },
+    t(ns, key, params) { return translate(ns, key, params); },
+  };
+}
+
+function createDshGoLooseRemote(credentials) {
+  const cache = new Map();
+  const loose = (label) => {
+    if (cache.has(label)) return cache.get(label);
+    const fn = function () { return loose(`${label}()`); };
+    const proxy = new Proxy(fn, {
+      get(target, prop) {
+        if (prop === 'then') return undefined;
+        if (prop === 'credentials') return credentials;
+        if (prop === '$on' || prop === 'on') return () => () => {};
+        if (prop === '$mount') return async () => ({ dispose() {} });
+        if (prop === 'pluginManager') return loose(`${label}.pluginManager`);
+        if (prop === Symbol.toPrimitive || prop === 'toString') return () => label;
+        if (prop === 'toJSON') return () => ({});
+        return loose(`${label}.${String(prop)}`);
+      },
+      apply() { return loose(`${label}()`); },
+      construct() { return loose(`new ${label}`); },
+    });
+    cache.set(label, proxy);
+    return proxy;
+  };
+  const remote = loose('remote');
+  return remote;
+}
+
+function createDshGoUiShims(meta) {
+  const noop = () => () => {};
+  const slots = {
+    inject(_name, factory) {
+      if (typeof factory === 'function') {
+        try { const result = factory({ slots }); return typeof result === 'function' ? result : noop(); } catch { return noop(); }
+      }
+      return noop();
+    },
+    register() { return noop(); },
+    provide() { return noop(); },
+    get() { return undefined; },
+    list() { return []; },
+  };
+  const webServer = new Proxy({
+    route() { return noop(); }, get() { return noop(); }, post() { return noop(); }, put() { return noop(); },
+    delete() { return noop(); }, use() { return noop(); }, register() { return noop(); }, on() { return noop(); },
+    router() { return { get() {}, post() {}, put() {}, delete() {}, use() {} }; },
+  }, { get(target, prop) { if (prop in target) return target[prop]; if (prop === 'then') return undefined; return noop(); } });
+  const connection = new Proxy({
+    authentication: { required: false, token: 'eta-sidecar' },
+    user: { id: 'local', name: 'Eta' },
+    send() {}, broadcast() {}, subscriptions: new Map(),
+  }, { get(target, prop) { if (prop in target) return target[prop]; if (prop === 'then') return undefined; return () => undefined; } });
+  return { slots, webServer, connection };
 }
 
 function createHostServiceAdapters(meta, store, trackDisposer) {
@@ -3633,7 +4020,26 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return ptyService.kill(owner, id, 'terminal_close');
     },
   };
+  const webSearchProviders = new Map();
+  const webFetchProviders = new Map();
+  const webProviderKey = (provider) => String((provider && (provider.id || provider.name || provider.key)) || ('provider-' + Date.now().toString(36)));
   const webService = {
+    registerSearchProvider(provider) {
+      if (!provider) return () => {};
+      const key = webProviderKey(provider);
+      webSearchProviders.set(key, provider);
+      return () => { if (webSearchProviders.get(key) === provider) webSearchProviders.delete(key); };
+    },
+    registerFetchProvider(provider) {
+      if (!provider) return () => {};
+      const key = webProviderKey(provider);
+      webFetchProviders.set(key, provider);
+      return () => { if (webFetchProviders.get(key) === provider) webFetchProviders.delete(key); };
+    },
+    unregisterSearchProvider(provider) { webSearchProviders.delete(webProviderKey(provider)); },
+    unregisterFetchProvider(provider) { webFetchProviders.delete(webProviderKey(provider)); },
+    searchProviders() { return Array.from(webSearchProviders.values()); },
+    fetchProviders() { return Array.from(webFetchProviders.values()); },
     async search(request, signal) {
       const query = String(request && request.query !== undefined ? request.query : '').trim();
       if (!query) throw codedError('INVALID_ARGUMENT', 'query must be a non-empty string');
@@ -3856,7 +4262,10 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       yield* streamSidecarLlm(options);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService };
+  const dshGoCredentials = createDshGoCredentialsService();
+  const dshGoLocale = createDshGoLocaleService();
+  const dshGoUi = createDshGoUiShims(meta);
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: dshGoUi.connection, remote: createDshGoLooseRemote(dshGoCredentials), dshGo: createDshGoService(meta, track) };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -4355,7 +4764,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'dshGo'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -5124,6 +5533,208 @@ const DSH_AGENT_TEAM_SHIM_ESM = "function TeamTaskId(value) { return value === u
 const DSH_AGENT_TEAM_SHIM_CJS = "'use strict';\nfunction TeamTaskId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { TeamTaskId };\nmodule.exports.default = module.exports;\n";
 const DSH_OFFICE_KIT_SHIM_ESM = "class OfficeKitError extends Error {\n  constructor(code, message, options) {\n    const text = typeof message === 'string' && message ? message : (typeof code === 'string' ? code : 'office kit error');\n    super(text, options && options.cause !== undefined ? { cause: options.cause } : undefined);\n    this.name = 'OfficeKitError';\n    this.code = typeof code === 'string' ? code : 'failed';\n  }\n}\nexport { OfficeKitError };\nexport default { OfficeKitError };\n";
 const DSH_OFFICE_KIT_SHIM_CJS = "'use strict';\nclass OfficeKitError extends Error {\n  constructor(code, message, options) {\n    const text = typeof message === 'string' && message ? message : (typeof code === 'string' ? code : 'office kit error');\n    super(text, options && options.cause !== undefined ? { cause: options.cause } : undefined);\n    this.name = 'OfficeKitError';\n    this.code = typeof code === 'string' ? code : 'failed';\n  }\n}\nmodule.exports = { OfficeKitError };\nmodule.exports.default = module.exports;\n";
+const DSH_CREDENTIALS_SHIM_ESM = `
+function credentialRef(key, options) { options = options || {}; return Object.assign({ key: String(key === undefined || key === null ? '' : key) }, options); }
+function normalizeApiKey(value) { return String(value === undefined || value === null ? '' : value).trim(); }
+function credentialKey(ref) { return typeof ref === 'string' ? ref : String((ref && (ref.key || ref.id || ref.name)) || ''); }
+function resolveCredentialRef(ref) { return typeof ref === 'string' ? credentialRef(ref) : (ref || credentialRef('')); }
+export { credentialRef, normalizeApiKey, credentialKey, resolveCredentialRef };
+export default { credentialRef, normalizeApiKey, credentialKey, resolveCredentialRef };
+`;
+const DSH_CREDENTIALS_SHIM_CJS = `'use strict';
+function credentialRef(key, options) { options = options || {}; return Object.assign({ key: String(key === undefined || key === null ? '' : key) }, options); }
+function normalizeApiKey(value) { return String(value === undefined || value === null ? '' : value).trim(); }
+function credentialKey(ref) { return typeof ref === 'string' ? ref : String((ref && (ref.key || ref.id || ref.name)) || ''); }
+function resolveCredentialRef(ref) { return typeof ref === 'string' ? credentialRef(ref) : (ref || credentialRef('')); }
+module.exports = { credentialRef, normalizeApiKey, credentialKey, resolveCredentialRef };
+module.exports.default = module.exports;
+`;
+const DSH_TOOL_WEB_SHIM_ESM = `
+const DEFAULT_FETCH_MAX_OUTPUT_CHARS = 50000;
+const DEFAULT_WEB_TOOL_TIMEOUT_MS = 30000;
+const inject = ['web', 'systemPrompt', 'tools'];
+function applyWebFetchTool() {}
+function formatWebFetchOutput(value) { try { return typeof value === 'string' ? value : JSON.stringify(value); } catch { return String(value); } }
+export { applyWebFetchTool, formatWebFetchOutput, DEFAULT_FETCH_MAX_OUTPUT_CHARS, DEFAULT_WEB_TOOL_TIMEOUT_MS, inject };
+export default { applyWebFetchTool, formatWebFetchOutput, DEFAULT_FETCH_MAX_OUTPUT_CHARS, DEFAULT_WEB_TOOL_TIMEOUT_MS, inject };
+`;
+const DSH_TOOL_WEB_SHIM_CJS = `'use strict';
+const DEFAULT_FETCH_MAX_OUTPUT_CHARS = 50000;
+const DEFAULT_WEB_TOOL_TIMEOUT_MS = 30000;
+const inject = ['web', 'systemPrompt', 'tools'];
+function applyWebFetchTool() {}
+function formatWebFetchOutput(value) { try { return typeof value === 'string' ? value : JSON.stringify(value); } catch { return String(value); } }
+module.exports = { applyWebFetchTool, formatWebFetchOutput, DEFAULT_FETCH_MAX_OUTPUT_CHARS, DEFAULT_WEB_TOOL_TIMEOUT_MS, inject };
+module.exports.default = module.exports;
+`;
+const DSH_STORAGE_DOMAIN_SHIM_ESM = `
+function etaDomainProxy() {
+  const target = function () {};
+  const proxy = new Proxy(target, {
+    get(_t, key) {
+      if (key === 'then') return undefined;
+      if (key === Symbol.toPrimitive) return () => '';
+      if (key === 'toString') return () => '';
+      if (key === 'valueOf') return () => '';
+      return proxy;
+    },
+    apply() { return proxy; },
+    construct() { return proxy; },
+  });
+  return proxy;
+}
+function defineDomain(definition) { return definition && (typeof definition === 'object' || typeof definition === 'function') ? definition : etaDomainProxy(); }
+function domainTable() { return etaDomainProxy(); }
+export { defineDomain, domainTable, etaDomainProxy };
+export default { defineDomain, domainTable, etaDomainProxy };
+`;
+const DSH_STORAGE_DOMAIN_SHIM_CJS = `'use strict';
+function etaDomainProxy() {
+  const target = function () {};
+  const proxy = new Proxy(target, {
+    get(_t, key) {
+      if (key === 'then') return undefined;
+      if (key === Symbol.toPrimitive) return () => '';
+      if (key === 'toString') return () => '';
+      if (key === 'valueOf') return () => '';
+      return proxy;
+    },
+    apply() { return proxy; },
+    construct() { return proxy; },
+  });
+  return proxy;
+}
+function defineDomain(definition) { return definition && (typeof definition === 'object' || typeof definition === 'function') ? definition : etaDomainProxy(); }
+function domainTable() { return etaDomainProxy(); }
+module.exports = { defineDomain, domainTable, etaDomainProxy };
+module.exports.default = module.exports;
+`;
+const DSH_TYPERT_SHIM_ESM = `
+class RemoteError extends Error {
+  constructor(message, code, options) { super(message || code || 'remote error', options); this.name = 'RemoteError'; this.code = code || (message && message.code) || 'REMOTE_ERROR'; }
+}
+class TypertRemoteService {
+  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'remote'; }
+}
+function remoteErrorOf(error) { return error instanceof RemoteError ? error : new RemoteError(String(error && error.message ? error.message : error), error && error.code); }
+function principalOf(value) { return value && typeof value === 'object' ? (value.principal || value.actor || value) : value; }
+export { RemoteError, TypertRemoteService, remoteErrorOf, principalOf };
+export default { RemoteError, TypertRemoteService, remoteErrorOf, principalOf };
+`;
+const DSH_TYPERT_SHIM_CJS = `'use strict';
+class RemoteError extends Error {
+  constructor(message, code, options) { super(message || code || 'remote error', options); this.name = 'RemoteError'; this.code = code || (message && message.code) || 'REMOTE_ERROR'; }
+}
+class TypertRemoteService {
+  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'remote'; }
+}
+function remoteErrorOf(error) { return error instanceof RemoteError ? error : new RemoteError(String(error && error.message ? error.message : error), error && error.code); }
+function principalOf(value) { return value && typeof value === 'object' ? (value.principal || value.actor || value) : value; }
+module.exports = { RemoteError, TypertRemoteService, remoteErrorOf, principalOf };
+module.exports.default = module.exports;
+`;
+const DSH_SESSION_DATA_SHIM_ESM = `
+class ArraySessionData {
+  constructor(initial) { this.items = Array.isArray(initial) ? initial.slice() : []; }
+  get length() { return this.items.length; }
+  at(index) { return this.items[index]; }
+  toArray() { return this.items.slice(); }
+  slice(start, end) { return this.items.slice(start, end); }
+  map(fn) { return this.items.map(fn); }
+  filter(fn) { return this.items.filter(fn); }
+  push(value) { this.items.push(value); return this.items.length; }
+  append(value) { this.items.push(value); return value; }
+  replace(items) { this.items = Array.isArray(items) ? items.slice() : []; }
+  [Symbol.iterator]() { return this.items[Symbol.iterator](); }
+}
+export { ArraySessionData };
+export default ArraySessionData;
+`;
+const DSH_SESSION_DATA_SHIM_CJS = `'use strict';
+class ArraySessionData {
+  constructor(initial) { this.items = Array.isArray(initial) ? initial.slice() : []; }
+  get length() { return this.items.length; }
+  at(index) { return this.items[index]; }
+  toArray() { return this.items.slice(); }
+  slice(start, end) { return this.items.slice(start, end); }
+  map(fn) { return this.items.map(fn); }
+  filter(fn) { return this.items.filter(fn); }
+  push(value) { this.items.push(value); return this.items.length; }
+  append(value) { this.items.push(value); return value; }
+  replace(items) { this.items = Array.isArray(items) ? items.slice() : []; }
+  [Symbol.iterator]() { return this.items[Symbol.iterator](); }
+}
+module.exports = { ArraySessionData };
+module.exports.default = ArraySessionData;
+`;
+const DSH_WEB_SHIM_ESM = `
+class WebError extends Error {
+  constructor(message, code, options) { super(message || code || 'web error', options); this.name = 'WebError'; this.code = code || 'WEB_ERROR'; }
+}
+export { WebError };
+export default { WebError };
+`;
+const DSH_WEB_SHIM_CJS = `'use strict';
+class WebError extends Error {
+  constructor(message, code, options) { super(message || code || 'web error', options); this.name = 'WebError'; this.code = code || 'WEB_ERROR'; }
+}
+module.exports = { WebError };
+module.exports.default = module.exports;
+`;
+const DSH_SETTINGS_SHIM_ESM = `
+function etaSettingsProxy() { return new Proxy(function () {}, { get(_t, key) { if (key === 'then') return undefined; return etaSettingsProxy(); }, apply() { return etaSettingsProxy(); } }); }
+const settings = etaSettingsProxy();
+const SettingsService = class SettingsService { constructor(ctx) { this.ctx = ctx; } get() { return undefined; } set() {} };
+function defineSettings(value) { return value || {}; }
+export { settings, SettingsService, defineSettings };
+export default settings;
+`;
+const DSH_SETTINGS_SHIM_CJS = `'use strict';
+function etaSettingsProxy() { return new Proxy(function () {}, { get(_t, key) { if (key === 'then') return undefined; return etaSettingsProxy(); }, apply() { return etaSettingsProxy(); } }); }
+const settings = etaSettingsProxy();
+class SettingsService { constructor(ctx) { this.ctx = ctx; } get() { return undefined; } set() {} }
+function defineSettings(value) { return value || {}; }
+module.exports = { settings, SettingsService, defineSettings };
+module.exports.default = settings;
+`;
+const DSH_LLM_PI_AI_SHIM_ESM = `
+class PiAiAdapter { constructor(ctx, options) { this.ctx = ctx; this.options = options || {}; } listModels() { return []; } async complete() { throw new Error('PiAiAdapter host is not configured'); } }
+export { PiAiAdapter };
+export default { PiAiAdapter };
+`;
+const DSH_LLM_PI_AI_SHIM_CJS = `'use strict';
+class PiAiAdapter { constructor(ctx, options) { this.ctx = ctx; this.options = options || {}; } listModels() { return []; } async complete() { throw new Error('PiAiAdapter host is not configured'); } }
+module.exports = { PiAiAdapter };
+module.exports.default = module.exports;
+`;
+const DSH_SKILL_FS_SHIM_ESM = `
+class FileSystemSkillProvider { constructor(ctx, options) { this.ctx = ctx; this.options = options || {}; } async list() { return []; } async load() { return undefined; } }
+export { FileSystemSkillProvider };
+export default { FileSystemSkillProvider };
+`;
+const DSH_SKILL_FS_SHIM_CJS = `'use strict';
+class FileSystemSkillProvider { constructor(ctx, options) { this.ctx = ctx; this.options = options || {}; } async list() { return []; } async load() { return undefined; } }
+module.exports = { FileSystemSkillProvider };
+module.exports.default = module.exports;
+`;
+const DSH_APP_BOOT_SHIM_ESM = `
+async function boot(options) { return options || {}; }
+function installFailLoud() {}
+function resolveConfigPath(value) { return value; }
+function loadEnv() { return {}; }
+export { boot, installFailLoud, resolveConfigPath, loadEnv };
+export default { boot, installFailLoud, resolveConfigPath, loadEnv };
+`;
+const DSH_APP_BOOT_SHIM_CJS = `'use strict';
+async function boot(options) { return options || {}; }
+function installFailLoud() {}
+function resolveConfigPath(value) { return value; }
+function loadEnv() { return {}; }
+module.exports = { boot, installFailLoud, resolveConfigPath, loadEnv };
+module.exports.default = module.exports;
+`;
+const DSH_EMPTY_SHIM_ESM = `export default {};`;
+const DSH_EMPTY_SHIM_CJS = `'use strict'; module.exports = {}; module.exports.default = module.exports;`;
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -5172,6 +5783,17 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-terminal', esm: DSH_TERMINAL_SHIM_ESM, cjs: DSH_TERMINAL_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-agent-team', esm: DSH_AGENT_TEAM_SHIM_ESM, cjs: DSH_AGENT_TEAM_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-office-kit', esm: DSH_OFFICE_KIT_SHIM_ESM, cjs: DSH_OFFICE_KIT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-credentials', esm: DSH_CREDENTIALS_SHIM_ESM, cjs: DSH_CREDENTIALS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-tool-web', esm: DSH_TOOL_WEB_SHIM_ESM, cjs: DSH_TOOL_WEB_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-storage-domain', esm: DSH_STORAGE_DOMAIN_SHIM_ESM, cjs: DSH_STORAGE_DOMAIN_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-typert-protocol', esm: DSH_TYPERT_SHIM_ESM, cjs: DSH_TYPERT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-session-data', esm: DSH_SESSION_DATA_SHIM_ESM, cjs: DSH_SESSION_DATA_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-web', esm: DSH_WEB_SHIM_ESM, cjs: DSH_WEB_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-settings', esm: DSH_SETTINGS_SHIM_ESM, cjs: DSH_SETTINGS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-llm-pi-ai', esm: DSH_LLM_PI_AI_SHIM_ESM, cjs: DSH_LLM_PI_AI_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-skill-filesystem', esm: DSH_SKILL_FS_SHIM_ESM, cjs: DSH_SKILL_FS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-app-boot', esm: DSH_APP_BOOT_SHIM_ESM, cjs: DSH_APP_BOOT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-compaction-image-offload', esm: DSH_EMPTY_SHIM_ESM, cjs: DSH_EMPTY_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {
@@ -5749,6 +6371,199 @@ function enqueueReload(task) {
 try { fs.rmSync(path.join(dataDir, '.reload'), { recursive: true, force: true }); } catch {}
 await loadPlugins(pluginsDir);
 
+function dshGoRecordFor(params) {
+  const key = typeof params.pluginId === 'string' && params.pluginId ? params.pluginId
+    : (typeof params.pkg === 'string' && params.pkg ? params.pkg : '');
+  if (!key) return undefined;
+  if (dshGoHostStore.has(key)) return dshGoHostStore.get(key);
+  for (const record of dshGoHostStore.values()) {
+    if (record.pkg === key || record.manifest?.pkg === key || record.pluginId === key || record.pluginId.endsWith(`.${key}`)) return record;
+  }
+  return undefined;
+}
+
+function dshGoContributionsSnapshot(params = {}) {
+  const locale = typeof params.locale === 'string' ? params.locale : 'zh-CN';
+  const plugins = [];
+  for (const record of dshGoHostStore.values()) {
+    const manifest = record.manifest || dshGoReadManifest({ dir: record.dir, id: record.pluginId, name: record.pkg });
+    const contributes = manifest?.contributes || {};
+    plugins.push({
+      pluginId: record.pluginId,
+      pkg: record.pkg,
+      title: manifest?.title,
+      icon: manifest?.icon,
+      capabilities: manifest?.capabilities || [],
+      wants: manifest?.wants || [],
+      contributes,
+      locale,
+      registered: {
+        panels: Array.from(record.panels.keys()).sort(),
+        strips: Array.from(record.strips.keys()).sort(),
+        handlers: Array.from(record.handlers.keys()).sort(),
+        turnNotes: Array.from(record.turnNotes.keys()).sort(),
+        media: Array.from(record.media.keys()).sort(),
+        micro: Array.from(record.micro.keys()).sort(),
+        mcpServers: Array.from(record.mcpServers.values()).map((entry) => ({ ...entry })),
+      },
+      issues: record.issues.slice(0, 16),
+    });
+  }
+  plugins.sort((left, right) => left.pluginId.localeCompare(right.pluginId));
+  return { v: 1, rev: dshGoRevision, plugins };
+}
+
+function dshGoStaticView(record, panelId) {
+  const manifest = record.manifest || dshGoReadManifest({ dir: record.dir, id: record.pluginId, name: record.pkg });
+  const panels = manifest?.contributes?.panels;
+  if (!Array.isArray(panels)) return undefined;
+  const declared = panels.find((entry) => entry && entry.id === panelId);
+  if (!declared || typeof declared.view !== 'string' || !declared.view) return undefined;
+  const relative = declared.view.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!relative || relative.startsWith('/') || relative.split('/').some((part) => !part || part === '.' || part === '..')) return undefined;
+  try {
+    const file = path.resolve(record.dir, relative);
+    const root = path.resolve(record.dir) + path.sep;
+    if (!file.startsWith(root)) return undefined;
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 32 * 1024) return undefined;
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+async function dshGoCollectData(dataFn, scope, caps, timeoutMs = 1500) {
+  if (typeof dataFn !== 'function') return null;
+  return await new Promise((resolve) => {
+    let settled = false;
+    let cancel;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (typeof cancel === 'function') cancel(); } catch {}
+      try { resolve(value === undefined ? null : JSON.parse(JSON.stringify(value))); } catch { resolve(null); }
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const emit = (value) => finish(value);
+    try {
+      const result = dataFn(scope, emit, caps);
+      if (typeof result === 'function') cancel = result;
+      else if (result && typeof result.then === 'function') {
+        result.then((maybeCancel) => { if (typeof maybeCancel === 'function') { if (settled) { try { maybeCancel(); } catch {} } else cancel = maybeCancel; } }).catch(() => {});
+      }
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+async function dshGoView(params = {}) {
+  const record = dshGoRecordFor(params);
+  if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
+  const id = dshGoSafeId(params.id, '');
+  if (!id) throw codedError('DSH_GO_VIEW_ID_INVALID', 'panel id is required');
+  const panel = record.panels.get(id);
+  const scope = dshGoParseEventScope(params.scope);
+  const locale = typeof params.locale === 'string' ? params.locale : 'zh-CN';
+  const caps = {
+    protocol: 1,
+    app: 'eta-sidecar',
+    locale,
+    surfaces: Array.isArray(params.surfaces) ? params.surfaces.slice(0, 64) : [],
+    components: Array.isArray(params.components) ? params.components.slice(0, 128) : [],
+  };
+  let view = panel?.view;
+  if (typeof view === 'function') {
+    try { view = await view(scope, caps); } catch (error) { throw codedError('DSH_GO_VIEW_FAILED', String(error && error.message ? error.message : error)); }
+  }
+  if (view === undefined || view === null) view = dshGoStaticView(record, id);
+  if (view === undefined || view === null) throw codedError('DSH_GO_VIEW_NOT_FOUND', 'no view registered for panel');
+  const data = panel?.data ? await dshGoCollectData(panel.data, scope, caps) : null;
+  return { v: 1, pluginId: record.pluginId, pkg: record.pkg, id, view: JSON.parse(JSON.stringify(view)), data, rev: dshGoRevision };
+}
+
+async function dshGoInvoke(params = {}) {
+  const record = dshGoRecordFor(params);
+  if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
+  const id = dshGoSafeId(params.id || params.contributionId, '');
+  if (!id) throw codedError('DSH_GO_INVOKE_ID_INVALID', 'contribution id is required');
+  const panel = record.panels.get(id);
+  const action = typeof params.action === 'string' ? params.action : '';
+  const handler = action && panel?.actions && typeof panel.actions[action] === 'function'
+    ? panel.actions[action]
+    : record.handlers.get(id);
+  if (typeof handler !== 'function') {
+    const declared = dshGoContributionsSnapshot().plugins.find((item) => item.pluginId === record.pluginId);
+    const staticEffect = declared ? ['composer.actions', 'message.actions', 'composer.tools', 'session.actions']
+      .flatMap((surface) => (Array.isArray(declared.contributes[surface]) ? declared.contributes[surface] : []))
+      .find((entry) => entry && entry.id === id)?.effect : undefined;
+    if (staticEffect !== undefined) return { v: 1, pluginId: record.pluginId, id, effects: Array.isArray(staticEffect) ? staticEffect : [staticEffect] };
+    throw codedError('DSH_GO_HANDLER_NOT_FOUND', 'no handler registered for contribution');
+  }
+  const scope = dshGoParseEventScope(params.scope);
+  if (typeof params.draft === 'string') scope.draft = params.draft.slice(0, 16 * 1024);
+  if (typeof params.clipboard === 'string') scope.clipboard = params.clipboard.slice(0, 16 * 1024);
+  if (typeof params.message === 'string') scope.message = params.message.slice(0, 16 * 1024);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  const event = {
+    surface: typeof params.surface === 'string' ? params.surface : 'composer.actions',
+    id,
+    action: action || undefined,
+    value: params.value,
+    locale: typeof params.locale === 'string' ? params.locale : 'zh-CN',
+    signal: controller.signal,
+  };
+  try {
+    const raw = await Promise.race([
+      Promise.resolve(handler(scope, event)),
+      new Promise((_, reject) => {
+        controller.signal.addEventListener('abort', () => reject(codedError('DSH_GO_INVOKE_TIMEOUT', 'native plugin handler timed out')), { once: true });
+      }),
+    ]);
+    if (raw === undefined || raw === null) return { v: 1, pluginId: record.pluginId, id, effects: [] };
+    const effects = Array.isArray(raw) ? raw : [raw];
+    return { v: 1, pluginId: record.pluginId, id, effects: JSON.parse(JSON.stringify(effects.slice(0, 4))) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function dshGoHook(params = {}) {
+  const action = typeof params.action === 'string' ? params.action : '';
+  if (action === 'before-send') {
+    const text = typeof params.text === 'string' ? params.text : '';
+    for (const record of dshGoHostStore.values()) {
+      for (const handler of record.beforeSendHandlers) {
+        try {
+          const result = await Promise.race([
+            Promise.resolve(handler({ text })),
+            new Promise((resolve) => setTimeout(() => resolve(undefined), 120)),
+          ]);
+          if (result && typeof result === 'object' && result.allow === false) {
+            return { allow: false, warning: typeof result.warning === 'string' ? result.warning : undefined };
+          }
+        } catch {}
+      }
+    }
+    return { allow: true, text };
+  }
+  if (action === 'event') {
+    const name = typeof params.event === 'string' ? params.event : '';
+    const scope = dshGoParseEventScope(params.scope);
+    for (const record of dshGoHostStore.values()) {
+      const handlers = record.eventHandlers.get(name) || [];
+      for (const handler of handlers) {
+        try { await Promise.resolve(handler({ ...scope, event: name })); } catch {}
+      }
+    }
+    return { ok: true };
+  }
+  throw codedError('DSH_GO_HOOK_INVALID', 'unsupported hook action');
+}
+
 const server = http.createServer((req, res) => {
   const pathname = (req.url || '').split('?')[0];
   if (req.method === 'GET' && pathname === '/health') {
@@ -5892,6 +6707,14 @@ const server = http.createServer((req, res) => {
         else send(res, 200, { ok: true, result: { provider: route, models: await llmListModels(route) } });
       } else if (method === 'plugins.reload') {
         send(res, 200, { ok: true, result: await enqueueReload(() => reloadPlugins(params)) });
+      } else if (method === 'dshgo.contributions') {
+        send(res, 200, { ok: true, result: dshGoContributionsSnapshot(params) });
+      } else if (method === 'dshgo.view') {
+        send(res, 200, { ok: true, result: await dshGoView(params) });
+      } else if (method === 'dshgo.invoke') {
+        send(res, 200, { ok: true, result: await dshGoInvoke(params) });
+      } else if (method === 'dshgo.hooks') {
+        send(res, 200, { ok: true, result: await dshGoHook(params) });
       } else if (method === 'node.diagnostics') {
         send(res, 200, { ok: true, result: { runtime: runtimeDiagnostics(), plugins: pluginStates.filter((state) => state.state === 'loaded').length } });
       } else if (method === 'node.logs') {

@@ -600,8 +600,8 @@ internal object EtapPackageLoader {
     const val MAX_SIDECAR_SCRIPT_BYTES = 2 * 1024 * 1024
     const val MAX_SIDECAR_BINARY_BYTES = 8 * 1024 * 1024
     const val MAX_SIDECAR_BUNDLE_FILES = 1024
-    const val MAX_SIDECAR_BUNDLE_BYTES = 24 * 1024 * 1024
-    const val MAX_SIDECAR_TOTAL_BYTES = 32 * 1024 * 1024
+    const val MAX_SIDECAR_BUNDLE_BYTES = 48 * 1024 * 1024
+    const val MAX_SIDECAR_TOTAL_BYTES = 56 * 1024 * 1024
     const val MAX_SIDECAR_CONFIG_BYTES = 8 * 1024
     const val MAX_SIDECAR_TOOLS = 8
     const val MAX_SIDECAR_TIMEOUT_MS = 300_000

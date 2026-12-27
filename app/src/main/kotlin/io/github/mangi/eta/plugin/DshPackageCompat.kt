@@ -38,11 +38,14 @@ internal object DshPackageCompat {
         val generatedPromptCount: Int = 0,
     )
 
-    fun convertIfNeeded(bytes: ByteArray): Conversion {
+    fun convertIfNeeded(bytes: ByteArray, subdirectory: String? = null): Conversion {
         if (bytes.size !in 1..MAX_SOURCE_BYTES) return Conversion(false, bytes)
         val sourceArchive = readEntries(bytes) ?: return Conversion(false, bytes)
-        val entries = sourceArchive.text
-        val binaryEntries = sourceArchive.binary
+        val selectedArchive = if (subdirectory == null) sourceArchive else {
+            selectSubdirectory(sourceArchive, subdirectory) ?: return Conversion(false, bytes)
+        }
+        val entries = selectedArchive.text
+        val binaryEntries = selectedArchive.binary
         val packagePath = entries.keys
             .filter { it == "package.json" || it.endsWith("/package.json") }
             .filterNot { it.contains("node_modules/") }
@@ -62,7 +65,7 @@ internal object DshPackageCompat {
         val version = packageJson.optString("version").trim().takeIf { it.isNotEmpty() } ?: "1.0.0"
         val description = packageJson.optString("description").trim()
         val baseId = sanitizeBase(packageName)
-        val manifestId = "dsh.$baseId".take(MAX_ID_LENGTH).trimEnd('.', '-', '_')
+        val manifestId = pluginIdForPackageName(packageName)
         val idRoot = manifestId.take(40)
 
         val skills = JSONArray()
@@ -679,6 +682,42 @@ internal object DshPackageCompat {
             return runCatching { JSONObject(value) }.getOrNull()
         }
         return value
+    }
+
+    internal fun pluginIdForPackageName(packageName: String): String =
+        "dsh.${sanitizeBase(packageName)}".take(MAX_ID_LENGTH).trimEnd('.', '-', '_')
+
+    private fun selectSubdirectory(source: ArchiveEntries, subdirectory: String): ArchiveEntries? {
+        val clean = subdirectory.trim('/')
+        if (clean.isEmpty() || !isSafeBundlePath(clean)) return null
+        val marker = "/$clean/"
+        val prefixes = LinkedHashSet<String>()
+        prefixes += ""
+        (source.text.keys + source.binary.keys).forEach { path ->
+            val index = path.indexOf(marker)
+            if (index >= 0) prefixes += path.substring(0, index + 1)
+        }
+        val selected = prefixes
+            .filter { "${it}$clean/package.json" in source.text }
+            .sortedBy { it.length }
+        val prefix = selected.firstOrNull() ?: return null
+        val strip = "${prefix}$clean/"
+        val text = LinkedHashMap<String, String>()
+        val binary = LinkedHashMap<String, ByteArray>()
+        source.text.forEach { (path, content) ->
+            if (path.startsWith(strip)) {
+                val relative = path.removePrefix(strip)
+                if (relative.isNotEmpty() && relative.split('/').none { it == ".." || it == "." }) text[relative] = content
+            }
+        }
+        source.binary.forEach { (path, content) ->
+            if (path.startsWith(strip)) {
+                val relative = path.removePrefix(strip)
+                if (relative.isNotEmpty() && relative.split('/').none { it == ".." || it == "." }) binary[relative] = content
+            }
+        }
+        if ("package.json" !in text) return null
+        return ArchiveEntries(text, binary)
     }
 
     private fun sanitizeBase(raw: String): String {

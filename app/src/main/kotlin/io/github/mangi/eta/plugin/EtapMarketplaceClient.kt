@@ -189,6 +189,57 @@ class EtapMarketplaceRemoteClient(
         return EtapRegistryCatalogDocument(raw, EtapRegistryCatalogParser.parse(raw))
     }
 
+    /** Bounded HTTPS fetch with public-only DNS, shared by the DSH Go market client. */
+    suspend fun fetchPublicBytes(
+        url: String,
+        maxBytes: Long,
+        accept: String = "application/json, application/octet-stream",
+    ): ByteArray {
+        val uri = runCatching { java.net.URI(url) }.getOrNull()
+        require(uri != null && uri.scheme.equals("https", true) && uri.host != null &&
+            uri.rawUserInfo == null && uri.rawFragment == null) { "REGISTRY_REMOTE_SOURCE_INVALID" }
+        val request = Request.Builder().url(url).get().header("Accept", accept).build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = safeClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, failure: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(
+                            EtapMarketplaceDownloadException("REGISTRY_NETWORK_FAILED:${failure.javaClass.simpleName}"),
+                        )
+                    }
+                }
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    try {
+                        response.use {
+                            if (!it.isSuccessful) throw EtapMarketplaceDownloadException("REGISTRY_HTTP_${it.code}")
+                            val body = it.body
+                            if (body.contentLength() > maxBytes) throw EtapMarketplaceDownloadException("REGISTRY_RESPONSE_TOO_LARGE")
+                            val initialSize = minOf(body.contentLength().coerceAtLeast(0), maxBytes).toInt()
+                            val output = ByteArrayOutputStream(initialSize)
+                            body.byteStream().use { input ->
+                                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                var total = 0L
+                                while (true) {
+                                    if (!continuation.isActive) throw CancellationException("REGISTRY_REQUEST_CANCELLED")
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    if (total > maxBytes) throw EtapMarketplaceDownloadException("REGISTRY_RESPONSE_TOO_LARGE")
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                            if (continuation.isActive) continuation.resume(output.toByteArray())
+                        }
+                    } catch (failure: Throwable) {
+                        if (continuation.isActive) continuation.resumeWithException(failure)
+                    }
+                }
+            })
+        }
+    }
+
     suspend fun fetchArchive(candidate: EtapRegistryCandidate): ByteArray {
         val source = candidate.effectiveArchiveSource
         val archive = when (source.kind) {
@@ -212,11 +263,15 @@ class EtapMarketplaceRemoteClient(
     suspend fun fetchNpmEtapArchive(reference: String): ByteArray =
         fetchNpmArchive(EtapNpmPackageReference.parse(reference))
 
-    suspend fun resolveAndFetchPluginArchive(reference: String): ByteArray = when {
-        reference.startsWith("npm+https://") -> fetchNpmEtapArchive(reference)
-        reference.startsWith("npm:") -> fetchNpmPackageArchive(reference.removePrefix("npm:"))
-        isGitHubRepositoryReference(reference) -> fetchGitHubReleaseArchive(reference)
-        else -> fetchRemoteEtapArchive(reference)
+    suspend fun resolveAndFetchPluginArchive(reference: String): ByteArray {
+        val archive = when {
+            reference.startsWith("npm+https://") -> fetchNpmEtapArchive(reference)
+            reference.startsWith("npm:") -> fetchNpmPackageArchive(reference.removePrefix("npm:"))
+            isGitHubRepositoryReference(reference) -> fetchGitHubReleaseArchive(reference)
+            else -> fetchRemoteEtapArchive(reference)
+        }
+        val converted = DshPackageCompat.convertIfNeeded(archive)
+        return if (converted.converted) converted.bytes else archive
     }
 
     private suspend fun fetchGitHubReleaseArchive(reference: String): ByteArray {
@@ -251,12 +306,12 @@ class EtapMarketplaceRemoteClient(
         val dist = entry.optJSONObject("dist") ?: error("ETAP_NPM_DIST_MISSING")
         val tarballUrl = dist.optString("tarball").takeIf(String::isNotBlank) ?: error("ETAP_NPM_TARBALL_MISSING")
         val integrity = dist.optString("integrity").takeIf(String::isNotBlank) ?: error("ETAP_NPM_INTEGRITY_MISSING")
-        val tarball = fetchBytes(tarballUrl, 8 * 1024 * 1024L)
+        val tarball = fetchBytes(tarballUrl, DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)
         requireNpmIntegrity(tarball, integrity)
-        return extractUniqueEtapFromTarGzip(tarball)
+        return extractUniqueEtapFromTarGzip(tarball) ?: tarball
     }
 
-    private fun extractUniqueEtapFromTarGzip(bytes: ByteArray): ByteArray {
+    private fun extractUniqueEtapFromTarGzip(bytes: ByteArray): ByteArray? {
         val matches = mutableListOf<ByteArray>()
         GZIPInputStream(ByteArrayInputStream(bytes)).use { input ->
             val header = ByteArray(512)
@@ -267,15 +322,15 @@ class EtapMarketplaceRemoteClient(
                 val size = parseTarSize(header, 124)
                 val type = header[156].toInt().toChar()
                 require(type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
-                require(size in 0..(8 * 1024 * 1024L)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
+                require(size in 0..(DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
                 require(type != '5' || size == 0L) { "ETAP_NPM_ENTRY_INVALID" }
                 val isEntry = name == "package/eta.etap" || name == "eta.etap"
                 if (type != '5' && isEntry) matches += readExact(input, size.toInt()) else skipExact(input, size)
                 skipExact(input, (512 - (size % 512)) % 512)
             }
         }
-        require(matches.size == 1) { "ETAP_NPM_ENTRY_REQUIRED_OR_AMBIGUOUS" }
-        return matches.single()
+        require(matches.size <= 1) { "ETAP_NPM_ENTRY_AMBIGUOUS" }
+        return matches.singleOrNull()
     }
 
     internal fun isGitHubRepositoryReference(reference: String): Boolean = runCatching {
@@ -352,7 +407,7 @@ class EtapMarketplaceRemoteClient(
                 val size = parseTarSize(header, 124)
                 val type = header[156].toInt().toChar()
                 require(type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
-                require(size in 0..(8 * 1024 * 1024L)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
+                require(size in 0..(DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
                 require(type != '5' || size == 0L) { "ETAP_NPM_ENTRY_INVALID" }
                 val data = if (type != '5' && name == entryPath) readExact(input, size.toInt()) else null
                 if (data != null) {

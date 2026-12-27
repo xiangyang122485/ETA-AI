@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -192,11 +193,20 @@ private fun readSnapshot(): PluginSnapshot {
 internal fun PluginMarketScreen(
     onBack: () -> Unit,
 ) {
-    PluginSettingsScreen(
-        onBack = onBack,
-        onOpenPage = {},
-        marketOnly = true,
-    )
+    var showEtapRegistry by rememberSaveable { mutableStateOf(false) }
+    if (showEtapRegistry) {
+        PluginSettingsScreen(
+            onBack = onBack,
+            onOpenPage = {},
+            onOpenDshGoMarket = { showEtapRegistry = false },
+            marketOnly = true,
+        )
+    } else {
+        DshGoMarketScreen(
+            onBack = onBack,
+            onOpenEtapRegistry = { showEtapRegistry = true },
+        )
+    }
 }
 
 @Composable
@@ -217,6 +227,7 @@ internal fun PluginSettingsScreen(
     onOpenPage: (String) -> Unit,
     onOpenRuntimeMarket: (String) -> Unit = {},
     onOpenMarket: () -> Unit = {},
+    onOpenDshGoMarket: (() -> Unit)? = null,
     marketOnly: Boolean = false,
     initialSettingsTarget: String? = null,
 ) {
@@ -785,6 +796,14 @@ internal fun PluginSettingsScreen(
         title = if (marketOnly) stringResource(R.string.plugins_market_title) else stringResource(R.string.route_plugins),
         onBack = onBack,
         itemSpacing = 12.dp,
+        actions = {
+            if (marketOnly && onOpenDshGoMarket != null) {
+                EtaTextButton(
+                    text = "DSH Go 市场",
+                    onClick = onOpenDshGoMarket,
+                )
+            }
+        },
         overlay = {
             if (addPluginDialog) {
                 EtaWindowDialog(
