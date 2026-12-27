@@ -41,6 +41,7 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
 import io.github.mangi.eta.plugin.ContextSourceDescriptor
 import io.github.mangi.eta.ui.model.AgentModelOptionUi
+import io.github.mangi.eta.ui.components.chat.DshGoSessionActionsSection
 import io.github.mangi.eta.ui.model.latestContextUsage
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -51,6 +52,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun ConversationInfoPane(
     title: String?,
+    sessionId: String? = null,
     model: AgentModelOptionUi?,
     messages: List<AgentChatMessageUi>,
     isStreaming: Boolean,
@@ -146,6 +148,9 @@ internal fun ConversationInfoPane(
                         value = model?.displayName ?: stringResource(R.string.conversation_model_unconfigured),
                         onClick = onOpenModels,
                     )
+                }
+                if (!sessionId.isNullOrBlank()) {
+                    DshGoSessionActionsSection(ownerId = "dshgo-chat-ui", sessionId = sessionId)
                 }
             } else {
                 if (pages.isEmpty() && features.isEmpty() && workflows.isEmpty() && contextSources.isEmpty()) {

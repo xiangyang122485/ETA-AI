@@ -228,6 +228,7 @@ internal fun AgentAppShell(
                 rightPanel = {
                     ConversationInfoPane(
                         title = homeTitle,
+                        sessionId = conversationPaneState?.selectedConversationId,
                         model = homeModelPickerState?.selectedModel,
                         messages = homeMessages,
                         isStreaming = isHomeStreaming,

@@ -782,3 +782,141 @@ internal fun DshGoMessageActionsRow(
     }
 }
 
+/** 会话信息面板里的 DSH Go 原生 `session.actions` 入口。 */
+@Composable
+internal fun DshGoSessionActionsSection(
+    ownerId: String,
+    sessionId: String?,
+    modifier: Modifier = Modifier,
+) {
+    val actions = rememberDshGoSurfaceActions(ownerId, "session.actions")
+    if (actions.isEmpty() || sessionId.isNullOrBlank()) return
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var panelTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+
+    fun applyEffect(effect: JSONObject, pluginId: String) {
+        when (effect.optString("type")) {
+            "toast" -> Toast.makeText(context, effect.optString("text"), Toast.LENGTH_SHORT).show()
+            "insert", "copy" -> {
+                val text = effect.optString("text")
+                if (text.isNotEmpty()) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Eta 插件", text))
+                    Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                }
+            }
+            "link" -> {
+                val url = effect.optString("url")
+                if (url.startsWith("https://")) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                        .onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+                }
+            }
+            "open" -> {
+                val page = effect.optString("page")
+                if (page.startsWith("panel:")) {
+                    val target = page.removePrefix("panel:")
+                    if (target.isNotBlank()) panelTarget = Triple(pluginId, target, "插件面板")
+                }
+            }
+            "command" -> Toast.makeText(context, "插件命令：${effect.optString("name").take(40)}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun runAction(action: DshGoChatAction) {
+        val staticEffects = dshGoEffectsOf(action.effect)
+        if (staticEffects.isNotEmpty()) {
+            staticEffects.forEach { effect ->
+                val normalized = if (effect.has("type")) effect else {
+                    val keys = effect.keys()
+                    if (!keys.hasNext()) return@forEach
+                    val key = keys.next()
+                    JSONObject().put("type", key).put("text", effect.opt(key)?.toString().orEmpty()).apply {
+                        if (key == "open") put("page", effect.optString(key))
+                        if (key == "link") put("url", effect.optString(key))
+                        if (key == "command") {
+                            val value = effect.opt(key)
+                            if (value is JSONObject) { put("name", value.optString("name")); put("args", value.optString("args")) }
+                            else put("name", value?.toString().orEmpty())
+                        }
+                    }
+                }
+                applyEffect(normalized, action.pluginId)
+            }
+            return
+        }
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    DshGoNativeBridge.invoke(
+                        ownerId = ownerId,
+                        pluginId = action.pluginId,
+                        contributionId = action.id,
+                        surface = "session.actions",
+                        scope = JSONObject().put("sessionId", sessionId),
+                        clipboard = clipboardText(context),
+                    )
+                }
+            }
+            result.onSuccess { effects ->
+                for (index in 0 until effects.length()) {
+                    effects.optJSONObject(index)?.let { applyEffect(it, action.pluginId) }
+                }
+            }.onFailure { failure ->
+                Toast.makeText(context, "插件动作失败：${failure.message?.take(60)}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(text = "插件会话动作", style = MiuixTheme.textStyles.title3)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            actions.forEach { action ->
+                Text(
+                    text = action.label.take(12),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                        .clickable { runAction(action) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+
+    panelTarget?.let { panel ->
+        val (pluginId, panelId, title) = panel
+        EtaWindowDialog(
+            show = true,
+            title = title,
+            summary = "DSH Go 原生插件界面",
+            onDismissRequest = { panelTarget = null },
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+            ) {
+                DshGoPanelView(
+                    ownerId = ownerId,
+                    pluginId = pluginId,
+                    panelId = panelId,
+                    scope = JSONObject().put("sessionId", sessionId),
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                DialogActions(
+                    confirmText = "关闭",
+                    onCancel = { panelTarget = null },
+                    onConfirm = { panelTarget = null },
+                )
+            }
+        }
+    }
+}
+
