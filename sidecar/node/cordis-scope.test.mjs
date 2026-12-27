@@ -291,6 +291,8 @@ test('real DSH plugin APIs: systemPrompt orders, zod config, userInteraction bri
 import { UserInteractionError } from "@deepseek-ai/dsh-user-interaction";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { assertSubagentMaxDepth, settleRun } from "@deepseek-ai/dsh-subagent";
+import { DSH_ENV_PREFIX, parseExitStatus } from "@deepseek-ai/dsh-bash";
+import { canonicalPath, ESCALATION_TARGETS, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";
 export const inject = ["tools", "systemPrompt"];
 export const Config = z.object({ allowParallelInProgress: z.boolean().required() });
 export function apply(ctx) {
@@ -317,6 +319,25 @@ export function apply(ctx) {
       assertSubagentMaxDepth(2);
       const settled = await settleRun(await ctx.subagents.start("demo-provider", { label: "probe", prompt: [] }));
       return { text: settled.output[0].text, providerEvents };
+    },
+  }));
+  ctx.tools.register(defineTool({
+    name: "bash_probe",
+    description: "probe bash seam and sandbox shims",
+    parameters: {},
+    execute: async () => {
+      validateEscalationArgs({});
+      const result = await ctx.bash.run(ctx.bash.resolve({ command: "printf ok-bash", timeoutMs: 5000 }));
+      return {
+        text: result.stdout.text,
+        exitCode: result.exitCode,
+        prefix: DSH_ENV_PREFIX,
+        parsedExit: parseExitStatus("body\\n[exit code: 3]").exitCode,
+        canonical: canonicalPath("relative"),
+        targets: ESCALATION_TARGETS.length,
+        marker: sandboxDenialMarker("workspace-write"),
+        env: ctx.bashEnv.collect({}),
+      };
     },
   }));
   ctx.systemPrompt.section({ name: "real:dynamic", order, text: (context) => context.agent ? "dynamic section" : "" });
@@ -368,6 +389,16 @@ export function apply() {}`,
     const subagent = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'subagent_probe', args: {} });
     assert.equal(subagent.ok, true, JSON.stringify(subagent));
     assert.deepEqual(subagent.result, { text: 'subagent ok probe', providerEvents: 1 });
+    const bash = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'bash_probe', args: {} });
+    assert.equal(bash.ok, true, JSON.stringify(bash));
+    assert.equal(bash.result.text, 'ok-bash');
+    assert.equal(bash.result.exitCode, 0);
+    assert.equal(bash.result.prefix, 'DSH_');
+    assert.equal(bash.result.parsedExit, 3);
+    assert.equal(bash.result.canonical, 'relative');
+    assert.equal(bash.result.targets, 0);
+    assert.match(bash.result.marker, /sandbox: file access denied/);
+    assert.deepEqual(bash.result.env, {});
   } finally {
     await sidecar.stop();
     fs.rmSync(root, { recursive: true, force: true });

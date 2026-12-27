@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
 function argValue(name, fallback) {
@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1512,6 +1512,77 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     }
     return total;
   };
+  const bashService = {
+    sandboxMode: undefined,
+    resolve(request) {
+      const req = request || {};
+      let workdir = typeof req.workdir === 'string' && req.workdir ? req.workdir : process.cwd();
+      if (!path.isAbsolute(workdir)) workdir = path.resolve(process.cwd(), workdir);
+      return { ...req, workdir };
+    },
+    async run(request) {
+      const req = request || {};
+      const command = typeof req.command === 'string' ? req.command : '';
+      if (!command.trim()) throw codedError('BASH_COMMAND_INVALID', 'command is required');
+      const timeoutMs = Math.min(Math.max(1, Number(req.timeoutMs) || 120000), 300000);
+      const workdir = typeof req.workdir === 'string' && req.workdir ? req.workdir : process.cwd();
+      const env = { ...process.env };
+      if (req.dshEnv && typeof req.dshEnv === 'object') {
+        for (const [key, value] of Object.entries(req.dshEnv)) {
+          if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') env[key] = String(value);
+        }
+      }
+      return await new Promise((resolve, reject) => {
+        let child;
+        try {
+          child = spawn('bash', ['-c', command], { cwd: workdir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        } catch (error) { reject(error); return; }
+        const MAX_BYTES = 256 * 1024;
+        let outLen = 0, errLen = 0, outTruncated = false, errTruncated = false;
+        const outChunks = [], errChunks = [];
+        let timedOut = false, aborted = false, settled = false;
+        const killChild = () => { try { child.kill('SIGKILL'); } catch {} };
+        const timer = setTimeout(() => { timedOut = true; killChild(); }, timeoutMs);
+        const onAbort = () => { aborted = true; killChild(); };
+        if (req.signal) {
+          if (req.signal.aborted) onAbort();
+          else req.signal.addEventListener('abort', onAbort, { once: true });
+        }
+        const finish = () => { clearTimeout(timer); if (req.signal) req.signal.removeEventListener('abort', onAbort); };
+        child.stdout.on('data', (chunk) => {
+          const room = MAX_BYTES - outLen;
+          if (room <= 0) { outTruncated = true; return; }
+          if (chunk.length > room) { outChunks.push(chunk.subarray(0, room)); outLen += room; outTruncated = true; }
+          else { outChunks.push(chunk); outLen += chunk.length; }
+        });
+        child.stderr.on('data', (chunk) => {
+          const room = MAX_BYTES - errLen;
+          if (room <= 0) { errTruncated = true; return; }
+          if (chunk.length > room) { errChunks.push(chunk.subarray(0, room)); errLen += room; errTruncated = true; }
+          else { errChunks.push(chunk); errLen += chunk.length; }
+        });
+        child.on('error', (error) => { if (settled) return; settled = true; finish(); reject(error); });
+        child.on('close', (code, signal) => {
+          if (settled) return; settled = true; finish();
+          resolve({
+            exitCode: typeof code === 'number' ? code : 0,
+            signal: signal || null,
+            timedOut,
+            aborted,
+            timeoutMs,
+            stdout: { text: Buffer.concat(outChunks).toString('utf8'), truncated: outTruncated },
+            stderr: { text: Buffer.concat(errChunks).toString('utf8'), truncated: errTruncated },
+          });
+        });
+      });
+    },
+  };
+  const bashEnvService = {
+    collect(exec) {
+      const cwd = exec && exec.agent && exec.agent.session && exec.agent.session.header ? exec.agent.session.header.cwd : undefined;
+      return typeof cwd === 'string' && cwd ? { DSH_WORKING_DIRECTORY: cwd } : {};
+    },
+  };
   const tokenMeterService = {
     estimateText(text) { return Math.max(1, Math.ceil(String(text || '').length / 4)); },
     estimateMessage(message) {
@@ -1521,7 +1592,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     estimateContent(content) { return Math.max(1, Math.ceil(countTextChars(content) / 4)); },
   };
 
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -1999,7 +2070,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -2669,6 +2740,10 @@ const DSH_USER_INTERACTION_SHIM_ESM = "\nclass UserInteractionError extends Erro
 const DSH_USER_INTERACTION_SHIM_CJS = "'use strict';\n\nclass UserInteractionError extends Error {\n  constructor(message, code) { super(message || 'user interaction error'); this.name = 'UserInteractionError'; this.code = code || 'USER_INTERACTION_ERROR'; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'UserInteractionError' && typeof value.code === 'string'); }\n}\nconst USER_INTERACTION_CANCELLED = 'ASK_CANCELLED';\nclass UserInteractionService {\n  constructor(ctx) { this.ctx = ctx; this.name = 'userInteraction'; }\n  ask(request) {\n    if (this.ctx && this.ctx.userInteraction && typeof this.ctx.userInteraction.ask === 'function') return this.ctx.userInteraction.ask(request);\n    return Promise.reject(new UserInteractionError('user interaction is unavailable', 'ASK_UNAVAILABLE'));\n  }\n}\nUserInteractionService.inject = [];\nUserInteractionService.Config = {};\n\nmodule.exports = UserInteractionService;\nmodule.exports.UserInteractionError = UserInteractionError;\nmodule.exports.USER_INTERACTION_CANCELLED = USER_INTERACTION_CANCELLED;\nmodule.exports.UserInteractionService = UserInteractionService;\nmodule.exports.default = UserInteractionService;\n";
 const DSH_COMPACT_SHIM_ESM = "\nclass ManualCompactionError extends Error {\n  constructor(message, code) { super(message || 'manual compaction failed'); this.name = 'ManualCompactionError'; this.code = code || 'busy'; }\n}\nclass CompactionEngine { constructor(ctx) { this.ctx = ctx; this.name = 'compaction'; } async compactNow() { throw new ManualCompactionError('manual compaction is unavailable in the sidecar', 'busy'); } }\nCompactionEngine.inject = [];\nCompactionEngine.Config = {};\n\nexport { ManualCompactionError, CompactionEngine };\nexport default CompactionEngine;\n";
 const DSH_COMPACT_SHIM_CJS = "'use strict';\n\nclass ManualCompactionError extends Error {\n  constructor(message, code) { super(message || 'manual compaction failed'); this.name = 'ManualCompactionError'; this.code = code || 'busy'; }\n}\nclass CompactionEngine { constructor(ctx) { this.ctx = ctx; this.name = 'compaction'; } async compactNow() { throw new ManualCompactionError('manual compaction is unavailable in the sidecar', 'busy'); } }\nCompactionEngine.inject = [];\nCompactionEngine.Config = {};\n\nmodule.exports = CompactionEngine;\nmodule.exports.ManualCompactionError = ManualCompactionError;\nmodule.exports.CompactionEngine = CompactionEngine;\nmodule.exports.default = CompactionEngine;\n";
+const DSH_SANDBOX_SHIM_ESM = "\nconst ESCALATION_TARGETS = Object.freeze([]);\nfunction canonicalPath(value) { return typeof value === 'string' ? value : String(value || ''); }\nfunction escalationHintMarker(subject) { return '[escalation unavailable for ' + String(subject || 'operation') + ']'; }\nfunction sandboxDenialMarker(mode) { return '[sandbox: file access denied under ' + String(mode || 'restricted') + ' mode]'; }\nfunction validateEscalationArgs(args) { if (args && args.sandbox_permissions !== undefined) throw new Error('sandbox escalation is not available in this composition'); }\nasync function approveEscalation() { throw new Error('sandbox escalation is unavailable in the sidecar'); }\n\nexport { ESCALATION_TARGETS, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs, approveEscalation };\nexport default { ESCALATION_TARGETS, approveEscalation };\n";
+const DSH_SANDBOX_SHIM_CJS = "'use strict';\n\nconst ESCALATION_TARGETS = Object.freeze([]);\nfunction canonicalPath(value) { return typeof value === 'string' ? value : String(value || ''); }\nfunction escalationHintMarker(subject) { return '[escalation unavailable for ' + String(subject || 'operation') + ']'; }\nfunction sandboxDenialMarker(mode) { return '[sandbox: file access denied under ' + String(mode || 'restricted') + ' mode]'; }\nfunction validateEscalationArgs(args) { if (args && args.sandbox_permissions !== undefined) throw new Error('sandbox escalation is not available in this composition'); }\nasync function approveEscalation() { throw new Error('sandbox escalation is unavailable in the sidecar'); }\n\nmodule.exports = { ESCALATION_TARGETS, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs, approveEscalation };\nmodule.exports.default = module.exports;\n";
+const DSH_BASH_SHIM_ESM = "\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nexport { DSH_ENV_PREFIX, parseExitStatus };\nexport default { DSH_ENV_PREFIX, parseExitStatus };\n";
+const DSH_BASH_SHIM_CJS = "'use strict';\n\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nmodule.exports = { DSH_ENV_PREFIX, parseExitStatus };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -2699,6 +2774,9 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-user-interaction', esm: DSH_USER_INTERACTION_SHIM_ESM, cjs: DSH_USER_INTERACTION_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-compact', esm: DSH_COMPACT_SHIM_ESM, cjs: DSH_COMPACT_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-compaction', esm: DSH_COMPACT_SHIM_ESM, cjs: DSH_COMPACT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-sandbox', esm: DSH_SANDBOX_SHIM_ESM, cjs: DSH_SANDBOX_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-bash', esm: DSH_BASH_SHIM_ESM, cjs: DSH_BASH_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-shell', esm: DSH_BASH_SHIM_ESM, cjs: DSH_BASH_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {
