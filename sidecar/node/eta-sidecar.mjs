@@ -3775,6 +3775,21 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         schemas(_scope) {
           return Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
         },
+        include(registry) {
+          if (!registry || typeof registry !== 'object') throw codedError('PLUGIN_TOOL_INVALID', 'tool include expects a registry');
+          if (!Array.isArray(node.includedToolRegistries)) node.includedToolRegistries = [];
+          node.includedToolRegistries.push(registry);
+          return () => {
+            const index = node.includedToolRegistries.indexOf(registry);
+            if (index >= 0) node.includedToolRegistries.splice(index, 1);
+          };
+        },
+        setRoot(root) {
+          if (!root || typeof root !== 'object') throw codedError('PLUGIN_TOOL_INVALID', 'tool root must be a registry');
+          const previous = node.toolRoot || null;
+          node.toolRoot = root;
+          return () => { if (node.toolRoot === root) node.toolRoot = previous; };
+        },
         guard(guard) {
           if (typeof guard !== 'function') throw codedError('PLUGIN_TOOL_INVALID', 'tool guard must be a function');
           let active = true;
@@ -4780,6 +4795,8 @@ const DSH_TERMINAL_SHIM_ESM = "function TerminalSessionId(value) { return value 
 const DSH_TERMINAL_SHIM_CJS = "'use strict';\nfunction TerminalSessionId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { TerminalSessionId };\nmodule.exports.default = module.exports;\n";
 const DSH_AGENT_TEAM_SHIM_ESM = "function TeamTaskId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { TeamTaskId };\nexport default { TeamTaskId };\n";
 const DSH_AGENT_TEAM_SHIM_CJS = "'use strict';\nfunction TeamTaskId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { TeamTaskId };\nmodule.exports.default = module.exports;\n";
+const DSH_OFFICE_KIT_SHIM_ESM = "class OfficeKitError extends Error {\n  constructor(code, message, options) {\n    const text = typeof message === 'string' && message ? message : (typeof code === 'string' ? code : 'office kit error');\n    super(text, options && options.cause !== undefined ? { cause: options.cause } : undefined);\n    this.name = 'OfficeKitError';\n    this.code = typeof code === 'string' ? code : 'failed';\n  }\n}\nexport { OfficeKitError };\nexport default { OfficeKitError };\n";
+const DSH_OFFICE_KIT_SHIM_CJS = "'use strict';\nclass OfficeKitError extends Error {\n  constructor(code, message, options) {\n    const text = typeof message === 'string' && message ? message : (typeof code === 'string' ? code : 'office kit error');\n    super(text, options && options.cause !== undefined ? { cause: options.cause } : undefined);\n    this.name = 'OfficeKitError';\n    this.code = typeof code === 'string' ? code : 'failed';\n  }\n}\nmodule.exports = { OfficeKitError };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -4827,6 +4844,7 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-goal', esm: DSH_GOAL_SHIM_ESM, cjs: DSH_GOAL_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-terminal', esm: DSH_TERMINAL_SHIM_ESM, cjs: DSH_TERMINAL_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-agent-team', esm: DSH_AGENT_TEAM_SHIM_ESM, cjs: DSH_AGENT_TEAM_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-office-kit', esm: DSH_OFFICE_KIT_SHIM_ESM, cjs: DSH_OFFICE_KIT_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {

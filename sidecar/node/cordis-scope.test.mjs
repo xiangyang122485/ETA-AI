@@ -1334,3 +1334,24 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('tools facade accepts root registries and included agent registries', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-tools-root-'));
+  writePlugin(root, 'tools.root.probe', {
+    'index.mjs': `export const inject = ['tools'];
+export function apply(ctx) {
+  const disposeInclude = ctx.tools.include({ get() { return undefined; }, getAll() { return []; } });
+  const disposeRoot = ctx.tools.setRoot({ register() { return () => {}; }, get() { return undefined; }, getAll() { return []; } });
+  ctx.tools.register({ name: 'root_probe', description: 'root probe', parameters: {}, execute: () => ({ ok: true, included: typeof disposeInclude === 'function', root: typeof disposeRoot === 'function' }) });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'tools.root.probe', tool: 'root_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.result, { ok: true, included: true, root: true });
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
