@@ -2409,29 +2409,40 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   function createFiberObject(node) {
     let resolveFn;
     let rejectFn;
+    let resolveAwait;
+    let rejectAwait;
     let settled = false;
     const promise = new Promise((resolve, reject) => { resolveFn = resolve; rejectFn = reject; });
     promise.catch(() => {});
+    const awaitPromise = new Promise((resolve, reject) => { resolveAwait = resolve; rejectAwait = reject; });
+    awaitPromise.catch(() => {});
     const fiber = {
       name: node.meta.name,
       config: node.config,
       ctx: node.ctx,
       status: 'pending',
+      state: 0,
+      inject: {},
+      parent: null,
+      fiber: null,
       dispose: async () => {
         disposeNode(node);
+        fiber.state = 4;
+        fiber.status = 'disposed';
         if (!settled) {
           settled = true;
-          fiber.status = 'disposed';
           rejectFn(codedError('PLUGIN_DISPOSED', 'plugin fiber disposed'));
         }
+        resolveAwait(fiber);
       },
-      then: (onFulfilled, onRejected) => promise.then(onFulfilled, onRejected),
-      catch: (onRejected) => promise.catch(onRejected),
-      finally: (onFinally) => promise.finally(onFinally),
+      await: () => awaitPromise,
+      _markPending: () => { resolveAwait(fiber); },
       _resolve: () => {
         if (settled) return;
         settled = true;
         fiber.status = 'active';
+        fiber.state = 2;
+        resolveAwait(fiber);
         resolveFn({
           ctx: node.ctx,
           config: node.config,
@@ -2445,9 +2456,12 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         if (settled) return;
         settled = true;
         fiber.status = 'failed';
+        fiber.state = 5;
+        rejectAwait(error);
         rejectFn(error);
       },
     };
+    fiber.fiber = fiber;
     return fiber;
   }
 
@@ -2547,6 +2561,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       const missing = required.filter((name) => !canResolveServiceForNode(node, name));
       if (missing.length > 0) {
         deferredInjects.push({ kind: 'plugin', node, target, applyFn, required, optional });
+        if (node.fiber) node.fiber._markPending();
         return;
       }
     }
@@ -2607,12 +2622,28 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       dispatch: () => [],
     };
     const reflectFacade = {
-      get(name, strict) {
-        if (!isAllowedService(name)) {
-          if (strict === false) return undefined;
-          throw codedError('PLUGIN_SERVICE_UNDECLARED', `service not declared: ${name}`);
+      get store() {
+        const store = {};
+        const ownerFiber = node.fiber || rootNode.fiber;
+        const names = new Set(CORDIS_SERVICES);
+        for (const key of provided.keys()) names.add(key);
+        for (const key of serviceValues.keys()) names.add(key);
+        const ownerByKey = new Map();
+        const visitOwners = (current) => {
+          if (!current) return;
+          if (current.fiber) for (const record of current.providedRecords) ownerByKey.set(record.key, current.fiber);
+          for (const child of current.children) visitOwners(child);
+        };
+        visitOwners(rootNode);
+        for (const name of names) {
+          if (!isAllowedService(name) || !canResolveServiceForNode(node, name)) continue;
+          store[Symbol.for(`eta.service.${name}`)] = { name, fiber: ownerByKey.get(serviceKeyForNode(node, name)) || ownerFiber };
         }
-        const resolved = resolveServiceForNode(node, name, { strict: strict !== false });
+        return store;
+      },
+      get(name, _strict) {
+        if (!isAllowedService(name)) return undefined;
+        const resolved = resolveServiceForNode(node, name, { strict: false });
         return resolved.found ? resolved.value : undefined;
       },
       set(name, value) { return node.ctx.provide(name, value); },
@@ -2635,6 +2666,16 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       plugin: (plugin, config) => node.ctx.plugin(plugin, config),
       inject: (deps, callback) => node.ctx.inject(deps, callback),
       get: (name) => node.ctx.get(name),
+      values() {
+        const fibers = [];
+        const visit = (current) => {
+          if (!current) return;
+          if (current.fiber) fibers.push(current.fiber);
+          for (const child of current.children) visit(child);
+        };
+        visit(rootNode);
+        return [{ fibers }];
+      },
     };
     const target = {
       pluginId: meta.id,
@@ -2675,7 +2716,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       },
       set(service, value) { return node.ctx.provide(service, value); },
       service(service) { return resolveServiceForNode(node, service, { strict: true }).value; },
-      get(service) { return resolveServiceForNode(node, service, { strict: true }).value; },
+      get(service) { return resolveServiceForNode(node, service, { strict: false }).value; },
       extend(metaOverrides) {
         const child = createNode(node, { meta: metaOverrides && typeof metaOverrides === 'object' ? metaOverrides : {} });
         return child.ctx;
@@ -2717,6 +2758,9 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           config: childConfig,
         });
         const fiber = createFiberObject(childNode);
+        const nestedInject = cordisInjectSpec(target);
+        fiber.inject = Object.fromEntries([...nestedInject.required, ...nestedInject.optional].map((name) => [name, null]));
+        fiber.parent = node.fiber || rootNode.fiber || fiber;
         childNode.fiber = fiber;
         launchNestedPlugin(childNode, target, applyFn);
         return fiber;
@@ -2894,6 +2938,8 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     useArrays: true,
   });
   rootFiber = createFiberObject(rootNode);
+  rootFiber.parent = rootFiber;
+  rootFiber.inject = Object.fromEntries([...moduleInject.required, ...moduleInject.optional].map((name) => [name, null]));
   rootNode.fiber = rootFiber;
   rootNode.ctx.fiber = rootFiber;
   for (const name of [...moduleInject.required, ...moduleInject.optional]) {

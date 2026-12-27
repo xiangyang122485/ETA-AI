@@ -110,8 +110,7 @@ test('cordis isolate, extend, intercept and nested fiber lifecycle work', async 
   ctx.tools.register({ name: 'dispose_child', description: 'dispose child fiber', parameters: {}, execute: async () => {
     await activeChild.dispose();
     const toolGone = ctx.tools.list().every((tool) => tool.name !== 'child_tool');
-    let svcGone = false;
-    try { ctx.get('childSvc'); } catch (error) { svcGone = error.code === 'PLUGIN_SERVICE_UNAVAILABLE'; }
+    const svcGone = ctx.get('childSvc') === undefined;
     return { toolGone, svcGone };
   } });
 }`,
@@ -628,6 +627,64 @@ export function apply(ctx) {
     const after = await sidecar.rpc('plugins.invokeTool', { plugin: 'compact.caller', tool: 'run_compact', args: {} });
     assert.equal(after.ok, true, JSON.stringify(after));
     assert.equal(after.result.ok.kind, 'success');
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cordis fiber.await/inject/state and reflect/registry introspection stay aligned with official semantics', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-cordis-fiber-'));
+  writePlugin(root, 'fiber.probe', {
+    'index.mjs': `export const inject = ['tools'];
+export async function apply(ctx) {
+  const child = ctx.plugin({
+    name: 'fiber-child',
+    inject: ['tools'],
+    apply(childCtx) {
+      childCtx.tools.register({ name: 'fiber_child_tool', description: 'child tool', parameters: {}, execute: () => 'child-ok' });
+    },
+  });
+  const settledChild = await child.await();
+  const waiting = ctx.plugin({ name: 'fiber-waiting', inject: ['late-svc'], apply() {} });
+  const settledWaiting = await waiting.await();
+  ctx.tools.register({
+    name: 'fiber_probe', description: 'probe fiber API', parameters: {},
+    execute: () => ({
+      sameChild: settledChild === child,
+      childState: child.state,
+      childStatus: child.status,
+      childInject: Object.keys(child.inject),
+      thenable: typeof child.then,
+      waitingSame: settledWaiting === waiting,
+      waitingState: waiting.state,
+      waitingInject: Object.keys(waiting.inject),
+      storeNames: Object.getOwnPropertySymbols(ctx.reflect.store).map((key) => ctx.reflect.store[key].name),
+      registryFibers: [...ctx.registry.values()].flatMap((runtime) => runtime.fibers).map((fiber) => fiber.name),
+      childToolVisible: ctx.tools.has('fiber_child_tool'),
+      missingService: ctx.get('late-svc') === undefined,
+    }),
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'fiber.probe', tool: 'fiber_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.sameChild, true);
+    assert.equal(result.result.childState, 2);
+    assert.equal(result.result.childStatus, 'active');
+    assert.deepEqual(result.result.childInject, ['tools']);
+    assert.equal(result.result.thenable, 'undefined');
+    assert.equal(result.result.waitingSame, true);
+    assert.equal(result.result.waitingState, 0);
+    assert.deepEqual(result.result.waitingInject, ['late-svc']);
+    assert.ok(result.result.storeNames.includes('tools'));
+    assert.ok(result.result.storeNames.includes('fs'));
+    assert.ok(result.result.registryFibers.includes('fiber-child'));
+    assert.ok(result.result.registryFibers.includes('fiber-waiting'));
+    assert.equal(result.result.childToolVisible, true);
+    assert.equal(result.result.missingService, true);
   } finally {
     await sidecar.stop();
     fs.rmSync(root, { recursive: true, force: true });
