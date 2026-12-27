@@ -465,8 +465,94 @@ function packageDependenciesReady(dir) {
   return names.every((name) => fs.existsSync(path.join(dir, 'node_modules', ...name.split('/'), 'package.json')));
 }
 
+function pluginReferencedPackages(dir) {
+  const found = new Set();
+  const importPattern = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+  const entryPattern = /import\s*['"]([^'"]+)['"]/g;
+  let files = 0;
+  let bytes = 0;
+  const maxFiles = 160;
+  const maxBytes = 3 * 1024 * 1024;
+  const walk = (current, depth) => {
+    if (files >= maxFiles || bytes >= maxBytes || depth > 5) return;
+    let entries;
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (files >= maxFiles || bytes >= maxBytes) return;
+      if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.reload') continue;
+      const target = path.join(current, entry.name);
+      if (entry.isDirectory()) { walk(target, depth + 1); continue; }
+      if (!entry.isFile() || !/\.(?:m?js|cjs)$/.test(entry.name)) continue;
+      let content;
+      try {
+        const stat = fs.statSync(target);
+        if (stat.size > 512 * 1024) continue;
+        bytes += stat.size;
+        files += 1;
+        content = fs.readFileSync(target, 'utf8');
+      } catch { continue; }
+      for (const pattern of [importPattern, entryPattern]) {
+        pattern.lastIndex = 0;
+        let match;
+        while ((match = pattern.exec(content))) {
+          const spec = match[1];
+          if (!spec || spec.startsWith('.') || spec.startsWith('/') || spec.startsWith('node:')) continue;
+          const parts = spec.split('/');
+          found.add(spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]);
+        }
+      }
+    }
+  };
+  walk(dir, 0);
+  return found;
+}
+
+function onlinePeerPackages(dir, manifest) {
+  const peers = { ...(manifest && manifest.peerDependencies), ...(manifest && manifest.optionalDependencies) };
+  const names = Object.keys(peers);
+  if (names.length === 0) return [];
+  const shimNames = new Set(DSH_SHIM_PACKAGES.map((shim) => shim.name));
+  const referenced = pluginReferencedPackages(dir);
+  return names.filter((name) => {
+    if (shimNames.has(name) || referenced.has(name) === false) return false;
+    if (fs.existsSync(path.join(dir, 'node_modules', ...name.split('/'), 'package.json'))) return false;
+    return true;
+  }).map((name) => `${name}@${String(peers[name] || '*')}`);
+}
+
+function splitPackageSpec(spec) {
+  const text = String(spec || '').trim();
+  if (text.startsWith('@')) {
+    const index = text.indexOf('@', 1);
+    return index < 0 ? [text, '*'] : [text.slice(0, index), text.slice(index + 1)];
+  }
+  const index = text.indexOf('@');
+  return index < 0 ? [text, '*'] : [text.slice(0, index), text.slice(index + 1)];
+}
+
+function mergeNodeModulesInto(sourceModules, targetModules) {
+  fs.mkdirSync(targetModules, { recursive: true });
+  for (const entry of fs.readdirSync(sourceModules, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const source = path.join(sourceModules, entry.name);
+    if (entry.name.startsWith('@') && entry.isDirectory()) {
+      for (const child of fs.readdirSync(source, { withFileTypes: true })) {
+        const from = path.join(source, child.name);
+        const to = path.join(targetModules, entry.name, child.name);
+        if (fs.existsSync(to)) continue;
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.cpSync(from, to, { recursive: true });
+      }
+      continue;
+    }
+    const to = path.join(targetModules, entry.name);
+    if (fs.existsSync(to)) continue;
+    fs.cpSync(source, to, { recursive: true });
+  }
+}
+
 function ensurePluginDependencies(dir, meta) {
-  if (!meta.installDependencies || packageDependenciesReady(dir)) return;
+  if (!meta.installDependencies) return;
   const manifestPath = path.join(dir, 'package.json');
   let manifest;
   try {
@@ -475,31 +561,55 @@ function ensurePluginDependencies(dir, meta) {
     throw codedError('PLUGIN_DEPENDENCY_MANIFEST_INVALID', 'installDependencies requires a valid package.json');
   }
   const dependencies = { ...(manifest && manifest.dependencies), ...(manifest && manifest.optionalDependencies) };
-  if (Object.keys(dependencies).length === 0) return;
+  const onlinePeers = onlinePeerPackages(dir, manifest);
+  if (packageDependenciesReady(dir) && onlinePeers.length === 0) return;
+  if (Object.keys(dependencies).length === 0 && onlinePeers.length === 0) return;
   const cacheDir = path.join(dataDir, '.npm-cache');
   try { fs.mkdirSync(cacheDir, { recursive: true }); } catch {}
   const args = ['install', '--omit=dev', '--omit=peer', '--legacy-peer-deps', '--no-package-lock', '--no-audit', '--no-fund', '--loglevel=error', '--no-update-notifier'];
   if (!meta.allowInstallScripts) args.push('--ignore-scripts');
   const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const runNpm = (extraArgs = []) => spawnSync(npmCommand, [...args, ...extraArgs], {
-    cwd: dir,
+  const runNpm = (cwd, extraArgs = []) => spawnSync(npmCommand, [...args, ...extraArgs], {
+    cwd,
     env: { ...process.env, npm_config_cache: cacheDir, npm_config_fund: 'false', npm_config_audit: 'false' },
     encoding: 'utf8',
     timeout: 120000,
     maxBuffer: 1024 * 1024,
   });
-  let result = runNpm();
-  if (result.error || result.status !== 0) {
-    const offline = runNpm(['--offline', '--prefer-offline']);
-    if (!offline.error && offline.status === 0) {
-      console.log(`[eta-sidecar] 已通过 npm 缓存离线为插件 ${meta.id} 安装依赖`);
-      return;
+  const runNpmChecked = (cwd, extraArgs, label) => {
+    let result = runNpm(cwd, extraArgs);
+    if (result.error || result.status !== 0) {
+      const offline = runNpm(cwd, ['--offline', '--prefer-offline', ...extraArgs]);
+      if (!offline.error && offline.status === 0) {
+        console.log(`[eta-sidecar] 已通过 npm 缓存离线${label}`);
+        return true;
+      }
+      const detail = String(result.error ? result.error.message : (result.stderr || result.stdout || offline.stderr || offline.stdout || 'npm install failed')).trim().split('\n').slice(-4).join(' | ');
+      throw codedError('PLUGIN_DEPENDENCY_INSTALL_FAILED', detail.slice(0, 300));
     }
-    const detail = String(result.error ? result.error.message : (result.stderr || result.stdout || offline.stderr || offline.stdout || 'npm install failed')).trim().split('\n').slice(-4).join(' | ');
-    throw codedError('PLUGIN_DEPENDENCY_INSTALL_FAILED', detail.slice(0, 300));
+    return false;
+  };
+  if (!packageDependenciesReady(dir)) {
+    const cached = runNpmChecked(dir, [], '为插件安装依赖');
+    if (!cached) console.log(`[eta-sidecar] 已为插件 ${meta.id} 安装 npm 依赖`);
   }
-  console.log(`[eta-sidecar] 已为插件 ${meta.id} 安装 npm 依赖`);
-}
+
+  if (onlinePeers.length > 0) {
+    const stageDir = fs.mkdtempSync(path.join(dataDir, '.peer-install-'));
+    try {
+      const stageManifest = { name: 'eta-peer-stage', private: true, dependencies: {} };
+      for (const spec of onlinePeers) {
+        const [name, range] = splitPackageSpec(spec);
+        if (name) stageManifest.dependencies[name] = range || '*';
+      }
+      fs.writeFileSync(path.join(stageDir, 'package.json'), JSON.stringify(stageManifest));
+      runNpmChecked(stageDir, [], `为插件 ${meta.id} 补齐宿主 peer 包`);
+      mergeNodeModulesInto(path.join(stageDir, 'node_modules'), path.join(dir, 'node_modules'));
+      console.log(`[eta-sidecar] 已联网为插件 ${meta.id} 补齐宿主 peer 包：${onlinePeers.join(', ')}`);
+    } finally {
+      try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
+    }
+  }}
 
 function cordisInjectSpec(mod) {
   const inject = mod && mod.inject;
@@ -5801,6 +5911,8 @@ function installShimPackages(shadowDir) {
   for (const shim of DSH_SHIM_PACKAGES) {
     const dir = path.join(modulesDir, ...shim.name.split('/'));
     if (!shim.force && fs.existsSync(path.join(dir, 'package.json'))) continue;
+    // 先解除 node_modules 的硬链接再落 shim，避免改写插件源目录里的真实包。
+    if (shim.force && fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const packageJson = {
       name: shim.name,
