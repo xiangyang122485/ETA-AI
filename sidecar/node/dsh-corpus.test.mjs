@@ -343,3 +343,86 @@ test('modern DSH skill providers, session ids and durable image attachments surv
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('official 0.4.0-rc.1 package surface, schemastery, subpaths and new host services work end to end', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-dsh-official-rc-'));
+  const pluginsDir = path.join(root, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  installPlugin(pluginsDir, 'corpus.official-rc', path.join(corpusRoot, 'official-rc'), 'lib/index.js', {});
+  const port = await freePort();
+  const token = 'dsh-official-rc-token';
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', pluginsDir], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const rpc = async (method, params) => {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token },
+      body: JSON.stringify({ method, params }),
+    });
+    return await response.json();
+  };
+  try {
+    await waitForListening(child);
+    const listed = await rpc('plugins.list', {});
+    assert.equal(listed.ok, true, JSON.stringify(listed));
+    assert.equal(listed.result.plugins[0].state, 'loaded', JSON.stringify(listed.result.plugins[0]));
+    const invoked = await rpc('plugins.invokeTool', { plugin: 'corpus.official-rc', tool: 'official_rc_probe', args: {} });
+    assert.equal(invoked.ok, true, JSON.stringify(invoked));
+    const r = invoked.result;
+    assert.equal(r.contextIs, true);
+    assert.equal(r.fiberActive, 2);
+    assert.equal(r.serviceClass, 'function');
+    assert.deepEqual(r.configAccepted, { mode: 'fast', retries: 3, tags: ['a'] });
+    assert.equal(r.invalidRetriesRejected, true);
+    assert.equal(r.patternRejected, true);
+    assert.deepEqual(r.toolNames, ['alpha', 'beta']);
+    assert.deepEqual(r.pipelineTypes, ['function', 'function']);
+    assert.equal(r.defaultParallel, 8);
+    assert.equal(r.projected, 2);
+    assert.equal(r.reader, 2);
+    assert.equal(r.awaitedHandle, true);
+    assert.equal(r.projectionCount, 0);
+    assert.deepEqual(r.commandResult, { kind: 'success', text: 'ran: hello ' });
+    assert.equal(r.commandListed, true);
+    assert.equal(r.commandsAfterDispose, 0);
+    assert.equal(r.cwdAfter, '/tmp/eta-official-rc');
+    assert.equal(r.cwdEvent, 1);
+    assert.deepEqual(r.parsed, { name: 'plan', rawInput: ' do it' });
+    assert.equal(r.rootAgentName, 'root-agent');
+    assert.equal(r.depth, 2);
+    assert.deepEqual(r.subagentDepthProbes, [0, 1]);
+    assert.equal(r.maxDepthCode, 'MAX_DEPTH');
+    assert.equal(r.subagentErrorCode, 'SUB_TEST');
+    assert.equal(r.foldOutput, 'done');
+    assert.equal(r.timedSchema, true);
+    assert.equal(r.userQuestionCode, 'Q_TEST');
+    assert.deepEqual([r.projectionClass, r.commandsClass, r.workdirClass], ['function', 'function', 'function']);
+    assert.deepEqual(r.llm, { systemRole: 'system', subpathRole: 'system', text: 'a, b', failureCodes: 22, service: 'function' });
+    assert.equal(r.session.seq, 3);
+    assert.equal(r.session.knownUserMessage, true);
+    assert.deepEqual(r.session.ranges, [1, 2, 4]);
+    assert.equal(r.session.forkSeed, 'session/end-seed');
+    assert.equal(r.attachment.variant.startsWith('imgv-'), true);
+    assert.deepEqual(r.attachment.dims, { width: 100, height: 50 });
+    assert.equal(r.skill.rank, 600);
+    assert.equal(r.promptConstant, 'deployment:persona-prefix');
+    assert.equal(r.errorCode, 'E_BOOM');
+    assert.equal(r.errorText, 'readable');
+    assert.equal(r.brand, 'brand-value');
+    assert.deepEqual(r.json, { plain: true, equal: true, snapshot: 1, isJson: true });
+    assert.equal(r.schema.schemaAlias, true);
+    assert.equal(r.schema.projectedName, 'p');
+    assert.equal(r.schema.notFound, 'UNKNOWN_TOOL');
+    assert.equal(r.schema.jsonTypes, 'array');
+    assert.deepEqual(r.time.parts, { days: 1, hours: 1, minutes: 1, seconds: 1, milliseconds: 1 });
+    assert.equal(r.time.zone, 'UTC');
+    assert.deepEqual(r.cjs, { error: 'cjs-boom', pipeline: 'function', schema: 2, commands: 'function', llmMessage: 'function' });
+    assert.equal(r.cjsSchemaRejected, true);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.once('exit', resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

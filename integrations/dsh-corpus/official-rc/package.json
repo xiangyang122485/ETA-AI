@@ -1,0 +1,7 @@
+{
+  "name": "@eta-corpus/official-rc",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "description": "Corpus plugin exercising the official DeepSeek Harness 0.4.0-rc.1 public runtime surface"
+}
