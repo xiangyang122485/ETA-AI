@@ -31,6 +31,11 @@ interface EtaSidecarKernel {
     val kind: EtaSidecarKind
     fun health(): EtaSidecarHealth
     fun call(method: String, paramsJson: String = "{}"): String
+
+    /** 模型流式调用（当前仅 `llm.stream`），按 NDJSON 逐行回调；默认实现保持旧侧车兼容。 */
+    fun stream(method: String, paramsJson: String, onLine: (String) -> Unit) {
+        throw EtaSidecarException("SIDECAR_STREAM_UNSUPPORTED", "sidecar streaming is unavailable")
+    }
 }
 
 /** 插件可通过宿主 RPC 查询当前已装配的辅内核，不暴露 endpoint/token。 */
@@ -174,8 +179,62 @@ class EtaNodeSidecarKernel(
             ?: "null"
     }
 
+    override fun stream(method: String, paramsJson: String, onLine: (String) -> Unit) {
+        require(method == "llm.stream") { "unsupported sidecar stream method" }
+        val bytes = paramsJson.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_LLM_REQUEST_BYTES) { "sidecar llm request too large" }
+        val connection = URL("$baseUrl/llm/stream").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = maxOf(timeoutMs, LLM_STREAM_READ_TIMEOUT_MS)
+            connection.doOutput = true
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/x-ndjson")
+            token?.takeIf(String::isNotBlank)?.let { connection.setRequestProperty("X-Eta-Sidecar-Token", it) }
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val body = (connection.errorStream ?: connection.inputStream)?.use {
+                    input -> ByteArray(16_384).let { buffer ->
+                        val count = input.read(buffer)
+                        if (count > 0) String(buffer, 0, count, Charsets.UTF_8) else ""
+                    }
+                }.orEmpty()
+                val error = runCatching { JSONObject(body).optJSONObject("error") }.getOrNull()
+                throw EtaSidecarException(
+                    error?.optString("code")?.takeIf(String::isNotBlank) ?: "SIDECAR_HTTP_$status",
+                    error?.optString("message")?.takeIf(String::isNotBlank) ?: "sidecar stream HTTP $status",
+                )
+            }
+            connection.inputStream.use { input ->
+                java.io.BufferedReader(java.io.InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isBlank()) continue
+                        if (line.length > MAX_STREAM_LINE_CHARS) {
+                            throw EtaSidecarException("SIDECAR_STREAM_TOO_LARGE", "sidecar stream line too large")
+                        }
+                        onLine(line)
+                    }
+                }
+            }
+        } catch (failure: EtaSidecarException) {
+            throw failure
+        } catch (failure: java.io.IOException) {
+            throw EtaSidecarException("SIDECAR_UNAVAILABLE", "node sidecar stream is unreachable")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     companion object {
         const val MAX_REQUEST_BYTES = 256 * 1024
+        const val MAX_LLM_REQUEST_BYTES = 4 * 1024 * 1024
+        const val MAX_STREAM_LINE_CHARS = 16 * 1024 * 1024
+        const val LLM_STREAM_READ_TIMEOUT_MS = 600_000
         const val PLUGIN_CALL_TIMEOUT_MS = 310_000
         private val METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
 

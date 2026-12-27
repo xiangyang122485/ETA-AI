@@ -56,6 +56,7 @@ internal object ProviderSourceTypes {
     const val MODELSCOPE = "modelscope"
     const val KILO = "kilo"
     const val POLLINATIONS = "pollinations"
+    const val DSH_SIDECAR = "dsh_sidecar"
 }
 
 @Serializable

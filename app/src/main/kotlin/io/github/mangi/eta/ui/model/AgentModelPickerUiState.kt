@@ -103,6 +103,9 @@ internal val KEYLESS_FREE_MODEL_SOURCES = setOf(
     ProviderSourceTypes.POLLINATIONS,
 )
 
+/** 不需要 Eta 侧 API Key 的来源：DSH 侧车模型由插件自身处理凭据，但不强行归入“免费档”。 */
+internal val KEYLESS_MODEL_SOURCES = KEYLESS_FREE_MODEL_SOURCES + ProviderSourceTypes.DSH_SIDECAR
+
 /**
  * 本机真正可发请求的服务商：启用、有可用鉴权（OAuth 或已填 Key，或免 Key 免费源）。
  * 内置目录会带上一批默认模型，未配置凭证的条目不能出现在任何模型选择器里。
@@ -114,7 +117,7 @@ internal fun List<ProviderSetting>.usableModelProviders(): List<ProviderSetting>
             (ProviderAuthModes.isOAuth(provider.authMode) ||
                 (provider.authMode == ProviderAuthModes.API_KEY &&
                     (provider.apiKey.isNotBlank() ||
-                        ProviderSourceRegistry.resolve(provider) in KEYLESS_FREE_MODEL_SOURCES)))
+                        ProviderSourceRegistry.resolve(provider) in KEYLESS_MODEL_SOURCES)))
     }
 
 internal object AgentModelPickerProjector {

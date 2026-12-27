@@ -230,6 +230,50 @@ class EtaSidecarRuntime(
         }
     }
 
+    /** 模型流式调用：与普通调用共用白名单、限流和熔断；只把侧车异常计入熔断。 */
+    fun stream(ownerId: String, method: String, paramsJson: String, onLine: (String) -> Unit) {
+        val now = clock()
+        val active: EtaSidecarKernel
+        synchronized(lock) {
+            active = kernel ?: throw EtaSidecarException(
+                if (config.enabled) "SIDECAR_CONFIG_INVALID" else "SIDECAR_DISABLED",
+                "node sidecar is not active",
+            )
+            if (circuitOpenUntil > now) {
+                throw EtaSidecarException("SIDECAR_CIRCUIT_OPEN", "sidecar is temporarily unavailable after repeated failures")
+            }
+            if (circuitOpenUntil != 0L && circuitOpenUntil <= now) {
+                circuitOpenUntil = 0L
+                consecutiveFailures = 0
+            }
+            if (!methodAllowedLocked(method)) {
+                throw EtaSidecarException("SIDECAR_METHOD_NOT_ALLOWED", "sidecar method is not allowed: $method")
+            }
+            if (!allowRateLocked(ownerId, now)) {
+                throw EtaSidecarException("SIDECAR_RATE_LIMITED", "sidecar call quota exceeded; retry later")
+            }
+        }
+        try {
+            active.stream(method, paramsJson, onLine)
+            synchronized(lock) {
+                consecutiveFailures = 0
+                circuitOpenUntil = 0L
+                _status.value = _status.value.copy(circuitOpen = false, lastError = null)
+            }
+        } catch (failure: Throwable) {
+            val sidecarFailure = failure as? EtaSidecarException ?: throw failure
+            synchronized(lock) {
+                recordFailureLocked()
+                _status.value = _status.value.copy(
+                    available = false,
+                    circuitOpen = circuitOpenUntil > clock(),
+                    lastError = sidecarFailure.code,
+                )
+            }
+            throw sidecarFailure
+        }
+    }
+
     private fun methodAllowedLocked(method: String): Boolean {
         if (method == "js.eval") return config.allowScriptEval
         return method in PUBLIC_METHODS
@@ -344,7 +388,7 @@ class EtaSidecarRuntime(
         const val MAX_SIDECAR_RUNTIME_TOOLS = 64
         private const val MAX_SIDECAR_TOOL_PARAMS_BYTES = 32 * 1024
         private val SIDECAR_TOOL_NAME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$")
-        val PUBLIC_METHODS = setOf("node.info", "node.diagnostics", "node.logs", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload", "llm.providers", "llm.models")
+        val PUBLIC_METHODS = setOf("node.info", "node.diagnostics", "node.logs", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload", "llm.providers", "llm.models", "llm.stream")
     }
 }
 
@@ -353,6 +397,8 @@ object EtaSidecarManager {
     internal val runtime: EtaSidecarRuntime = EtaSidecarRuntime()
 
     val status: StateFlow<EtaSidecarStatus> = runtime.status
+
+    fun currentConfig(): EtaSidecarConfig = runtime.currentConfig()
 
     fun configure(
         config: EtaSidecarConfig,
@@ -363,6 +409,7 @@ object EtaSidecarManager {
     fun health(): EtaSidecarHealth = runtime.health()
 
     fun call(ownerId: String, method: String, paramsJson: String): String = runtime.call(ownerId, method, paramsJson)
+    fun stream(ownerId: String, method: String, paramsJson: String, onLine: (String) -> Unit) = runtime.stream(ownerId, method, paramsJson, onLine)
 
     fun promptSections(): List<EtaSidecarPromptSection> = runtime.promptSections()
 

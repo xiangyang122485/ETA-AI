@@ -32,6 +32,7 @@ import io.github.mangi.eta.agent.terminal.LinuxEnvironmentTarget
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.kernel.EtaSidecarConfig
 import io.github.mangi.eta.kernel.EtaSidecarManager
+import io.github.mangi.eta.data.provider.DshSidecarModelSync
 import io.github.mangi.eta.kernel.EtaSidecarMode
 import io.github.mangi.eta.plugin.SidecarPluginConfigRepository
 import io.github.mangi.eta.plugin.SidecarSettingsRepository
@@ -257,6 +258,9 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
             }
             outcome.onSuccess { raw ->
                 plugins = SidecarPluginPanel.parse(raw)
+                withContext(Dispatchers.IO) {
+                    runCatching { DshSidecarModelSync.syncNow() }
+                }
                 if (reload) pluginMessage = context.getString(R.string.eta_sidecar_plugins_reloaded)
             }.onFailure { failure ->
                 pluginsError = failure.message?.take(200) ?: failure.javaClass.simpleName

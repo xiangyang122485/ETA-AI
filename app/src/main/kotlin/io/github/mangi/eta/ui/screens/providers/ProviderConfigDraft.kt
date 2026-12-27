@@ -264,9 +264,12 @@ internal fun ProviderConfigDraft.withAuthMode(mode: String, provider: ProviderSe
 
 internal fun validateProviderDraft(context: android.content.Context, draft: ProviderConfigDraft): String? {
     if (draft.name.isBlank()) return context.getString(R.string.page_name_cannot_be_empty_ca8984)
-    val uri = runCatching { java.net.URI(draft.baseUrl.trim()) }.getOrNull()
-    if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
-        return context.getString(R.string.page_base_url_must_be_a_valid_http_s_address_0e7d58)
+    val managedSidecarEndpoint = draft.baseUrl.trim() == BuiltinProviders.DSH_SIDECAR_BASE_URL
+    if (!managedSidecarEndpoint) {
+        val uri = runCatching { java.net.URI(draft.baseUrl.trim()) }.getOrNull()
+        if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+            return context.getString(R.string.page_base_url_must_be_a_valid_http_s_address_0e7d58)
+        }
     }
     if (draft.endpointMode == GeminiEndpointMode.VERTEX_AI) {
         try {

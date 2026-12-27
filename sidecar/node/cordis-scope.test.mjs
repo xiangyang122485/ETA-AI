@@ -66,7 +66,7 @@ async function startSidecar(pluginsDir, extraArgs = []) {
     return await response.json();
   };
   await waitForListening(child);
-  return { child, rpc, stop: async () => { child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve)); } };
+  return { child, endpoint: `http://127.0.0.1:${port}`, token, rpc, stop: async () => { child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve)); } };
 }
 
 test('cordis isolate, extend, intercept and nested fiber lifecycle work', async () => {
@@ -1356,25 +1356,39 @@ export function apply(ctx) {
   }
 });
 
-test('llm service registers DSH model adapters and exposes models over RPC', async () => {
+test('llm service registers DSH model adapters, streams chunks, and exposes models over RPC', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-llm-service-'));
   writePlugin(root, 'provider.demo', {
     'index.mjs': `export const inject = ['llm'];
 export function apply(ctx) {
   const adapter = {
+    providerInfo(provider) { return { id: provider, name: provider === 'demo-main' ? 'Demo Models' : 'Demo Region' }; },
+    providerRetryPolicy() { return { retryableCodes: ['TIMEOUT'] }; },
     async listModels(provider) {
-      return [{ provider, id: 'demo-model', name: 'Demo Model', contextWindow: 8192, maxOutput: 1024 }];
+      return [{ provider, id: 'demo-model', name: 'Demo Model', contextWindow: 8192, maxOutput: 1024, inputModalities: ['text', 'image'] }];
     },
     async resolveModel(provider, model) {
-      return { provider, id: model, name: 'Demo Model' };
+      return { provider, id: model, name: 'Demo Model', context: { contextWindow: 8192 }, defaultMaxTokens: 1024 };
     },
     async prepareCall(provider, model) {
-      return { model: await this.resolveModel(provider, model), stream: () => null };
+      return { model: await adapter.resolveModel(provider, model), stream: (options) => adapter.stream(options) };
+    },
+    async *stream(options) {
+      globalThis.__lastDemoLlmRequest = options;
+      yield { type: 'block-start', index: 0, blockType: 'reasoning' };
+      yield { type: 'reasoning-delta', index: 0, text: 'think' };
+      yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'think' } };
+      yield { type: 'block-start', index: 1, blockType: 'text' };
+      yield { type: 'text-delta', index: 1, text: 'Hello ' };
+      yield { type: 'text-delta', index: 1, text: 'DSH' };
+      yield { type: 'block-end', index: 1, block: { type: 'text', text: 'Hello DSH' } };
+      yield { type: 'usage', usage: { inputTokens: 12, outputTokens: 4, totalTokens: 16, cacheReadTokens: 2 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
     },
   };
   const registration = ctx.llm.registerAdapter(['demo-main', 'demo-region'], adapter);
   registration.replace(['demo-main']);
-  ctx.llm.registerConfigurableProviders([{ provider: 'demo-main', displayName: 'Demo Models' }]);
+  const configurable = ctx.llm.registerConfigurableProviders([{ provider: 'demo-main', displayName: 'Demo Models', settingsNs: 'provider.demo', settingsPath: [] }]);
   ctx.llm.registerModelDiscovery('provider.demo', async () => adapter.listModels('demo-main'));
   ctx.llm.emitAdaptersUpdated();
 }`,
@@ -1384,12 +1398,29 @@ export function apply(ctx) {
     const providers = await sidecar.rpc('llm.providers', {});
     assert.equal(providers.ok, true, JSON.stringify(providers));
     assert.deepEqual(providers.result.routes, ['demo-main']);
+    assert.equal(providers.result.providers[0].name, 'Demo Models');
     assert.equal(providers.result.configurableProviders[0].displayName, 'Demo Models');
     assert.equal(providers.result.discovery, 1);
     const models = await sidecar.rpc('llm.models', { provider: 'demo-main' });
     assert.equal(models.ok, true, JSON.stringify(models));
     assert.equal(models.result.models[0].id, 'demo-model');
     assert.equal(models.result.models[0].contextWindow, 8192);
+    const response = await fetch(`${sidecar.endpoint}/llm/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': sidecar.token },
+      body: JSON.stringify({
+        provider: 'demo-main',
+        model: 'demo-model',
+        messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }],
+        tools: [{ name: 'ping', description: 'Ping tool', parameters: { type: 'object', properties: {} } }],
+      }),
+    });
+    assert.equal(response.status, 200);
+    const lines = (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
+    const chunks = lines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(chunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'DSH'));
+    assert.ok(chunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'stop'));
+    assert.ok(lines.some((line) => line.type === 'done'));
   } finally {
     await sidecar.stop();
     fs.rmSync(root, { recursive: true, force: true });

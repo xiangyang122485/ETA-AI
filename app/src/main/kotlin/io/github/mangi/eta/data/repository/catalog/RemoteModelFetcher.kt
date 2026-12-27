@@ -19,6 +19,7 @@ import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.provider.DshSidecarModelSync
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
@@ -42,6 +43,7 @@ import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import io.github.mangi.eta.data.repository.ProviderCredentialRepository
+import io.github.mangi.eta.data.repository.ProviderRepository
 
 internal object RemoteModelFetcher {
     private const val MAX_CATALOG_BYTES = 4 * 1024 * 1024L
@@ -50,8 +52,26 @@ internal object RemoteModelFetcher {
     suspend fun fetch(provider: ProviderSetting): Result<List<Model>> =
         fetchCatalog(provider).map(RemoteModelCatalog::models)
 
-    suspend fun fetchCatalog(provider: ProviderSetting): Result<RemoteModelCatalog> =
-        fetchCatalog(provider, AgentHttpClient.client, StoredCredentials)
+    suspend fun fetchCatalog(provider: ProviderSetting): Result<RemoteModelCatalog> {
+        if (ProviderSourceRegistry.resolve(provider) == ProviderSourceTypes.DSH_SIDECAR) {
+            return runCatching {
+                withContext(Dispatchers.IO) {
+                    val synced = DshSidecarModelSync.syncNow()
+                    if (synced < 0) {
+                        throw IllegalStateException("DSH 插件侧车未就绪，或插件模型目录读取失败。")
+                    }
+                    val refreshed = ProviderRepository.providerById(provider.id) ?: provider
+                    RemoteModelCatalog(
+                        models = refreshed.models,
+                        connection = refreshed,
+                        accountBinding = null,
+                        listedModelIds = refreshed.models.mapTo(mutableSetOf()) { it.modelId.normalizedModelId() },
+                    )
+                }
+            }
+        }
+        return fetchCatalog(provider, AgentHttpClient.client, StoredCredentials)
+    }
 
     suspend fun testVertexConnection(
         provider: GeminiProviderSetting,

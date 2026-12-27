@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.mangi.eta.agent.terminal.EtaLinuxSidecarHost
 import io.github.mangi.eta.agent.terminal.EtaLinuxSidecarHostState
+import io.github.mangi.eta.data.provider.DshSidecarModelSync
 import io.github.mangi.eta.data.repository.McpSecretStore
 import io.github.mangi.eta.kernel.EtaNodeSidecarKernel
 import io.github.mangi.eta.kernel.EtaSidecarConfig
@@ -14,6 +15,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 
 /**
  * 辅内核设置持久化与生命周期入口。
@@ -150,6 +152,7 @@ internal object SidecarSettingsRepository {
             runCatching { EtaLinuxSidecarHost.stop(app) }
             _hostState.value = EtaLinuxSidecarHost.inspect(app)
             runCatching { EtaSidecarManager.health() }
+                .onSuccess { if (it.available) syncDshPluginModels() }
             return
         }
         val effectiveToken = ensureBuiltinToken(app)
@@ -167,6 +170,11 @@ internal object SidecarSettingsRepository {
         }
         _hostState.value = host
         runCatching { EtaSidecarManager.health() }
+            .onSuccess { if (it.available) syncDshPluginModels() }
+    }
+
+    private fun syncDshPluginModels() {
+        runCatching { runBlocking { DshSidecarModelSync.syncIfStale() } }
     }
 
     private fun ensureBuiltinToken(app: Context): String = synchronized(this) {

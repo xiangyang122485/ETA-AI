@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.data.provider.DshSidecarModelSync
 import io.github.mangi.eta.ui.app.LocalGlassPageBackdrop
 import io.github.mangi.eta.ui.model.AgentModelOptionUi
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
@@ -143,6 +144,7 @@ internal fun AgentTopBarChatHeader(
     val chevronColor = ink.copy(alpha = if (isDark) 0.46f else 0.42f)
     val interactionSource = remember { MutableInteractionSource() }
     val pageBackdrop = LocalGlassPageBackdrop.current
+    val pickerScope = rememberCoroutineScope()
 
     val triggerModelPicker: () -> Unit = {
         if (canTriggerPicker) {
@@ -152,6 +154,7 @@ internal fun AgentTopBarChatHeader(
                 sheetSession += 1
                 showSheet = true
             }
+            pickerScope.launch { runCatching { DshSidecarModelSync.syncIfStale() } }
         }
     }
     LaunchedEffect(openRequest) {

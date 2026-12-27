@@ -35,6 +35,8 @@ internal object BuiltinProviders {
     const val GEMINI_ID = "builtin-gemini"
     const val KILO_ID = "builtin-kilo"
     const val POLLINATIONS_ID = "builtin-pollinations"
+    const val DSH_SIDECAR_ID = "builtin-dsh-sidecar"
+    const val DSH_SIDECAR_BASE_URL = "sidecar://dsh-llm"
 
     val PROVIDERS: List<ProviderSetting> = listOf(
         OpenAiCompatibleProviderSetting(
@@ -199,6 +201,15 @@ internal object BuiltinProviders {
             sourceType = ProviderSourceTypes.POLLINATIONS,
             isBuiltIn = true,
             sortOrder = 14,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT
+        ),
+        OpenAiCompatibleProviderSetting(
+            id = DSH_SIDECAR_ID,
+            name = "DSH 插件模型",
+            baseUrl = DSH_SIDECAR_BASE_URL,
+            sourceType = ProviderSourceTypes.DSH_SIDECAR,
+            isBuiltIn = true,
+            sortOrder = 18,
             systemPrompt = DEFAULT_SYSTEM_PROMPT
         ),
     )

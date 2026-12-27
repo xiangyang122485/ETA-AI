@@ -77,6 +77,9 @@ internal object ProviderClientFactory {
                 else -> OpenAiChatCompletionsProvider
             }
         }
+        if (config.providerSourceType == ProviderSourceTypes.DSH_SIDECAR) {
+            return DshSidecarProvider
+        }
         val host = pluginHost
         if (config.providerSourceType == ProviderSourceTypes.CUSTOM && host != null) {
             val matched = host.activeExtensionsWithOwner(ExtensionPoints.PROVIDER_ADAPTERS)

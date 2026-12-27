@@ -28,6 +28,7 @@ internal object ProviderSourceRegistry {
         ProviderSourceTypes.MODELSCOPE,
         ProviderSourceTypes.KILO,
         ProviderSourceTypes.POLLINATIONS,
+        ProviderSourceTypes.DSH_SIDECAR,
     )
 
     fun normalize(sourceType: String?): String {
@@ -104,6 +105,7 @@ internal object ProviderSourceRegistry {
             BuiltinProviders.MODELSCOPE_ID -> ProviderSourceTypes.MODELSCOPE
             BuiltinProviders.KILO_ID -> ProviderSourceTypes.KILO
             BuiltinProviders.POLLINATIONS_ID -> ProviderSourceTypes.POLLINATIONS
+            BuiltinProviders.DSH_SIDECAR_ID -> ProviderSourceTypes.DSH_SIDECAR
             else -> null
         }
 

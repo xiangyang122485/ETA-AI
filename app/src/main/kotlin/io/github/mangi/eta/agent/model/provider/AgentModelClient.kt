@@ -574,11 +574,12 @@ internal object AgentModelClient {
             AppStrings.get(R.string.model_err_base_url_required, "请先配置 API 地址")
         }
         when {
-            // Kilo 与 Pollinations 公共免费池不需要凭据；请求侧也不会带 Authorization 头。
+            // Kilo、Pollinations 公共免费池与 DSH 侧车插件模型由宿主/插件自行处理鉴权，不需要 API Key。
             authMode == ProviderAuthModes.API_KEY -> require(
                 apiKey.isNotBlank() ||
                     providerSourceType == ProviderSourceTypes.KILO ||
-                    providerSourceType == ProviderSourceTypes.POLLINATIONS,
+                    providerSourceType == ProviderSourceTypes.POLLINATIONS ||
+                    providerSourceType == ProviderSourceTypes.DSH_SIDECAR,
             ) {
                 AppStrings.get(R.string.model_err_api_key_required, "请先配置 API Key")
             }

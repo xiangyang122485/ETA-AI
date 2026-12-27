@@ -53,6 +53,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 const MAX_REQUEST = 256 * 1024;
+const MAX_LLM_REQUEST = 4 * 1024 * 1024;
 const MAX_RESPONSE = 512 * 1024;
 const METHOD_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$/;
 const PLUGIN_LIMIT = 32;
@@ -75,7 +76,7 @@ const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host']);
-const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models'];
+const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream'];
 
 const nodeLogRing = [];
 const NODE_LOG_LIMIT = 300;
@@ -1681,6 +1682,138 @@ function hostFetchResultToDsh(result) {
     body: { kind: 'text', content },
     truncated: Boolean(result && result.truncated === true),
   };
+}
+
+function cloneLlmJson(value) { return value === undefined ? value : JSON.parse(JSON.stringify(value)); }
+
+function llmEmitUpdated(senderId) {
+  sidecarLlmRevision += 1;
+  try { pluginHostStore.llmUpdatedAt = Date.now(); } catch {}
+  try { pluginEventBus.emit(senderId, 'llm/adapters-updated', []); } catch {}
+}
+
+function llmRegistration(provider) {
+  const registration = sidecarLlmAdapters.get(String(provider || ''));
+  if (!registration) throw codedError('LLM_NO_ADAPTER', `no adapter registered for provider "${String(provider || '')}"`);
+  return registration;
+}
+
+function prepareLlmRoutes(providers, adapter, owned) {
+  const unique = new Set();
+  const registrations = [];
+  for (const provider of providers) {
+    if (typeof provider !== 'string' || provider.length === 0) throw codedError('LLM_INVALID_ADAPTER', 'adapter provider names must be non-empty');
+    if (unique.has(provider) || (sidecarLlmAdapters.has(provider) && !owned.has(provider))) {
+      throw codedError('LLM_DUPLICATE_ADAPTER', `an adapter for provider "${provider}" is already registered`);
+    }
+    let info = { id: provider, name: provider };
+    if (typeof adapter.providerInfo === 'function') {
+      const raw = adapter.providerInfo(provider);
+      if (!raw || raw.id !== provider || typeof raw.name !== 'string' || raw.name.length === 0) {
+        throw codedError('LLM_INVALID_ADAPTER', `adapter metadata for provider "${provider}" must preserve its id and have a non-empty name`);
+      }
+      info = { id: raw.id, name: raw.name };
+    }
+    let retryPolicy;
+    if (typeof adapter.providerRetryPolicy === 'function') {
+      try { retryPolicy = adapter.providerRetryPolicy(provider) || undefined; } catch {}
+    }
+    unique.add(provider);
+    registrations.push({ adapter, provider: info, retryPolicy });
+  }
+  return registrations;
+}
+
+async function llmResolveModelInfo(provider, model, signal) {
+  const registration = llmRegistration(provider);
+  let resolved;
+  if (typeof registration.adapter.resolveModel === 'function') {
+    resolved = await registration.adapter.resolveModel(provider, model, signal);
+  } else {
+    resolved = { provider, id: model, name: model };
+  }
+  return llmNormalizeModelInfo(registration, model, resolved, signal);
+}
+
+async function llmNormalizeModelInfo(registration, model, resolved, signal) {
+  let value = resolved;
+  if (!value || typeof value !== 'object') {
+    const adapter = registration.adapter;
+    if (typeof adapter.resolveModel === 'function') value = await adapter.resolveModel(registration.provider.id, model, signal);
+    else value = { provider: registration.provider.id, id: model, name: model };
+  }
+  const provider = registration.provider.id;
+  if (typeof value?.provider !== 'string' || value.provider !== provider || typeof value.id !== 'string' || value.id !== model
+    || typeof value.name !== 'string' || value.name.length === 0) {
+    throw codedError('LLM_INVALID_MODEL_INFO', `adapter returned invalid exact model metadata for provider "${provider}" model "${model}"`);
+  }
+  const info = { provider, id: model, name: value.name };
+  if (typeof value.description === 'string') info.description = value.description;
+  if (Array.isArray(value.inputModalities)) info.inputModalities = value.inputModalities.slice();
+  if (value.context && Number.isInteger(value.context.contextWindow) && value.context.contextWindow > 0) info.context = { contextWindow: value.context.contextWindow };
+  if (Number.isSafeInteger(value.defaultMaxTokens) && value.defaultMaxTokens > 0) info.defaultMaxTokens = value.defaultMaxTokens;
+  if (value.systemPromptUpdate === 'in-history') info.systemPromptUpdate = value.systemPromptUpdate;
+  if (value.toolUpdate === 'in-history' || value.toolUpdate === 'addition-only') info.toolUpdate = value.toolUpdate;
+  if (value.reasoning && Array.isArray(value.reasoning.efforts) && value.reasoning.efforts.length > 0) {
+    info.reasoning = {
+      efforts: value.reasoning.efforts.map((effort) => ({
+        id: String(effort.id),
+        name: String(effort.name || effort.id),
+        ...(typeof effort.description === 'string' ? { description: effort.description } : {}),
+      })),
+      ...(typeof value.reasoning.defaultEffort === 'string' ? { defaultEffort: value.reasoning.defaultEffort } : {}),
+    };
+  }
+  return info;
+}
+
+async function llmListModels(provider) {
+  const route = typeof provider === 'string' && provider ? provider : (sidecarLlmAdapters.keys().next().value || '');
+  const registration = llmRegistration(route);
+  if (typeof registration.adapter.listModels !== 'function') return [];
+  const models = await registration.adapter.listModels(route);
+  if (!Array.isArray(models)) throw codedError('LLM_INVALID_CATALOG', `adapter returned invalid model catalog for provider "${route}"`);
+  const seen = new Set();
+  const result = [];
+  for (const model of models) {
+    if (typeof model?.provider !== 'string' || model.provider !== route || typeof model.id !== 'string' || model.id.length === 0
+      || typeof model.name !== 'string' || model.name.length === 0 || seen.has(model.id)) {
+      throw codedError('LLM_INVALID_CATALOG', `adapter returned invalid or duplicate model metadata for provider "${route}"`);
+    }
+    seen.add(model.id);
+    result.push(cloneLlmJson(model));
+  }
+  return result;
+}
+
+async function* streamSidecarLlm(options) {
+  const provider = typeof options?.provider === 'string' ? options.provider : '';
+  const model = typeof options?.model === 'string' ? options.model : '';
+  if (!provider || !model || !Array.isArray(options?.messages)) {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'LLM_INVALID_REQUEST', message: 'llm.stream needs provider, model, and messages[]' } } };
+    return;
+  }
+  try {
+    const registration = llmRegistration(provider);
+    const adapter = registration.adapter;
+    let stream;
+    if (typeof adapter.prepareCall === 'function') {
+      const prepared = await adapter.prepareCall(provider, model, options.signal);
+      stream = prepared && typeof prepared.stream === 'function' ? prepared.stream(options) : null;
+    } else if (typeof adapter.stream === 'function') {
+      stream = adapter.stream(options);
+    }
+    if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') throw codedError('LLM_STREAM_UNAVAILABLE', 'adapter did not return an async stream');
+    for await (const chunk of stream) {
+      if (options.signal?.aborted) return;
+      yield chunk;
+    }
+  } catch (error) {
+    const aborted = Boolean(options?.signal?.aborted);
+    const code = (error && typeof error.code === 'string' && error.code) || (aborted ? 'ABORTED' : 'LLM_STREAM_FAILED');
+    const message = error && error.message ? String(error.message) : String(error);
+    yield { type: 'finish', reason: aborted ? { kind: 'aborted', failure: { code: 'ABORTED', message } } : { kind: 'error', failure: { code, message } } };
+  }
 }
 
 function createHostServiceAdapters(meta, store, trackDisposer) {
@@ -3538,70 +3671,189 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
   };
   const llmService = {
-    registerAdapter(routes, adapter) {
-      const list = (Array.isArray(routes) ? routes : [routes]).map(String).filter(Boolean);
-      if (list.length === 0) throw codedError('LLM_INVALID_ROUTES', 'registerAdapter requires at least one provider route');
-      if (!adapter || typeof adapter !== 'object') throw codedError('LLM_INVALID_ADAPTER', 'registerAdapter requires an adapter object');
-      if (typeof adapter.listModels !== 'function' && typeof adapter.prepareCall !== 'function' && typeof adapter.stream !== 'function') {
-        throw codedError('LLM_INVALID_ADAPTER', 'adapter must implement listModels, prepareCall or stream');
-      }
-      let owned = list.slice();
-      const applyRoutes = (next) => {
-        for (const route of owned) if (sidecarLlmAdapters.get(route) === adapter) sidecarLlmAdapters.delete(route);
-        owned = (Array.isArray(next) ? next : [next]).map(String).filter(Boolean);
-        for (const route of owned) sidecarLlmAdapters.set(route, adapter);
-        sidecarLlmRevision += 1;
-      };
-      applyRoutes(list);
-      const dispose = () => {
-        for (const route of owned) if (sidecarLlmAdapters.get(route) === adapter) sidecarLlmAdapters.delete(route);
-        owned = [];
-        sidecarLlmRevision += 1;
-      };
-      dispose.replace = (next) => { applyRoutes(next); };
-      return dispose;
-    },
-    registerConfigurableProviders(providers) {
-      const entries = (Array.isArray(providers) ? providers : [providers]).filter((entry) => entry && typeof entry === 'object' && typeof entry.provider === 'string');
-      for (const entry of entries) sidecarLlmConfigurableProviders.set(entry.provider, cloneJson(entry));
-      return () => { for (const entry of entries) sidecarLlmConfigurableProviders.delete(entry.provider); };
-    },
-    registerModelDiscovery(owner, discover) {
-      if (typeof discover !== 'function') throw codedError('LLM_INVALID_DISCOVERY', 'model discovery must be a function');
-      const key = String(owner || 'default');
-      sidecarLlmDiscovery.set(key, discover);
-      return () => { if (sidecarLlmDiscovery.get(key) === discover) sidecarLlmDiscovery.delete(key); };
-    },
-    emitAdaptersUpdated() {
-      sidecarLlmRevision += 1;
-      try { pluginHostStore.llmUpdatedAt = Date.now(); } catch {}
+    listProviders() {
+      return Array.from(sidecarLlmAdapters.values()).map((registration) => ({ ...registration.provider }));
     },
     routes() {
       return Array.from(sidecarLlmAdapters.keys());
     },
+    registerAdapter(providers, adapter) {
+      if (!adapter || typeof adapter !== 'object' || typeof adapter.stream !== 'function') {
+        throw codedError('LLM_INVALID_ADAPTER', 'registerAdapter requires an adapter with stream()');
+      }
+      const routes = Array.isArray(providers) ? providers : [];
+      if (routes.length === 0) throw codedError('LLM_INVALID_ADAPTER', 'an adapter must register at least one provider');
+      let owned = new Set();
+      let released = false;
+      const commit = (nextRoutes, allowEmpty) => {
+        if (released) throw codedError('LLM_REGISTRATION_DISPOSED', 'a disposed adapter registration cannot replace its routes');
+        if (!allowEmpty && nextRoutes.length === 0) throw codedError('LLM_INVALID_ADAPTER', 'an adapter must register at least one provider');
+        const prepared = prepareLlmRoutes(nextRoutes, adapter, owned);
+        for (const provider of owned) sidecarLlmAdapters.delete(provider);
+        owned = new Set();
+        for (const registration of prepared) {
+          sidecarLlmAdapters.set(registration.provider.id, registration);
+          owned.add(registration.provider.id);
+        }
+        llmEmitUpdated(meta.id);
+      };
+      commit(routes, false);
+      const dispose = () => {
+        if (released) return;
+        released = true;
+        for (const provider of owned) sidecarLlmAdapters.delete(provider);
+        owned.clear();
+        llmEmitUpdated(meta.id);
+      };
+      dispose.replace = (next) => commit(Array.isArray(next) ? next : [], true);
+      trackDisposer(dispose);
+      return dispose;
+    },
+    listConfigurableProviders() {
+      return Array.from(sidecarLlmConfigurableProviders.values()).map((entry) => cloneJson(entry));
+    },
+    registerConfigurableProviders(entries) {
+      const list = Array.isArray(entries) ? entries : [];
+      if (list.length === 0) throw codedError('LLM_INVALID_DIRECTORY', 'a configurable-provider registration must declare at least one provider');
+      let owned = new Map();
+      let released = false;
+      const validate = (candidates) => {
+        const detached = new Map();
+        for (const entry of candidates) {
+          if (!entry || typeof entry !== 'object' || typeof entry.provider !== 'string' || entry.provider.length === 0
+            || typeof entry.displayName !== 'string' || entry.displayName.length === 0
+            || typeof entry.settingsNs !== 'string' || entry.settingsNs.length === 0
+            || !Array.isArray(entry.settingsPath) || entry.settingsPath.some((segment) => typeof segment !== 'string' || segment.length === 0)) {
+            throw codedError('LLM_INVALID_DIRECTORY', 'configurable providers need non-empty provider, displayName, settingsNs, and a valid settingsPath');
+          }
+          if ((sidecarLlmConfigurableProviders.has(entry.provider) && !owned.has(entry.provider)) || detached.has(entry.provider)) {
+            throw codedError('LLM_DUPLICATE_DIRECTORY', `configurable provider "${entry.provider}" is already declared`);
+          }
+          detached.set(entry.provider, cloneJson(entry));
+        }
+        return detached;
+      };
+      const commit = (candidates) => {
+        if (released) throw codedError('LLM_REGISTRATION_DISPOSED', 'this configurable-provider registration was disposed');
+        const detached = validate(candidates);
+        for (const provider of owned.keys()) sidecarLlmConfigurableProviders.delete(provider);
+        owned = detached;
+        for (const [provider, entry] of owned) sidecarLlmConfigurableProviders.set(provider, entry);
+        llmEmitUpdated(meta.id);
+      };
+      commit(list);
+      const dispose = () => {
+        if (released) return;
+        released = true;
+        for (const provider of owned.keys()) sidecarLlmConfigurableProviders.delete(provider);
+        owned = new Map();
+        llmEmitUpdated(meta.id);
+      };
+      dispose.replace = (next) => commit(Array.isArray(next) ? next : []);
+      trackDisposer(dispose);
+      return dispose;
+    },
+    registerModelDiscovery(settingsNs, discover) {
+      if (typeof settingsNs !== 'string' || settingsNs.length === 0) throw codedError('LLM_INVALID_DISCOVERY', 'model discovery needs a non-empty settings namespace');
+      if (typeof discover !== 'function') throw codedError('LLM_INVALID_DISCOVERY', 'model discovery must be a function');
+      if (sidecarLlmDiscovery.has(settingsNs)) throw codedError('LLM_DUPLICATE_DISCOVERY', `model discovery for "${settingsNs}" is already registered`);
+      sidecarLlmDiscovery.set(settingsNs, discover);
+      const dispose = () => { if (sidecarLlmDiscovery.get(settingsNs) === discover) sidecarLlmDiscovery.delete(settingsNs); };
+      trackDisposer(dispose);
+      return dispose;
+    },
+    async discoverModels(settingsNs, request, signal) {
+      const discover = sidecarLlmDiscovery.get(settingsNs);
+      if (!discover) throw codedError('LLM_NO_DISCOVERY', `no model discovery is registered for "${settingsNs}"`);
+      if ((!request || !request.provider) && (!request || !request.baseURL)) throw codedError('LLM_INVALID_DISCOVERY', 'model discovery needs a provider route or a baseURL');
+      const discovered = signal === undefined ? await discover(request) : await discover(request, signal);
+      const seen = new Set();
+      const models = [];
+      for (const model of discovered || []) {
+        if (typeof model?.id !== 'string' || model.id.length === 0 || seen.has(model.id)) continue;
+        seen.add(model.id);
+        models.push(cloneJson(model));
+      }
+      return models;
+    },
+    providerRetryPolicy(provider) {
+      return llmRegistration(provider).retryPolicy;
+    },
+    imageRequestPricing(provider, model) {
+      const registration = sidecarLlmAdapters.get(provider);
+      if (!registration || typeof registration.adapter.imageRequestPricing !== 'function') return undefined;
+      return registration.adapter.imageRequestPricing(provider, model);
+    },
+    imageRequestTarget(provider, model, image) {
+      const registration = llmRegistration(provider);
+      if (typeof registration.adapter.imageRequestTarget === 'function') return registration.adapter.imageRequestTarget(provider, model, image);
+      return image ? { width: image.width, height: image.height, maxImageBytes: image.bytes, imageTargetBytes: image.bytes } : { width: 0, height: 0, maxImageBytes: 0, imageTargetBytes: 0 };
+    },
+    emitAdaptersUpdated() {
+      llmEmitUpdated(meta.id);
+    },
     providers() {
-      return { routes: Array.from(sidecarLlmAdapters.keys()), configurableProviders: Array.from(sidecarLlmConfigurableProviders.values()), revision: sidecarLlmRevision };
+      return { routes: Array.from(sidecarLlmAdapters.keys()), configurableProviders: Array.from(sidecarLlmConfigurableProviders.values()).map((entry) => cloneJson(entry)), revision: sidecarLlmRevision, discovery: sidecarLlmDiscovery.size };
     },
     async listModels(provider) {
-      const route = typeof provider === 'string' && provider ? provider : (sidecarLlmAdapters.keys().next().value || '');
-      const adapter = sidecarLlmAdapters.get(route);
-      if (!adapter) throw codedError('LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${route}`);
-      if (typeof adapter.listModels !== 'function') return [];
-      const models = await adapter.listModels(route);
-      return Array.isArray(models) ? cloneJson(models) : [];
+      return llmListModels(provider);
     },
-    async resolveModel(provider, model) {
-      const adapter = sidecarLlmAdapters.get(String(provider || ''));
-      if (!adapter) throw codedError('LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${String(provider || '')}`);
-      if (typeof adapter.resolveModel !== 'function') return { provider, id: String(model) };
-      const resolved = await adapter.resolveModel(String(provider), String(model));
-      return cloneJson(resolved);
+    async isModelInCatalog(provider, model) {
+      if (!sidecarLlmAdapters.has(provider)) return false;
+      return (await llmListModels(provider)).some((entry) => entry.id === model);
     },
-    async prepareCall(provider, model) {
-      const adapter = sidecarLlmAdapters.get(String(provider || ''));
-      if (!adapter) throw codedError('LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${String(provider || '')}`);
-      if (typeof adapter.prepareCall !== 'function') throw codedError('LLM_PREPARE_UNAVAILABLE', 'adapter does not implement prepareCall');
-      return adapter.prepareCall(String(provider), String(model));
+    async resolveModelInfo(provider, model, signal) {
+      return llmResolveModelInfo(provider, model, signal);
+    },
+    async resolveModel(provider, model, signal) {
+      return llmResolveModelInfo(provider, model, signal);
+    },
+    async resolveCallConfig(config, signal) {
+      const info = await llmResolveModelInfo(config.provider, config.model, signal);
+      let resolved = { ...config };
+      if (resolved.maxTokens === undefined && Number.isSafeInteger(info.defaultMaxTokens) && info.defaultMaxTokens > 0) resolved.maxTokens = info.defaultMaxTokens;
+      const reasoning = info.reasoning;
+      if (reasoning) {
+        const effective = resolved.reasoningEffort ?? reasoning.defaultEffort;
+        if (effective !== undefined && !reasoning.efforts.some((effort) => effort.id === effective)) {
+          throw codedError('LLM_UNSUPPORTED_REASONING_EFFORT', `provider "${config.provider}" model "${config.model}" does not support reasoning effort "${effective}"`);
+        }
+        if (effective !== undefined) resolved.reasoningEffort = effective;
+      }
+      return resolved;
+    },
+    async prepareCall(config, signal, configure) {
+      const registration = llmRegistration(config.provider);
+      const adapter = registration.adapter;
+      let adapterCall;
+      if (typeof adapter.prepareCall === 'function') adapterCall = await adapter.prepareCall(config.provider, config.model, signal);
+      else adapterCall = { model: await llmResolveModelInfo(config.provider, config.model, signal), stream: (options) => adapter.stream(options) };
+      const modelInfo = await llmNormalizeModelInfo(registration, config.model, adapterCall?.model, signal);
+      let proposed = { ...config };
+      if (typeof configure === 'function') {
+        const { provider, model, ...controls } = config;
+        proposed = { ...configure(structuredClone(controls), structuredClone(modelInfo)), provider, model };
+      }
+      if (proposed.maxTokens === undefined && Number.isSafeInteger(modelInfo.defaultMaxTokens) && modelInfo.defaultMaxTokens > 0) proposed.maxTokens = modelInfo.defaultMaxTokens;
+      if (proposed.reasoningEffort === undefined && modelInfo.reasoning?.defaultEffort !== undefined) proposed.reasoningEffort = modelInfo.reasoning.defaultEffort;
+      let dispatched = false;
+      const dispatch = (options) => {
+        if (dispatched) throw codedError('LLM_INVALID_PREPARED_CALL', 'a prepared LLM call can only be dispatched once');
+        dispatched = true;
+        return adapterCall.stream(options);
+      };
+      return {
+        config: proposed,
+        retryPolicy: registration.retryPolicy,
+        ...(modelInfo.inputModalities === undefined ? {} : { inputModalities: modelInfo.inputModalities }),
+        async *stream(options) {
+          const stream = dispatch({ ...proposed, ...options });
+          for await (const chunk of stream) yield chunk;
+        },
+      };
+    },
+    async *stream(options) {
+      yield* streamSidecarLlm(options);
     },
   };
   return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService };
@@ -5509,12 +5761,72 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (req.method !== 'POST' || pathname !== '/rpc') {
+  const isLlmStream = req.method === 'POST' && pathname === '/llm/stream';
+  if (req.method !== 'POST' || (pathname !== '/rpc' && !isLlmStream)) {
     send(res, 404, { ok: false, error: { code: 'SIDECAR_NOT_FOUND', message: 'not found' } });
     return;
   }
   if ((req.headers['x-eta-sidecar-token'] || '') !== token) {
     send(res, 401, { ok: false, error: { code: 'SIDECAR_UNAUTHORIZED', message: 'invalid token' } });
+    return;
+  }
+  if (isLlmStream) {
+    let streamSize = 0;
+    const streamChunks = [];
+    let streamAborted = false;
+    req.on('data', (chunk) => {
+      if (streamAborted) return;
+      streamSize += chunk.length;
+      if (streamSize > MAX_LLM_REQUEST) {
+        streamAborted = true;
+        send(res, 413, { ok: false, error: { code: 'SIDECAR_REQUEST_TOO_LARGE', message: 'request too large' } });
+        req.destroy();
+        return;
+      }
+      streamChunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (streamAborted || res.writableEnded) return;
+      let options;
+      try {
+        options = JSON.parse(Buffer.concat(streamChunks).toString('utf8'));
+      } catch {
+        fail(res, 'SIDECAR_REQUEST_INVALID', 'request must be JSON');
+        return;
+      }
+      if (!options || typeof options !== 'object' || Array.isArray(options)) {
+        fail(res, 'SIDECAR_REQUEST_INVALID', 'request must be a JSON object');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'X-Accel-Buffering': 'no',
+      });
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      const controller = new AbortController();
+      let finished = false;
+      res.on('close', () => { if (!finished) controller.abort(); });
+      const writeLine = (payload) => {
+        if (finished || res.writableEnded) return;
+        res.write(`${JSON.stringify(payload)}\n`);
+      };
+      (async () => {
+        try {
+          const streamOptions = { ...options, signal: controller.signal };
+          for await (const chunk of streamSidecarLlm(streamOptions)) {
+            if (controller.signal.aborted) break;
+            writeLine({ type: 'chunk', chunk });
+          }
+          writeLine({ type: 'done' });
+        } catch (error) {
+          writeLine({ type: 'error', error: { code: (error && error.code) || 'LLM_STREAM_FAILED', message: error && error.message ? String(error.message) : String(error) } });
+        } finally {
+          finished = true;
+          try { res.end(); } catch {}
+        }
+      })();
+    });
     return;
   }
   let size = 0;
@@ -5567,18 +5879,17 @@ const server = http.createServer((req, res) => {
       } else if (method === 'plugins.invokeTool') {
         send(res, 200, { ok: true, result: await invokePluginTool(params) });
       } else if (method === 'llm.providers') {
-        send(res, 200, { ok: true, result: { routes: Array.from(sidecarLlmAdapters.keys()), configurableProviders: Array.from(sidecarLlmConfigurableProviders.values()), revision: sidecarLlmRevision, discovery: sidecarLlmDiscovery.size } });
+        send(res, 200, { ok: true, result: {
+          routes: Array.from(sidecarLlmAdapters.keys()),
+          providers: Array.from(sidecarLlmAdapters.values()).map((registration) => ({ ...registration.provider })),
+          configurableProviders: Array.from(sidecarLlmConfigurableProviders.values()).map((entry) => cloneLlmJson(entry)),
+          revision: sidecarLlmRevision,
+          discovery: sidecarLlmDiscovery.size,
+        } });
       } else if (method === 'llm.models') {
         const route = typeof params.provider === 'string' && params.provider ? params.provider : (sidecarLlmAdapters.keys().next().value || '');
-        const adapter = sidecarLlmAdapters.get(route);
-        if (!adapter) {
-          fail(res, 'LLM_PROVIDER_NOT_FOUND', `no adapter registered for provider: ${route}`);
-        } else if (typeof adapter.listModels !== 'function') {
-          send(res, 200, { ok: true, result: { provider: route, models: [] } });
-        } else {
-          const models = await adapter.listModels(route);
-          send(res, 200, { ok: true, result: { provider: route, models: Array.isArray(models) ? models : [] } });
-        }
+        if (!sidecarLlmAdapters.has(route)) fail(res, 'LLM_NO_ADAPTER', `no adapter registered for provider "${route}"`);
+        else send(res, 200, { ok: true, result: { provider: route, models: await llmListModels(route) } });
       } else if (method === 'plugins.reload') {
         send(res, 200, { ok: true, result: await enqueueReload(() => reloadPlugins(params)) });
       } else if (method === 'node.diagnostics') {
