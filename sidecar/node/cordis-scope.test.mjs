@@ -290,11 +290,35 @@ test('real DSH plugin APIs: systemPrompt orders, zod config, userInteraction bri
     'index.mjs': `import { z } from "zod";
 import { UserInteractionError } from "@deepseek-ai/dsh-user-interaction";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { assertSubagentMaxDepth, settleRun } from "@deepseek-ai/dsh-subagent";
 export const inject = ["tools", "systemPrompt"];
 export const Config = z.object({ allowParallelInProgress: z.boolean().required() });
 export function apply(ctx) {
   const order = ctx.systemPrompt.getSectionOrder("BEHAVIOR_PROGRESS_UPDATES");
   const contextOrder = ctx.systemPrompt.getContextOrder("WORKING_DIRECTORY");
+  let providerEvents = 0;
+  ctx.on("subagent/provider-added", () => { providerEvents += 1; });
+  ctx.subagents.registerProvider({
+    name: "demo-provider",
+    capabilities: { depthLimit: true },
+    async start(request) {
+      return {
+        id: "run-demo",
+        result: Promise.resolve({ stopReason: "completed", output: [{ type: "text", text: "subagent ok " + request.label }] }),
+        dispose: async () => {},
+      };
+    },
+  });
+  ctx.tools.register(defineTool({
+    name: "subagent_probe",
+    description: "probe subagent seam",
+    parameters: {},
+    execute: async () => {
+      assertSubagentMaxDepth(2);
+      const settled = await settleRun(await ctx.subagents.start("demo-provider", { label: "probe", prompt: [] }));
+      return { text: settled.output[0].text, providerEvents };
+    },
+  }));
   ctx.systemPrompt.section({ name: "real:dynamic", order, text: (context) => context.agent ? "dynamic section" : "" });
   ctx.tools.register(defineTool({
     name: "real_probe",
@@ -341,6 +365,9 @@ export function apply() {}`,
       sectionText: 'dynamic section',
       estimatedTokens: 2,
     });
+    const subagent = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'subagent_probe', args: {} });
+    assert.equal(subagent.ok, true, JSON.stringify(subagent));
+    assert.deepEqual(subagent.result, { text: 'subagent ok probe', providerEvents: 1 });
   } finally {
     await sidecar.stop();
     fs.rmSync(root, { recursive: true, force: true });
