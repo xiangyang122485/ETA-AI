@@ -296,6 +296,7 @@ import { canonicalPath, ESCALATION_TARGETS, sandboxDenialMarker, validateEscalat
 import { FsError, FsTargetKey, FileSystem } from "@deepseek-ai/dsh-fs";
 import { structuredPatch } from "diff";
 import { promises as fsPromises } from "node:fs";
+import path from "node:path";
 export const inject = ["tools", "systemPrompt"];
 export const Config = z.object({ allowParallelInProgress: z.boolean().required() });
 export function apply(ctx) {
@@ -356,10 +357,36 @@ export function apply(ctx) {
       const after = await ctx.fs.stat(target);
       let streamed = "";
       for await (const chunk of ctx.fs.streamText(target)) streamed += chunk;
+      let createExistingCode = null;
+      try { await ctx.fs.writeText(target, "x", { kind: "createIfAbsent" }); } catch (error) { createExistingCode = error.code; }
+      let staleCode = null;
+      try { await ctx.fs.writeText(target, "x", { kind: "replaceIfVersion", version: "stale" }); } catch (error) { staleCode = error.code; }
+      const guarded = await ctx.fs.writeText(target, "guarded\\n", { kind: "replaceIfVersion", version: after.version });
+      const listRoot = await ctx.fs.resolve("/tmp/eta-real-fs-dir-" + process.pid);
+      await fsPromises.mkdir(path.join(listRoot.path, "sub"), { recursive: true });
+      await fsPromises.writeFile(path.join(listRoot.path, "file.txt"), "hi");
+      const listed = await ctx.fs.listDir(listRoot);
+      const child = listed.find((entry) => entry.name === "file.txt");
+      const listInfo = {
+        names: listed.map((entry) => entry.name + ":" + entry.type),
+        childContains: ctx.fs.contains(listRoot, child.target),
+        childProcessPath: ctx.fs.processPath(child.target).endsWith("/file.txt"),
+        fileUrl: ctx.fs.fileUrl(child.target).startsWith("file://"),
+        lstatType: (await ctx.fs.lstat(path.join(listRoot.path, "file.txt"))).type,
+      };
+      let waterfallResult = null;
+      let fallbackArgs = -1;
+      ctx.on("probe/waterfall", async (value, next) => {
+        if (value !== "outer") throw new Error("bad waterfall args");
+        const inner = await next();
+        return inner + ":outer";
+      });
+      waterfallResult = await ctx.waterfall("probe/waterfall", "outer", (...args) => { fallbackArgs = args.length; return "inner"; });
       await fsPromises.rm(target.path, { force: true });
+      await fsPromises.rm(listRoot.path, { recursive: true, force: true });
       const error = new FsError("probe", "FS_PROBE");
       return {
-        missing: before,
+        missingIsUndefined: before === undefined,
         operation: written.operation,
         read,
         afterEdit: edited.after,
@@ -370,6 +397,12 @@ export function apply(ctx) {
         targetKey: FsTargetKey("k"),
         hasFileSystem: typeof FileSystem === "function",
         diffHunks: structuredPatch("", "", "a", "b").hunks.length,
+        createExistingCode,
+        staleCode,
+        guardedAfter: guarded.after,
+        listInfo,
+        waterfallResult,
+        fallbackArgs,
       };
     },
   }));
@@ -435,7 +468,7 @@ export function apply() {}`,
     const fsProbe = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'fs_probe', args: {} });
     assert.equal(fsProbe.ok, true, JSON.stringify(fsProbe));
     assert.deepEqual({
-      missing: fsProbe.result.missing,
+      missingIsUndefined: fsProbe.result.missingIsUndefined,
       operation: fsProbe.result.operation,
       read: fsProbe.result.read,
       afterEdit: fsProbe.result.afterEdit,
@@ -446,8 +479,14 @@ export function apply() {}`,
       targetKey: fsProbe.result.targetKey,
       hasFileSystem: fsProbe.result.hasFileSystem,
       diffHunks: fsProbe.result.diffHunks,
+      createExistingCode: fsProbe.result.createExistingCode,
+      staleCode: fsProbe.result.staleCode,
+      guardedAfter: fsProbe.result.guardedAfter,
+      listInfo: fsProbe.result.listInfo,
+      waterfallResult: fsProbe.result.waterfallResult,
+      fallbackArgs: fsProbe.result.fallbackArgs,
     }, {
-      missing: null,
+      missingIsUndefined: true,
       operation: 'create',
       read: 'a\nb\n',
       afterEdit: 'A\nb\n',
@@ -458,6 +497,18 @@ export function apply() {}`,
       targetKey: 'k',
       hasFileSystem: true,
       diffHunks: 1,
+      createExistingCode: 'FS_NOT_OBSERVED',
+      staleCode: 'FS_STALE_VERSION',
+      guardedAfter: 'guarded\n',
+      listInfo: {
+        names: ['file.txt:file', 'sub:directory'],
+        childContains: true,
+        childProcessPath: true,
+        fileUrl: true,
+        lstatType: 'file',
+      },
+      waterfallResult: 'inner:outer',
+      fallbackArgs: 0,
     });
   } finally {
     await sidecar.stop();

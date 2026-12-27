@@ -737,24 +737,24 @@ function createPluginEventBus() {
     },
     async waterfall(pluginId, event, args) {
       const entries = prepare(pluginId, event, args);
+      const outerArgs = Array.isArray(args) ? [...args] : [];
+      const inner = typeof outerArgs[outerArgs.length - 1] === 'function' ? outerArgs.pop() : () => undefined;
       depth += 1;
       try {
-        const run = async (index, currentArgs) => {
-          if (index >= entries.length) return currentArgs.length > 0 ? currentArgs[0] : undefined;
-          const entry = entries[index];
-          if (!entry.active) return run(index + 1, currentArgs);
+        let index = 0;
+        const dispatch = async () => {
+          while (index < entries.length && !entries[index].active) index += 1;
+          const entry = entries[index++];
+          if (!entry) return await inner();
           let called = false;
-          let nextResult;
-          const next = (...nextArgs) => {
+          const next = () => {
+            if (called) throw new Error('next() called multiple times');
             called = true;
-            nextResult = run(index + 1, nextArgs.length > 0 ? nextArgs : currentArgs);
-            return nextResult;
+            return dispatch();
           };
-          const value = await entry.handler(...currentArgs, next);
-          if (value !== undefined) return value;
-          return called ? await nextResult : await next();
+          return await entry.handler(...outerArgs, next);
         };
-        return await run(0, args);
+        return await dispatch();
       } finally {
         depth -= 1;
       }
@@ -1531,6 +1531,57 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       const displayPath = raw && !path.isAbsolute(raw) ? path.normalize(raw) : absolute;
       return { path: real, key: real, displayPath };
     },
+    processPath(target) { return target.path; },
+    fileUrl(target) { return 'file://' + String(target.path).split('/').map(encodeURIComponent).join('/'); },
+    contains(parent, child) {
+      const rel = path.relative(parent.path, child.path);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    },
+    async lstat(inputPath, options) {
+      const opts = options || {};
+      const raw = typeof inputPath === 'string' ? inputPath : String(inputPath && inputPath.path ? inputPath.path : '');
+      const absolute = path.resolve(typeof opts.cwd === 'string' && opts.cwd ? opts.cwd : process.cwd(), raw);
+      try {
+        const info = await fs.promises.lstat(absolute);
+        return {
+          type: info.isSymbolicLink() ? 'symlink' : (info.isFile() ? 'file' : (info.isDirectory() ? 'directory' : 'other')),
+          size: info.size,
+          version: `${info.mtimeMs}:${info.size}`,
+        };
+      } catch (error) {
+        if (error && error.code === 'ENOENT') return undefined;
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_GETATTR_FAILED');
+      }
+    },
+    async listDir(target, signal) {
+      let dirents;
+      try { dirents = await fs.promises.readdir(target.path, { withFileTypes: true }); }
+      catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot list "${target.displayPath}": not found`, 'FS_NOT_FOUND');
+        if (error && error.code === 'ENOTDIR') throw makeFsError(`cannot list "${target.displayPath}": not a directory`, 'FS_NOT_DIRECTORY');
+        if (error && (error.code === 'EACCES' || error.code === 'EPERM')) throw makeFsError(`cannot list "${target.displayPath}": permission denied`, 'FS_PERMISSION_DENIED');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      const entries = [];
+      for (const dirent of dirents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+        if (signal && signal.aborted) throw makeFsError('operation aborted', 'FS_ABORTED');
+        const childPath = path.join(target.path, dirent.name);
+        let real = childPath;
+        try { real = await fs.promises.realpath(childPath); } catch {}
+        const childTarget = { path: real, key: real, displayPath: path.join(target.displayPath, dirent.name) };
+        let type = 'other';
+        let version;
+        let size;
+        try {
+          const info = await fs.promises.stat(real);
+          type = info.isFile() ? 'file' : (info.isDirectory() ? 'directory' : 'other');
+          if (type === 'file') size = info.size;
+          version = `${info.mtimeMs}:${info.size}`;
+        } catch {}
+        entries.push({ name: dirent.name, type, target: childTarget, ...(version !== undefined ? { version } : {}), ...(size !== undefined ? { size } : {}) });
+      }
+      return entries;
+    },
     async stat(target) {
       try {
         const info = await fs.promises.stat(target.path);
@@ -1540,7 +1591,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
           version: `${info.mtimeMs}:${info.size}`,
         };
       } catch (error) {
-        if (error && error.code === 'ENOENT') return null;
+        if (error && error.code === 'ENOENT') return undefined;
         throw makeFsError(String(error && error.message ? error.message : error), 'FS_STAT_FAILED');
       }
     },
@@ -1556,17 +1607,23 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       const stream = fs.createReadStream(target.path, { encoding: 'utf8', signal });
       for await (const chunk of stream) yield chunk;
     },
-    async writeText(target, content, _intent, signal) {
+    async writeText(target, content, intent, signal) {
       let before = null;
+      let currentVersion = null;
       try {
         const info = await fs.promises.stat(target.path);
         if (!info.isFile()) throw makeFsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+        currentVersion = `${info.mtimeMs}:${info.size}`;
         before = await fs.promises.readFile(target.path, { encoding: 'utf8' });
       } catch (error) {
         if (error && error.code !== 'ENOENT' && error.name !== 'FsError') {
-          throw makeFsError(String(error && error.message ? error.message : error), 'FS_WRITE_FAILED');
+          throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
         }
         if (error && error.name === 'FsError') throw error;
+      }
+      if (intent && intent.kind === 'createIfAbsent' && before !== null) throw makeFsError(`cannot create "${target.displayPath}": already exists`, 'FS_NOT_OBSERVED');
+      if (intent && intent.kind === 'replaceIfVersion') {
+        if (before === null || currentVersion !== intent.version) throw makeFsError(`cannot write "${target.displayPath}": stale version`, 'FS_STALE_VERSION');
       }
       try {
         await fs.promises.writeFile(target.path, content, { encoding: 'utf8', signal });
@@ -1574,23 +1631,27 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         return { operation: before === null ? 'create' : 'update', before, after: content, version: `${info.mtimeMs}:${info.size}` };
       } catch (error) {
         if (error && error.code === 'ENOENT') throw makeFsError(`cannot write "${target.displayPath}": parent directory is missing`, 'FS_NOT_FOUND');
-        throw makeFsError(String(error && error.message ? error.message : error), 'FS_WRITE_FAILED');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
       }
     },
-    async editText(target, edit, _intent, signal) {
+    async editText(target, edit, expected, signal) {
       let before;
       try { before = await fs.promises.readFile(target.path, { encoding: 'utf8', signal }); }
       catch (error) {
-        if (error && error.code === 'ENOENT') throw makeFsError(`cannot edit "${target.displayPath}": not found`, 'FS_NOT_FOUND');
-        throw makeFsError(String(error && error.message ? error.message : error), 'FS_READ_FAILED');
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot edit "${target.displayPath}": ${expected ? 'stale version' : 'not found'}`, expected ? 'FS_STALE_VERSION' : 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      if (expected && expected.version !== undefined) {
+        const info = await fs.promises.stat(target.path);
+        if (`${info.mtimeMs}:${info.size}` !== expected.version) throw makeFsError(`cannot edit "${target.displayPath}": stale version`, 'FS_STALE_VERSION');
       }
       const oldString = String(edit && edit.oldString !== undefined ? edit.oldString : '');
       const newString = String(edit && edit.newString !== undefined ? edit.newString : '');
-      if (!oldString) throw makeFsError('old_string is required', 'FS_EDIT_INVALID');
+      if (!oldString) throw makeFsError('old_string is required', 'FS_IO_ERROR');
       const first = before.indexOf(oldString);
-      if (first < 0) throw makeFsError(`old_string was not found in "${target.displayPath}"`, 'FS_EDIT_NO_MATCH');
+      if (first < 0) throw makeFsError(`old_string was not found in "${target.displayPath}"`, 'FS_EDIT_NOT_FOUND');
       if (!edit.replaceAll) {
-        if (before.indexOf(oldString, first + oldString.length) >= 0) throw makeFsError(`old_string is not unique in "${target.displayPath}"`, 'FS_EDIT_NOT_UNIQUE');
+        if (before.indexOf(oldString, first + oldString.length) >= 0) throw makeFsError(`old_string is not unique in "${target.displayPath}"`, 'FS_AMBIGUOUS_EDIT');
       }
       const after = edit.replaceAll ? before.split(oldString).join(newString) : before.slice(0, first) + newString + before.slice(first + oldString.length);
       try {
@@ -1598,7 +1659,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         const info = await fs.promises.stat(target.path);
         return { before, after, version: `${info.mtimeMs}:${info.size}` };
       } catch (error) {
-        throw makeFsError(String(error && error.message ? error.message : error), 'FS_WRITE_FAILED');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
       }
     },
   };
