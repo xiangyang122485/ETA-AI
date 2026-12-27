@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1512,6 +1512,96 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     }
     return total;
   };
+  const makeFsError = (message, code) => {
+    const error = new Error(message || 'filesystem error');
+    error.name = 'FsError';
+    error.code = code || 'FS_ERROR';
+    return error;
+  };
+  const fsService = {
+    sandboxMode: undefined,
+    async resolve(inputPath, options) {
+      const opts = options || {};
+      const cwd = typeof opts.cwd === 'string' && opts.cwd ? opts.cwd : process.cwd();
+      const raw = typeof inputPath === 'string' ? inputPath : '';
+      if (!raw.trim()) throw makeFsError('file path is required', 'FS_INVALID_PATH');
+      const absolute = path.resolve(cwd, raw);
+      let real = absolute;
+      try { real = await fs.promises.realpath(absolute); } catch {}
+      const displayPath = raw && !path.isAbsolute(raw) ? path.normalize(raw) : absolute;
+      return { path: real, key: real, displayPath };
+    },
+    async stat(target) {
+      try {
+        const info = await fs.promises.stat(target.path);
+        return {
+          type: info.isFile() ? 'file' : (info.isDirectory() ? 'directory' : 'other'),
+          size: info.size,
+          version: `${info.mtimeMs}:${info.size}`,
+        };
+      } catch (error) {
+        if (error && error.code === 'ENOENT') return null;
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_STAT_FAILED');
+      }
+    },
+    async readText(target, signal) {
+      try {
+        return await fs.promises.readFile(target.path, { encoding: 'utf8', signal });
+      } catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_READ_FAILED');
+      }
+    },
+    async *streamText(target, signal) {
+      const stream = fs.createReadStream(target.path, { encoding: 'utf8', signal });
+      for await (const chunk of stream) yield chunk;
+    },
+    async writeText(target, content, _intent, signal) {
+      let before = null;
+      try {
+        const info = await fs.promises.stat(target.path);
+        if (!info.isFile()) throw makeFsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+        before = await fs.promises.readFile(target.path, { encoding: 'utf8' });
+      } catch (error) {
+        if (error && error.code !== 'ENOENT' && error.name !== 'FsError') {
+          throw makeFsError(String(error && error.message ? error.message : error), 'FS_WRITE_FAILED');
+        }
+        if (error && error.name === 'FsError') throw error;
+      }
+      try {
+        await fs.promises.writeFile(target.path, content, { encoding: 'utf8', signal });
+        const info = await fs.promises.stat(target.path);
+        return { operation: before === null ? 'create' : 'update', before, after: content, version: `${info.mtimeMs}:${info.size}` };
+      } catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot write "${target.displayPath}": parent directory is missing`, 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_WRITE_FAILED');
+      }
+    },
+    async editText(target, edit, _intent, signal) {
+      let before;
+      try { before = await fs.promises.readFile(target.path, { encoding: 'utf8', signal }); }
+      catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot edit "${target.displayPath}": not found`, 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_READ_FAILED');
+      }
+      const oldString = String(edit && edit.oldString !== undefined ? edit.oldString : '');
+      const newString = String(edit && edit.newString !== undefined ? edit.newString : '');
+      if (!oldString) throw makeFsError('old_string is required', 'FS_EDIT_INVALID');
+      const first = before.indexOf(oldString);
+      if (first < 0) throw makeFsError(`old_string was not found in "${target.displayPath}"`, 'FS_EDIT_NO_MATCH');
+      if (!edit.replaceAll) {
+        if (before.indexOf(oldString, first + oldString.length) >= 0) throw makeFsError(`old_string is not unique in "${target.displayPath}"`, 'FS_EDIT_NOT_UNIQUE');
+      }
+      const after = edit.replaceAll ? before.split(oldString).join(newString) : before.slice(0, first) + newString + before.slice(first + oldString.length);
+      try {
+        await fs.promises.writeFile(target.path, after, { encoding: 'utf8', signal });
+        const info = await fs.promises.stat(target.path);
+        return { before, after, version: `${info.mtimeMs}:${info.size}` };
+      } catch (error) {
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_WRITE_FAILED');
+      }
+    },
+  };
   const bashService = {
     sandboxMode: undefined,
     resolve(request) {
@@ -1592,7 +1682,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     estimateContent(content) { return Math.max(1, Math.ceil(countTextChars(content) / 4)); },
   };
 
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -2070,7 +2160,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -2744,6 +2834,10 @@ const DSH_SANDBOX_SHIM_ESM = "\nconst ESCALATION_TARGETS = Object.freeze([]);\nf
 const DSH_SANDBOX_SHIM_CJS = "'use strict';\n\nconst ESCALATION_TARGETS = Object.freeze([]);\nfunction canonicalPath(value) { return typeof value === 'string' ? value : String(value || ''); }\nfunction escalationHintMarker(subject) { return '[escalation unavailable for ' + String(subject || 'operation') + ']'; }\nfunction sandboxDenialMarker(mode) { return '[sandbox: file access denied under ' + String(mode || 'restricted') + ' mode]'; }\nfunction validateEscalationArgs(args) { if (args && args.sandbox_permissions !== undefined) throw new Error('sandbox escalation is not available in this composition'); }\nasync function approveEscalation() { throw new Error('sandbox escalation is unavailable in the sidecar'); }\n\nmodule.exports = { ESCALATION_TARGETS, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs, approveEscalation };\nmodule.exports.default = module.exports;\n";
 const DSH_BASH_SHIM_ESM = "\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nexport { DSH_ENV_PREFIX, parseExitStatus };\nexport default { DSH_ENV_PREFIX, parseExitStatus };\n";
 const DSH_BASH_SHIM_CJS = "'use strict';\n\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nmodule.exports = { DSH_ENV_PREFIX, parseExitStatus };\nmodule.exports.default = module.exports;\n";
+const DSH_FS_SHIM_ESM = "\nfunction FsTargetKey(key) { return key; }\nfunction FsVersion(value) { return value; }\nclass FsError extends Error {\n  constructor(message, code, options) { super(message || 'filesystem error'); this.name = 'FsError'; this.code = code || 'FS_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'FsError' && typeof value.code === 'string'); }\n}\nclass FileSystem {\n  constructor(ctx) { this.ctx = ctx; this.name = 'fs'; }\n  get sandboxMode() { return undefined; }\n}\nFileSystem.inject = [];\nFileSystem.Config = {};\n\nexport { FileSystem, FsError, FsTargetKey, FsVersion };\nexport default FileSystem;\n";
+const DSH_FS_SHIM_CJS = "'use strict';\n\nfunction FsTargetKey(key) { return key; }\nfunction FsVersion(value) { return value; }\nclass FsError extends Error {\n  constructor(message, code, options) { super(message || 'filesystem error'); this.name = 'FsError'; this.code = code || 'FS_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'FsError' && typeof value.code === 'string'); }\n}\nclass FileSystem {\n  constructor(ctx) { this.ctx = ctx; this.name = 'fs'; }\n  get sandboxMode() { return undefined; }\n}\nFileSystem.inject = [];\nFileSystem.Config = {};\n\nmodule.exports = FileSystem;\nmodule.exports.FileSystem = FileSystem;\nmodule.exports.FsError = FsError;\nmodule.exports.FsTargetKey = FsTargetKey;\nmodule.exports.FsVersion = FsVersion;\nmodule.exports.default = FileSystem;\n";
+const DIFF_SHIM_ESM = "\nfunction splitLines(text) { const value = String(text === undefined || text === null ? '' : text); return value.length === 0 ? [] : value.split('\\n'); }\nfunction structuredPatch(oldFileName, newFileName, oldStr, newStr, oldHeader, newHeader, options) {\n  const oldLines = splitLines(oldStr);\n  const newLines = splitLines(newStr);\n  if (oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])) return { oldFileName, newFileName, oldHeader, newHeader, hunks: [] };\n  let prefix = 0;\n  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1;\n  let suffix = 0;\n  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix += 1;\n  const context = options && Number.isInteger(options.context) ? Math.max(0, options.context) : 3;\n  const start = Math.max(0, prefix - context);\n  const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + context);\n  const newEnd = Math.min(newLines.length, newLines.length - suffix + context);\n  const lines = [];\n  for (let i = start; i < prefix; i += 1) lines.push(' ' + oldLines[i]);\n  for (let i = prefix; i < oldLines.length - suffix; i += 1) lines.push('-' + oldLines[i]);\n  for (let i = prefix; i < newLines.length - suffix; i += 1) lines.push('+' + newLines[i]);\n  for (let i = oldLines.length - suffix; i < oldEnd; i += 1) lines.push(' ' + oldLines[i]);\n  return {\n    oldFileName, newFileName, oldHeader, newHeader,\n    hunks: [{\n      oldStart: start + 1, oldLines: Math.max(0, oldLines.length - suffix - start),\n      newStart: start + 1, newLines: Math.max(0, newLines.length - suffix - Math.min(oldLines.length - suffix, prefix)),\n      lines,\n    }],\n  };\n}\nfunction createPatch(fileName, oldStr, newStr, oldHeader, newHeader, options) { return structuredPatch(fileName, fileName, oldStr, newStr, oldHeader, newHeader, options).hunks.length ? '' : ''; }\n\nexport { structuredPatch, createPatch };\nexport default { structuredPatch, createPatch };\n";
+const DIFF_SHIM_CJS = "'use strict';\n\nfunction splitLines(text) { const value = String(text === undefined || text === null ? '' : text); return value.length === 0 ? [] : value.split('\\n'); }\nfunction structuredPatch(oldFileName, newFileName, oldStr, newStr, oldHeader, newHeader, options) {\n  const oldLines = splitLines(oldStr);\n  const newLines = splitLines(newStr);\n  if (oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])) return { oldFileName, newFileName, oldHeader, newHeader, hunks: [] };\n  let prefix = 0;\n  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1;\n  let suffix = 0;\n  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix += 1;\n  const context = options && Number.isInteger(options.context) ? Math.max(0, options.context) : 3;\n  const start = Math.max(0, prefix - context);\n  const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + context);\n  const newEnd = Math.min(newLines.length, newLines.length - suffix + context);\n  const lines = [];\n  for (let i = start; i < prefix; i += 1) lines.push(' ' + oldLines[i]);\n  for (let i = prefix; i < oldLines.length - suffix; i += 1) lines.push('-' + oldLines[i]);\n  for (let i = prefix; i < newLines.length - suffix; i += 1) lines.push('+' + newLines[i]);\n  for (let i = oldLines.length - suffix; i < oldEnd; i += 1) lines.push(' ' + oldLines[i]);\n  return {\n    oldFileName, newFileName, oldHeader, newHeader,\n    hunks: [{\n      oldStart: start + 1, oldLines: Math.max(0, oldLines.length - suffix - start),\n      newStart: start + 1, newLines: Math.max(0, newLines.length - suffix - Math.min(oldLines.length - suffix, prefix)),\n      lines,\n    }],\n  };\n}\nfunction createPatch(fileName, oldStr, newStr, oldHeader, newHeader, options) { return structuredPatch(fileName, fileName, oldStr, newStr, oldHeader, newHeader, options).hunks.length ? '' : ''; }\n\nmodule.exports = { structuredPatch, createPatch };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -2777,6 +2871,8 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-sandbox', esm: DSH_SANDBOX_SHIM_ESM, cjs: DSH_SANDBOX_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-bash', esm: DSH_BASH_SHIM_ESM, cjs: DSH_BASH_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-shell', esm: DSH_BASH_SHIM_ESM, cjs: DSH_BASH_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-fs', esm: DSH_FS_SHIM_ESM, cjs: DSH_FS_SHIM_CJS, force: true, wildcard: true },
+  { name: 'diff', esm: DIFF_SHIM_ESM, cjs: DIFF_SHIM_CJS, force: false, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {

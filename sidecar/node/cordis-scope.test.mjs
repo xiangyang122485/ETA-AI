@@ -293,6 +293,9 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { assertSubagentMaxDepth, settleRun } from "@deepseek-ai/dsh-subagent";
 import { DSH_ENV_PREFIX, parseExitStatus } from "@deepseek-ai/dsh-bash";
 import { canonicalPath, ESCALATION_TARGETS, sandboxDenialMarker, validateEscalationArgs } from "@deepseek-ai/dsh-sandbox";
+import { FsError, FsTargetKey, FileSystem } from "@deepseek-ai/dsh-fs";
+import { structuredPatch } from "diff";
+import { promises as fsPromises } from "node:fs";
 export const inject = ["tools", "systemPrompt"];
 export const Config = z.object({ allowParallelInProgress: z.boolean().required() });
 export function apply(ctx) {
@@ -337,6 +340,36 @@ export function apply(ctx) {
         targets: ESCALATION_TARGETS.length,
         marker: sandboxDenialMarker("workspace-write"),
         env: ctx.bashEnv.collect({}),
+      };
+    },
+  }));
+  ctx.tools.register(defineTool({
+    name: "fs_probe",
+    description: "probe fs service and fs/diff shims",
+    parameters: {},
+    execute: async () => {
+      const target = await ctx.fs.resolve("/tmp/eta-real-fs-probe-" + process.pid);
+      const before = await ctx.fs.stat(target);
+      const written = await ctx.fs.writeText(target, "a\\nb\\n", null, undefined, undefined);
+      const read = await ctx.fs.readText(target);
+      const edited = await ctx.fs.editText(target, { oldString: "a", newString: "A", replaceAll: false }, null, undefined, undefined);
+      const after = await ctx.fs.stat(target);
+      let streamed = "";
+      for await (const chunk of ctx.fs.streamText(target)) streamed += chunk;
+      await fsPromises.rm(target.path, { force: true });
+      const error = new FsError("probe", "FS_PROBE");
+      return {
+        missing: before,
+        operation: written.operation,
+        read,
+        afterEdit: edited.after,
+        streamed,
+        type: after.type,
+        errorCode: error.code,
+        isFsError: error instanceof FsError,
+        targetKey: FsTargetKey("k"),
+        hasFileSystem: typeof FileSystem === "function",
+        diffHunks: structuredPatch("", "", "a", "b").hunks.length,
       };
     },
   }));
@@ -399,6 +432,33 @@ export function apply() {}`,
     assert.equal(bash.result.targets, 0);
     assert.match(bash.result.marker, /sandbox: file access denied/);
     assert.deepEqual(bash.result.env, {});
+    const fsProbe = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'fs_probe', args: {} });
+    assert.equal(fsProbe.ok, true, JSON.stringify(fsProbe));
+    assert.deepEqual({
+      missing: fsProbe.result.missing,
+      operation: fsProbe.result.operation,
+      read: fsProbe.result.read,
+      afterEdit: fsProbe.result.afterEdit,
+      streamed: fsProbe.result.streamed,
+      type: fsProbe.result.type,
+      errorCode: fsProbe.result.errorCode,
+      isFsError: fsProbe.result.isFsError,
+      targetKey: fsProbe.result.targetKey,
+      hasFileSystem: fsProbe.result.hasFileSystem,
+      diffHunks: fsProbe.result.diffHunks,
+    }, {
+      missing: null,
+      operation: 'create',
+      read: 'a\nb\n',
+      afterEdit: 'A\nb\n',
+      streamed: 'A\nb\n',
+      type: 'file',
+      errorCode: 'FS_PROBE',
+      isFsError: true,
+      targetKey: 'k',
+      hasFileSystem: true,
+      diffHunks: 1,
+    });
   } finally {
     await sidecar.stop();
     fs.rmSync(root, { recursive: true, force: true });
