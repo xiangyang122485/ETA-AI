@@ -1280,3 +1280,57 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('agent teams service provides shared task board with revision checks', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-agent-teams-'));
+  writePlugin(root, 'teams.probe', {
+    'index.mjs': `import { TeamTaskId } from '@deepseek-ai/dsh-agent-team';
+export const inject = ['agentTeams', 'subagents', 'sessions', 'tools'];
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'teams_probe', description: 'probe agent teams service', parameters: {},
+    async execute() {
+      const session = ctx.sessions.create('team.session');
+      const caller = { id: 'team.session', session, status: 'idle' };
+      const enabled = ctx.agentTeams.isEnabled(caller);
+      const first = await ctx.agentTeams.createTask(caller, { subject: 'task one', description: 'first task', writeScopes: ['src/'] });
+      const second = await ctx.agentTeams.createTask(caller, { subject: 'task two', description: 'blocked task', blockedBy: [TeamTaskId(first.id)] });
+      const blockedReady = second.ready;
+      const claimed = await ctx.agentTeams.updateTask(caller, { taskId: first.id, expectedRevision: first.revision, action: 'claim' });
+      const completed = await ctx.agentTeams.updateTask(caller, { taskId: first.id, expectedRevision: claimed.revision, action: 'complete' });
+      const afterComplete = ctx.agentTeams.listTasks(caller).find((task) => task.id === second.id);
+      const get = ctx.agentTeams.getTask(caller, second.id);
+      const resolved = await ctx.subagents.resolveName(caller, 'teammate-1');
+      let conflictCode = '';
+      try { await ctx.agentTeams.updateTask(caller, { taskId: first.id, expectedRevision: first.revision, action: 'reopen' }); } catch (error) { conflictCode = error.code; }
+      let missingCode = '';
+      try { ctx.agentTeams.getTask(caller, 'missing'); } catch (error) { missingCode = error.code; }
+      const released = await ctx.agentTeams.updateTask(caller, { taskId: second.id, expectedRevision: afterComplete.revision, action: 'delete' });
+      return { enabled, blockedReady, first, second, claimed: { status: claimed.status, owner: claimed.ownerId }, completed: completed.status, afterCompleteReady: afterComplete.ready, afterCompleteStatus: afterComplete.status, getOwner: get.ownerId ?? null, resolved, conflictCode, missingCode, releasedStatus: released.status };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'teams.probe', tool: 'teams_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.enabled, true);
+    assert.equal(result.result.blockedReady, false);
+    assert.equal(result.result.first.ready, true);
+    assert.equal(result.result.second.ready, false);
+    assert.deepEqual(result.result.second.blockedBy, [result.result.first.id]);
+    assert.deepEqual(result.result.claimed, { status: 'in_progress', owner: 'team.session' });
+    assert.equal(result.result.completed, 'completed');
+    assert.equal(result.result.afterCompleteReady, true);
+    assert.equal(result.result.afterCompleteStatus, 'pending');
+    assert.equal(result.result.getOwner, null);
+    assert.equal(result.result.resolved, 'teammate-1');
+    assert.equal(result.result.conflictCode, 'TEAM_TASK_REVISION_CONFLICT');
+    assert.equal(result.result.missingCode, 'TEAM_TASK_NOT_FOUND');
+    assert.equal(result.result.releasedStatus, 'deleted');
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

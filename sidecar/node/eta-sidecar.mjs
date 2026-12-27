@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1071,6 +1071,7 @@ const pluginInvocationSessions = new Map();
 const pluginInvocationAgents = new Map();
 const sidecarPtyChildren = new Set();
 const sidecarGoalStore = new Map();
+const sidecarAgentTeamBoards = new Map();
 function resetHostStore() {
   pluginHostStore.sessions.clear();
   pluginInvocationSessions.clear();
@@ -1078,6 +1079,7 @@ function resetHostStore() {
   for (const child of sidecarPtyChildren) { try { child.kill('SIGKILL'); } catch {} }
   sidecarPtyChildren.clear();
   sidecarGoalStore.clear();
+  sidecarAgentTeamBoards.clear();
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
@@ -1875,6 +1877,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       }
       throw codedError('HOST_SERVICE_UNAVAILABLE', `subagent interrupt unavailable: ${id}`);
     },
+    async resolveName(parent, name) { return name === undefined || name === null ? '' : String(name); },
     async spawn(request) {
       const name = safeId(request && (request.provider || request.providerName), 'spawn');
       const provider = shared.providers.get(name);
@@ -3336,6 +3339,92 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return true;
     },
   };
+  const teamTaskView = (board, task) => {
+    const blockedComplete = task.blockedBy.every((id) => board.get(id) && board.get(id).status === 'completed');
+    return {
+      id: task.id,
+      revision: task.revision,
+      subject: task.subject,
+      description: task.description,
+      status: task.status,
+      ...(task.ownerId !== undefined ? { ownerId: task.ownerId, ownerName: task.ownerName } : {}),
+      blockedBy: [...task.blockedBy],
+      writeScopes: [...task.writeScopes],
+      ready: task.status === 'pending' && blockedComplete,
+      writeScopeWarnings: [],
+    };
+  };
+  const agentTeamBoard = (caller) => {
+    const key = caller && caller.session && caller.session.id ? caller.session.id : (caller && caller.id) || 'default';
+    let board = sidecarAgentTeamBoards.get(key);
+    if (!board) { board = new Map(); sidecarAgentTeamBoards.set(key, board); }
+    return board;
+  };
+  const agentTeamsService = {
+    isEnabled(agent) {
+      return Boolean(agent && (agent.session || agent.id));
+    },
+    async createTask(caller, input = {}) {
+      const board = agentTeamBoard(caller);
+      const id = `team-task-${board.size + 1}`;
+      const task = {
+        id, revision: 1,
+        subject: String(input.subject || ''),
+        description: String(input.description || ''),
+        status: 'pending',
+        blockedBy: Array.isArray(input.blockedBy) ? input.blockedBy.map(String) : [],
+        writeScopes: Array.isArray(input.writeScopes) ? input.writeScopes.map(String) : [],
+      };
+      board.set(id, task);
+      return teamTaskView(board, task);
+    },
+    listTasks(caller) {
+      const board = agentTeamBoard(caller);
+      return [...board.values()].filter((task) => task.status !== 'deleted').map((task) => teamTaskView(board, task));
+    },
+    getTask(caller, id) {
+      const board = agentTeamBoard(caller);
+      const task = board.get(String(id));
+      if (!task || task.status === 'deleted') throw codedError('TEAM_TASK_NOT_FOUND', `team task not found: ${id}`);
+      return teamTaskView(board, task);
+    },
+    async updateTask(caller, input = {}) {
+      const board = agentTeamBoard(caller);
+      const task = board.get(String(input.taskId));
+      if (!task || task.status === 'deleted') throw codedError('TEAM_TASK_NOT_FOUND', `team task not found: ${input.taskId}`);
+      if (input.expectedRevision !== undefined && input.expectedRevision !== task.revision) {
+        throw codedError('TEAM_TASK_REVISION_CONFLICT', `team task revision mismatch: expected ${task.revision}, got ${input.expectedRevision}`);
+      }
+      const action = String(input.action || '');
+      if (action === 'claim') {
+        task.ownerId = caller && caller.id ? caller.id : task.ownerId;
+        task.ownerName = task.ownerId;
+        if (task.status === 'pending') task.status = 'in_progress';
+      } else if (action === 'release') {
+        delete task.ownerId; delete task.ownerName;
+        if (task.status === 'in_progress') task.status = 'pending';
+      } else if (action === 'edit') {
+        if (typeof input.subject === 'string') task.subject = input.subject;
+        if (typeof input.description === 'string') task.description = input.description;
+        if (Array.isArray(input.writeScopes)) task.writeScopes = input.writeScopes.map(String);
+      } else if (action === 'set_dependencies') {
+        if (Array.isArray(input.blockedBy)) task.blockedBy = input.blockedBy.map(String);
+      } else if (action === 'complete') {
+        task.status = 'completed';
+      } else if (action === 'reopen') {
+        task.status = 'pending'; delete task.ownerId; delete task.ownerName;
+      } else if (action === 'reassign') {
+        if (input.owner === undefined || input.owner === null || input.owner === '') { delete task.ownerId; delete task.ownerName; }
+        else { task.ownerId = String(input.owner); task.ownerName = String(input.owner); }
+      } else if (action === 'delete') {
+        task.status = 'deleted';
+      } else {
+        throw codedError('TEAM_TASK_INVALID_ACTION', `unsupported team task action: ${action}`);
+      }
+      task.revision += 1;
+      return teamTaskView(board, task);
+    },
+  };
   const ptySnapshot = (session) => ({
     sessionId: session.id,
     name: session.name,
@@ -3440,7 +3529,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return sidecarWebFetch({ url }, signal);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -3924,7 +4013,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -4689,6 +4778,8 @@ const DSH_GOAL_SHIM_ESM = "function GoalId(value) { return value === undefined |
 const DSH_GOAL_SHIM_CJS = "'use strict';\nfunction GoalId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { GoalId };\nmodule.exports.default = module.exports;\n";
 const DSH_TERMINAL_SHIM_ESM = "function TerminalSessionId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { TerminalSessionId };\nexport default { TerminalSessionId };\n";
 const DSH_TERMINAL_SHIM_CJS = "'use strict';\nfunction TerminalSessionId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { TerminalSessionId };\nmodule.exports.default = module.exports;\n";
+const DSH_AGENT_TEAM_SHIM_ESM = "function TeamTaskId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { TeamTaskId };\nexport default { TeamTaskId };\n";
+const DSH_AGENT_TEAM_SHIM_CJS = "'use strict';\nfunction TeamTaskId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { TeamTaskId };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -4735,6 +4826,7 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-session-query', esm: DSH_SESSION_QUERY_SHIM_ESM, cjs: DSH_SESSION_QUERY_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-goal', esm: DSH_GOAL_SHIM_ESM, cjs: DSH_GOAL_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-terminal', esm: DSH_TERMINAL_SHIM_ESM, cjs: DSH_TERMINAL_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-agent-team', esm: DSH_AGENT_TEAM_SHIM_ESM, cjs: DSH_AGENT_TEAM_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {
