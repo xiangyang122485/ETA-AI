@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -917,6 +918,107 @@ internal fun DshGoSessionActionsSection(
                 )
             }
         }
+    }
+}
+
+/** 在首页/会话页上报 DSH Go 生命周期事件（session.opened）。 */
+@Composable
+internal fun DshGoSessionOpenedEffect(ownerId: String, conversationId: String?) {
+    LaunchedEffect(conversationId) {
+        val id = conversationId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching {
+                DshGoNativeBridge.hook(
+                    ownerId = ownerId,
+                    action = "event",
+                    event = "session.opened",
+                    scope = JSONObject().put("sessionId", id),
+                )
+            }
+        }
+    }
+}
+
+/** DSH Go `micro` 通道字幕条：只对声明并注册了 micro 的插件按需轮询，没有插件时零请求。 */
+@Composable
+internal fun DshGoMicroCaptionRow(
+    ownerId: String,
+    conversationId: String?,
+    modifier: Modifier = Modifier,
+) {
+    var channels by remember(ownerId) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var caption by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    LaunchedEffect(ownerId) {
+        val result = withContext(Dispatchers.IO) {
+            runCatching { DshGoNativeBridge.contributions(ownerId) }
+        }
+        result.onSuccess { root ->
+            val found = ArrayList<Pair<String, String>>()
+            val plugins = root.optJSONArray("plugins") ?: JSONArray()
+            for (index in 0 until plugins.length()) {
+                val plugin = plugins.optJSONObject(index) ?: continue
+                val pluginId = plugin.optString("pluginId")
+                if (pluginId.isBlank()) continue
+                val capabilities = plugin.optJSONArray("capabilities")
+                var hasMicro = false
+                if (capabilities != null) {
+                    for (capIndex in 0 until capabilities.length()) {
+                        if (capabilities.optString(capIndex) == "micro") { hasMicro = true; break }
+                    }
+                }
+                if (!hasMicro) continue
+                val registered = plugin.optJSONObject("registered")?.optJSONArray("micro") ?: continue
+                for (microIndex in 0 until registered.length()) {
+                    val id = registered.optString(microIndex)
+                    if (id.isNotBlank()) found.add(pluginId to id)
+                }
+            }
+            channels = found.take(2)
+        }
+    }
+
+    LaunchedEffect(channels, conversationId) {
+        caption = null
+        if (channels.isEmpty()) return@LaunchedEffect
+        val scope = JSONObject().apply {
+            conversationId?.takeIf { it.isNotBlank() }?.let { put("sessionId", it) }
+        }
+        while (true) {
+            var next: Pair<String, Int>? = null
+            for ((pluginId, channelId) in channels) {
+                val snapshot = withContext(Dispatchers.IO) {
+                    runCatching { DshGoNativeBridge.data(ownerId, pluginId, channelId, scope, surface = "micro") }.getOrNull()
+                } ?: continue
+                val data = snapshot.optJSONObject("data") ?: continue
+                val text = dshGoLocalized(data.opt("text")).replace(Regex("[\\u0000-\\u001f]+"), " ").replace(Regex("\\s+"), " ").trim().take(240)
+                if (text.isNotBlank()) {
+                    next = text to data.optInt("progress", -1)
+                    break
+                }
+            }
+            caption = next
+            delay(700L)
+        }
+    }
+
+    val current = caption ?: return
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = current.first,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+        )
     }
 }
 

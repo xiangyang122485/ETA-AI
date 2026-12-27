@@ -110,6 +110,7 @@ import io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationStore
 import io.github.mangi.eta.plugin.ContextSourceDescriptor
 import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.DshGoNativeBridge
 
 internal class AgentAppState(
     context: Context,
@@ -2202,7 +2203,23 @@ internal class AgentAppState(
             keepRejectedDraft(submittedText, draftWasCleared)
             return
         }
-        val prompt = (submittedText ?: homeState.input).trim()
+        var prompt = (submittedText ?: homeState.input).trim()
+        val beforeSend = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { DshGoNativeBridge.hook("dshgo-chat-ui", "before-send", text = prompt) }.getOrNull()
+        }
+        if (beforeSend != null) {
+            if (!beforeSend.optBoolean("allow", true)) {
+                val warning = beforeSend.optString("warning").ifBlank { "插件已拦截本次发送" }
+                Toast.makeText(appContext, warning, Toast.LENGTH_SHORT).show()
+                keepRejectedDraft(submittedText, draftWasCleared)
+                return
+            }
+            val modified = beforeSend.optString("modifiedText")
+            if (modified.isNotBlank() && modified != prompt) prompt = modified.trim()
+            beforeSend.optString("warning").takeIf { it.isNotBlank() }?.let {
+                Toast.makeText(appContext, it, Toast.LENGTH_SHORT).show()
+            }
+        }
         val pendingImages = homeState.pendingImages
         val pendingFileReferences = homeState.pendingFileReferences
         if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty()) {

@@ -1522,6 +1522,12 @@ private fun AgentChatBottomBar(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
+            DshGoSessionOpenedEffect(ownerId = "dshgo-chat-ui", conversationId = conversationId)
+            DshGoMicroCaptionRow(
+                ownerId = "dshgo-chat-ui",
+                conversationId = conversationId,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
             DshGoComposerStripRow(
                 ownerId = "dshgo-chat-ui",
                 draft = input,

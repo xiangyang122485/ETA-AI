@@ -177,6 +177,9 @@ object DshGoNativeBridge {
     fun client(ownerId: String, pluginId: String): JSONObject =
         payload(call(ownerId, "dshgo.client", JSONObject().put("pluginId", pluginId)))
 
+    fun mcpServers(ownerId: String): JSONObject =
+        payload(call(ownerId, "dshgo.mcpServers", JSONObject()))
+
     fun media(
         ownerId: String,
         pluginId: String,

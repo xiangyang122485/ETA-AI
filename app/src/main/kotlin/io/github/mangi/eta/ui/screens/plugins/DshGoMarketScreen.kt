@@ -450,6 +450,7 @@ internal fun DshGoMarketScreen(
                     pluginId = pluginId,
                     panelId = panelId,
                     onEffect = { effect ->
+                        if (io.github.mangi.eta.plugin.DshGoMediaPlayer.handleEffect(context, "dshgo-market-ui", pluginId, effect)) return@DshGoPanelView
                         when (effect.optString("type")) {
                             "toast", "insert" -> Toast.makeText(
                                 context,

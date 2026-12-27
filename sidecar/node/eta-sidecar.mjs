@@ -7520,6 +7520,14 @@ function dshGoNormalizeEffects(raw, options = {}) {
           if (typeof item.id === 'string' && item.id) effect.id = item.id.slice(0, 64);
           out.push(effect);
         }
+      } else if (type === 'audio') {
+        if (!deferred && (item.op === 'play' || item.op === 'stop')) {
+          const effect = { type: 'audio', op: item.op };
+          if (typeof item.instance === 'string' && item.instance) effect.instance = item.instance.slice(0, 64);
+          if (typeof item.src === 'string' && item.src.startsWith('media:')) effect.src = item.src.slice(0, 96);
+          if (typeof item.key === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(item.key)) effect.key = item.key;
+          out.push(effect);
+        }
       } else if (type === 'patch') {
         if (item.data && typeof item.data === 'object') {
           try {
