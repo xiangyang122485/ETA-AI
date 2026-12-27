@@ -876,10 +876,20 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       let seq = 0;
       const events = [];
       let closed = false;
+      const meta = cloneJson(options && options.meta) || {};
+      const createdAt = Date.now();
+      const cwd = typeof meta.cwd === 'string' && meta.cwd ? meta.cwd : process.cwd();
+      const header = Object.freeze({
+        id,
+        createdAt,
+        cwd,
+        ...(Number.isSafeInteger(meta.delegationDepth) ? { delegationDepth: meta.delegationDepth } : {}),
+      });
       const session = {
         id,
-        meta: cloneJson(options && options.meta) || {},
-        createdAt: Date.now(),
+        header,
+        meta,
+        createdAt,
         append(type, data) {
           if (closed) throw codedError('HOST_SERVICE_UNAVAILABLE', `session is closed: ${id}`);
           if (events.length >= 512) events.shift();
@@ -1480,6 +1490,30 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return awaitable;
     },
     unregister(key) { const k = safeId(key, ''); const entry = shared.projections.get(k); if (!entry || entry.owner !== meta.id) return false; shared.projections.delete(k); return true; },
+    stateOf(session, key) {
+      const k = safeId(key, '');
+      const entry = shared.projections.get(k);
+      if (entry) {
+        const events = session && Array.isArray(session.events) ? session.events : [];
+        let state = entry.definition.init(session && session.meta ? cloneJson(session.meta) : {}, 0);
+        for (const event of events) state = entry.definition.apply(state, event);
+        return state;
+      }
+      if (k === 'turnBoundary') {
+        let state = { openTurnStartSeq: null, lastStepStartSeq: null, lastStepBoundary: null, lastTurn: 0 };
+        const events = session && Array.isArray(session.events) ? session.events : [];
+        for (const event of events) {
+          if (!event) continue;
+          if (event.type === 'turn/start') state = { ...state, openTurnStartSeq: event.seq, lastTurn: event.data && event.data.turn !== undefined ? event.data.turn : state.lastTurn + 1 };
+          else if (event.type === 'turn/end') state = { ...state, openTurnStartSeq: null };
+          else if (event.type === 'step/start') state = { ...state, lastStepStartSeq: event.seq, lastStepBoundary: { kind: 'start', seq: event.seq } };
+          else if (event.type === 'step/end') state = { ...state, lastStepBoundary: { kind: 'end', seq: event.seq } };
+        }
+        return state;
+      }
+      return undefined;
+    },
+    readerFor(session, key) { const k = safeId(key, ''); const entry = shared.projections.get(k); if (entry) return () => projectionsService.stateOf(session, k); if (k === 'turnBoundary') return () => projectionsService.stateOf(session, k); return () => undefined; },
     list() { return Array.from(shared.projections.values()).map((entry) => ({ key: entry.key, owner: entry.owner, stateVersion: entry.definition.stateVersion })); },
     get(key) { const entry = shared.projections.get(safeId(key, '')); return entry ? entry.definition : undefined; },
     has(key) { return shared.projections.has(safeId(key, '')); },
@@ -2068,12 +2102,17 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           if (denied) {
             return { isError: true, error: { message: denied, info: { name: 'ToolGuardError', code: 'TOOL_DENIED' } }, content: [{ type: 'text', text: denied }] };
           }
+          const exec = { ...request, name, arguments: args, signal, deferContext() {}, concludeTurn() {} };
           try {
-            const value = await tool.execute(args, { ...request, name, arguments: args, signal, deferContext() {}, concludeTurn() {} });
-            return normalizeResult(tool, value, args);
+            const value = await tool.execute(args, exec);
+            const result = normalizeResult(tool, value, args);
+            try { node.ctx.emit('tools/result', exec, result); } catch (eventError) { console.warn(`[eta-sidecar:${meta.id}] tools/result listener failed`, String(eventError)); }
+            return result;
           } catch (error) {
             const message = String(error && error.message ? error.message : error);
-            return { isError: true, error: { message, info: { name: error && error.name ? error.name : 'Error', code: error && error.code ? error.code : 'TOOL_FAILED' } }, content: [{ type: 'text', text: message }] };
+            const result = { isError: true, error: { message, info: { name: error && error.name ? error.name : 'Error', code: error && error.code ? error.code : 'TOOL_FAILED' } }, content: [{ type: 'text', text: message }] };
+            try { node.ctx.emit('tools/result', exec, result); } catch {}
+            return result;
           }
         },
       };
@@ -3449,6 +3488,7 @@ async function invokePluginTool(params) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.meta.timeoutMs);
   const startedAt = beginPluginCall(pluginId);
+  let exec = null;
   try {
     for (const guard of (runtime.guards || []).slice()) {
       let reason = null;
@@ -3456,8 +3496,9 @@ async function invokePluginTool(params) {
       if (typeof reason === 'string' && reason) throw codedError('PLUGIN_TOOL_DENIED', reason.slice(0, 300));
     }
     const invocationAgent = createToolInvocationAgent(pluginId, toolName, params);
+    exec = { signal: controller.signal, pluginId, tool: toolName, callId: `sidecar-${Date.now()}`, agent: invocationAgent, deferContext() {}, concludeTurn() {} };
     const result = await withTimeout(
-      Promise.resolve().then(() => tool.execute(args, { signal: controller.signal, pluginId, tool: toolName, callId: `sidecar-${Date.now()}`, agent: invocationAgent, deferContext() {}, concludeTurn() {} })),
+      Promise.resolve().then(() => tool.execute(args, exec)),
       runtime.meta.timeoutMs,
       'PLUGIN_TIMEOUT',
     );
@@ -3467,12 +3508,14 @@ async function invokePluginTool(params) {
     } catch {
       throw codedError('PLUGIN_RESULT_INVALID', 'plugin tool result is not JSON serializable');
     }
+    try { pluginEventBus.emit(pluginId, 'tools/result', [exec, { isError: false, value: serialized }]); } catch (eventError) { console.warn(`[eta-sidecar:${pluginId}] tools/result listener failed`, String(eventError)); }
     finishPluginCall(pluginId, startedAt, null);
     return serialized;
   } catch (error) {
     const normalized = error && error.code
       ? error
       : codedError('PLUGIN_EXECUTION_FAILED', String(error && error.message ? error.message : error));
+    try { if (exec) pluginEventBus.emit(pluginId, 'tools/result', [exec, { isError: true, error: normalized }]); } catch {}
     finishPluginCall(pluginId, startedAt, normalized);
     throw normalized;
   } finally {

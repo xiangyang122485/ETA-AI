@@ -532,3 +532,44 @@ export function apply() {}`,
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('session header, turnBoundary projection and tools/result events work for present-style plugins', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-cordis-present-'));
+  writePlugin(root, 'present.probe', {
+    'index.mjs': `export function apply(ctx) {
+  const s = ctx.sessions.create({ id: 'present.session', meta: { cwd: '/tmp' } });
+  s.append('turn/start', { turn: 1 });
+  const seen = [];
+  ctx.on('tools/result', (exec, result) => { seen.push(exec.name + ':' + result.isError); });
+  ctx.tools.register({ name: 'probe_inner', description: 'inner', parameters: {}, execute: () => 'ok' });
+  ctx.tools.register({
+    name: 'present_probe', description: 'probe present seams', parameters: {},
+    execute: async () => {
+      const inner = await ctx.tools.execute({ name: 'probe_inner', arguments: {}, agent: { id: 'agent-a' } });
+      return {
+        header: { id: s.header.id, cwd: s.header.cwd },
+        boundary: ctx.sessionProjections.stateOf(s, 'turnBoundary'),
+        readerBoundary: ctx.sessionProjections.readerFor(s, 'turnBoundary')(),
+        innerOk: inner.isError === false,
+        seen,
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'present.probe', tool: 'present_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.result, {
+      header: { id: 'present.session', cwd: '/tmp' },
+      boundary: { openTurnStartSeq: 1, lastStepStartSeq: null, lastStepBoundary: null, lastTurn: 1 },
+      readerBoundary: { openTurnStartSeq: 1, lastStepStartSeq: null, lastStepBoundary: null, lastTurn: 1 },
+      innerOk: true,
+      seen: ['probe_inner:false'],
+    });
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
