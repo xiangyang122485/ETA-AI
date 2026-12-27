@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import path from 'node:path';
+import os from 'node:os';
 import Module from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
@@ -25,6 +26,26 @@ const tokenFile = argValue('--token-file', '');
 const pluginsDir = path.resolve(argValue('--plugins', path.join(scriptDir, 'plugins')));
 const dataDir = path.resolve(argValue('--data-dir', path.join(path.dirname(pluginsDir), 'plugin-data')));
 if (!process.env.DSH_HOME) { process.env.DSH_HOME = path.join(dataDir, 'dsh-home'); try { fs.mkdirSync(process.env.DSH_HOME, { recursive: true }); } catch {} }
+function prepareEtaCompatHostModules() {
+  try {
+    const hostDir = path.join(dataDir, '.eta-host-node-modules');
+    const markers = [
+      ['@deepseek-ai/dsh-llm', '0.4.0'], ['@deepseek-ai/dsh-llm-pi-ai', '0.4.0'], ['@deepseek-ai/dsh-settings', '0.4.0'],
+      ['@deepseek-ai/schemastery', '0.4.0'], ['@earendil-works/pi-ai', '1.3.0'],
+    ];
+    for (const [name, version] of markers) {
+      const dir = path.join(hostDir, ...name.split('/'));
+      if (!fs.existsSync(path.join(dir, 'package.json'))) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version, type: 'module', main: './index.mjs' }));
+        fs.writeFileSync(path.join(dir, 'index.mjs'), 'export default {};\n');
+      }
+    }
+    const validHost = (candidate) => Boolean(candidate) && fs.existsSync(path.join(candidate, '@deepseek-ai', 'dsh-llm')) && fs.existsSync(path.join(candidate, '@earendil-works', 'pi-ai'));
+    if (!validHost(process.env.DSH_HOST_NODE_MODULES)) process.env.DSH_HOST_NODE_MODULES = hostDir;
+  } catch {}
+}
+prepareEtaCompatHostModules();
 let hostCallbackArg = argValue('--host-callback', process.env.ETA_SIDECAR_HOST_CALLBACK || '').trim();
 const hostTokenFile = argValue('--host-token-file', process.env.ETA_SIDECAR_HOST_TOKEN_FILE || '').trim();
 let hostCallbackToken = argValue('--host-token', process.env.ETA_SIDECAR_HOST_TOKEN || '');
@@ -81,8 +102,8 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'compaction', 'sessionTitle', 'typert']);
-const PLUGIN_OVERRIDABLE_SERVICES = new Set(['mcpManager', 'pluginManager', 'sessionTitle', 'compaction', 'compact', 'storage', 'sessionPersistence', 'permissionPresets', 'sandboxPolicy', 'configForms', 'workspaceRegistry', 'settingsSchema', 'resources', 'modules', 'loader', 'shell']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'compaction', 'sessionTitle', 'typert', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication']);
+const PLUGIN_OVERRIDABLE_SERVICES = new Set(['mcpManager', 'pluginManager', 'sessionTitle', 'compaction', 'compact', 'storage', 'sessionPersistence', 'permissionPresets', 'sandboxPolicy', 'configForms', 'workspaceRegistry', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication', 'settingsSchema', 'resources', 'modules', 'loader', 'shell']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending', 'dshgo.client', 'dshgo.media', 'dshgo.mcpServers'];
 
 const nodeLogRing = [];
@@ -971,14 +992,16 @@ async function fetchNpmPackageToDir(name, version, tmpDir, metaDoc) {
   const cacheFile = path.join(cacheDir, cacheKey);
   let tarball;
   try { tarball = fs.readFileSync(cacheFile); } catch { tarball = null; }
-  if (tarball && tarball.length > 0 && tarball.length <= 10 * 1024 * 1024) {
+  const largeEffect = name === 'effect';
+  const maxTarball = largeEffect ? 24 * 1024 * 1024 : 10 * 1024 * 1024;
+  if (tarball && tarball.length > 0 && tarball.length <= maxTarball) {
     npmCacheHits++;
   } else {
     const dist = metaDoc && metaDoc.dist ? metaDoc.dist : {};
     const tarballUrl = typeof dist.tarball === 'string' ? dist.tarball : '';
     if (!tarballUrl.startsWith('https://registry.npmjs.org/')) throw new Error('unexpected npm tarball host');
     const expectedIntegrity = typeof dist.integrity === 'string' ? dist.integrity : '';
-    tarball = await fetchBufferLimited(tarballUrl, 12 * 1024 * 1024, 25000);
+    tarball = await fetchBufferLimited(tarballUrl, largeEffect ? 24 * 1024 * 1024 : 12 * 1024 * 1024, 30000);
     if (expectedIntegrity.startsWith('sha512-')) {
       const actual = 'sha512-' + crypto.createHash('sha512').update(tarball).digest('base64');
       if (actual !== expectedIntegrity) throw new Error('npm tarball integrity mismatch');
@@ -994,6 +1017,7 @@ async function fetchNpmPackageToDir(name, version, tmpDir, metaDoc) {
       fs.writeFileSync(cacheFile, tarball);
     } catch {}
   }
+  if (largeEffect) return extractNpmTarball(tarball, tmpDir, { maxFiles: 4000, maxTotal: 72 * 1024 * 1024 });
   return extractNpmTarball(tarball, tmpDir, { maxFiles: 1600, maxTotal: 64 * 1024 * 1024 });
 }
 
@@ -1046,6 +1070,30 @@ async function installNpmTree(pluginDir, rootName, rootSpec) {
   }
 }
 
+function declaredSpecForImporter(pluginDir, error, pkgName) {
+  const message = String(error && error.message ? error.message : error);
+  const match = /imported from\s+(\/[^\s:]+)/.exec(message);
+  if (!match) return '';
+  const mapped = String(match[1]);
+  const starts = [path.dirname(mapped)];
+  const nmIndex = mapped.lastIndexOf('/node_modules/');
+  if (nmIndex >= 0) starts.push(path.dirname(path.join(pluginDir, 'node_modules', mapped.slice(nmIndex + '/node_modules/'.length))));
+  for (const start of starts) {
+    let dir = start;
+    for (let depth = 0; depth < 12; depth++) {
+      if (!dir) break;
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+        const spec = (pkg.dependencies && pkg.dependencies[pkgName]) || (pkg.optionalDependencies && pkg.optionalDependencies[pkgName]) || (pkg.peerDependencies && pkg.peerDependencies[pkgName]);
+        if (typeof spec === 'string' && spec) return spec;
+      } catch {}
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return '';
+}
 function missingPackageFromImportError(error) {
   const message = String(error && error.message ? error.message : error);
   const patterns = [
@@ -1072,7 +1120,8 @@ async function ensureOnDemandNpmImport(pluginDir, error) {
   let manifest = {};
   try { manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8')); } catch {}
   const declared = Object.assign({}, manifest.dependencies || {}, manifest.optionalDependencies || {});
-  await installNpmTree(pluginDir, pkgName, declared[pkgName] || 'latest');
+  const spec = declaredSpecForImporter(pluginDir, error, pkgName) || declared[pkgName] || (pkgName === 'effect' ? '^4.1.0' : 'latest');
+  await installNpmTree(pluginDir, pkgName, spec);
   return fs.existsSync(path.join(pluginDir, 'node_modules', ...pkgName.split('/'), 'package.json'));
 }
 const registeredGlobalNpmPaths = new Set();
@@ -4063,32 +4112,47 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     }
     return headers;
   };
-  const sidecarWorkspaces = () => {
+  const sidecarExtraWorkspaces = new Map();
+  const sidecarWorkspaceTitles = new Map();
+  const sidecarRemovedWorkspaces = new Set();
+  const sidecarArchivedSessions = new Set();
+  const sidecarPinnedSessions = new Set();
+  const sidecarWorkspaceOrder = [];
+  const sidecarWorkspaceSessions = (cwd) => sessionHeaderList().filter((header) => (typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd()) === cwd);
+  const sidecarWorkspaceRows = () => {
+    const root = path.resolve(os.homedir());
     const groups = new Map();
     for (const header of sessionHeaderList()) {
       const cwd = typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd();
       if (!groups.has(cwd)) groups.set(cwd, []);
       groups.get(cwd).push(header);
     }
-    if (groups.size === 0) groups.set(process.cwd(), []);
-    return Array.from(groups.entries()).map(([cwd, headers]) => {
+    for (const [cwd, extra] of sidecarExtraWorkspaces.entries()) {
+      if (!groups.has(cwd)) groups.set(cwd, []);
+      if (!extra.createdAt) extra.createdAt = Date.now();
+    }
+    if (groups.size === 0) groups.set(root, []);
+    const rows = Array.from(groups.entries()).map(([cwd, headers]) => {
       const times = headers.map((header) => Number(header.createdAt)).filter((value) => Number.isFinite(value));
-      const createdAt = times.length ? Math.min(...times) : Date.now();
-      const updatedAt = times.length ? Math.max(...times) : createdAt;
+      const extra = sidecarExtraWorkspaces.get(cwd) || {};
+      const createdAt = extra.createdAt || (times.length ? Math.min(...times) : Date.now());
+      const updatedAt = extra.updatedAt || (times.length ? Math.max(...times) : createdAt);
       return {
         id: 'workspace:' + cwd,
-        title: path.basename(cwd) || cwd,
+        title: sidecarWorkspaceTitles.get(cwd) || path.basename(cwd) || cwd,
         path: cwd,
+        sessionIds: headers.map((header) => String(header.id)),
         createdAt,
         updatedAt,
-        getSessionHeaders() {
-          return sessionHeaderList().filter((header) => (typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd()) === cwd);
-        },
+        getSessionHeaders() { return sidecarWorkspaceSessions(cwd); },
       };
-    });
+    }).filter((row) => !sidecarRemovedWorkspaces.has(row.id));
+    return rows;
   };
+  const sidecarWorkspaces = () => sidecarWorkspaceRows();
   const workspaceRegistryService = {
-    archivedSessionIds: [],
+    get archivedSessionIds() { return [...sidecarArchivedSessions]; },
+    get pinnedSessionIds() { return [...sidecarPinnedSessions].reverse(); },
     list() { return sidecarWorkspaces(); },
     get(id) {
       const key = typeof id === 'string' ? id : String(id === undefined || id === null ? '' : id);
@@ -5119,6 +5183,12 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
     subscribe(key, cb) { return settingsServiceAdapter.watch(key, cb); },
     update(key, value) { return settingsServiceAdapter.set(key, value); },
+    describe() {
+      return Object.entries(readSettingsValues()).map(([ns, value]) => ({ ns, autoGenerate: false, schema: {}, value: cloneSettingsValue(value), base: undefined, user: cloneSettingsValue(value), applies: 'live', secrets: [], revision: 1 }));
+    },
+    entries() {
+      return Object.entries(readSettingsValues()).map(([id, value]) => ({ id, options: { id }, value: cloneSettingsValue(value), writable: true }));
+    },
   };
   const invariantsService = {
     register(_name, invariant) { return () => {}; },
@@ -5265,8 +5335,227 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     resources: { register() { return () => {}; }, get() { return undefined; }, list() { return []; } },
     local: { get() { return undefined; }, hasSeen() { return false; } },
   };
+  const workspaceControllerService = {
+    list() { return { workspaces: sidecarWorkspaces().map(workspaceProjection) }; },
+    async create(request = {}) {
+      const raw = request && typeof request === 'object' ? request.path : request;
+      const cwd = path.resolve(typeof raw === 'string' && raw.trim() ? raw.trim() : os.homedir());
+      const id = 'workspace:' + cwd;
+      const existed = workspaceRegistryService.has(id) || sidecarExtraWorkspaces.has(cwd);
+      if (!existed) sidecarExtraWorkspaces.set(cwd, { createdAt: Date.now() });
+      sidecarRemovedWorkspaces.delete(id);
+      const row = workspaceRegistryService.get(id) || sidecarWorkspaces().find((workspace) => workspace.path === cwd);
+      return { workspace: workspaceProjection(row), created: !existed };
+    },
+    async rename(request = {}) {
+      const id = String(request.workspaceId || request.id || '');
+      const row = workspaceRegistryService.get(id);
+      if (!row) throw codedError('WORKSPACE_NOT_FOUND', `workspace not found: ${id}`);
+      const title = String(request.title || '').trim() || row.title;
+      sidecarWorkspaceTitles.set(row.path, title);
+      const updated = workspaceRegistryService.get(id);
+      return { workspace: workspaceProjection(updated) };
+    },
+    async delete(request = {}) {
+      const id = String(request.workspaceId || request.id || '');
+      sidecarRemovedWorkspaces.add(id);
+      sidecarExtraWorkspaces.delete(String(id).replace(/^workspace:/, ''));
+      return { deleted: true };
+    },
+    async archiveSession(request = {}) { const id = String(request.sessionId || ''); if (id) sidecarArchivedSessions.add(id); return { archivedSessionIds: [...sidecarArchivedSessions] }; },
+    async unarchiveSession(request = {}) { const id = String(request.sessionId || ''); sidecarArchivedSessions.delete(id); return { archivedSessionIds: [...sidecarArchivedSessions] }; },
+    async pinSession(request = {}) { const id = String(request.sessionId || ''); if (id) { sidecarPinnedSessions.delete(id); sidecarPinnedSessions.add(id); } return { pinnedSessionIds: [...sidecarPinnedSessions].reverse() }; },
+    async unpinSession(request = {}) { const id = String(request.sessionId || ''); sidecarPinnedSessions.delete(id); return { pinnedSessionIds: [...sidecarPinnedSessions].reverse() }; },
+    async *follow(signal) {
+      yield { type: 'baseline', value: {
+        items: sidecarWorkspaces().map(workspaceProjection),
+        environments: sidecarWorkspaces().map((row) => ({ environmentId: 'env:' + row.id, resources: [{ kind: 'directory', path: row.path }], createdAt: new Date(row.createdAt).toISOString(), updatedAt: new Date(row.updatedAt).toISOString() })),
+        archivedSessionIds: [...sidecarArchivedSessions],
+        pinnedSessionIds: [...sidecarPinnedSessions].reverse(),
+      } };
+      if (signal && typeof signal.addEventListener === 'function') await new Promise((resolve) => { if (signal.aborted) resolve(); else signal.addEventListener('abort', resolve, { once: true }); });
+    },
+    get archivedSessionIds() { return [...sidecarArchivedSessions]; },
+    get pinnedSessionIds() { return [...sidecarPinnedSessions].reverse(); },
+  };
+  const settingsControllerService = {
+    describe() {
+      const values = readSettingsValues();
+      return { writable: true, hasDocument: true, namespaces: Object.entries(values).map(([ns, value]) => ({ ns, autoGenerate: false, schema: {}, value: cloneJson(value), applies: 'live', secrets: [], revision: 1 })) };
+    },
+    async mutate(ns, ops, expectedRevision) {
+      const key = String(ns || 'default');
+      const values = readSettingsValues();
+      let target = values[key] && typeof values[key] === 'object' && !Array.isArray(values[key]) ? cloneJson(values[key]) : {};
+      for (const op of Array.isArray(ops) ? ops : []) {
+        if (!op || typeof op !== 'object') continue;
+        const parts = Array.isArray(op.path) ? op.path.map(String) : String(op.path || '').split('.').filter(Boolean);
+        const kind = String(op.op || op.kind || 'set');
+        if (parts.length === 0) { if (kind === 'replace' || kind === 'set') target = cloneJson(op.value); continue; }
+        let cursor = target;
+        for (let i = 0; i < parts.length - 1; i++) { if (!cursor[parts[i]] || typeof cursor[parts[i]] !== 'object') cursor[parts[i]] = {}; cursor = cursor[parts[i]]; }
+        if (kind === 'unset' || kind === 'delete' || kind === 'remove') delete cursor[parts[parts.length - 1]];
+        else cursor[parts[parts.length - 1]] = cloneJson(op.value);
+      }
+      values[key] = target;
+      settingsStore.set('values', values);
+      notifySettings(key, target);
+      return { ns: key, autoGenerate: false, schema: {}, value: target, applies: 'live', secrets: [], revision: 1 };
+    },
+    async update(ns, patch, expectedRevision) {
+      const values = readSettingsValues();
+      const key = String(ns || 'default');
+      const cur = values[key] && typeof values[key] === 'object' && !Array.isArray(values[key]) ? values[key] : {};
+      values[key] = Object.assign({}, cur, cloneJson(patch || {}));
+      settingsStore.set('values', values); notifySettings(key, values[key]);
+      return { ns: key, autoGenerate: false, schema: {}, value: values[key], applies: 'live', secrets: [], revision: 1 };
+    },
+    async replace(ns, section, expectedRevision) { return settingsControllerService.update(ns, section, expectedRevision); },
+    async write(ns, op, value, expectedRevision) { return settingsControllerService.update(ns, value || {}, expectedRevision); },
+  };
+  const credentialsControllerService = {
+    async describe(refs) {
+      const out = {};
+      for (const ref of Array.isArray(refs) ? refs : []) {
+        const key = String(ref);
+        const configured = sidecarCredentialStore.has(key);
+        out[key] = { configured, writable: true, ...(configured ? { source: 'eta-sidecar', masked: '••••••' } : {}) };
+      }
+      return out;
+    },
+    async set(ref, value) { dshGoCredentials.set(String(ref), String(value)); },
+    async unset(ref) { dshGoCredentials.unset(String(ref)); },
+  };
+  const agentPresetStore = new Map();
+  const agentPresetSelections = new WeakMap();
+  const agentPresetsService = {
+    list() { return Array.from(agentPresetStore.values()).map((entry) => cloneJson(entry)); },
+    get(id) { return cloneJson(agentPresetStore.get(String(id))); },
+    async register(definition) {
+      const id = String((definition && definition.id) || '').trim();
+      if (!id) throw new Error('Preset id must not be empty');
+      if (agentPresetStore.has(id)) throw new Error(`Duplicate agent preset: ${id}`);
+      agentPresetStore.set(id, { id, name: id, title: id, description: '', ...cloneJson(definition || {}) });
+      return async () => { agentPresetStore.delete(id); };
+    },
+    unregister(id) { return agentPresetStore.delete(String(id)); },
+    async select(agent, agentPreset) {
+      const value = String(agentPreset || '');
+      if (agent && typeof agent === 'object') agentPresetSelections.set(agent, value);
+      return value;
+    },
+    presetForSession(session) { return session && typeof session === 'object' ? (agentPresetSelections.get(session) || null) : null; },
+    async remoteExportList() { return agentPresetsService.list(); },
+    get defaultId() { return agentPresetStore.size ? String(agentPresetStore.keys().next().value) : undefined; },
+  };
+  const sessionStateDefinitions = new Map();
+  const sessionDataSubjectEvents = (subject) => {
+    if (!subject) return [];
+    try {
+      if (Array.isArray(subject)) return subject;
+      if (Array.isArray(subject.events)) return subject.events;
+      if (subject.events && Array.isArray(subject.events.toArray)) return subject.events.toArray();
+    } catch {}
+    return [];
+  };
+  const sessionDataCompute = (registration, subject) => {
+    const events = sessionDataSubjectEvents(subject);
+    const header = (subject && subject.header) || { id: (subject && subject.id) || '' };
+    const inherited = Number(subject && subject.inheritedEventCount) || 0;
+    let value = typeof registration.init === 'function' ? registration.init(header, inherited) : undefined;
+    if (typeof registration.apply === 'function') { for (const event of events) value = registration.apply(value, event); }
+    return { value, events };
+  };
+  const sessionDataService = {
+    register(registration) {
+      if (!registration || typeof registration.key !== 'string' || !registration.key) throw codedError('SESSION_STATE_INVALID', 'session state key is required');
+      if (sessionStateDefinitions.has(registration.key)) throw codedError('SESSION_STATE_CONFLICT', `session state already registered: ${registration.key}`);
+      sessionStateDefinitions.set(registration.key, registration);
+      let disposed = false;
+      const handle = {
+        stateOf(subject) { return sessionDataCompute(registration, subject).value; },
+        readerFor(subject) { return () => sessionDataCompute(registration, subject).value; },
+        async dispose() { if (disposed) return; disposed = true; if (sessionStateDefinitions.get(registration.key) === registration) sessionStateDefinitions.delete(registration.key); },
+      };
+      const dispose = () => handle.dispose();
+      const ready = Promise.resolve(handle);
+      return Object.assign(dispose, {
+        then: (onFulfilled, onRejected) => ready.then(onFulfilled, onRejected),
+        catch: (onRejected) => ready.catch(onRejected),
+        finally: (onFinally) => ready.finally(onFinally),
+        [Symbol.toStringTag]: 'Promise',
+      });
+    },
+    getState(data, key) {
+      const registration = sessionStateDefinitions.get(String(key));
+      if (!registration) return undefined;
+      const computed = sessionDataCompute(registration, data);
+      return { value: computed.value, meta: { seq: computed.events.length - 1, stateVersion: registration.stateVersion, registered: true, error: false } };
+    },
+    getStates(data, keys) {
+      const selected = keys === undefined ? Array.from(sessionStateDefinitions.keys()) : [...keys];
+      const states = {}; const meta = {};
+      for (const key of selected) { const entry = sessionDataService.getState(data, key); if (!entry) continue; states[key] = entry.value; meta[key] = entry.meta; }
+      return { asOfSeq: sessionDataSubjectEvents(data).length - 1, states, meta };
+    },
+    async get(data, key) { return sessionDataService.getState(data, key); },
+  };
+  const connectionAuthProviders = new Set();
+  const connectionAuthenticationService = {
+    required: false,
+    token: 'eta-sidecar',
+    register(provider) { if (!provider || typeof provider !== 'object') return () => Promise.resolve(); const entry = { provider }; connectionAuthProviders.add(entry); return async () => { connectionAuthProviders.delete(entry); }; },
+    authenticate(request = {}) {
+      let failed = false;
+      for (const entry of [...connectionAuthProviders]) {
+        try { const peer = entry.provider.authenticate(request); if (peer !== undefined && !(peer && peer.signal && peer.signal.aborted)) return { peer }; } catch { failed = true; }
+      }
+      return { rejection: failed ? 503 : 401 };
+    },
+    providers() { return [...connectionAuthProviders]; },
+  };
+  const deepseekAuthConnections = new Map();
+  const deepseekAuthService = {
+    connect(kind, route, connection) { const key = String(kind || ''); if (deepseekAuthConnections.has(key)) throw codedError('DUPLICATE_CONNECTION', `deepseek-auth: the ${key} deployment is already connected`); deepseekAuthConnections.set(key, { route, connection }); return () => { deepseekAuthConnections.delete(key); }; },
+    routeKind(route) { for (const [kind, item] of deepseekAuthConnections.entries()) if (item.route === route) return kind; return undefined; },
+    candidates(request = {}) {
+      const out = [];
+      for (const kind of Array.isArray(request.accepts) ? request.accepts : []) {
+        const connection = request.connections && request.connections[kind];
+        if (!connection) continue;
+        const ref = connection.reference || connection.ref || 'DEEPSEEK_API_KEY';
+        const stored = dshGoCredentials.get(ref) || dshGoCredentials.get(String(ref));
+        out.push(stored ? { kind, reference: ref, source: 'eta-sidecar' } : { kind, unresolved: true, reason: 'credential-not-configured' });
+      }
+      return out;
+    },
+    async authorize(request = {}) {
+      for (const kind of Array.isArray(request.accepts) ? request.accepts : []) {
+        const connection = request.connections && request.connections[kind];
+        if (!connection) continue;
+        const ref = String(connection.reference || connection.ref || 'DEEPSEEK_API_KEY');
+        const stored = dshGoCredentials.get(ref);
+        if (stored && stored.value) return { kind, reference: ref, headers: { [Array.isArray(request.apiKeyHeaders) && request.apiKeyHeaders[0] || 'authorization']: String(stored.value) }, baseURL: connection.baseURL };
+        void connection;
+      }
+      return undefined;
+    },
+  };
+  const connectionService = Object.assign({}, dshGoUi.connection, {
+    authentication: connectionAuthenticationService,
+    fetch: { register() { return () => {}; }, get() { return undefined; }, list() { return []; } },
+    routes: { register() { return () => {}; }, list() { return []; } },
+    user: { id: 'local', name: 'Eta' },
+    send() {}, broadcast() {}, subscriptions: new Map(),
+  });
+  const workspaceProjection = (row) => {
+    if (!row) return undefined;
+    const id = String(row.id || '');
+    const stamp = (value) => { const date = new Date(value || Date.now()); return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString(); };
+    return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
+  };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: Object.assign({}, dshGoUi.connection, { fetch: { register() { return () => {}; }, get() { return undefined; }, list() { return []; } }, routes: { register() { return () => {}; }, list() { return []; } } }), remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; } }, storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: { config: { baseUrl: dataDir + path.sep }, get() { return undefined; }, list() { return []; }, register() { return () => {}; }, load() { return Promise.resolve(undefined); } }, shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; } }, storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: { config: { baseUrl: dataDir + path.sep }, get() { return undefined; }, list() { return []; }, register() { return () => {}; }, load() { return Promise.resolve(undefined); } }, shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -5779,7 +6068,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -6157,7 +6446,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           return node.ctx;
         }
         const available = [...new Set([...required, ...optional])].filter((name) => canResolveServiceForNode(node, name));
-        executeInject(node, required, optional, callback, available, false);
+        queueMicrotask(() => { if (!node.disposed) executeInject(node, required, optional, callback, available, false); });
         return node.ctx;
       },
       provide(service, value) {
@@ -6496,8 +6785,8 @@ const CORDIS_SHIM_CJS = "'use strict';\n\nfunction etaCordisNormalizeName(name) 
 
 const SCHEMASTERY_SHIM_ESM = "\nfunction isPlainObject(value) {\n  return value !== null && typeof value === 'object' && !Array.isArray(value);\n}\nconst FACTORY_METHODS = new Set(['string', 'number', 'natural', 'percent', 'boolean', 'date', 'regExp', 'array', 'dict', 'tuple', 'object', 'strictObject', 'looseObject', 'union', 'intersect', 'transform', 'lazy', 'const', 'literal', 'from', 'is', 'any', 'never', 'unknown', 'extend', 'enum', 'record', 'null', 'json']);\nfunction cloneValue(value) {\n  if (Array.isArray(value)) return value.map(cloneValue);\n  if (value && typeof value === 'object') { const out = {}; for (const key of Object.keys(value)) out[key] = cloneValue(value[key]); return out; }\n  return value;\n}\nfunction cloneSpec(spec, extra) { return Object.assign({}, spec || { kind: 'any' }, extra || {}); }\nfunction resolveSchema(value) {\n  if (value && typeof value.__etaSpec === 'function') return value.__etaSpec();\n  if (isPlainObject(value) && typeof value.kind === 'string') return value;\n  return { kind: 'any' };\n}\nfunction issue(path, message) { return { message: path + ' ' + message }; }\nfunction isVolatileRef(value) {\n  return value !== null && typeof value === 'object' && typeof value.get === 'function' && Symbol.for('cosmokit.volatile.write') in value;\n}\nfunction makeVolatileRef(value) { let current = value; const ref = { get() { return current; } }; ref[Symbol.for('cosmokit.volatile.write')] = (next) => { current = next; }; ref[Symbol.for('cosmokit.volatile')] = true; return Object.freeze(ref); }\nfunction validateSchemaInner(spec, value, path) {\n  path = path || '$';\n  spec = spec || { kind: 'any' };\n  if (isVolatileRef(value)) value = value.get();\n  if (value === undefined) {\n    if (spec.kind === 'never') return { issues: [issue(path, 'is never allowed')] };\n    if (spec.required && !Object.prototype.hasOwnProperty.call(spec, 'default')) return { issues: [issue(path, 'is required')] };\n    if (Object.prototype.hasOwnProperty.call(spec, 'default')) {\n      const dv = spec.default;\n      value = cloneValue(typeof dv === 'function' ? dv() : dv);\n    } else if (spec.kind === 'object' || spec.kind === 'dict' || spec.kind === 'record') {\n      value = {};\n    } else if (spec.kind === 'array' || spec.kind === 'tuple') {\n      value = [];\n    } else {\n      return { value: undefined };\n    }\n  }\n  if (spec.kind === 'never') return { issues: [issue(path, 'is never allowed')] };\n  if (spec.kind === 'any' || spec.kind === 'unknown' || spec.kind === 'from') return { value: value };\n  if (spec.kind === 'null') return value === null ? { value: value } : { issues: [issue(path, 'expected null')] };\n  if (spec.kind === 'const' || spec.kind === 'literal') {\n    if (value !== spec.constValue) return { issues: [issue(path, 'expected constant ' + JSON.stringify(spec.constValue))] };\n    return { value: value };\n  }\n  if (spec.kind === 'enum') {\n    if (!Array.isArray(spec.values) || !spec.values.includes(value)) return { issues: [issue(path, 'must be one of declared enum values')] };\n    return { value: value };\n  }\n  if (spec.kind === 'union') {\n    const branches = spec.branches || [];\n    for (const branch of branches) {\n      const res = validateSchema(resolveSchema(branch), value, path);\n      if (!res.issues) return res;\n    }\n    return { issues: [issue(path, 'does not match any union branch')] };\n  }\n  if (spec.kind === 'intersect') {\n    let current = value;\n    for (const branch of spec.branches || []) {\n      const res = validateSchema(resolveSchema(branch), current, path);\n      if (res.issues) return res;\n      current = isPlainObject(current) && isPlainObject(res.value) ? Object.assign({}, current, res.value) : res.value;\n    }\n    return { value: current };\n  }\n  if (spec.kind === 'transform') {\n    const res = validateSchema(resolveSchema(spec.inner), value, path);\n    if (res.issues) return res;\n    try { return { value: spec.transform ? spec.transform(res.value) : res.value }; } catch (error) { return { issues: [issue(path, String(error && error.message ? error.message : error))] }; }\n  }\n  if (spec.kind === 'object') {\n    if (!isPlainObject(value)) return { issues: [issue(path, 'expected object')] };\n    const shape = spec.shape || {};\n    const out = spec.strict ? {} : Object.assign({}, value);\n    const issues = [];\n    for (const key of Object.keys(shape)) {\n      const fieldSpec = resolveSchema(shape[key]);\n      const res = validateSchema(fieldSpec, value[key], path + '.' + key);\n      if (res.issues) { issues.push.apply(issues, res.issues); continue; }\n      if (fieldSpec.volatile) out[key] = makeVolatileRef(res.value);\n      else if (res.value === undefined) delete out[key];\n      else out[key] = res.value;\n    }\n    if (spec.strict) {\n      for (const key of Object.keys(value)) if (!Object.prototype.hasOwnProperty.call(shape, key)) issues.push(issue(path + '.' + key, 'is not allowed'));\n    }\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'array') {\n    if (!Array.isArray(value)) return { issues: [issue(path, 'expected array')] };\n    if (typeof spec.min === 'number' && value.length < spec.min) return { issues: [issue(path, 'must have at least ' + spec.min + ' items')] };\n    if (typeof spec.max === 'number' && value.length > spec.max) return { issues: [issue(path, 'must have at most ' + spec.max + ' items')] };\n    if (typeof spec.length === 'number' && value.length !== spec.length) return { issues: [issue(path, 'must have length ' + spec.length)] };\n    if (spec.nonempty && value.length === 0) return { issues: [issue(path, 'must not be empty')] };\n    const innerSpec = resolveSchema(spec.inner);\n    const out = [];\n    const issues = [];\n    value.forEach(function(item, idx) {\n      const res = validateSchema(innerSpec, item, path + '[' + idx + ']');\n      if (res.issues) issues.push.apply(issues, res.issues);\n      if (res.value !== undefined) out.push(res.value);\n    });\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'tuple') {\n    if (!Array.isArray(value)) return { issues: [issue(path, 'expected tuple array')] };\n    const items = spec.items || [];\n    const out = [];\n    const issues = [];\n    for (let i = 0; i < items.length; i += 1) {\n      const res = validateSchema(resolveSchema(items[i]), value[i], path + '[' + i + ']');\n      if (res.issues) issues.push.apply(issues, res.issues); else out.push(res.value);\n    }\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'dict' || spec.kind === 'record') {\n    if (!isPlainObject(value)) return { issues: [issue(path, 'expected object')] };\n    const inner = resolveSchema(spec.inner);\n    const out = {};\n    const issues = [];\n    for (const key of Object.keys(value)) {\n      const res = validateSchema(inner, value[key], path + '.' + key);\n      if (res.issues) issues.push.apply(issues, res.issues); else if (res.value !== undefined) out[key] = res.value;\n    }\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'number' || spec.kind === 'natural' || spec.kind === 'percent') {\n    const n = typeof value === 'number' ? value : Number(value);\n    if (!Number.isFinite(n)) return { issues: [issue(path, 'expected number')] };\n    if (spec.kind === 'natural' && (!Number.isInteger(n) || n < 0)) return { issues: [issue(path, 'expected non-negative integer')] };\n    if (spec.kind === 'percent' && (n < 0 || n > 1)) return { issues: [issue(path, 'expected percent between 0 and 1')] };\n    const minV = spec.min !== undefined ? spec.min : spec.gte !== undefined ? spec.gte : spec.gt !== undefined ? spec.gt : undefined;\n    const maxV = spec.max !== undefined ? spec.max : spec.lte !== undefined ? spec.lte : spec.lt !== undefined ? spec.lt : undefined;\n    if (typeof minV === 'number' && n < minV) return { issues: [issue(path, 'must be >= ' + minV)] };\n    if (typeof maxV === 'number' && n > maxV) return { issues: [issue(path, 'must be <= ' + maxV)] };\n    if (spec.gt !== undefined && n <= spec.gt) return { issues: [issue(path, 'must be > ' + spec.gt)] };\n    if (spec.lt !== undefined && n >= spec.lt) return { issues: [issue(path, 'must be < ' + spec.lt)] };\n    if (spec.integer && !Number.isInteger(n)) return { issues: [issue(path, 'expected integer')] };\n    if (spec.finite && !Number.isFinite(n)) return { issues: [issue(path, 'expected finite number')] };\n    const stepV = spec.step !== undefined ? spec.step : spec.multipleOf;\n    if (typeof stepV === 'number' && stepV > 0) {\n      const base = typeof spec.min === 'number' ? spec.min : 0;\n      const ratio = (n - base) / stepV;\n      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return { issues: [issue(path, 'must be a multiple of ' + stepV)] };\n    }\n    return { value: n };\n  }\n  if (spec.kind === 'string') {\n    if (typeof value !== 'string') return { issues: [issue(path, 'expected string')] };\n    if (spec.trim) value = value.trim();\n    if (spec.toLowerCase) value = value.toLowerCase();\n    if (spec.toUpperCase) value = value.toUpperCase();\n    if (typeof spec.min === 'number' && value.length < spec.min) return { issues: [issue(path, 'must have at least ' + spec.min + ' characters')] };\n    if (typeof spec.max === 'number' && value.length > spec.max) return { issues: [issue(path, 'must have at most ' + spec.max + ' characters')] };\n    if (typeof spec.length === 'number' && value.length !== spec.length) return { issues: [issue(path, 'must have length ' + spec.length)] };\n    if (spec.nonempty && value.length === 0) return { issues: [issue(path, 'must not be empty')] };\n    if (spec.startsWith && !value.startsWith(spec.startsWith)) return { issues: [issue(path, 'must start with ' + spec.startsWith)] };\n    if (spec.endsWith && !value.endsWith(spec.endsWith)) return { issues: [issue(path, 'must end with ' + spec.endsWith)] };\n    if (spec.includes && !value.includes(spec.includes)) return { issues: [issue(path, 'must include ' + spec.includes)] };\n    if (spec.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value)) return { issues: [issue(path, 'expected email')] };\n    if (spec.url && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return { issues: [issue(path, 'expected url')] };\n    if (spec.uuid && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value)) return { issues: [issue(path, 'expected uuid')] };\n    if (spec.base64 && !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return { issues: [issue(path, 'expected base64')] };\n    if (spec.base64url && !/^[A-Za-z0-9_-]*$/.test(value)) return { issues: [issue(path, 'expected base64url')] };\n    const pat = spec.pattern !== undefined ? spec.pattern : spec.regex;\n    if (pat) {\n      try { if (!(pat instanceof RegExp ? pat : new RegExp(pat)).test(value)) return { issues: [issue(path, 'does not match pattern')] }; } catch {}\n    }\n    return { value: value };\n  }\n  if (spec.kind === 'boolean') return typeof value === 'boolean' ? { value: value } : { issues: [issue(path, 'expected boolean')] };\n  if (spec.kind === 'date') {\n    const d = value instanceof Date ? value : new Date(value);\n    return Number.isNaN(d.getTime()) ? { issues: [issue(path, 'expected date')] } : { value: d };\n  }\n  if (spec.kind === 'regExp') return value instanceof RegExp ? { value: value } : { issues: [issue(path, 'expected RegExp')] };\n  if (spec.kind === 'json') {\n    try { JSON.stringify(value); return { value: value }; } catch { return { issues: [issue(path, 'expected JSON value')] }; }\n  }\n  return { value: value };\n}\nfunction validateSchema(spec, value, path) {\n  spec = spec || { kind: 'any' };\n  if (isVolatileRef(value)) value = value.get();\n  const res = validateSchemaInner(spec, value, path);\n  if (res && res.issues && spec.loose) {\n    let fallback = undefined;\n    if (Object.prototype.hasOwnProperty.call(spec, 'default')) { const dv = spec.default; fallback = cloneValue(typeof dv === 'function' ? dv() : dv); }\n    return { value: fallback };\n  }\n  return res;\n}\nfunction makeSchema(kind, spec) {\n  spec = Object.assign({ kind: kind || 'any' }, spec || {});\n  function callable(value) {\n    const result = validateSchema(spec, value, '$');\n    if (result.issues) {\n      const error = new Error(result.issues.map(function(i) { return i.message; }).join('; '));\n      error.name = 'SchemaValidationError';\n      error.issues = result.issues;\n      throw error;\n    }\n    return result.value;\n  }\n  const extend = function(patch) { return makeSchema(kind, cloneSpec(spec, patch)); };\n  const chain = {\n    required: function(v) { return extend({ required: v === undefined ? true : !!v }); },\n    default: function(v) { return extend({ default: v }); },\n    description: function(v) { return extend({ description: v }); },\n    describe: function(v) { return extend({ description: v }); },\n    comment: function(v) { return extend({ comment: v }); },\n    pattern: function(v) { return extend({ pattern: v }); },\n    regex: function(v) { return extend({ pattern: v }); },\n    regexp: function(v) { return extend({ pattern: v }); },\n    match: function(v) { return extend({ pattern: v }); },\n    before: function(v) { return extend({ before: v }); },\n    after: function(v) { return extend({ after: v }); },\n    min: function(v) { return extend({ min: v }); },\n    max: function(v) { return extend({ max: v }); },\n    length: function(v) { return extend({ length: v }); },\n    nonempty: function(v) { return extend({ nonempty: v === undefined ? true : !!v }); },\n    startsWith: function(v) { return extend({ startsWith: v }); },\n    endsWith: function(v) { return extend({ endsWith: v }); },\n    includes: function(v) { return extend({ includes: v }); },\n    email: function(v) { return extend({ email: v === undefined ? true : !!v }); },\n    url: function(v) { return extend({ url: v === undefined ? true : !!v }); },\n    uuid: function(v) { return extend({ uuid: v === undefined ? true : !!v }); },\n    base64: function(v) { return extend({ base64: v === undefined ? true : !!v }); },\n    base64url: function(v) { return extend({ base64url: v === undefined ? true : !!v }); },\n    trim: function(v) { return extend({ trim: v === undefined ? true : !!v }); },\n    toLowerCase: function(v) { return extend({ toLowerCase: v === undefined ? true : !!v }); },\n    toUpperCase: function(v) { return extend({ toUpperCase: v === undefined ? true : !!v }); },\n    lowercase: function(v) { return extend({ toLowerCase: v === undefined ? true : !!v }); },\n    uppercase: function(v) { return extend({ toUpperCase: v === undefined ? true : !!v }); },\n    step: function(v) { return extend({ step: v }); },\n    multipleOf: function(v) { return extend({ multipleOf: v }); },\n    gte: function(v) { return extend({ gte: v }); },\n    lte: function(v) { return extend({ lte: v }); },\n    gt: function(v) { return extend({ gt: v }); },\n    lt: function(v) { return extend({ lt: v }); },\n    integer: function(v) { return extend({ integer: v === undefined ? true : !!v }); },\n    int: function(v) { return extend({ integer: v === undefined ? true : !!v }); },\n    finite: function(v) { return extend({ finite: v === undefined ? true : !!v }); },\n    positive: function() { return extend({ gt: 0 }); },\n    negative: function() { return extend({ lt: 0 }); },\n    hidden: function() { return extend({ hidden: true }); },\n    disabled: function() { return extend({ disabled: true }); },\n    collapse: function(v) { return extend({ collapse: v === undefined ? true : !!v }); },\n    role: function(v) { return extend({ role: v }); },\n    link: function(v) { return extend({ link: v }); },\n    set: function(v) { return extend({ set: v }); },\n    push: function(v) { return extend({ push: v }); },\n    i18n: function(v) { return extend({ i18n: v }); },\n    volatile: function() { return extend({ volatile: true }); },\n    secret: function(v) { return extend({ secret: v === undefined ? true : !!v }); },\n    deprecated: function(v) { return extend({ deprecated: v === undefined ? true : v }); },\n    extra: function(a, b) { if (arguments.length >= 2 && typeof a === 'string') { const patch = { extra: Object.assign({}, spec.extra && typeof spec.extra === 'object' ? spec.extra : {}, { [a]: b }) }; if (a === 'description') patch.description = b; if (a === 'role') patch.role = b; return extend(patch); } return extend({ extra: a }); },\n    example: function(v) { return extend({ example: v }); },\n    examples: function(v) { return extend({ examples: v }); },\n    badge: function(v) { return extend({ badge: v }); },\n    badges: function(v) { return extend({ badges: v }); },\n    experimental: function() { return extend({ experimental: true }); },\n    optional: function() { return self; },\n    nullable: function() { return makeSchema('union', { branches: [spec, { kind: 'null' }] }); },\n    loose: function() { return extend({ loose: true }); },\n    strict: function() { return extend({ strict: true }); },\n    toJSONSchema: function() {\n      if (kind === 'object') { const properties = {}; const required = []; for (const key of Object.keys(spec.shape || {})) { const sub = resolveSchema(spec.shape[key]); properties[key] = sub.type ? { type: sub.type } : {}; if (sub.required) required.push(key); } return Object.assign({ type: 'object', properties }, required.length ? { required } : {}); }\n      if (kind === 'array') return { type: 'array' };\n      return { type: ['natural', 'percent'].includes(kind) ? 'number' : (kind === 'any' || kind === 'unknown' ? undefined : kind) };\n    },\n    toString: function() { return 'eta-schema:' + spec.kind; },\n    __etaSpec: function() { return spec; },\n    '~standard': {\n      version: 1,\n      vendor: 'eta-schemastery-shim',\n      validate: function(value) {\n        const result = validateSchema(spec, value, '$');\n        return result.issues ? { issues: result.issues.map(function(i) { return { message: i.message }; }) } : { value: result.value };\n      },\n    },\n  };\n  let self;\n  self = new Proxy(callable, {\n    get: function(target, prop) {\n      if (prop === 'Schema') return self;\n      if (prop === '~standard') return chain['~standard'];\n      if (prop === '__etaSpec') return chain.__etaSpec;\n      if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;\n      if (Object.prototype.hasOwnProperty.call(target, prop)) return target[prop];\n      if (prop === 'type') return kind;\n      if (prop === 'dict' && kind === 'object') return spec.shape || {};\n      if (prop === 'list') { if (kind === 'union' || kind === 'intersect') return spec.branches || []; return undefined; }\n      if (prop === 'inner') { if (kind === 'array' || kind === 'dict' || kind === 'record' || kind === 'transform') return spec.inner; return undefined; }\n      if (prop === 'meta') { return { default: spec.default, required: !!spec.required, volatile: !!spec.volatile, loose: !!spec.loose, description: spec.description || '', pattern: spec.pattern, hidden: !!spec.hidden, disabled: !!spec.disabled, secret: !!spec.secret }; }\n      if (prop in chain) return chain[prop];\n      if (typeof prop === 'string' && FACTORY_METHODS.has(prop)) {\n        return function() { return makeFactory(prop, Array.prototype.slice.call(arguments)); };\n      }\n      return undefined;\n    },\n    apply: function(target, thisArg, args) {\n      if (args.length === 0) return {};\n      return target(args[0]);\n    },\n  });\n  return self;\n}\nfunction makeFactory(name, args) {\n  if (name === 'object' || name === 'strictObject' || name === 'looseObject') return makeSchema('object', { shape: args[0] || {}, strict: name === 'strictObject', default: {} });\n  if (name === 'array') return makeSchema('array', { inner: args[0], default: [] });\n  if (name === 'dict') return makeSchema('dict', { inner: args[0], default: {} });\n  if (name === 'record') return makeSchema('record', { inner: args.length > 1 ? args[1] : args[0], default: {} });\n  if (name === 'tuple') return makeSchema('tuple', { items: Array.isArray(args[0]) ? args[0] : args, default: [] });\n  if (name === 'const' || name === 'literal') return makeSchema('const', { constValue: args[0] });\n  if (name === 'enum') { const values = Array.isArray(args[0]) ? args[0] : args; return makeSchema('enum', { values: values.flat() }); }\n  if (name === 'from') return makeSchema('any', { from: args[0] });\n  if (name === 'transform') return makeSchema('transform', { inner: args[0], transform: args[1] });\n  if (name === 'lazy') { try { const built = args[0](); return built && typeof built.__etaSpec === 'function' ? built : makeSchema('any'); } catch (error) { return makeSchema('any'); } }\n  if (name === 'union') { const branches = Array.isArray(args[0]) ? args[0] : args; return makeSchema('union', { branches: branches.flat() }); }\n  if (name === 'intersect') { const branches = Array.isArray(args[0]) ? args[0] : args; return makeSchema('intersect', { branches: branches.flat() }); }\n  if (name === 'extend') { const merged = Object.assign({}, args[0] && args[0].__etaSpec ? args[0].__etaSpec().shape : args[0]); for (const extra of args.slice(1)) Object.assign(merged, extra && extra.__etaSpec ? extra.__etaSpec().shape : extra); return makeSchema('object', { shape: merged, default: {} }); }\n  if (name === 'is') return makeSchema('any');\n  if (name === 'any' || name === 'unknown') return makeSchema('any');\n  if (name === 'null') return makeSchema('null');\n  if (name === 'never') return makeSchema('never');\n  if (name === 'json') return makeSchema('json');\n  return makeSchema(name);\n}\nconst Schema = makeSchema('any');\n\nconst SchemaDefault = Schema;\nexport default SchemaDefault;\nexport { Schema, validateSchema, makeSchema };\n";
 const SCHEMASTERY_SHIM_CJS = "'use strict';\n\nfunction isPlainObject(value) {\n  return value !== null && typeof value === 'object' && !Array.isArray(value);\n}\nconst FACTORY_METHODS = new Set(['string', 'number', 'natural', 'percent', 'boolean', 'date', 'regExp', 'array', 'dict', 'tuple', 'object', 'strictObject', 'looseObject', 'union', 'intersect', 'transform', 'lazy', 'const', 'literal', 'from', 'is', 'any', 'never', 'unknown', 'extend', 'enum', 'record', 'null', 'json']);\nfunction cloneValue(value) {\n  if (Array.isArray(value)) return value.map(cloneValue);\n  if (value && typeof value === 'object') { const out = {}; for (const key of Object.keys(value)) out[key] = cloneValue(value[key]); return out; }\n  return value;\n}\nfunction cloneSpec(spec, extra) { return Object.assign({}, spec || { kind: 'any' }, extra || {}); }\nfunction resolveSchema(value) {\n  if (value && typeof value.__etaSpec === 'function') return value.__etaSpec();\n  if (isPlainObject(value) && typeof value.kind === 'string') return value;\n  return { kind: 'any' };\n}\nfunction issue(path, message) { return { message: path + ' ' + message }; }\nfunction isVolatileRef(value) {\n  return value !== null && typeof value === 'object' && typeof value.get === 'function' && Symbol.for('cosmokit.volatile.write') in value;\n}\nfunction makeVolatileRef(value) { let current = value; const ref = { get() { return current; } }; ref[Symbol.for('cosmokit.volatile.write')] = (next) => { current = next; }; ref[Symbol.for('cosmokit.volatile')] = true; return Object.freeze(ref); }\nfunction validateSchemaInner(spec, value, path) {\n  path = path || '$';\n  spec = spec || { kind: 'any' };\n  if (isVolatileRef(value)) value = value.get();\n  if (value === undefined) {\n    if (spec.kind === 'never') return { issues: [issue(path, 'is never allowed')] };\n    if (spec.required && !Object.prototype.hasOwnProperty.call(spec, 'default')) return { issues: [issue(path, 'is required')] };\n    if (Object.prototype.hasOwnProperty.call(spec, 'default')) {\n      const dv = spec.default;\n      value = cloneValue(typeof dv === 'function' ? dv() : dv);\n    } else if (spec.kind === 'object' || spec.kind === 'dict' || spec.kind === 'record') {\n      value = {};\n    } else if (spec.kind === 'array' || spec.kind === 'tuple') {\n      value = [];\n    } else {\n      return { value: undefined };\n    }\n  }\n  if (spec.kind === 'never') return { issues: [issue(path, 'is never allowed')] };\n  if (spec.kind === 'any' || spec.kind === 'unknown' || spec.kind === 'from') return { value: value };\n  if (spec.kind === 'null') return value === null ? { value: value } : { issues: [issue(path, 'expected null')] };\n  if (spec.kind === 'const' || spec.kind === 'literal') {\n    if (value !== spec.constValue) return { issues: [issue(path, 'expected constant ' + JSON.stringify(spec.constValue))] };\n    return { value: value };\n  }\n  if (spec.kind === 'enum') {\n    if (!Array.isArray(spec.values) || !spec.values.includes(value)) return { issues: [issue(path, 'must be one of declared enum values')] };\n    return { value: value };\n  }\n  if (spec.kind === 'union') {\n    const branches = spec.branches || [];\n    for (const branch of branches) {\n      const res = validateSchema(resolveSchema(branch), value, path);\n      if (!res.issues) return res;\n    }\n    return { issues: [issue(path, 'does not match any union branch')] };\n  }\n  if (spec.kind === 'intersect') {\n    let current = value;\n    for (const branch of spec.branches || []) {\n      const res = validateSchema(resolveSchema(branch), current, path);\n      if (res.issues) return res;\n      current = isPlainObject(current) && isPlainObject(res.value) ? Object.assign({}, current, res.value) : res.value;\n    }\n    return { value: current };\n  }\n  if (spec.kind === 'transform') {\n    const res = validateSchema(resolveSchema(spec.inner), value, path);\n    if (res.issues) return res;\n    try { return { value: spec.transform ? spec.transform(res.value) : res.value }; } catch (error) { return { issues: [issue(path, String(error && error.message ? error.message : error))] }; }\n  }\n  if (spec.kind === 'object') {\n    if (!isPlainObject(value)) return { issues: [issue(path, 'expected object')] };\n    const shape = spec.shape || {};\n    const out = spec.strict ? {} : Object.assign({}, value);\n    const issues = [];\n    for (const key of Object.keys(shape)) {\n      const fieldSpec = resolveSchema(shape[key]);\n      const res = validateSchema(fieldSpec, value[key], path + '.' + key);\n      if (res.issues) { issues.push.apply(issues, res.issues); continue; }\n      if (fieldSpec.volatile) out[key] = makeVolatileRef(res.value);\n      else if (res.value === undefined) delete out[key];\n      else out[key] = res.value;\n    }\n    if (spec.strict) {\n      for (const key of Object.keys(value)) if (!Object.prototype.hasOwnProperty.call(shape, key)) issues.push(issue(path + '.' + key, 'is not allowed'));\n    }\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'array') {\n    if (!Array.isArray(value)) return { issues: [issue(path, 'expected array')] };\n    if (typeof spec.min === 'number' && value.length < spec.min) return { issues: [issue(path, 'must have at least ' + spec.min + ' items')] };\n    if (typeof spec.max === 'number' && value.length > spec.max) return { issues: [issue(path, 'must have at most ' + spec.max + ' items')] };\n    if (typeof spec.length === 'number' && value.length !== spec.length) return { issues: [issue(path, 'must have length ' + spec.length)] };\n    if (spec.nonempty && value.length === 0) return { issues: [issue(path, 'must not be empty')] };\n    const innerSpec = resolveSchema(spec.inner);\n    const out = [];\n    const issues = [];\n    value.forEach(function(item, idx) {\n      const res = validateSchema(innerSpec, item, path + '[' + idx + ']');\n      if (res.issues) issues.push.apply(issues, res.issues);\n      if (res.value !== undefined) out.push(res.value);\n    });\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'tuple') {\n    if (!Array.isArray(value)) return { issues: [issue(path, 'expected tuple array')] };\n    const items = spec.items || [];\n    const out = [];\n    const issues = [];\n    for (let i = 0; i < items.length; i += 1) {\n      const res = validateSchema(resolveSchema(items[i]), value[i], path + '[' + i + ']');\n      if (res.issues) issues.push.apply(issues, res.issues); else out.push(res.value);\n    }\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'dict' || spec.kind === 'record') {\n    if (!isPlainObject(value)) return { issues: [issue(path, 'expected object')] };\n    const inner = resolveSchema(spec.inner);\n    const out = {};\n    const issues = [];\n    for (const key of Object.keys(value)) {\n      const res = validateSchema(inner, value[key], path + '.' + key);\n      if (res.issues) issues.push.apply(issues, res.issues); else if (res.value !== undefined) out[key] = res.value;\n    }\n    return issues.length ? { issues } : { value: out };\n  }\n  if (spec.kind === 'number' || spec.kind === 'natural' || spec.kind === 'percent') {\n    const n = typeof value === 'number' ? value : Number(value);\n    if (!Number.isFinite(n)) return { issues: [issue(path, 'expected number')] };\n    if (spec.kind === 'natural' && (!Number.isInteger(n) || n < 0)) return { issues: [issue(path, 'expected non-negative integer')] };\n    if (spec.kind === 'percent' && (n < 0 || n > 1)) return { issues: [issue(path, 'expected percent between 0 and 1')] };\n    const minV = spec.min !== undefined ? spec.min : spec.gte !== undefined ? spec.gte : spec.gt !== undefined ? spec.gt : undefined;\n    const maxV = spec.max !== undefined ? spec.max : spec.lte !== undefined ? spec.lte : spec.lt !== undefined ? spec.lt : undefined;\n    if (typeof minV === 'number' && n < minV) return { issues: [issue(path, 'must be >= ' + minV)] };\n    if (typeof maxV === 'number' && n > maxV) return { issues: [issue(path, 'must be <= ' + maxV)] };\n    if (spec.gt !== undefined && n <= spec.gt) return { issues: [issue(path, 'must be > ' + spec.gt)] };\n    if (spec.lt !== undefined && n >= spec.lt) return { issues: [issue(path, 'must be < ' + spec.lt)] };\n    if (spec.integer && !Number.isInteger(n)) return { issues: [issue(path, 'expected integer')] };\n    if (spec.finite && !Number.isFinite(n)) return { issues: [issue(path, 'expected finite number')] };\n    const stepV = spec.step !== undefined ? spec.step : spec.multipleOf;\n    if (typeof stepV === 'number' && stepV > 0) {\n      const base = typeof spec.min === 'number' ? spec.min : 0;\n      const ratio = (n - base) / stepV;\n      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) return { issues: [issue(path, 'must be a multiple of ' + stepV)] };\n    }\n    return { value: n };\n  }\n  if (spec.kind === 'string') {\n    if (typeof value !== 'string') return { issues: [issue(path, 'expected string')] };\n    if (spec.trim) value = value.trim();\n    if (spec.toLowerCase) value = value.toLowerCase();\n    if (spec.toUpperCase) value = value.toUpperCase();\n    if (typeof spec.min === 'number' && value.length < spec.min) return { issues: [issue(path, 'must have at least ' + spec.min + ' characters')] };\n    if (typeof spec.max === 'number' && value.length > spec.max) return { issues: [issue(path, 'must have at most ' + spec.max + ' characters')] };\n    if (typeof spec.length === 'number' && value.length !== spec.length) return { issues: [issue(path, 'must have length ' + spec.length)] };\n    if (spec.nonempty && value.length === 0) return { issues: [issue(path, 'must not be empty')] };\n    if (spec.startsWith && !value.startsWith(spec.startsWith)) return { issues: [issue(path, 'must start with ' + spec.startsWith)] };\n    if (spec.endsWith && !value.endsWith(spec.endsWith)) return { issues: [issue(path, 'must end with ' + spec.endsWith)] };\n    if (spec.includes && !value.includes(spec.includes)) return { issues: [issue(path, 'must include ' + spec.includes)] };\n    if (spec.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value)) return { issues: [issue(path, 'expected email')] };\n    if (spec.url && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return { issues: [issue(path, 'expected url')] };\n    if (spec.uuid && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value)) return { issues: [issue(path, 'expected uuid')] };\n    if (spec.base64 && !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return { issues: [issue(path, 'expected base64')] };\n    if (spec.base64url && !/^[A-Za-z0-9_-]*$/.test(value)) return { issues: [issue(path, 'expected base64url')] };\n    const pat = spec.pattern !== undefined ? spec.pattern : spec.regex;\n    if (pat) {\n      try { if (!(pat instanceof RegExp ? pat : new RegExp(pat)).test(value)) return { issues: [issue(path, 'does not match pattern')] }; } catch {}\n    }\n    return { value: value };\n  }\n  if (spec.kind === 'boolean') return typeof value === 'boolean' ? { value: value } : { issues: [issue(path, 'expected boolean')] };\n  if (spec.kind === 'date') {\n    const d = value instanceof Date ? value : new Date(value);\n    return Number.isNaN(d.getTime()) ? { issues: [issue(path, 'expected date')] } : { value: d };\n  }\n  if (spec.kind === 'regExp') return value instanceof RegExp ? { value: value } : { issues: [issue(path, 'expected RegExp')] };\n  if (spec.kind === 'json') {\n    try { JSON.stringify(value); return { value: value }; } catch { return { issues: [issue(path, 'expected JSON value')] }; }\n  }\n  return { value: value };\n}\nfunction validateSchema(spec, value, path) {\n  spec = spec || { kind: 'any' };\n  if (isVolatileRef(value)) value = value.get();\n  const res = validateSchemaInner(spec, value, path);\n  if (res && res.issues && spec.loose) {\n    let fallback = undefined;\n    if (Object.prototype.hasOwnProperty.call(spec, 'default')) { const dv = spec.default; fallback = cloneValue(typeof dv === 'function' ? dv() : dv); }\n    return { value: fallback };\n  }\n  return res;\n}\nfunction makeSchema(kind, spec) {\n  spec = Object.assign({ kind: kind || 'any' }, spec || {});\n  function callable(value) {\n    const result = validateSchema(spec, value, '$');\n    if (result.issues) {\n      const error = new Error(result.issues.map(function(i) { return i.message; }).join('; '));\n      error.name = 'SchemaValidationError';\n      error.issues = result.issues;\n      throw error;\n    }\n    return result.value;\n  }\n  const extend = function(patch) { return makeSchema(kind, cloneSpec(spec, patch)); };\n  const chain = {\n    required: function(v) { return extend({ required: v === undefined ? true : !!v }); },\n    default: function(v) { return extend({ default: v }); },\n    description: function(v) { return extend({ description: v }); },\n    describe: function(v) { return extend({ description: v }); },\n    comment: function(v) { return extend({ comment: v }); },\n    pattern: function(v) { return extend({ pattern: v }); },\n    regex: function(v) { return extend({ pattern: v }); },\n    regexp: function(v) { return extend({ pattern: v }); },\n    match: function(v) { return extend({ pattern: v }); },\n    before: function(v) { return extend({ before: v }); },\n    after: function(v) { return extend({ after: v }); },\n    min: function(v) { return extend({ min: v }); },\n    max: function(v) { return extend({ max: v }); },\n    length: function(v) { return extend({ length: v }); },\n    nonempty: function(v) { return extend({ nonempty: v === undefined ? true : !!v }); },\n    startsWith: function(v) { return extend({ startsWith: v }); },\n    endsWith: function(v) { return extend({ endsWith: v }); },\n    includes: function(v) { return extend({ includes: v }); },\n    email: function(v) { return extend({ email: v === undefined ? true : !!v }); },\n    url: function(v) { return extend({ url: v === undefined ? true : !!v }); },\n    uuid: function(v) { return extend({ uuid: v === undefined ? true : !!v }); },\n    base64: function(v) { return extend({ base64: v === undefined ? true : !!v }); },\n    base64url: function(v) { return extend({ base64url: v === undefined ? true : !!v }); },\n    trim: function(v) { return extend({ trim: v === undefined ? true : !!v }); },\n    toLowerCase: function(v) { return extend({ toLowerCase: v === undefined ? true : !!v }); },\n    toUpperCase: function(v) { return extend({ toUpperCase: v === undefined ? true : !!v }); },\n    lowercase: function(v) { return extend({ toLowerCase: v === undefined ? true : !!v }); },\n    uppercase: function(v) { return extend({ toUpperCase: v === undefined ? true : !!v }); },\n    step: function(v) { return extend({ step: v }); },\n    multipleOf: function(v) { return extend({ multipleOf: v }); },\n    gte: function(v) { return extend({ gte: v }); },\n    lte: function(v) { return extend({ lte: v }); },\n    gt: function(v) { return extend({ gt: v }); },\n    lt: function(v) { return extend({ lt: v }); },\n    integer: function(v) { return extend({ integer: v === undefined ? true : !!v }); },\n    int: function(v) { return extend({ integer: v === undefined ? true : !!v }); },\n    finite: function(v) { return extend({ finite: v === undefined ? true : !!v }); },\n    positive: function() { return extend({ gt: 0 }); },\n    negative: function() { return extend({ lt: 0 }); },\n    hidden: function() { return extend({ hidden: true }); },\n    disabled: function() { return extend({ disabled: true }); },\n    collapse: function(v) { return extend({ collapse: v === undefined ? true : !!v }); },\n    role: function(v) { return extend({ role: v }); },\n    link: function(v) { return extend({ link: v }); },\n    set: function(v) { return extend({ set: v }); },\n    push: function(v) { return extend({ push: v }); },\n    i18n: function(v) { return extend({ i18n: v }); },\n    volatile: function() { return extend({ volatile: true }); },\n    secret: function(v) { return extend({ secret: v === undefined ? true : !!v }); },\n    deprecated: function(v) { return extend({ deprecated: v === undefined ? true : v }); },\n    extra: function(a, b) { if (arguments.length >= 2 && typeof a === 'string') { const patch = { extra: Object.assign({}, spec.extra && typeof spec.extra === 'object' ? spec.extra : {}, { [a]: b }) }; if (a === 'description') patch.description = b; if (a === 'role') patch.role = b; return extend(patch); } return extend({ extra: a }); },\n    example: function(v) { return extend({ example: v }); },\n    examples: function(v) { return extend({ examples: v }); },\n    badge: function(v) { return extend({ badge: v }); },\n    badges: function(v) { return extend({ badges: v }); },\n    experimental: function() { return extend({ experimental: true }); },\n    optional: function() { return self; },\n    nullable: function() { return makeSchema('union', { branches: [spec, { kind: 'null' }] }); },\n    loose: function() { return extend({ loose: true }); },\n    strict: function() { return extend({ strict: true }); },\n    toJSONSchema: function() {\n      if (kind === 'object') { const properties = {}; const required = []; for (const key of Object.keys(spec.shape || {})) { const sub = resolveSchema(spec.shape[key]); properties[key] = sub.type ? { type: sub.type } : {}; if (sub.required) required.push(key); } return Object.assign({ type: 'object', properties }, required.length ? { required } : {}); }\n      if (kind === 'array') return { type: 'array' };\n      return { type: ['natural', 'percent'].includes(kind) ? 'number' : (kind === 'any' || kind === 'unknown' ? undefined : kind) };\n    },\n    toString: function() { return 'eta-schema:' + spec.kind; },\n    __etaSpec: function() { return spec; },\n    '~standard': {\n      version: 1,\n      vendor: 'eta-schemastery-shim',\n      validate: function(value) {\n        const result = validateSchema(spec, value, '$');\n        return result.issues ? { issues: result.issues.map(function(i) { return { message: i.message }; }) } : { value: result.value };\n      },\n    },\n  };\n  let self;\n  self = new Proxy(callable, {\n    get: function(target, prop) {\n      if (prop === 'Schema') return self;\n      if (prop === '~standard') return chain['~standard'];\n      if (prop === '__etaSpec') return chain.__etaSpec;\n      if (prop === 'then' || prop === 'catch' || prop === 'finally') return undefined;\n      if (Object.prototype.hasOwnProperty.call(target, prop)) return target[prop];\n      if (prop === 'type') return kind;\n      if (prop === 'dict' && kind === 'object') return spec.shape || {};\n      if (prop === 'list') { if (kind === 'union' || kind === 'intersect') return spec.branches || []; return undefined; }\n      if (prop === 'inner') { if (kind === 'array' || kind === 'dict' || kind === 'record' || kind === 'transform') return spec.inner; return undefined; }\n      if (prop === 'meta') { return { default: spec.default, required: !!spec.required, volatile: !!spec.volatile, loose: !!spec.loose, description: spec.description || '', pattern: spec.pattern, hidden: !!spec.hidden, disabled: !!spec.disabled, secret: !!spec.secret }; }\n      if (prop in chain) return chain[prop];\n      if (typeof prop === 'string' && FACTORY_METHODS.has(prop)) {\n        return function() { return makeFactory(prop, Array.prototype.slice.call(arguments)); };\n      }\n      return undefined;\n    },\n    apply: function(target, thisArg, args) {\n      if (args.length === 0) return {};\n      return target(args[0]);\n    },\n  });\n  return self;\n}\nfunction makeFactory(name, args) {\n  if (name === 'object' || name === 'strictObject' || name === 'looseObject') return makeSchema('object', { shape: args[0] || {}, strict: name === 'strictObject', default: {} });\n  if (name === 'array') return makeSchema('array', { inner: args[0], default: [] });\n  if (name === 'dict') return makeSchema('dict', { inner: args[0], default: {} });\n  if (name === 'record') return makeSchema('record', { inner: args.length > 1 ? args[1] : args[0], default: {} });\n  if (name === 'tuple') return makeSchema('tuple', { items: Array.isArray(args[0]) ? args[0] : args, default: [] });\n  if (name === 'const' || name === 'literal') return makeSchema('const', { constValue: args[0] });\n  if (name === 'enum') { const values = Array.isArray(args[0]) ? args[0] : args; return makeSchema('enum', { values: values.flat() }); }\n  if (name === 'from') return makeSchema('any', { from: args[0] });\n  if (name === 'transform') return makeSchema('transform', { inner: args[0], transform: args[1] });\n  if (name === 'lazy') { try { const built = args[0](); return built && typeof built.__etaSpec === 'function' ? built : makeSchema('any'); } catch (error) { return makeSchema('any'); } }\n  if (name === 'union') { const branches = Array.isArray(args[0]) ? args[0] : args; return makeSchema('union', { branches: branches.flat() }); }\n  if (name === 'intersect') { const branches = Array.isArray(args[0]) ? args[0] : args; return makeSchema('intersect', { branches: branches.flat() }); }\n  if (name === 'extend') { const merged = Object.assign({}, args[0] && args[0].__etaSpec ? args[0].__etaSpec().shape : args[0]); for (const extra of args.slice(1)) Object.assign(merged, extra && extra.__etaSpec ? extra.__etaSpec().shape : extra); return makeSchema('object', { shape: merged, default: {} }); }\n  if (name === 'is') return makeSchema('any');\n  if (name === 'any' || name === 'unknown') return makeSchema('any');\n  if (name === 'null') return makeSchema('null');\n  if (name === 'never') return makeSchema('never');\n  if (name === 'json') return makeSchema('json');\n  return makeSchema(name);\n}\nconst Schema = makeSchema('any');\n\nmodule.exports = Schema;\nmodule.exports.default = Schema;\nmodule.exports.Schema = Schema;\nmodule.exports.validateSchema = validateSchema;\nmodule.exports.makeSchema = makeSchema;\n";
-const DSH_LLM_SHIM_ESM = "\nlet etaDshIdCounter = 0;\nfunction etaDshNextId(prefix) { etaDshIdCounter += 1; return prefix + '-' + Date.now().toString(36) + '-' + etaDshIdCounter; }\nclass HarnessError extends Error {\n  constructor(message, code) { super(message || 'harness error'); this.name = 'HarnessError'; this.code = code || 'HARNESS_ERROR'; }\n}\nclass LlmError extends HarnessError {\n  constructor(message, code) { super(message || 'llm error', code || 'LLM_ERROR'); this.name = 'LlmError'; }\n}\nfunction isHarnessError(error) { return !!error && typeof error === 'object' && typeof error.code === 'string' && (error instanceof HarnessError || error.name === 'HarnessError' || error.name === 'LlmError'); }\nfunction createMessage(input) { return Object.freeze(Object.assign({ id: etaDshNextId('msg') }, input || {})); }\nfunction createUserMessage(input) { return createMessage(Object.assign({ role: 'user' }, input || {})); }\nfunction createAssistantMessage(input) { return createMessage(Object.assign({ role: 'assistant' }, input || {})); }\nfunction createToolResultMessage(input) {\n  const source = input && input.source ? input.source : { kind: 'tool', callId: input && input.callId };\n  return createUserMessage({ source, content: input && input.content ? input.content : [] });\n}\nfunction freezeMessage(message) { return Object.freeze(message); }\nfunction deepFreeze(value) { return value; }\nfunction assertNever(value) { throw new Error('unexpected value: ' + String(value)); }\nfunction errorChain(error) { return [error]; }\nfunction isContextWindowExceededError(error) { return !!error && error.code === 'CONTEXT_WINDOW_EXCEEDED'; }\nfunction isQuotaExceededError(error) { return !!error && error.code === 'QUOTA_EXCEEDED'; }\nfunction contentHasImage(content) { return Array.isArray(content) && content.some((item) => item && (item.type === 'image' || item.type === 'image_url')); }\nfunction normalizeApiKey(value) { return typeof value === 'string' ? value.trim() : ''; }\nfunction assertUsableApiKey(value) { const key = normalizeApiKey(value); if (!key) throw new LlmError('API key is required', 'INVALID_CREDENTIAL'); return key; }\nfunction resolveRetryPolicy(value) { return value || {}; }\n\nexport { HarnessError, LlmError, isHarnessError, createMessage, createUserMessage, createAssistantMessage, createToolResultMessage, freezeMessage, deepFreeze, assertNever, errorChain, isContextWindowExceededError, isQuotaExceededError, contentHasImage, normalizeApiKey, assertUsableApiKey, resolveRetryPolicy };\nexport const APP_IDENTITY = 'eta';\nexport const CallId = (value) => value || etaDshNextId('call');\nexport const MessageId = (value) => value || etaDshNextId('msg');\nexport const SessionId = (value) => value || etaDshNextId('session');\nexport const ProviderRequestId = (value) => value || etaDshNextId('req');\nexport const ReasoningEffortId = (value) => value || etaDshNextId('effort');\nexport class LlmAdapter {}\nexport class LlmService {}\nexport const BlockAssembler = class BlockAssembler {};\nexport const RetryPolicySchema = {};\nexport const CONTEXT_SUMMARY_MAX_CHARS = 12000;\nexport const CONTEXT_WINDOW_EXCEEDED_CODE = 'CONTEXT_WINDOW_EXCEEDED';\nexport const EMPTY_RESPONSE_CODE = 'EMPTY_RESPONSE';\nexport const INVALID_CREDENTIAL_CODE = 'INVALID_CREDENTIAL';\nexport const QUOTA_EXCEEDED_CODE = 'QUOTA_EXCEEDED';\nexport const attributionHeaders = () => ({});\nexport const userAgent = 'eta-dsh-compat';\nexport const boundContextSummary = (value) => value;\nexport const callConfigEquals = () => false;\nexport const isAgentLoopRequest = () => false;\nexport const markAgentLoopRequest = (value) => value;\nexport default { HarnessError, LlmError, createUserMessage, createAssistantMessage, createToolResultMessage };\n\n\nconst ACCOUNT_QUOTA_EXCEEDED_CODE = 'ACCOUNT_QUOTA_EXCEEDED';\nconst IMAGE_OFFLOAD_REQUIRED_CODE = 'IMAGE_OFFLOAD_REQUIRED';\nconst LLM_FAILURE_CODES = Object.freeze({ ABORTED: {}, ACCOUNT_QUOTA: {}, ACCOUNT_SIGN_IN_REQUIRED: {}, ACCOUNT_TOKEN_INVALID: {}, AUTH: {}, CLIENT_UPGRADE_REQUIRED: {}, CONTENT_REFUSED: {}, CONTEXT_WINDOW_EXCEEDED: {}, DISCOVERY_FAILED: {}, DISCOVERY_UNSUPPORTED: {}, DUPLICATE_ADAPTER: {}, DUPLICATE_DIRECTORY: {}, DUPLICATE_DISCOVERY: {}, EMPTY_RESPONSE: {}, INVALID_CREDENTIAL: {}, INVALID_REQUEST: {}, NETWORK: {}, QUOTA_EXCEEDED: {}, RATE_LIMIT: {}, SERVER_ERROR: {}, TIMEOUT: {}, UNKNOWN: {} });\nconst ToolCallId = (value) => value || etaDshNextId('tool-call');\nconst LlmAttemptId = (value) => value || etaDshNextId('attempt');\nfunction createSystemMessage(text) { return createMessage({ role: 'system', content: typeof text === 'string' ? [{ type: 'text', text }] : text }); }\nfunction createDeveloperMessage(input) { return createMessage(Object.assign({ role: 'developer' }, typeof input === 'string' ? { content: [{ type: 'text', text: input }] } : (input || {}))); }\nfunction extractTextContent(content, options) { const sep = options && options.separator !== undefined ? options.separator : ''; const text = Array.isArray(content) ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join(sep) : (typeof content === 'string' ? content : ''); return options && options.trim ? text.trim() : text; }\nfunction expandAssistantStream(stream) { return Array.isArray(stream) ? stream.slice() : []; }\nfunction assistantStreamChunks(stream, types) { return (Array.isArray(stream) ? stream : []).filter((c) => !types || types.includes(c.type)); }\nfunction assistantStreamFirstTokenTime(stream) { const first = Array.isArray(stream) ? stream.find((c) => c && typeof c.time === 'number') : undefined; return first ? first.time : undefined; }\nfunction assistantStreamHasVisibleContent(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && (c.type === 'text-delta' || c.type === 'reasoning-delta' || c.type === 'tool-call')); }\nfunction assistantStreamHasVisibleText(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && c.type === 'text-delta'); }\nfunction chunkHasVisibleText(chunk) { return !!chunk && chunk.type === 'text-delta' && !!chunk.text; }\nfunction isTokenDelta(chunk) { return !!chunk && (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta'); }\nfunction isVisibleChunk(chunk) { return !!chunk && chunk.type !== 'usage' && chunk.type !== 'meta'; }\nfunction joinAssistantStreamText(stream) { return (Array.isArray(stream) ? stream : []).filter((c) => c && c.type === 'text-delta').map((c) => c.text || c.delta || '').join(''); }\nfunction lastAssistantStreamChunk(stream, types) { const chunks = assistantStreamChunks(stream, types); return chunks[chunks.length - 1]; }\nfunction runFirstTokenTime(run) { return run && typeof run.firstTokenTime === 'number' ? run.firstTokenTime : undefined; }\nfunction runFirstVisibleTime(run) { return run && typeof run.firstVisibleTime === 'number' ? run.firstVisibleTime : undefined; }\nfunction assembleAssistantStream(stream) { return { content: [{ type: 'text', text: joinAssistantStreamText(stream) }] }; }\nclass AssistantStreamAccumulator {\n  constructor() { this.records = []; this.text = ''; }\n  push(chunk) { this.records.push(chunk); if (chunk && chunk.type === 'text-delta') this.text += chunk.text || chunk.delta || ''; return this; }\n  result() { return { records: this.records.slice(), text: this.text, content: [{ type: 'text', text: this.text }] }; }\n}\nfunction contentHasFile(content) { return Array.isArray(content) && content.some((b) => b && (b.type === 'file' || b.type === 'file_ref')); }\nfunction fileHandleText(ref) { return ref && ref.handle ? String(ref.handle) : ''; }\nfunction offloadedImageText(ref) { return ref ? '[image ' + String(ref.attachmentId || ref.id || 'offloaded') + ']' : ''; }\nfunction projectFilesToText(content) { return Array.isArray(content) ? content.filter((b) => b && b.type !== 'file').sort ? content : [] : []; }\nfunction projectToolUpdates(content) { return Array.isArray(content) ? content : []; }\nfunction imageAccessUnavailable(value) { return value || null; }\n\nexport { ACCOUNT_QUOTA_EXCEEDED_CODE, IMAGE_OFFLOAD_REQUIRED_CODE, LLM_FAILURE_CODES, ToolCallId, LlmAttemptId, createSystemMessage, createDeveloperMessage, extractTextContent, expandAssistantStream, assistantStreamChunks, assistantStreamFirstTokenTime, assistantStreamHasVisibleContent, assistantStreamHasVisibleText, chunkHasVisibleText, isTokenDelta, isVisibleChunk, joinAssistantStreamText, lastAssistantStreamChunk, runFirstTokenTime, runFirstVisibleTime, assembleAssistantStream, AssistantStreamAccumulator, contentHasFile, fileHandleText, offloadedImageText, projectFilesToText, projectToolUpdates };\n";
-const DSH_LLM_SHIM_CJS = "'use strict';\n\nlet etaDshIdCounter = 0;\nfunction etaDshNextId(prefix) { etaDshIdCounter += 1; return prefix + '-' + Date.now().toString(36) + '-' + etaDshIdCounter; }\nclass HarnessError extends Error {\n  constructor(message, code) { super(message || 'harness error'); this.name = 'HarnessError'; this.code = code || 'HARNESS_ERROR'; }\n}\nclass LlmError extends HarnessError {\n  constructor(message, code) { super(message || 'llm error', code || 'LLM_ERROR'); this.name = 'LlmError'; }\n}\nfunction isHarnessError(error) { return !!error && typeof error === 'object' && typeof error.code === 'string' && (error instanceof HarnessError || error.name === 'HarnessError' || error.name === 'LlmError'); }\nfunction createMessage(input) { return Object.freeze(Object.assign({ id: etaDshNextId('msg') }, input || {})); }\nfunction createUserMessage(input) { return createMessage(Object.assign({ role: 'user' }, input || {})); }\nfunction createAssistantMessage(input) { return createMessage(Object.assign({ role: 'assistant' }, input || {})); }\nfunction createToolResultMessage(input) {\n  const source = input && input.source ? input.source : { kind: 'tool', callId: input && input.callId };\n  return createUserMessage({ source, content: input && input.content ? input.content : [] });\n}\nfunction freezeMessage(message) { return Object.freeze(message); }\nfunction deepFreeze(value) { return value; }\nfunction assertNever(value) { throw new Error('unexpected value: ' + String(value)); }\nfunction errorChain(error) { return [error]; }\nfunction isContextWindowExceededError(error) { return !!error && error.code === 'CONTEXT_WINDOW_EXCEEDED'; }\nfunction isQuotaExceededError(error) { return !!error && error.code === 'QUOTA_EXCEEDED'; }\nfunction contentHasImage(content) { return Array.isArray(content) && content.some((item) => item && (item.type === 'image' || item.type === 'image_url')); }\nfunction normalizeApiKey(value) { return typeof value === 'string' ? value.trim() : ''; }\nfunction assertUsableApiKey(value) { const key = normalizeApiKey(value); if (!key) throw new LlmError('API key is required', 'INVALID_CREDENTIAL'); return key; }\nfunction resolveRetryPolicy(value) { return value || {}; }\n\nconst api = { HarnessError, LlmError, isHarnessError, createMessage, createUserMessage, createAssistantMessage, createToolResultMessage, freezeMessage, deepFreeze, assertNever, errorChain, isContextWindowExceededError, isQuotaExceededError, contentHasImage, normalizeApiKey, assertUsableApiKey, resolveRetryPolicy, APP_IDENTITY: 'eta', CallId: (v) => v || etaDshNextId('call'), MessageId: (v) => v || etaDshNextId('msg'), SessionId: (v) => v || etaDshNextId('session'), ProviderRequestId: (v) => v || etaDshNextId('req'), ReasoningEffortId: (v) => v || etaDshNextId('effort'), LlmAdapter: class LlmAdapter {}, LlmService: class LlmService {}, BlockAssembler: class BlockAssembler {}, RetryPolicySchema: {}, CONTEXT_SUMMARY_MAX_CHARS: 12000, CONTEXT_WINDOW_EXCEEDED_CODE: 'CONTEXT_WINDOW_EXCEEDED', EMPTY_RESPONSE_CODE: 'EMPTY_RESPONSE', INVALID_CREDENTIAL_CODE: 'INVALID_CREDENTIAL', QUOTA_EXCEEDED_CODE: 'QUOTA_EXCEEDED', attributionHeaders: () => ({}), userAgent: 'eta-dsh-compat', boundContextSummary: (v) => v, callConfigEquals: () => false, isAgentLoopRequest: () => false, markAgentLoopRequest: (v) => v };\napi.default = { HarnessError, LlmError, createUserMessage, createAssistantMessage, createToolResultMessage };\nmodule.exports = api;\n\n\nconst ACCOUNT_QUOTA_EXCEEDED_CODE = 'ACCOUNT_QUOTA_EXCEEDED';\nconst IMAGE_OFFLOAD_REQUIRED_CODE = 'IMAGE_OFFLOAD_REQUIRED';\nconst LLM_FAILURE_CODES = Object.freeze({ ABORTED: {}, ACCOUNT_QUOTA: {}, ACCOUNT_SIGN_IN_REQUIRED: {}, ACCOUNT_TOKEN_INVALID: {}, AUTH: {}, CLIENT_UPGRADE_REQUIRED: {}, CONTENT_REFUSED: {}, CONTEXT_WINDOW_EXCEEDED: {}, DISCOVERY_FAILED: {}, DISCOVERY_UNSUPPORTED: {}, DUPLICATE_ADAPTER: {}, DUPLICATE_DIRECTORY: {}, DUPLICATE_DISCOVERY: {}, EMPTY_RESPONSE: {}, INVALID_CREDENTIAL: {}, INVALID_REQUEST: {}, NETWORK: {}, QUOTA_EXCEEDED: {}, RATE_LIMIT: {}, SERVER_ERROR: {}, TIMEOUT: {}, UNKNOWN: {} });\nconst ToolCallId = (value) => value || etaDshNextId('tool-call');\nconst LlmAttemptId = (value) => value || etaDshNextId('attempt');\nfunction createSystemMessage(text) { return createMessage({ role: 'system', content: typeof text === 'string' ? [{ type: 'text', text }] : text }); }\nfunction createDeveloperMessage(input) { return createMessage(Object.assign({ role: 'developer' }, typeof input === 'string' ? { content: [{ type: 'text', text: input }] } : (input || {}))); }\nfunction extractTextContent(content, options) { const sep = options && options.separator !== undefined ? options.separator : ''; const text = Array.isArray(content) ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join(sep) : (typeof content === 'string' ? content : ''); return options && options.trim ? text.trim() : text; }\nfunction expandAssistantStream(stream) { return Array.isArray(stream) ? stream.slice() : []; }\nfunction assistantStreamChunks(stream, types) { return (Array.isArray(stream) ? stream : []).filter((c) => !types || types.includes(c.type)); }\nfunction assistantStreamFirstTokenTime(stream) { const first = Array.isArray(stream) ? stream.find((c) => c && typeof c.time === 'number') : undefined; return first ? first.time : undefined; }\nfunction assistantStreamHasVisibleContent(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && (c.type === 'text-delta' || c.type === 'reasoning-delta' || c.type === 'tool-call')); }\nfunction assistantStreamHasVisibleText(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && c.type === 'text-delta'); }\nfunction chunkHasVisibleText(chunk) { return !!chunk && chunk.type === 'text-delta' && !!chunk.text; }\nfunction isTokenDelta(chunk) { return !!chunk && (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta'); }\nfunction isVisibleChunk(chunk) { return !!chunk && chunk.type !== 'usage' && chunk.type !== 'meta'; }\nfunction joinAssistantStreamText(stream) { return (Array.isArray(stream) ? stream : []).filter((c) => c && c.type === 'text-delta').map((c) => c.text || c.delta || '').join(''); }\nfunction lastAssistantStreamChunk(stream, types) { const chunks = assistantStreamChunks(stream, types); return chunks[chunks.length - 1]; }\nfunction runFirstTokenTime(run) { return run && typeof run.firstTokenTime === 'number' ? run.firstTokenTime : undefined; }\nfunction runFirstVisibleTime(run) { return run && typeof run.firstVisibleTime === 'number' ? run.firstVisibleTime : undefined; }\nfunction assembleAssistantStream(stream) { return { content: [{ type: 'text', text: joinAssistantStreamText(stream) }] }; }\nclass AssistantStreamAccumulator {\n  constructor() { this.records = []; this.text = ''; }\n  push(chunk) { this.records.push(chunk); if (chunk && chunk.type === 'text-delta') this.text += chunk.text || chunk.delta || ''; return this; }\n  result() { return { records: this.records.slice(), text: this.text, content: [{ type: 'text', text: this.text }] }; }\n}\nfunction contentHasFile(content) { return Array.isArray(content) && content.some((b) => b && (b.type === 'file' || b.type === 'file_ref')); }\nfunction fileHandleText(ref) { return ref && ref.handle ? String(ref.handle) : ''; }\nfunction offloadedImageText(ref) { return ref ? '[image ' + String(ref.attachmentId || ref.id || 'offloaded') + ']' : ''; }\nfunction projectFilesToText(content) { return Array.isArray(content) ? content.filter((b) => b && b.type !== 'file').sort ? content : [] : []; }\nfunction projectToolUpdates(content) { return Array.isArray(content) ? content : []; }\nfunction imageAccessUnavailable(value) { return value || null; }\n\nmodule.exports.ACCOUNT_QUOTA_EXCEEDED_CODE = ACCOUNT_QUOTA_EXCEEDED_CODE;\nmodule.exports.IMAGE_OFFLOAD_REQUIRED_CODE = IMAGE_OFFLOAD_REQUIRED_CODE;\nmodule.exports.LLM_FAILURE_CODES = LLM_FAILURE_CODES;\nmodule.exports.ToolCallId = ToolCallId;\nmodule.exports.LlmAttemptId = LlmAttemptId;\nmodule.exports.createSystemMessage = createSystemMessage;\nmodule.exports.createDeveloperMessage = createDeveloperMessage;\nmodule.exports.extractTextContent = extractTextContent;\nmodule.exports.expandAssistantStream = expandAssistantStream;\nmodule.exports.assistantStreamChunks = assistantStreamChunks;\nmodule.exports.assistantStreamFirstTokenTime = assistantStreamFirstTokenTime;\nmodule.exports.assistantStreamHasVisibleContent = assistantStreamHasVisibleContent;\nmodule.exports.assistantStreamHasVisibleText = assistantStreamHasVisibleText;\nmodule.exports.chunkHasVisibleText = chunkHasVisibleText;\nmodule.exports.isTokenDelta = isTokenDelta;\nmodule.exports.isVisibleChunk = isVisibleChunk;\nmodule.exports.joinAssistantStreamText = joinAssistantStreamText;\nmodule.exports.lastAssistantStreamChunk = lastAssistantStreamChunk;\nmodule.exports.runFirstTokenTime = runFirstTokenTime;\nmodule.exports.runFirstVisibleTime = runFirstVisibleTime;\nmodule.exports.assembleAssistantStream = assembleAssistantStream;\nmodule.exports.AssistantStreamAccumulator = AssistantStreamAccumulator;\nmodule.exports.contentHasFile = contentHasFile;\nmodule.exports.fileHandleText = fileHandleText;\nmodule.exports.offloadedImageText = offloadedImageText;\nmodule.exports.projectFilesToText = projectFilesToText;\nmodule.exports.projectToolUpdates = projectToolUpdates;\n";
+const DSH_LLM_SHIM_ESM = "\nlet etaDshIdCounter = 0;\nfunction etaDshNextId(prefix) { etaDshIdCounter += 1; return prefix + '-' + Date.now().toString(36) + '-' + etaDshIdCounter; }\nclass HarnessError extends Error {\n  constructor(message, code) { super(message || 'harness error'); this.name = 'HarnessError'; this.code = code || 'HARNESS_ERROR'; }\n}\nclass LlmError extends HarnessError {\n  constructor(message, code) { super(message || 'llm error', code || 'LLM_ERROR'); this.name = 'LlmError'; }\n}\nfunction isHarnessError(error) { return !!error && typeof error === 'object' && typeof error.code === 'string' && (error instanceof HarnessError || error.name === 'HarnessError' || error.name === 'LlmError'); }\nfunction createMessage(input) { return Object.freeze(Object.assign({ id: etaDshNextId('msg') }, input || {})); }\nfunction createUserMessage(input) { return createMessage(Object.assign({ role: 'user' }, input || {})); }\nfunction createAssistantMessage(input) { return createMessage(Object.assign({ role: 'assistant' }, input || {})); }\nfunction createToolResultMessage(input) {\n  const source = input && input.source ? input.source : { kind: 'tool', callId: input && input.callId };\n  return createUserMessage({ source, content: input && input.content ? input.content : [] });\n}\nfunction freezeMessage(message) { return Object.freeze(message); }\nfunction deepFreeze(value) { return value; }\nfunction assertNever(value) { throw new Error('unexpected value: ' + String(value)); }\nfunction errorChain(error) { return [error]; }\nfunction isContextWindowExceededError(error) { return !!error && error.code === 'CONTEXT_WINDOW_EXCEEDED'; }\nfunction isQuotaExceededError(error) { return !!error && error.code === 'QUOTA_EXCEEDED'; }\nfunction contentHasImage(content) { return Array.isArray(content) && content.some((item) => item && (item.type === 'image' || item.type === 'image_url')); }\nfunction normalizeApiKey(value) { return typeof value === 'string' ? value.trim() : ''; }\nfunction assertUsableApiKey(value) { const key = normalizeApiKey(value); if (!key) throw new LlmError('API key is required', 'INVALID_CREDENTIAL'); return key; }\nfunction resolveRetryPolicy(value) { return value || {}; }\n\nexport { HarnessError, LlmError, isHarnessError, createMessage, createUserMessage, createAssistantMessage, createToolResultMessage, freezeMessage, deepFreeze, assertNever, errorChain, isContextWindowExceededError, isQuotaExceededError, contentHasImage, normalizeApiKey, assertUsableApiKey, resolveRetryPolicy };\nexport const APP_IDENTITY = 'eta';\nexport const CallId = (value) => value || etaDshNextId('call');\nexport const MessageId = (value) => value || etaDshNextId('msg');\nexport const SessionId = (value) => value || etaDshNextId('session');\nexport const ProviderRequestId = (value) => value || etaDshNextId('req');\nexport const ReasoningEffortId = (value) => value || etaDshNextId('effort');\nexport class LlmAdapter {}\nexport class LlmService {}\nexport const BlockAssembler = class BlockAssembler {};\nexport const RetryPolicySchema = (() => { const loose = new Proxy(function(value) { return value; }, { get(_target, key) { if (key === 'then' || key === Symbol.toPrimitive) return undefined; if (typeof key === 'string') return () => loose; return undefined; } }); return loose; })();\nexport const CONTEXT_SUMMARY_MAX_CHARS = 12000;\nexport const CONTEXT_WINDOW_EXCEEDED_CODE = 'CONTEXT_WINDOW_EXCEEDED';\nexport const EMPTY_RESPONSE_CODE = 'EMPTY_RESPONSE';\nexport const INVALID_CREDENTIAL_CODE = 'INVALID_CREDENTIAL';\nexport const QUOTA_EXCEEDED_CODE = 'QUOTA_EXCEEDED';\nexport const attributionHeaders = () => ({});\nexport const userAgent = 'eta-dsh-compat';\nexport const boundContextSummary = (value) => value;\nexport const callConfigEquals = () => false;\nexport const isAgentLoopRequest = () => false;\nexport const markAgentLoopRequest = (value) => value;\nexport default { HarnessError, LlmError, createUserMessage, createAssistantMessage, createToolResultMessage };\n\n\nconst ACCOUNT_QUOTA_EXCEEDED_CODE = 'ACCOUNT_QUOTA_EXCEEDED';\nconst IMAGE_OFFLOAD_REQUIRED_CODE = 'IMAGE_OFFLOAD_REQUIRED';\nconst LLM_FAILURE_CODES = Object.freeze({ ABORTED: {}, ACCOUNT_QUOTA: {}, ACCOUNT_SIGN_IN_REQUIRED: {}, ACCOUNT_TOKEN_INVALID: {}, AUTH: {}, CLIENT_UPGRADE_REQUIRED: {}, CONTENT_REFUSED: {}, CONTEXT_WINDOW_EXCEEDED: {}, DISCOVERY_FAILED: {}, DISCOVERY_UNSUPPORTED: {}, DUPLICATE_ADAPTER: {}, DUPLICATE_DIRECTORY: {}, DUPLICATE_DISCOVERY: {}, EMPTY_RESPONSE: {}, INVALID_CREDENTIAL: {}, INVALID_REQUEST: {}, NETWORK: {}, QUOTA_EXCEEDED: {}, RATE_LIMIT: {}, SERVER_ERROR: {}, TIMEOUT: {}, UNKNOWN: {} });\nconst ToolCallId = (value) => value || etaDshNextId('tool-call');\nconst LlmAttemptId = (value) => value || etaDshNextId('attempt');\nfunction createSystemMessage(text) { return createMessage({ role: 'system', content: typeof text === 'string' ? [{ type: 'text', text }] : text }); }\nfunction createDeveloperMessage(input) { return createMessage(Object.assign({ role: 'developer' }, typeof input === 'string' ? { content: [{ type: 'text', text: input }] } : (input || {}))); }\nfunction extractTextContent(content, options) { const sep = options && options.separator !== undefined ? options.separator : ''; const text = Array.isArray(content) ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join(sep) : (typeof content === 'string' ? content : ''); return options && options.trim ? text.trim() : text; }\nfunction expandAssistantStream(stream) { return Array.isArray(stream) ? stream.slice() : []; }\nfunction assistantStreamChunks(stream, types) { return (Array.isArray(stream) ? stream : []).filter((c) => !types || types.includes(c.type)); }\nfunction assistantStreamFirstTokenTime(stream) { const first = Array.isArray(stream) ? stream.find((c) => c && typeof c.time === 'number') : undefined; return first ? first.time : undefined; }\nfunction assistantStreamHasVisibleContent(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && (c.type === 'text-delta' || c.type === 'reasoning-delta' || c.type === 'tool-call')); }\nfunction assistantStreamHasVisibleText(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && c.type === 'text-delta'); }\nfunction chunkHasVisibleText(chunk) { return !!chunk && chunk.type === 'text-delta' && !!chunk.text; }\nfunction isTokenDelta(chunk) { return !!chunk && (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta'); }\nfunction isVisibleChunk(chunk) { return !!chunk && chunk.type !== 'usage' && chunk.type !== 'meta'; }\nfunction joinAssistantStreamText(stream) { return (Array.isArray(stream) ? stream : []).filter((c) => c && c.type === 'text-delta').map((c) => c.text || c.delta || '').join(''); }\nfunction lastAssistantStreamChunk(stream, types) { const chunks = assistantStreamChunks(stream, types); return chunks[chunks.length - 1]; }\nfunction runFirstTokenTime(run) { return run && typeof run.firstTokenTime === 'number' ? run.firstTokenTime : undefined; }\nfunction runFirstVisibleTime(run) { return run && typeof run.firstVisibleTime === 'number' ? run.firstVisibleTime : undefined; }\nfunction assembleAssistantStream(stream) { return { content: [{ type: 'text', text: joinAssistantStreamText(stream) }] }; }\nclass AssistantStreamAccumulator {\n  constructor() { this.records = []; this.text = ''; }\n  push(chunk) { this.records.push(chunk); if (chunk && chunk.type === 'text-delta') this.text += chunk.text || chunk.delta || ''; return this; }\n  result() { return { records: this.records.slice(), text: this.text, content: [{ type: 'text', text: this.text }] }; }\n}\nfunction contentHasFile(content) { return Array.isArray(content) && content.some((b) => b && (b.type === 'file' || b.type === 'file_ref')); }\nfunction fileHandleText(ref) { return ref && ref.handle ? String(ref.handle) : ''; }\nfunction offloadedImageText(ref) { return ref ? '[image ' + String(ref.attachmentId || ref.id || 'offloaded') + ']' : ''; }\nfunction projectFilesToText(content) { return Array.isArray(content) ? content.filter((b) => b && b.type !== 'file').sort ? content : [] : []; }\nfunction projectToolUpdates(content) { return Array.isArray(content) ? content : []; }\nfunction imageAccessUnavailable(value) { return value || null; }\n\nexport { ACCOUNT_QUOTA_EXCEEDED_CODE, IMAGE_OFFLOAD_REQUIRED_CODE, LLM_FAILURE_CODES, ToolCallId, LlmAttemptId, createSystemMessage, createDeveloperMessage, extractTextContent, expandAssistantStream, assistantStreamChunks, assistantStreamFirstTokenTime, assistantStreamHasVisibleContent, assistantStreamHasVisibleText, chunkHasVisibleText, isTokenDelta, isVisibleChunk, joinAssistantStreamText, lastAssistantStreamChunk, runFirstTokenTime, runFirstVisibleTime, assembleAssistantStream, AssistantStreamAccumulator, contentHasFile, fileHandleText, offloadedImageText, projectFilesToText, projectToolUpdates };\n";
+const DSH_LLM_SHIM_CJS = "'use strict';\n\nlet etaDshIdCounter = 0;\nfunction etaDshNextId(prefix) { etaDshIdCounter += 1; return prefix + '-' + Date.now().toString(36) + '-' + etaDshIdCounter; }\nclass HarnessError extends Error {\n  constructor(message, code) { super(message || 'harness error'); this.name = 'HarnessError'; this.code = code || 'HARNESS_ERROR'; }\n}\nclass LlmError extends HarnessError {\n  constructor(message, code) { super(message || 'llm error', code || 'LLM_ERROR'); this.name = 'LlmError'; }\n}\nfunction isHarnessError(error) { return !!error && typeof error === 'object' && typeof error.code === 'string' && (error instanceof HarnessError || error.name === 'HarnessError' || error.name === 'LlmError'); }\nfunction createMessage(input) { return Object.freeze(Object.assign({ id: etaDshNextId('msg') }, input || {})); }\nfunction createUserMessage(input) { return createMessage(Object.assign({ role: 'user' }, input || {})); }\nfunction createAssistantMessage(input) { return createMessage(Object.assign({ role: 'assistant' }, input || {})); }\nfunction createToolResultMessage(input) {\n  const source = input && input.source ? input.source : { kind: 'tool', callId: input && input.callId };\n  return createUserMessage({ source, content: input && input.content ? input.content : [] });\n}\nfunction freezeMessage(message) { return Object.freeze(message); }\nfunction deepFreeze(value) { return value; }\nfunction assertNever(value) { throw new Error('unexpected value: ' + String(value)); }\nfunction errorChain(error) { return [error]; }\nfunction isContextWindowExceededError(error) { return !!error && error.code === 'CONTEXT_WINDOW_EXCEEDED'; }\nfunction isQuotaExceededError(error) { return !!error && error.code === 'QUOTA_EXCEEDED'; }\nfunction contentHasImage(content) { return Array.isArray(content) && content.some((item) => item && (item.type === 'image' || item.type === 'image_url')); }\nfunction normalizeApiKey(value) { return typeof value === 'string' ? value.trim() : ''; }\nfunction assertUsableApiKey(value) { const key = normalizeApiKey(value); if (!key) throw new LlmError('API key is required', 'INVALID_CREDENTIAL'); return key; }\nfunction resolveRetryPolicy(value) { return value || {}; }\n\nconst api = { HarnessError, LlmError, isHarnessError, createMessage, createUserMessage, createAssistantMessage, createToolResultMessage, freezeMessage, deepFreeze, assertNever, errorChain, isContextWindowExceededError, isQuotaExceededError, contentHasImage, normalizeApiKey, assertUsableApiKey, resolveRetryPolicy, APP_IDENTITY: 'eta', CallId: (v) => v || etaDshNextId('call'), MessageId: (v) => v || etaDshNextId('msg'), SessionId: (v) => v || etaDshNextId('session'), ProviderRequestId: (v) => v || etaDshNextId('req'), ReasoningEffortId: (v) => v || etaDshNextId('effort'), LlmAdapter: class LlmAdapter {}, LlmService: class LlmService {}, BlockAssembler: class BlockAssembler {}, RetryPolicySchema: (() => { const loose = new Proxy(function(value) { return value; }, { get(_target, key) { if (key === 'then' || key === Symbol.toPrimitive) return undefined; if (typeof key === 'string') return () => loose; return undefined; } }); return loose; })(), CONTEXT_SUMMARY_MAX_CHARS: 12000, CONTEXT_WINDOW_EXCEEDED_CODE: 'CONTEXT_WINDOW_EXCEEDED', EMPTY_RESPONSE_CODE: 'EMPTY_RESPONSE', INVALID_CREDENTIAL_CODE: 'INVALID_CREDENTIAL', QUOTA_EXCEEDED_CODE: 'QUOTA_EXCEEDED', attributionHeaders: () => ({}), userAgent: 'eta-dsh-compat', boundContextSummary: (v) => v, callConfigEquals: () => false, isAgentLoopRequest: () => false, markAgentLoopRequest: (v) => v };\napi.default = { HarnessError, LlmError, createUserMessage, createAssistantMessage, createToolResultMessage };\nmodule.exports = api;\n\n\nconst ACCOUNT_QUOTA_EXCEEDED_CODE = 'ACCOUNT_QUOTA_EXCEEDED';\nconst IMAGE_OFFLOAD_REQUIRED_CODE = 'IMAGE_OFFLOAD_REQUIRED';\nconst LLM_FAILURE_CODES = Object.freeze({ ABORTED: {}, ACCOUNT_QUOTA: {}, ACCOUNT_SIGN_IN_REQUIRED: {}, ACCOUNT_TOKEN_INVALID: {}, AUTH: {}, CLIENT_UPGRADE_REQUIRED: {}, CONTENT_REFUSED: {}, CONTEXT_WINDOW_EXCEEDED: {}, DISCOVERY_FAILED: {}, DISCOVERY_UNSUPPORTED: {}, DUPLICATE_ADAPTER: {}, DUPLICATE_DIRECTORY: {}, DUPLICATE_DISCOVERY: {}, EMPTY_RESPONSE: {}, INVALID_CREDENTIAL: {}, INVALID_REQUEST: {}, NETWORK: {}, QUOTA_EXCEEDED: {}, RATE_LIMIT: {}, SERVER_ERROR: {}, TIMEOUT: {}, UNKNOWN: {} });\nconst ToolCallId = (value) => value || etaDshNextId('tool-call');\nconst LlmAttemptId = (value) => value || etaDshNextId('attempt');\nfunction createSystemMessage(text) { return createMessage({ role: 'system', content: typeof text === 'string' ? [{ type: 'text', text }] : text }); }\nfunction createDeveloperMessage(input) { return createMessage(Object.assign({ role: 'developer' }, typeof input === 'string' ? { content: [{ type: 'text', text: input }] } : (input || {}))); }\nfunction extractTextContent(content, options) { const sep = options && options.separator !== undefined ? options.separator : ''; const text = Array.isArray(content) ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join(sep) : (typeof content === 'string' ? content : ''); return options && options.trim ? text.trim() : text; }\nfunction expandAssistantStream(stream) { return Array.isArray(stream) ? stream.slice() : []; }\nfunction assistantStreamChunks(stream, types) { return (Array.isArray(stream) ? stream : []).filter((c) => !types || types.includes(c.type)); }\nfunction assistantStreamFirstTokenTime(stream) { const first = Array.isArray(stream) ? stream.find((c) => c && typeof c.time === 'number') : undefined; return first ? first.time : undefined; }\nfunction assistantStreamHasVisibleContent(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && (c.type === 'text-delta' || c.type === 'reasoning-delta' || c.type === 'tool-call')); }\nfunction assistantStreamHasVisibleText(stream) { return (Array.isArray(stream) ? stream : []).some((c) => c && c.type === 'text-delta'); }\nfunction chunkHasVisibleText(chunk) { return !!chunk && chunk.type === 'text-delta' && !!chunk.text; }\nfunction isTokenDelta(chunk) { return !!chunk && (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta'); }\nfunction isVisibleChunk(chunk) { return !!chunk && chunk.type !== 'usage' && chunk.type !== 'meta'; }\nfunction joinAssistantStreamText(stream) { return (Array.isArray(stream) ? stream : []).filter((c) => c && c.type === 'text-delta').map((c) => c.text || c.delta || '').join(''); }\nfunction lastAssistantStreamChunk(stream, types) { const chunks = assistantStreamChunks(stream, types); return chunks[chunks.length - 1]; }\nfunction runFirstTokenTime(run) { return run && typeof run.firstTokenTime === 'number' ? run.firstTokenTime : undefined; }\nfunction runFirstVisibleTime(run) { return run && typeof run.firstVisibleTime === 'number' ? run.firstVisibleTime : undefined; }\nfunction assembleAssistantStream(stream) { return { content: [{ type: 'text', text: joinAssistantStreamText(stream) }] }; }\nclass AssistantStreamAccumulator {\n  constructor() { this.records = []; this.text = ''; }\n  push(chunk) { this.records.push(chunk); if (chunk && chunk.type === 'text-delta') this.text += chunk.text || chunk.delta || ''; return this; }\n  result() { return { records: this.records.slice(), text: this.text, content: [{ type: 'text', text: this.text }] }; }\n}\nfunction contentHasFile(content) { return Array.isArray(content) && content.some((b) => b && (b.type === 'file' || b.type === 'file_ref')); }\nfunction fileHandleText(ref) { return ref && ref.handle ? String(ref.handle) : ''; }\nfunction offloadedImageText(ref) { return ref ? '[image ' + String(ref.attachmentId || ref.id || 'offloaded') + ']' : ''; }\nfunction projectFilesToText(content) { return Array.isArray(content) ? content.filter((b) => b && b.type !== 'file').sort ? content : [] : []; }\nfunction projectToolUpdates(content) { return Array.isArray(content) ? content : []; }\nfunction imageAccessUnavailable(value) { return value || null; }\n\nmodule.exports.ACCOUNT_QUOTA_EXCEEDED_CODE = ACCOUNT_QUOTA_EXCEEDED_CODE;\nmodule.exports.IMAGE_OFFLOAD_REQUIRED_CODE = IMAGE_OFFLOAD_REQUIRED_CODE;\nmodule.exports.LLM_FAILURE_CODES = LLM_FAILURE_CODES;\nmodule.exports.ToolCallId = ToolCallId;\nmodule.exports.LlmAttemptId = LlmAttemptId;\nmodule.exports.createSystemMessage = createSystemMessage;\nmodule.exports.createDeveloperMessage = createDeveloperMessage;\nmodule.exports.extractTextContent = extractTextContent;\nmodule.exports.expandAssistantStream = expandAssistantStream;\nmodule.exports.assistantStreamChunks = assistantStreamChunks;\nmodule.exports.assistantStreamFirstTokenTime = assistantStreamFirstTokenTime;\nmodule.exports.assistantStreamHasVisibleContent = assistantStreamHasVisibleContent;\nmodule.exports.assistantStreamHasVisibleText = assistantStreamHasVisibleText;\nmodule.exports.chunkHasVisibleText = chunkHasVisibleText;\nmodule.exports.isTokenDelta = isTokenDelta;\nmodule.exports.isVisibleChunk = isVisibleChunk;\nmodule.exports.joinAssistantStreamText = joinAssistantStreamText;\nmodule.exports.lastAssistantStreamChunk = lastAssistantStreamChunk;\nmodule.exports.runFirstTokenTime = runFirstTokenTime;\nmodule.exports.runFirstVisibleTime = runFirstVisibleTime;\nmodule.exports.assembleAssistantStream = assembleAssistantStream;\nmodule.exports.AssistantStreamAccumulator = AssistantStreamAccumulator;\nmodule.exports.contentHasFile = contentHasFile;\nmodule.exports.fileHandleText = fileHandleText;\nmodule.exports.offloadedImageText = offloadedImageText;\nmodule.exports.projectFilesToText = projectFilesToText;\nmodule.exports.projectToolUpdates = projectToolUpdates;\n";
 const DSH_SYSTEM_PROMPT_SHIM_ESM = "\nconst PERSONA_ORDER = 0;\nconst PERSONA_SECTION = 'deployment:persona';\nconst TOOL_ORDER_REST = '<unlisted-tools>';\nclass SystemPrompt {\n  constructor(ctx) { this.ctx = ctx; }\n  section(value) { return this.ctx.systemPrompt.section(value); }\n  tools(provider) { return this.ctx.systemPrompt.tools(provider); }\n  variable(name, provider) { return this.ctx.systemPrompt.variable(name, provider); }\n  assemble(context) { return this.ctx.systemPrompt.assemble(context); }\n  renderPrompt(assembly) { return this.ctx.systemPrompt.renderPrompt(assembly); }\n}\nfunction renderPrompt(assembly) {\n  if (!assembly || !Array.isArray(assembly.sections)) return '';\n  const variables = assembly.variables && typeof assembly.variables === 'object' ? assembly.variables : {};\n  return assembly.sections.map((section) => {\n    let text = String(section && section.text !== undefined ? section.text : '');\n    text = text.replace(/\\{\\{([A-Za-z][A-Za-z0-9_.-]{0,63})\\}\\}/g, (match, name) => {\n      if (!Object.prototype.hasOwnProperty.call(variables, name) || variables[name] === undefined) return '';\n      return String(variables[name]);\n    });\n    return text;\n  }).filter(Boolean).join('\\n\\n');\n}\nfunction joinContextSections(sections) { return Array.isArray(sections) ? sections.join('\\n\\n') : ''; }\nfunction renderContextSections(sections) { return joinContextSections(sections); }\nfunction renderContextSnapshot(snapshot) { return snapshot ? String(snapshot) : ''; }\n\nexport { SystemPrompt, renderPrompt, PERSONA_ORDER, PERSONA_SECTION, TOOL_ORDER_REST, joinContextSections, renderContextSections, renderContextSnapshot };\nexport default SystemPrompt;\n\n\nconst PERSONA_PREFIX_SECTION = 'deployment:persona-prefix';\nconst PERSONA_SUFFIX_SECTION = 'deployment:persona-suffix';\nfunction renderPromptText(input) { return renderPrompt(input || {}); }\n\nexport { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION, renderPromptText };\n";
 const DSH_SYSTEM_PROMPT_SHIM_CJS = "'use strict';\n\nconst PERSONA_ORDER = 0;\nconst PERSONA_SECTION = 'deployment:persona';\nconst TOOL_ORDER_REST = '<unlisted-tools>';\nclass SystemPrompt {\n  constructor(ctx) { this.ctx = ctx; }\n  section(value) { return this.ctx.systemPrompt.section(value); }\n  tools(provider) { return this.ctx.systemPrompt.tools(provider); }\n  variable(name, provider) { return this.ctx.systemPrompt.variable(name, provider); }\n  assemble(context) { return this.ctx.systemPrompt.assemble(context); }\n  renderPrompt(assembly) { return this.ctx.systemPrompt.renderPrompt(assembly); }\n}\nfunction renderPrompt(assembly) {\n  if (!assembly || !Array.isArray(assembly.sections)) return '';\n  const variables = assembly.variables && typeof assembly.variables === 'object' ? assembly.variables : {};\n  return assembly.sections.map((section) => {\n    let text = String(section && section.text !== undefined ? section.text : '');\n    text = text.replace(/\\{\\{([A-Za-z][A-Za-z0-9_.-]{0,63})\\}\\}/g, (match, name) => {\n      if (!Object.prototype.hasOwnProperty.call(variables, name) || variables[name] === undefined) return '';\n      return String(variables[name]);\n    });\n    return text;\n  }).filter(Boolean).join('\\n\\n');\n}\nfunction joinContextSections(sections) { return Array.isArray(sections) ? sections.join('\\n\\n') : ''; }\nfunction renderContextSections(sections) { return joinContextSections(sections); }\nfunction renderContextSnapshot(snapshot) { return snapshot ? String(snapshot) : ''; }\n\nmodule.exports = { SystemPrompt, renderPrompt, PERSONA_ORDER, PERSONA_SECTION, TOOL_ORDER_REST, joinContextSections, renderContextSections, renderContextSnapshot };\nmodule.exports.default = SystemPrompt;\n\n\nconst PERSONA_PREFIX_SECTION = 'deployment:persona-prefix';\nconst PERSONA_SUFFIX_SECTION = 'deployment:persona-suffix';\nfunction renderPromptText(input) { return renderPrompt(input || {}); }\n\nmodule.exports.PERSONA_PREFIX_SECTION = PERSONA_PREFIX_SECTION;\nmodule.exports.PERSONA_SUFFIX_SECTION = PERSONA_SUFFIX_SECTION;\nmodule.exports.renderPromptText = renderPromptText;\n";
 const DSH_APPROVAL_SHIM_ESM = "\nconst APPROVAL_POLICIES = ['ask', 'allow-once', 'always-allow', 'deny'];\nclass ApprovalService {\n  constructor(ctx) { this.ctx = ctx; if (ctx && typeof ctx.provide === 'function') { try { ctx.provide('approval', this); } catch {} } }\n  async request() { return 'denied'; }\n  async ask() { return 'denied'; }\n}\nconst ApprovalRequestId = (value) => value || ('approval-' + Date.now().toString(36));\nfunction effectiveApprovalPolicy(value) { return value || 'ask'; }\nfunction setApprovalPolicy(_ctx, value) { return value || 'ask'; }\n\nexport { ApprovalService, APPROVAL_POLICIES, ApprovalRequestId, effectiveApprovalPolicy, setApprovalPolicy };\nexport default ApprovalService;\n";
@@ -6680,34 +6969,80 @@ module.exports.default = module.exports;
 `;
 const DSH_SESSION_DATA_SHIM_ESM = `
 class ArraySessionData {
-  constructor(initial) { this.items = Array.isArray(initial) ? initial.slice() : []; }
-  get length() { return this.items.length; }
-  at(index) { return this.items[index]; }
-  toArray() { return this.items.slice(); }
-  slice(start, end) { return this.items.slice(start, end); }
-  map(fn) { return this.items.map(fn); }
-  filter(fn) { return this.items.filter(fn); }
-  push(value) { this.items.push(value); return this.items.length; }
-  append(value) { this.items.push(value); return value; }
-  replace(items) { this.items = Array.isArray(items) ? items.slice() : []; }
-  [Symbol.iterator]() { return this.items[Symbol.iterator](); }
+  constructor(log, service) {
+    if (Array.isArray(log)) { this.header = {}; this.inheritedEventCount = 0; this.events = log.slice(); }
+    else { this.header = (log && log.header) || {}; this.inheritedEventCount = (log && log.inheritedEventCount) || 0; this.events = log && Array.isArray(log.events) ? log.events : []; }
+    this.service = service; this._readonly = false; this._snapshot = undefined;
+  }
+  get items() { return this.events; }
+  get writable() { return !this._readonly; }
+  get seq() { return this.events.length; }
+  get isEmpty() { return this.events.length === 0; }
+  get length() { return this.events.length; }
+  at(index) { return this.events[index]; }
+  eventAt(seq) { return this.events[Number(seq)]; }
+  toArray() { return this.events.slice(); }
+  slice(start, end) { return this.events.slice(start, end); }
+  map(fn) { return this.events.map(fn); }
+  filter(fn) { return this.events.filter(fn); }
+  snapshotEvents(fromSeq = 0, toSeqExclusive = this.events.length) {
+    if (fromSeq === 0 && toSeqExclusive === this.events.length) return this._snapshot || (this._snapshot = Object.freeze(this.events.slice()));
+    return Object.freeze(this.events.slice(fromSeq, toSeqExclusive));
+  }
+  readEvents(fromSeq = 0, toSeqExclusive = this.events.length) { return Promise.resolve(this.snapshotEvents(fromSeq, toSeqExclusive)); }
+  readonlyView() { return this; }
+  getState(key) { return this.service && typeof this.service.getState === 'function' ? this.service.getState(this, key) : undefined; }
+  getStates(keys) { return this.service && typeof this.service.getStates === 'function' ? this.service.getStates(this, keys) : { asOfSeq: this.events.length - 1, states: {}, meta: {} }; }
+  fork() { return Promise.reject(Object.assign(new Error('session data does not implement fork'), { code: 'SESSION_DATA_SERVICE_UNAVAILABLE' })); }
+  flush() { return Promise.resolve(); }
+  close() { return Promise.resolve(); }
+  push(value) { this.events.push(value); this._snapshot = undefined; return this.events.length; }
+  append(value) {
+    if (Array.isArray(value) && value.every((entry) => entry && typeof entry === 'object' && 'seq' in entry)) { for (const entry of value) this.events.push(entry); this._snapshot = undefined; return; }
+    this.events.push(value); this._snapshot = undefined; return value;
+  }
+  replace(items) { this.events = Array.isArray(items) ? items.slice() : []; this._snapshot = undefined; }
+  [Symbol.iterator]() { return this.events[Symbol.iterator](); }
 }
 export { ArraySessionData };
 export default ArraySessionData;
 `;
 const DSH_SESSION_DATA_SHIM_CJS = `'use strict';
 class ArraySessionData {
-  constructor(initial) { this.items = Array.isArray(initial) ? initial.slice() : []; }
-  get length() { return this.items.length; }
-  at(index) { return this.items[index]; }
-  toArray() { return this.items.slice(); }
-  slice(start, end) { return this.items.slice(start, end); }
-  map(fn) { return this.items.map(fn); }
-  filter(fn) { return this.items.filter(fn); }
-  push(value) { this.items.push(value); return this.items.length; }
-  append(value) { this.items.push(value); return value; }
-  replace(items) { this.items = Array.isArray(items) ? items.slice() : []; }
-  [Symbol.iterator]() { return this.items[Symbol.iterator](); }
+  constructor(log, service) {
+    if (Array.isArray(log)) { this.header = {}; this.inheritedEventCount = 0; this.events = log.slice(); }
+    else { this.header = (log && log.header) || {}; this.inheritedEventCount = (log && log.inheritedEventCount) || 0; this.events = log && Array.isArray(log.events) ? log.events : []; }
+    this.service = service; this._readonly = false; this._snapshot = undefined;
+  }
+  get items() { return this.events; }
+  get writable() { return !this._readonly; }
+  get seq() { return this.events.length; }
+  get isEmpty() { return this.events.length === 0; }
+  get length() { return this.events.length; }
+  at(index) { return this.events[index]; }
+  eventAt(seq) { return this.events[Number(seq)]; }
+  toArray() { return this.events.slice(); }
+  slice(start, end) { return this.events.slice(start, end); }
+  map(fn) { return this.events.map(fn); }
+  filter(fn) { return this.events.filter(fn); }
+  snapshotEvents(fromSeq = 0, toSeqExclusive = this.events.length) {
+    if (fromSeq === 0 && toSeqExclusive === this.events.length) return this._snapshot || (this._snapshot = Object.freeze(this.events.slice()));
+    return Object.freeze(this.events.slice(fromSeq, toSeqExclusive));
+  }
+  readEvents(fromSeq = 0, toSeqExclusive = this.events.length) { return Promise.resolve(this.snapshotEvents(fromSeq, toSeqExclusive)); }
+  readonlyView() { return this; }
+  getState(key) { return this.service && typeof this.service.getState === 'function' ? this.service.getState(this, key) : undefined; }
+  getStates(keys) { return this.service && typeof this.service.getStates === 'function' ? this.service.getStates(this, keys) : { asOfSeq: this.events.length - 1, states: {}, meta: {} }; }
+  fork() { return Promise.reject(Object.assign(new Error('session data does not implement fork'), { code: 'SESSION_DATA_SERVICE_UNAVAILABLE' })); }
+  flush() { return Promise.resolve(); }
+  close() { return Promise.resolve(); }
+  push(value) { this.events.push(value); this._snapshot = undefined; return this.events.length; }
+  append(value) {
+    if (Array.isArray(value) && value.every((entry) => entry && typeof entry === 'object' && 'seq' in entry)) { for (const entry of value) this.events.push(entry); this._snapshot = undefined; return; }
+    this.events.push(value); this._snapshot = undefined; return value;
+  }
+  replace(items) { this.events = Array.isArray(items) ? items.slice() : []; this._snapshot = undefined; }
+  [Symbol.iterator]() { return this.events[Symbol.iterator](); }
 }
 module.exports = { ArraySessionData };
 module.exports.default = ArraySessionData;
@@ -6743,15 +7078,148 @@ module.exports = { settings, SettingsService, defineSettings };
 module.exports.default = settings;
 `;
 const DSH_LLM_PI_AI_SHIM_ESM = `
-class PiAiAdapter { constructor(ctx, options) { this.ctx = ctx; this.options = options || {}; } listModels() { return []; } async complete() { throw new Error('PiAiAdapter host is not configured'); } }
+class PiAiAdapter {
+  constructor(ctxOrOptions, maybeOptions) {
+    if (maybeOptions !== undefined) { this.ctx = ctxOrOptions; this.options = maybeOptions || {}; }
+    else if (ctxOrOptions && typeof ctxOrOptions === 'object' && ('profiles' in ctxOrOptions || 'auth' in ctxOrOptions || 'resolveApiKey' in ctxOrOptions)) { this.options = ctxOrOptions; }
+    else { this.ctx = ctxOrOptions; this.options = {}; }
+  }
+  async listModels(provider) {
+    const profiles = this.options && typeof this.options.profiles === 'function' ? this.options.profiles() : (this.options && this.options.profiles);
+    const profile = profiles && typeof profiles.get === 'function' ? profiles.get(provider) : undefined;
+    const pi = profile && profile.piProvider;
+    const models = pi && typeof pi.getModels === 'function' ? pi.getModels() : (pi && Array.isArray(pi.models) ? pi.models : []);
+    return (Array.isArray(models) ? models : []).map((m) => ({
+      provider, id: String(m.id), name: String(m.name || m.id),
+      inputModalities: Array.isArray(m.input) ? m.input.slice() : ['text'],
+      ...(Number.isInteger(m.contextWindow) && m.contextWindow > 0 ? { context: { contextWindow: m.contextWindow } } : {}),
+      ...(Number.isInteger(m.maxTokens) && m.maxTokens > 0 ? { defaultMaxTokens: m.maxTokens } : {}),
+      ...(m.reasoning && m.thinkingLevelMap ? { reasoning: { efforts: Object.entries(m.thinkingLevelMap).filter((entry) => entry[1]).map(([id]) => ({ id, name: id })) } } : {}),
+    }));
+  }
+  async resolveModel(provider, model) { const list = await this.listModels(provider); return list.find((item) => item.id === model) || { provider, id: model, name: model }; }
+  async complete() { throw new Error('PiAiAdapter host is not configured'); }
+  stream() { return (async function* () { yield { type: 'error', error: Object.assign(new Error('Eta lightweight pi-ai compat: provider route is not bridged'), { role: 'assistant', stopReason: 'error' }) }; })(); }
+  streamWithSnapshot() { return this.stream.apply(this, arguments); }
+  providerInfo(provider) { return { id: provider, name: provider }; }
+  providerRetryPolicy() { return undefined; }
+}
 export { PiAiAdapter };
 export default { PiAiAdapter };
 `;
 const DSH_LLM_PI_AI_SHIM_CJS = `'use strict';
-class PiAiAdapter { constructor(ctx, options) { this.ctx = ctx; this.options = options || {}; } listModels() { return []; } async complete() { throw new Error('PiAiAdapter host is not configured'); } }
+class PiAiAdapter {
+  constructor(ctxOrOptions, maybeOptions) {
+    if (maybeOptions !== undefined) { this.ctx = ctxOrOptions; this.options = maybeOptions || {}; }
+    else if (ctxOrOptions && typeof ctxOrOptions === 'object' && ('profiles' in ctxOrOptions || 'auth' in ctxOrOptions || 'resolveApiKey' in ctxOrOptions)) { this.options = ctxOrOptions; }
+    else { this.ctx = ctxOrOptions; this.options = {}; }
+  }
+  async listModels(provider) {
+    const profiles = this.options && typeof this.options.profiles === 'function' ? this.options.profiles() : (this.options && this.options.profiles);
+    const profile = profiles && typeof profiles.get === 'function' ? profiles.get(provider) : undefined;
+    const pi = profile && profile.piProvider;
+    const models = pi && typeof pi.getModels === 'function' ? pi.getModels() : (pi && Array.isArray(pi.models) ? pi.models : []);
+    return (Array.isArray(models) ? models : []).map((m) => ({
+      provider, id: String(m.id), name: String(m.name || m.id),
+      inputModalities: Array.isArray(m.input) ? m.input.slice() : ['text'],
+      ...(Number.isInteger(m.contextWindow) && m.contextWindow > 0 ? { context: { contextWindow: m.contextWindow } } : {}),
+      ...(Number.isInteger(m.maxTokens) && m.maxTokens > 0 ? { defaultMaxTokens: m.maxTokens } : {}),
+      ...(m.reasoning && m.thinkingLevelMap ? { reasoning: { efforts: Object.entries(m.thinkingLevelMap).filter((entry) => entry[1]).map(([id]) => ({ id, name: id })) } } : {}),
+    }));
+  }
+  async resolveModel(provider, model) { const list = await this.listModels(provider); return list.find((item) => item.id === model) || { provider, id: model, name: model }; }
+  async complete() { throw new Error('PiAiAdapter host is not configured'); }
+  stream() { return (async function* () { yield { type: 'error', error: Object.assign(new Error('Eta lightweight pi-ai compat: provider route is not bridged'), { role: 'assistant', stopReason: 'error' }) }; })(); }
+  streamWithSnapshot() { return this.stream.apply(this, arguments); }
+  providerInfo(provider) { return { id: provider, name: provider }; }
+  providerRetryPolicy() { return undefined; }
+}
 module.exports = { PiAiAdapter };
 module.exports.default = module.exports;
 `;
+const PI_AI_SHIM_ESM = `
+class AssistantMessageEventStream {
+  constructor() { this.queue = []; this.waiters = []; this.ended = false; }
+  push(event) { if (this.ended) return; const waiter = this.waiters.shift(); if (waiter) waiter({ value: event, done: false }); else this.queue.push(event); }
+  end() { if (this.ended) return; this.ended = true; while (this.waiters.length > 0) this.waiters.shift()({ value: undefined, done: true }); }
+  [Symbol.asyncIterator]() {
+    return { next: () => {
+      if (this.queue.length > 0) return Promise.resolve({ value: this.queue.shift(), done: false });
+      if (this.ended) return Promise.resolve({ value: undefined, done: true });
+      return new Promise((resolve) => this.waiters.push(resolve));
+    } };
+  }
+}
+function createAssistantMessageEventStream() { return new AssistantMessageEventStream(); }
+function createProvider(definition) { return Object.assign({}, definition || {}); }
+function isContextOverflow(error) {
+  const parts = [];
+  if (error && typeof error === 'object') { if (typeof error.errorMessage === 'string') parts.push(error.errorMessage); if (typeof error.message === 'string') parts.push(error.message); if (typeof error.content === 'string') parts.push(error.content); if (Array.isArray(error.content)) for (const part of error.content) if (part && typeof part.text === 'string') parts.push(part.text); }
+  else if (typeof error === 'string') parts.push(error);
+  return /context (?:length|window)|maximum context|too many tokens|prompt is too long/i.test(parts.join(' '));
+}
+class InMemoryCredentialStore {
+  constructor(initial) { this.entries = new Map(Object.entries(initial || {})); }
+  async read(key) { return this.entries.get(typeof key === 'string' ? key : String(key && key.key !== undefined ? key.key : key)); }
+  async list() { return Array.from(this.entries.entries()).map(([key, credential]) => ({ key, credential })); }
+  async modify(key, credential) { this.entries.set(typeof key === 'string' ? key : String(key && key.key !== undefined ? key.key : key), credential); }
+  async delete(key) { this.entries.delete(typeof key === 'string' ? key : String(key && key.key !== undefined ? key.key : key)); }
+}
+export { AssistantMessageEventStream, createAssistantMessageEventStream, createProvider, isContextOverflow, InMemoryCredentialStore };
+export default { AssistantMessageEventStream, createAssistantMessageEventStream, createProvider, isContextOverflow, InMemoryCredentialStore };
+`;
+const PI_AI_SHIM_CJS = `'use strict';
+class AssistantMessageEventStream {
+  constructor() { this.queue = []; this.waiters = []; this.ended = false; }
+  push(event) { if (this.ended) return; const waiter = this.waiters.shift(); if (waiter) waiter({ value: event, done: false }); else this.queue.push(event); }
+  end() { if (this.ended) return; this.ended = true; while (this.waiters.length > 0) this.waiters.shift()({ value: undefined, done: true }); }
+  [Symbol.asyncIterator]() {
+    return { next: () => {
+      if (this.queue.length > 0) return Promise.resolve({ value: this.queue.shift(), done: false });
+      if (this.ended) return Promise.resolve({ value: undefined, done: true });
+      return new Promise((resolve) => this.waiters.push(resolve));
+    } };
+  }
+}
+function createAssistantMessageEventStream() { return new AssistantMessageEventStream(); }
+function createProvider(definition) { return Object.assign({}, definition || {}); }
+function isContextOverflow(error) {
+  const parts = [];
+  if (error && typeof error === 'object') { if (typeof error.errorMessage === 'string') parts.push(error.errorMessage); if (typeof error.message === 'string') parts.push(error.message); if (typeof error.content === 'string') parts.push(error.content); if (Array.isArray(error.content)) for (const part of error.content) if (part && typeof part.text === 'string') parts.push(part.text); }
+  else if (typeof error === 'string') parts.push(error);
+  return /context (?:length|window)|maximum context|too many tokens|prompt is too long/i.test(parts.join(' '));
+}
+class InMemoryCredentialStore {
+  constructor(initial) { this.entries = new Map(Object.entries(initial || {})); }
+  async read(key) { return this.entries.get(typeof key === 'string' ? key : String(key && key.key !== undefined ? key.key : key)); }
+  async list() { return Array.from(this.entries.entries()).map(([key, credential]) => ({ key, credential })); }
+  async modify(key, credential) { this.entries.set(typeof key === 'string' ? key : String(key && key.key !== undefined ? key.key : key), credential); }
+  async delete(key) { this.entries.delete(typeof key === 'string' ? key : String(key && key.key !== undefined ? key.key : key)); }
+}
+module.exports = { AssistantMessageEventStream, createAssistantMessageEventStream, createProvider, isContextOverflow, InMemoryCredentialStore };
+module.exports.default = module.exports;
+`;
+function makePiAiApiShimSource(fnName, esm) {
+  const body = `class S { constructor() { this.q = []; this.w = []; this.ended = false; } push(e) { if (this.ended) return; const w = this.w.shift(); if (w) w({ value: e, done: false }); else this.q.push(e); } end() { if (this.ended) return; this.ended = true; while (this.w.length > 0) this.w.shift()({ value: undefined, done: true }); } [Symbol.asyncIterator]() { return { next: () => { if (this.q.length > 0) return Promise.resolve({ value: this.q.shift(), done: false }); if (this.ended) return Promise.resolve({ value: undefined, done: true }); return new Promise((resolve) => this.w.push(resolve)); } }; } }
+function ${fnName}() {
+  const api = {
+    stream(model, context, options) { return api.streamSimple(model, context, options); },
+    streamSimple() {
+      const stream = new S();
+      const error = Object.assign(new Error('Eta lightweight pi-ai compat: this legacy provider route is not bridged to the native Eta LLM pipeline'), { role: 'assistant', stopReason: 'error' });
+      queueMicrotask(() => { stream.push({ type: 'error', error }); stream.end(); });
+      return stream;
+    }
+  };
+  return api;
+}
+${esm ? `export { ${fnName} };\nexport default { ${fnName} };` : `module.exports = { ${fnName} };\nmodule.exports.default = module.exports;`}`;
+  return esm ? body : `'use strict';\n${body}`;
+}
+const PI_AI_OPENAI_SHIM_ESM = makePiAiApiShimSource('openAICompletionsApi', true);
+const PI_AI_OPENAI_SHIM_CJS = makePiAiApiShimSource('openAICompletionsApi', false);
+const PI_AI_RESPONSES_SHIM_ESM = makePiAiApiShimSource('openAIResponsesApi', true);
+const PI_AI_RESPONSES_SHIM_CJS = makePiAiApiShimSource('openAIResponsesApi', false);
 const DSH_SKILL_FS_SHIM_ESM = `
 class FileSystemSkillProvider { constructor(ctx, control, options) { this.ctx = ctx; this.control = control; if (options && typeof options === 'object') this.options = options; else if (control && typeof control === 'object' && typeof control.providerName === 'string') this.options = control; else this.options = {}; this.name = this.options.providerName || this.options.name || 'filesystem'; } async list() { return []; } async load() { return undefined; } }
 export { FileSystemSkillProvider };
@@ -6872,13 +7340,45 @@ const DSH_LLM_EXTRA_ESM = `
 function resolveImageAttachmentAccess(attachment, options) { return Object.assign({ allowed: true, readable: true, mode: 'inline' }, options || {}, attachment && typeof attachment === 'object' ? {} : {}); }
 function requestImageHandleText(handle) { return handle && typeof handle === 'object' ? (handle.text || handle.label || handle.name || '') : String(handle || ''); }
 function projectOffloadedImages(content) { return content === undefined ? [] : content; }
-export { resolveImageAttachmentAccess, requestImageHandleText, projectOffloadedImages };
+function uniqueRequestImageRefs(content) {
+  const out = []; const seen = new Set();
+  const visit = (value) => {
+    if (!value) return;
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    if (typeof value !== 'object') return;
+    const ref = value.attachmentId !== undefined ? value.attachmentId : (value.id !== undefined ? value.id : (value.ref !== undefined ? value.ref : undefined));
+    if (ref !== undefined && (value.type === undefined || value.type === 'image' || value.type === 'image_ref' || value.type === 'file_ref' || value.type === 'attachment')) {
+      const key = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : JSON.stringify(ref);
+      if (key && !seen.has(key)) { seen.add(key); out.push(value); }
+    }
+    if (value.content !== undefined) visit(value.content);
+  };
+  visit(content);
+  return out;
+}
+export { resolveImageAttachmentAccess, requestImageHandleText, projectOffloadedImages, uniqueRequestImageRefs };
 `;
 const DSH_LLM_EXTRA_CJS = `'use strict';
 function resolveImageAttachmentAccess(attachment, options) { return Object.assign({ allowed: true, readable: true, mode: 'inline' }, options || {}); }
 function requestImageHandleText(handle) { return handle && typeof handle === 'object' ? (handle.text || handle.label || handle.name || '') : String(handle || ''); }
 function projectOffloadedImages(content) { return content === undefined ? [] : content; }
-Object.assign(module.exports, { resolveImageAttachmentAccess, requestImageHandleText, projectOffloadedImages });
+function uniqueRequestImageRefs(content) {
+  const out = []; const seen = new Set();
+  const visit = (value) => {
+    if (!value) return;
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    if (typeof value !== 'object') return;
+    const ref = value.attachmentId !== undefined ? value.attachmentId : (value.id !== undefined ? value.id : (value.ref !== undefined ? value.ref : undefined));
+    if (ref !== undefined && (value.type === undefined || value.type === 'image' || value.type === 'image_ref' || value.type === 'file_ref' || value.type === 'attachment')) {
+      const key = typeof ref === 'string' || typeof ref === 'number' ? String(ref) : JSON.stringify(ref);
+      if (key && !seen.has(key)) { seen.add(key); out.push(value); }
+    }
+    if (value.content !== undefined) visit(value.content);
+  };
+  visit(content);
+  return out;
+}
+Object.assign(module.exports, { resolveImageAttachmentAccess, requestImageHandleText, projectOffloadedImages, uniqueRequestImageRefs });
 `;
 const DSH_TYPERT_EXTRA_ESM = `
 class Remote { constructor(target, options) { this.target = target; this.options = options || {}; } invoke() { return Promise.reject(new RemoteError('remote is unavailable in the sidecar', 'REMOTE_UNAVAILABLE')); } }
@@ -7433,6 +7933,7 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-web', esm: DSH_WEB_SHIM_ESM, cjs: DSH_WEB_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-settings', esm: DSH_SETTINGS_SHIM_ESM + DSH_SETTINGS_EXTRA_ESM, cjs: DSH_SETTINGS_SHIM_CJS + '\n' + DSH_SETTINGS_EXTRA_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-llm-pi-ai', esm: DSH_LLM_PI_AI_SHIM_ESM, cjs: DSH_LLM_PI_AI_SHIM_CJS, force: true, wildcard: true },
+  { name: '@earendil-works/pi-ai', esm: PI_AI_SHIM_ESM, cjs: PI_AI_SHIM_CJS, force: true, wildcard: true, subpaths: { './api/openai-completions.lazy': { esm: PI_AI_OPENAI_SHIM_ESM, cjs: PI_AI_OPENAI_SHIM_CJS }, './api/openai-responses.lazy': { esm: PI_AI_RESPONSES_SHIM_ESM, cjs: PI_AI_RESPONSES_SHIM_CJS } } },
   { name: '@deepseek-ai/dsh-skill-filesystem', esm: DSH_SKILL_FS_SHIM_ESM, cjs: DSH_SKILL_FS_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-app-boot', esm: DSH_APP_BOOT_SHIM_ESM, cjs: DSH_APP_BOOT_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-compaction-image-offload', esm: DSH_EMPTY_SHIM_ESM, cjs: DSH_EMPTY_SHIM_CJS, force: true, wildcard: true },
