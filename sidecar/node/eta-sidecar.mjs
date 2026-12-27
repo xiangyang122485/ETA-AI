@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1068,9 +1068,14 @@ function createHostStore() {
 }
 const pluginHostStore = createHostStore();
 const pluginInvocationSessions = new Map();
+const pluginInvocationAgents = new Map();
+const sidecarPtyChildren = new Set();
 function resetHostStore() {
   pluginHostStore.sessions.clear();
   pluginInvocationSessions.clear();
+  pluginInvocationAgents.clear();
+  for (const child of sidecarPtyChildren) { try { child.kill('SIGKILL'); } catch {} }
+  sidecarPtyChildren.clear();
   pluginHostStore.agents.clear();
   pluginHostStore.skills.clear();
   pluginHostStore.providers.clear();
@@ -3116,6 +3121,151 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return shared.sessions.has(sessionId);
     },
   };
+  const ptyOwners = new WeakMap();
+  const ptyEnvironment = (extra) => {
+    const env = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value === undefined) continue;
+      if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.toUpperCase().startsWith('DSH_')) continue;
+      env[key] = value;
+    }
+    if (extra && typeof extra === 'object') for (const [key, value] of Object.entries(extra)) if (value !== undefined) env[key] = String(value);
+    return env;
+  };
+  const ptyReadBuffer = (session, options = {}) => {
+    const count = Number.isInteger(options && options.count) && options.count > 0 ? Math.min(options.count, 1000) : 1000;
+    const rawLines = session.raw.length ? session.raw.split('\n') : [];
+    const lines = rawLines.slice(Math.max(0, rawLines.length - count));
+    const text = lines.join('\n');
+    const totalLines = rawLines.length;
+    return { text, lineEnd: totalLines, totalLines, truncated: session.dropped || rawLines.length > lines.length };
+  };
+  const ptyResult = (session, waitReason) => ({
+    viewport: session.raw.slice(-8192),
+    sessionStatus: session.exited ? { kind: 'exited', exitCode: session.exitCode, signal: session.signal } : { kind: 'running' },
+    truncated: session.dropped,
+    ...(waitReason ? { waitReason } : {}),
+  });
+  const ptyService = {
+    async spawn(owner, options = {}, signal) {
+      if (!owner || typeof owner !== 'object') throw codedError('PTY_OWNER_REQUIRED', 'pty.spawn requires an owner context');
+      if (signal && signal.aborted) throw codedError('PTY_ABORTED', 'pty spawn aborted');
+      let ownerMap = ptyOwners.get(owner);
+      if (!ownerMap) { ownerMap = new Map(); ptyOwners.set(owner, ownerMap); }
+      if (ownerMap.size >= 8) throw codedError('PTY_LIMIT', 'too many persistent shells for this owner');
+      const id = `pty-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const cwd = options && typeof options.cwd === 'string' && options.cwd ? options.cwd : process.cwd();
+      const shell = process.env.SHELL && /(?:bash|sh|zsh)$/.test(process.env.SHELL) ? process.env.SHELL : 'bash';
+      const args = shell.endsWith('bash') ? ['--noprofile', '--norc', '-i'] : ['-i'];
+      let child;
+      try {
+        child = spawn(shell, args, { cwd, env: ptyEnvironment(options && options.env), stdio: ['pipe', 'pipe', 'pipe'] });
+      } catch (error) {
+        throw codedError('PTY_SPAWN_FAILED', String(error && error.message ? error.message : error).slice(0, 200));
+      }
+      sidecarPtyChildren.add(child);
+      const session = {
+        id, owner, child, cwd, raw: '', dropped: false, exited: false, exitCode: null, signal: null,
+        lastDataAt: Date.now(), startedAt: Date.now(), waiters: new Set(),
+      };
+      const append = (chunk) => {
+        session.raw += String(chunk);
+        if (session.raw.length > 256 * 1024) { session.raw = session.raw.slice(-192 * 1024); session.dropped = true; }
+        session.lastDataAt = Date.now();
+      };
+      child.stdout.on('data', append);
+      child.stderr.on('data', append);
+      child.stdin.on('error', () => {});
+      child.on('error', (error) => { append(`\n[pty error: ${String(error && error.message ? error.message : error)}]\n`); session.exited = true; session.exitCode = 1; });
+      child.on('exit', (code, sig) => {
+        session.exited = true; session.exitCode = code; session.signal = sig; session.lastDataAt = Date.now();
+        sidecarPtyChildren.delete(child);
+        for (const notify of [...session.waiters]) notify();
+      });
+      ownerMap.set(id, session);
+      return { sessionId: id };
+    },
+    list(owner) {
+      const ownerMap = owner && ptyOwners.get(owner);
+      if (!ownerMap) return [];
+      const result = [];
+      for (const session of ownerMap.values()) {
+        result.push({ sessionId: session.id, status: session.exited ? 'exited' : 'running', exitCode: session.exitCode, signal: session.signal, cwd: session.cwd });
+      }
+      return result;
+    },
+    read(owner, id, options = {}) {
+      const ownerMap = owner && ptyOwners.get(owner);
+      const session = ownerMap ? ownerMap.get(id) : null;
+      if (!session) throw codedError('PTY_SESSION_NOT_FOUND', `pty session not found: ${id}`);
+      return ptyReadBuffer(session, options);
+    },
+    startSend(owner, id, request = {}) {
+      const ownerMap = owner && ptyOwners.get(owner);
+      const session = ownerMap ? ownerMap.get(id) : null;
+      if (!session) throw codedError('PTY_SESSION_NOT_FOUND', `pty session not found: ${id}`);
+      const text = typeof request.text === 'string' ? request.text : '';
+      const submit = request.submit === true;
+      const signal = request.signal;
+      let operationCursor = session.raw.length;
+      if (text.length > 0 || submit) {
+        if (session.exited || !session.child.stdin.writable) throw codedError('PTY_SESSION_EXITED', 'pty shell is not running');
+        session.child.stdin.write(text + (submit ? '\n' : ''));
+        session.lastDataAt = Date.now();
+      }
+      const readOutput = () => {
+        if (operationCursor > session.raw.length || operationCursor < 0) operationCursor = 0;
+        const delta = session.raw.slice(operationCursor);
+        operationCursor = session.raw.length;
+        return { delta, truncated: session.dropped };
+      };
+      const done = new Promise((resolve) => {
+        let settled = false;
+        let timer = null;
+        const finish = (waitReason) => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          if (signal) signal.removeEventListener('abort', onAbort);
+          session.waiters.delete(onAbort);
+          resolve(ptyResult(session, waitReason));
+        };
+        const onAbort = () => finish(signal && signal.aborted ? (signal.reason && signal.reason.name === 'TimeoutReason' ? 'timeout' : 'aborted') : undefined);
+        session.waiters.add(onAbort);
+        if (signal) {
+          if (signal.aborted) { onAbort(); return; }
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+        const quietMs = 35;
+        const check = () => {
+          if (settled) return;
+          if (session.exited) { finish(undefined); return; }
+          const quietFor = Date.now() - session.lastDataAt;
+          if (quietFor >= quietMs) { finish(undefined); return; }
+          timer = setTimeout(check, Math.min(20, quietMs - quietFor + 2));
+        };
+        timer = setTimeout(check, quietMs);
+      });
+      return { done, readOutput };
+    },
+    async kill(owner, id, reason) {
+      const ownerMap = owner && ptyOwners.get(owner);
+      const session = ownerMap ? ownerMap.get(id) : null;
+      if (!session) return false;
+      ownerMap.delete(id);
+      try { session.child.stdin.end(); } catch {}
+      if (!session.exited) {
+        try { session.child.kill('SIGTERM'); } catch {}
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => { try { session.child.kill('SIGKILL'); } catch {} resolve(); }, 250);
+          session.child.once('exit', () => { clearTimeout(timer); resolve(); });
+          if (session.exited) { clearTimeout(timer); resolve(); }
+        });
+      }
+      for (const notify of [...session.waiters]) notify();
+      return true;
+    },
+  };
   const webService = {
     async search(request, signal) {
       const query = String(request && request.query !== undefined ? request.query : '').trim();
@@ -3153,7 +3303,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return sidecarWebFetch({ url }, signal);
     },
   };
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -3637,7 +3787,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -4386,8 +4536,8 @@ const DSH_OUTPUT_RETENTION_SHIM_ESM = "\nconst encoder = new TextEncoder();\ncon
 const DSH_OUTPUT_RETENTION_SHIM_CJS = "'use strict';\n\nconst encoder = new TextEncoder();\nconst decoder = new TextDecoder();\nfunction assertBudget(value, name) {\n  if (!Number.isInteger(value) || value < 0) throw new Error(name + ' must be a non-negative integer');\n}\nfunction trimTrailingPartialUtf8(bytes) {\n  let i = bytes.length - 1;\n  while (i >= 0 && (bytes[i] & 0xc0) === 0x80 && bytes.length - i <= 3) i--;\n  if (i < 0) return bytes;\n  const lead = bytes[i];\n  const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 0;\n  if (expected === 0) return bytes;\n  return bytes.length - i < expected ? bytes.subarray(0, i) : bytes;\n}\nfunction trimLeadingContinuationUtf8(bytes) {\n  let i = 0;\n  while (i < bytes.length && (bytes[i] & 0xc0) === 0x80) i++;\n  return bytes.subarray(i);\n}\nfunction concat(chunks) {\n  let length = 0;\n  for (const chunk of chunks) length += chunk.length;\n  const out = new Uint8Array(length);\n  let offset = 0;\n  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }\n  return out;\n}\nclass ItemRetainer {\n  constructor(strategy) {\n    const maxItems = strategy && strategy.maxItems;\n    assertBudget(maxItems, 'maxItems');\n    this.maxItems = maxItems; this.items = []; this.seen = 0; this.omittedCount = 0;\n  }\n  push(item) {\n    this.seen++;\n    if (this.items.length < this.maxItems) { this.items.push(item); return { kept: true, truncated: false }; }\n    this.omittedCount++;\n    return { kept: false, truncated: true };\n  }\n  finish() {\n    const truncated = this.omittedCount > 0;\n    return { items: this.items.slice(), truncated, seen: this.seen, kept: this.items.length, omitted: truncated ? { kind: 'exact', count: this.omittedCount } : { kind: 'none' } };\n  }\n}\nclass TextRetainer {\n  constructor(strategy) {\n    const kind = strategy && strategy.kind;\n    if (kind === 'head') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = strategy.maxBytes; this.suffixCap = 0; }\n    else if (kind === 'tail') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = 0; this.suffixCap = strategy.maxBytes; }\n    else if (kind === 'headTail') { assertBudget(strategy.headBytes, 'headBytes'); assertBudget(strategy.tailBytes, 'tailBytes'); this.prefixCap = strategy.headBytes; this.suffixCap = strategy.tailBytes; }\n    else throw new Error('invalid text retention strategy');\n    this.prefixChunks = []; this.prefixHeld = 0; this.suffixChunks = []; this.suffixHeld = 0; this.total = 0;\n  }\n  omittedAt(total) {\n    const prefixLen = Math.min(total, this.prefixCap);\n    const suffixLen = Math.min(total - prefixLen, this.suffixCap);\n    return total - prefixLen - suffixLen;\n  }\n  push(chunk) {\n    const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;\n    const before = this.total; this.total += bytes.length;\n    const room = this.prefixCap - this.prefixHeld;\n    const take = Math.max(0, Math.min(room, bytes.length));\n    if (take > 0) { this.prefixChunks.push(bytes.subarray(0, take)); this.prefixHeld += take; }\n    if (this.suffixCap > 0) {\n      this.suffixChunks.push(bytes); this.suffixHeld += bytes.length;\n      let head = this.suffixChunks[0];\n      while (head !== undefined && this.suffixHeld - head.length >= this.suffixCap) {\n        this.suffixChunks.shift(); this.suffixHeld -= head.length; head = this.suffixChunks[0];\n      }\n      if (head !== undefined && this.suffixHeld > this.suffixCap) {\n        const excess = this.suffixHeld - this.suffixCap;\n        this.suffixChunks[0] = head.subarray(excess); this.suffixHeld -= excess;\n      }\n    }\n    return { kept: this.omittedAt(this.total) === this.omittedAt(before), truncated: this.omittedAt(this.total) > 0 };\n  }\n  finish() {\n    const prefixLen = Math.min(this.total, this.prefixCap);\n    const suffixLen = Math.min(this.total - prefixLen, this.suffixCap);\n    const prefix = concat(this.prefixChunks);\n    const suffix = concat(this.suffixChunks).subarray(this.suffixHeld - suffixLen);\n    const budgetOmitted = this.omittedAt(this.total);\n    const keptPrefix = budgetOmitted > 0 ? trimTrailingPartialUtf8(prefix) : prefix;\n    const keptSuffix = budgetOmitted > 0 ? trimLeadingContinuationUtf8(suffix) : suffix;\n    const text = budgetOmitted > 0 ? decoder.decode(keptPrefix) + decoder.decode(keptSuffix) : decoder.decode(concat([prefix, suffix]));\n    const omitted = this.total - keptPrefix.length - keptSuffix.length;\n    return { text, truncated: omitted > 0, omittedBytes: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' } };\n  }\n}\nfunction describeOmitted(omitted, unit) {\n  if (!omitted || omitted.kind === 'none') return '';\n  if (omitted.kind === 'exact') return 'Omitted ' + omitted.count + ' ' + unit + '.';\n  return 'More ' + unit + ' were omitted.';\n}\nfunction formatRetentionNotice(notice, recovery) {\n  return [describeOmitted(notice.omitted, notice.unit), recovery(notice)].filter((part) => part && part.length > 0).join(' ');\n}\nfunction truncateWithoutSplittingSurrogatePair(text, maxChars) {\n  if (text.length <= maxChars) return text;\n  const capped = text.slice(0, maxChars);\n  return /[\\uD800-\\uDBFF]$/.test(capped) ? capped.slice(0, -1) : capped;\n}\n\nmodule.exports = { ItemRetainer, TextRetainer, describeOmitted, formatRetentionNotice, truncateWithoutSplittingSurrogatePair };\nmodule.exports.default = module.exports;\n";
 const DSH_JOBS_SHIM_ESM = "\nfunction JobId(value) { return value; }\nconst JOB_ERROR_CODES = Object.freeze({\n  NOT_FOUND: 'JOB_NOT_FOUND', FOREIGN_SESSION: 'JOB_FOREIGN_SESSION', CONTROLLER_UNAVAILABLE: 'JOB_CONTROLLER_UNAVAILABLE',\n  LIMIT_REACHED: 'JOB_LIMIT_REACHED', STILL_RUNNING: 'JOB_STILL_RUNNING', INVALID_SPEC: 'JOB_INVALID_SPEC',\n});\nclass JobError extends Error {\n  constructor(message, code, options) {\n    super(message || 'job error');\n    this.name = 'JobError';\n    this.code = code || 'JOB_ERROR';\n    if (options && options.cause !== undefined) this.cause = options.cause;\n  }\n}\nclass JobRegistry {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'jobs'; }\n}\n\nexport { JobId, JobError, JOB_ERROR_CODES, JobRegistry };\nexport default JobRegistry;\n";
 const DSH_JOBS_SHIM_CJS = "'use strict';\n\nfunction JobId(value) { return value; }\nconst JOB_ERROR_CODES = Object.freeze({\n  NOT_FOUND: 'JOB_NOT_FOUND', FOREIGN_SESSION: 'JOB_FOREIGN_SESSION', CONTROLLER_UNAVAILABLE: 'JOB_CONTROLLER_UNAVAILABLE',\n  LIMIT_REACHED: 'JOB_LIMIT_REACHED', STILL_RUNNING: 'JOB_STILL_RUNNING', INVALID_SPEC: 'JOB_INVALID_SPEC',\n});\nclass JobError extends Error {\n  constructor(message, code, options) {\n    super(message || 'job error');\n    this.name = 'JobError';\n    this.code = code || 'JOB_ERROR';\n    if (options && options.cause !== undefined) this.cause = options.cause;\n  }\n}\nclass JobRegistry {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'jobs'; }\n}\n\nmodule.exports = { JobId, JobError, JOB_ERROR_CODES, JobRegistry };\nmodule.exports.default = JobRegistry;\n";
-const DSH_TIMEOUT_SHIM_ESM = "const MAX_TIMER_DELAY_MS = 2147483647;\nexport { MAX_TIMER_DELAY_MS };\nexport default { MAX_TIMER_DELAY_MS };\n";
-const DSH_TIMEOUT_SHIM_CJS = "'use strict';\nconst MAX_TIMER_DELAY_MS = 2147483647;\nmodule.exports = { MAX_TIMER_DELAY_MS };\nmodule.exports.default = module.exports;\n";
+const DSH_TIMEOUT_SHIM_ESM = "const MAX_TIMER_DELAY_MS = 2147483647;\nclass TimeoutReason extends Error { constructor(code, timeoutMs) { super(String(code) + \' after \' + timeoutMs + \'ms\'); this.name = \'TimeoutReason\'; this.code = code; this.timeoutMs = timeoutMs; } }\nfunction deadline(upstream, timeoutMs, code) {\n  if (!(timeoutMs > 0)) return { signal: upstream || new AbortController().signal, [Symbol.dispose]() {} };\n  const timer = new AbortController();\n  const id = setTimeout(() => timer.abort(new TimeoutReason(code, timeoutMs)), timeoutMs);\n  return { signal: upstream !== undefined ? AbortSignal.any([upstream, timer.signal]) : timer.signal, [Symbol.dispose]() { clearTimeout(id); } };\n}\nfunction timeoutOf(x, code) { const reason = x && x.reason; if (!(reason instanceof TimeoutReason)) return undefined; return code === undefined || reason.code === code ? reason : undefined; }\nexport { MAX_TIMER_DELAY_MS, TimeoutReason, deadline, timeoutOf };\nexport default { MAX_TIMER_DELAY_MS, TimeoutReason, deadline, timeoutOf };\n";
+const DSH_TIMEOUT_SHIM_CJS = "'use strict';\nconst MAX_TIMER_DELAY_MS = 2147483647;\nclass TimeoutReason extends Error { constructor(code, timeoutMs) { super(String(code) + \' after \' + timeoutMs + \'ms\'); this.name = \'TimeoutReason\'; this.code = code; this.timeoutMs = timeoutMs; } }\nfunction deadline(upstream, timeoutMs, code) {\n  if (!(timeoutMs > 0)) return { signal: upstream || new AbortController().signal, [Symbol.dispose]() {} };\n  const timer = new AbortController();\n  const id = setTimeout(() => timer.abort(new TimeoutReason(code, timeoutMs)), timeoutMs);\n  return { signal: upstream !== undefined ? AbortSignal.any([upstream, timer.signal]) : timer.signal, [Symbol.dispose]() { clearTimeout(id); } };\n}\nfunction timeoutOf(x, code) { const reason = x && x.reason; if (!(reason instanceof TimeoutReason)) return undefined; return code === undefined || reason.code === code ? reason : undefined; }\nmodule.exports = { MAX_TIMER_DELAY_MS, TimeoutReason, deadline, timeoutOf };\nmodule.exports.default = module.exports;\n";
 const VSCODE_RIPGREP_SHIM_ESM = "const rgPath = \"__eta_vscode_ripgrep__\";\nexport { rgPath };\nexport default { rgPath };\n";
 const VSCODE_RIPGREP_SHIM_CJS = "'use strict';\nconst rgPath = \"__eta_vscode_ripgrep__\";\nmodule.exports = { rgPath };\nmodule.exports.default = module.exports;\n";
 const TURNDOWN_SHIM_ESM = "function decodeEntities(text) {\n  return String(text).replace(/&(#x[0-9a-f]+|#\\d+|nbsp|amp|lt|gt|quot|apos|#39);/gi, (match, entity) => {\n    const key = String(entity).toLowerCase();\n    if (key === 'nbsp') return ' ';\n    if (key === 'amp') return '&';\n    if (key === 'lt') return '<';\n    if (key === 'gt') return '>';\n    if (key === 'quot') return '\"';\n    if (key === 'apos' || key === '#39') return \"'\";\n    if (key.startsWith('#x')) {\n      const code = parseInt(key.slice(2), 16);\n      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;\n    }\n    if (key.startsWith('#')) {\n      const code = parseInt(key.slice(1), 10);\n      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;\n    }\n    return match;\n  });\n}\nfunction stripTags(html) {\n  return decodeEntities(String(html).replace(/<[^>]*>/g, ''));\n}\nfunction attr(tag, name) {\n  const re = new RegExp('\\\\b' + name + '\\\\s*=\\\\s*(?:\"([^\"]*)\"|\\'([^\\']*)\\'|([^\\\\s>]+))', 'i');\n  const match = re.exec(tag);\n  return match ? decodeEntities(match[1] !== undefined ? match[1] : (match[2] !== undefined ? match[2] : match[3] || '')) : '';\n}\nfunction inlineMarkdown(fragment) {\n  let text = String(fragment || '');\n  text = text.replace(/<code\\b[^>]*>([\\s\\S]*?)<\\/code>/gi, (_m, body) => {\n    const code = decodeEntities(body.replace(/<[^>]*>/g, ''));\n    const ticks = code.includes('`') ? '``' : '`';\n    return ticks + code + ticks;\n  });\n  text = text.replace(/<img\\b[^>]*>/gi, (tag) => {\n    const alt = attr(tag, 'alt');\n    const src = attr(tag, 'src');\n    return src ? '![' + alt + '](' + src + ')' : alt;\n  });\n  text = text.replace(/<a\\b[^>]*\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))[^>]*>([\\s\\S]*?)<\\/a>/gi, (_m, d, s, u, label) => {\n    const href = decodeEntities(d !== undefined ? d : (s !== undefined ? s : u || ''));\n    const textLabel = stripTags(label).trim() || href;\n    return href ? '[' + textLabel + '](' + href + ')' : textLabel;\n  });\n  text = text.replace(/<(strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '**' + inner.trim() + '**' : '');\n  text = text.replace(/<(em|i)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '*' + inner.trim() + '*' : '');\n  text = text.replace(/<(del|s|strike)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '~~' + inner.trim() + '~~' : '');\n  text = text.replace(/<[^>]*>/g, '');\n  return decodeEntities(text);\n}\nfunction convertTable(tableHtml) {\n  const rows = [];\n  const rowRe = /<tr\\b[^>]*>([\\s\\S]*?)<\\/tr\\s*>/gi;\n  let rowMatch;\n  while ((rowMatch = rowRe.exec(tableHtml)) !== null) {\n    const cells = [];\n    const cellRe = /<(t[hd])\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi;\n    let cellMatch;\n    while ((cellMatch = cellRe.exec(rowMatch[1])) !== null) {\n      const value = inlineMarkdown(cellMatch[2]).replace(/\\s+/g, ' ').trim().replace(/\\|/g, '\\\\|');\n      cells.push({ header: cellMatch[1].toLowerCase() === 'th', value });\n    }\n    if (cells.length > 0) rows.push(cells);\n  }\n  if (rows.length === 0) return '';\n  const columns = Math.max(...rows.map((row) => row.length));\n  const pad = (row) => {\n    const values = row.map((cell) => cell.value);\n    while (values.length < columns) values.push('');\n    return '| ' + values.join(' | ') + ' |';\n  };\n  const lines = [pad(rows[0]), '| ' + Array.from({ length: columns }, () => '---').join(' | ') + ' |'];\n  for (let index = 1; index < rows.length; index += 1) lines.push(pad(rows[index]));\n  return lines.join('\\n');\n}\nfunction convertHtmlToMarkdown(html, removed) {\n  let text = String(html === null || html === undefined ? '' : html);\n  text = text.replace(/<!--[\\s\\S]*?-->/g, '').replace(/<!DOCTYPE[^>]*>/gi, '');\n  for (const tag of removed) {\n    const safe = String(tag).replace(/[^a-z0-9-]/gi, '');\n    if (!safe) continue;\n    text = text.replace(new RegExp('<' + safe + '\\\\b[^>]*>[\\\\s\\\\S]*?<\\\\/' + safe + '\\\\s*>', 'gi'), '');\n    text = text.replace(new RegExp('<' + safe + '\\\\b[^>]*\\\\/?\\\\s*>', 'gi'), '');\n  }\n  text = text.replace(/<head\\b[^>]*>[\\s\\S]*?<\\/head\\s*>/gi, '');\n  text = text.replace(/<(svg|canvas|template|iframe)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, '');\n  const stash = [];\n  const protect = (value) => {\n    const token = '\\u0000ETA' + stash.length + '\\u0000';\n    stash.push(value);\n    return token;\n  };\n  text = text.replace(/<pre\\b[^>]*>([\\s\\S]*?)<\\/pre\\s*>/gi, (_m, body) => {\n    let code = decodeEntities(body.replace(/<[^>]*>/g, ''));\n    code = code.replace(/^\\n+|\\n+$/g, '');\n    const fence = code.includes('```') ? '````' : '```';\n    return protect('\\n\\n' + fence + '\\n' + code + '\\n' + fence + '\\n\\n');\n  });\n  text = text.replace(/<table\\b[^>]*>[\\s\\S]*?<\\/table\\s*>/gi, (table) => {\n    const markdown = convertTable(table);\n    return markdown ? protect('\\n\\n' + markdown + '\\n\\n') : '';\n  });\n  text = text.replace(/<h([1-6])\\b[^>]*>([\\s\\S]*?)<\\/h\\1\\s*>/gi, (_m, level, body) => {\n    const value = inlineMarkdown(body).replace(/\\s+/g, ' ').trim();\n    return value ? '\\n\\n' + '#'.repeat(Number(level)) + ' ' + value + '\\n\\n' : '\\n\\n';\n  });\n  text = text.replace(/<blockquote\\b[^>]*>([\\s\\S]*?)<\\/blockquote\\s*>/gi, (_m, body) => {\n    const inner = inlineMarkdown(body).trim();\n    if (!inner) return '\\n\\n';\n    return '\\n\\n' + inner.split(/\\r?\\n/).map((line) => '> ' + line.trim()).join('\\n') + '\\n\\n';\n  });\n  text = text.replace(/<ol\\b[^>]*>([\\s\\S]*?)<\\/ol\\s*>/gi, (_m, body) => {\n    let index = 0;\n    const items = body.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_mm, item) => '\\n' + (++index) + '. ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n    return '\\n\\n' + items.trim() + '\\n\\n';\n  });\n  text = text.replace(/<ul\\b[^>]*>([\\s\\S]*?)<\\/ul\\s*>/gi, (_m, body) => {\n    const items = body.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_mm, item) => '\\n- ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n    return '\\n\\n' + items.trim() + '\\n\\n';\n  });\n  text = text.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_m, item) => '\\n- ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n  text = text.replace(/<br\\b[^>]*\\/?>/gi, '\\n');\n  text = text.replace(/<hr\\b[^>]*\\/?>/gi, '\\n\\n---\\n\\n');\n  text = text.replace(/<\\/?(?:p|div|section|article|header|footer|main|aside|nav|figure|figcaption|address|dl|dt|dd|details|summary|form|fieldset|legend|center|body|html)\\b[^>]*>/gi, '\\n\\n');\n  text = inlineMarkdown(text);\n  let output = text.replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').replace(/^\\s+|\\s+$/g, '');\n  output = output.replace(/\\u0000ETA(\\d+)\\u0000/g, (_m, index) => stash[Number(index)] || '');\n  output = output.replace(/\\n{3,}/g, '\\n\\n').trim();\n  return output;\n}\nclass TurndownService {\n  constructor(options) {\n    this.options = options || {};\n    this.rules = [];\n    this.removed = new Set(['script', 'style', 'noscript', 'template']);\n  }\n  addRule(key, rule) {\n    if (rule && typeof rule === 'object') this.rules.push(rule);\n    return this;\n  }\n  remove(filter) {\n    const list = Array.isArray(filter) ? filter : [filter];\n    for (const tag of list) if (typeof tag === 'string' && tag.trim()) this.removed.add(tag.trim().toLowerCase());\n    return this;\n  }\n  use(plugin) {\n    if (typeof plugin === 'function') { try { plugin(this); } catch {} }\n    else if (Array.isArray(plugin)) { for (const item of plugin) this.use(item); }\n    return this;\n  }\n  turndown(html) { return convertHtmlToMarkdown(html, this.removed); }\n}\nexport { TurndownService, convertHtmlToMarkdown };\nexport default TurndownService;\n";
@@ -4862,9 +5012,13 @@ async function invokePlugin(params) {
 function createToolInvocationAgent(pluginId, toolName, params) {
   const requestedId = params && typeof params.sessionId === 'string' && PLUGIN_ID_PATTERN.test(params.sessionId) ? params.sessionId : '';
   const sessionId = requestedId || `${pluginId}:${toolName}`;
+  if (pluginInvocationAgents.has(sessionId)) return pluginInvocationAgents.get(sessionId);
   const existing = pluginHostStore.sessions.get(sessionId) || pluginInvocationSessions.get(sessionId);
   if (existing) {
-    return { id: sessionId, session: existing, inject() {} };
+    const cached = { id: sessionId, session: existing, inject() {}, requestHeader() { return undefined; }, requestContext() { return undefined; } };
+    cached.ctx = { effect(fn) { try { const disposer = typeof fn === 'function' ? fn() : undefined; return typeof disposer === 'function' ? disposer : () => {}; } catch { return () => {}; } }, on() {} };
+    pluginInvocationAgents.set(sessionId, cached);
+    return cached;
   }
   const events = [];
   const session = {
@@ -4891,7 +5045,9 @@ function createToolInvocationAgent(pluginId, toolName, params) {
     requestHeader() { return undefined; },
     requestContext() { return undefined; },
   };
+  agent.ctx = { effect(fn) { try { const disposer = typeof fn === 'function' ? fn() : undefined; return typeof disposer === 'function' ? disposer : () => {}; } catch { return () => {}; } }, on() {} };
   pluginInvocationSessions.set(sessionId, session);
+  pluginInvocationAgents.set(sessionId, agent);
   return agent;
 }
 
@@ -5107,6 +5263,14 @@ const server = http.createServer((req, res) => {
   });
 });
 
+const shutdownSidecarPty = () => {
+  for (const child of sidecarPtyChildren) { try { child.kill('SIGKILL'); } catch {} }
+  sidecarPtyChildren.clear();
+};
+process.once('exit', shutdownSidecarPty);
+for (const signalName of ['SIGTERM', 'SIGINT']) {
+  process.once(signalName, () => { shutdownSidecarPty(); process.exit(0); });
+}
 server.listen(port, '127.0.0.1', () => {
   console.log(`[eta-sidecar] listening on http://127.0.0.1:${port} (protocol 1)`);
 });

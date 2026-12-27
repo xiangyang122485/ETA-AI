@@ -1106,3 +1106,55 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('pty service runs a persistent shell with scrollback and clean kill', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-pty-'));
+  writePlugin(root, 'pty.probe', {
+    'index.mjs': `export const inject = ['pty', 'tools'];
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'pty_probe', description: 'probe pty service', parameters: {},
+    async execute() {
+      const owner = { id: 'owner-probe' };
+      const spawned = await ctx.pty.spawn(owner, { cwd: ${JSON.stringify(root)} });
+      const send = (text, submit) => {
+        let op = ctx.pty.startSend(owner, spawned.sessionId, { text, submit });
+        return op.done;
+      };
+      await send("PS1='PROMPT> '", true);
+      await send('export ETA_PTY_STATE=keep-me; cd /tmp; printf "line-one\\\\nline-two\\\\n"', true);
+      let snapshot = ctx.pty.read(owner, spawned.sessionId, { offset: 0, count: 1000 });
+      for (let i = 0; i < 60 && !snapshot.text.includes('line-two'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        snapshot = ctx.pty.read(owner, spawned.sessionId, { offset: 0, count: 1000 });
+      }
+      const afterFirst = { text: snapshot.text, totalLines: snapshot.totalLines, lineEnd: snapshot.lineEnd, listed: ctx.pty.list(owner).map((item) => item.sessionId) };
+      await send('printf "STATE=%s CWD=%s\\\\n" "$ETA_PTY_STATE" "$PWD"', true);
+      snapshot = ctx.pty.read(owner, spawned.sessionId, { offset: 0, count: 1000 });
+      for (let i = 0; i < 60 && !snapshot.text.includes('STATE=keep-me CWD=/tmp'); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        snapshot = ctx.pty.read(owner, spawned.sessionId, { offset: 0, count: 1000 });
+      }
+      const killed = await ctx.pty.kill(owner, spawned.sessionId, 'probe done');
+      return { sessionId: spawned.sessionId, afterFirst, stateLine: snapshot.text.includes('STATE=keep-me CWD=/tmp'), killed, listedAfterKill: ctx.pty.list(owner).length };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'pty.probe', tool: 'pty_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.match(result.result.sessionId, /^pty-/);
+    assert.match(result.result.afterFirst.text, /line-one/);
+    assert.match(result.result.afterFirst.text, /line-two/);
+    assert.equal(result.result.afterFirst.totalLines, result.result.afterFirst.lineEnd);
+    assert.deepEqual(result.result.afterFirst.listed, [result.result.sessionId]);
+    assert.equal(result.result.stateLine, true);
+    assert.equal(result.result.killed, true);
+    assert.equal(result.result.listedAfterKill, 0);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
