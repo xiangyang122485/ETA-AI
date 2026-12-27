@@ -1,11 +1,16 @@
 package io.github.mangi.eta.plugin
 
 import android.content.Context
+import io.github.mangi.eta.agent.device.LocalNetworkPermission
+import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.agent.subagent.SubagentSessionStore
+import io.github.mangi.eta.agent.web.AgentWebTools
+import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
+import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
 import io.github.mangi.eta.kernel.EtaSkillCatalog
 import java.io.BufferedInputStream
 import java.io.Closeable
@@ -20,6 +25,8 @@ import java.security.SecureRandom
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.Locale
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,6 +40,9 @@ internal interface EtaSidecarHostCatalog {
     fun listAgents(): List<JSONObject>
     fun readAgent(id: String): JSONObject?
     fun listSessions(): List<JSONObject>
+    /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
+    fun searchWeb(params: JSONObject): JSONObject? = null
+    fun fetchWeb(params: JSONObject): JSONObject? = null
 }
 
 internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatalog {
@@ -114,6 +124,47 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
                 .put("source", "eta-subagent")
         }
     }.getOrDefault(emptyList())
+
+    override fun searchWeb(params: JSONObject): JSONObject? = callHostWeb("web_search") {
+        val query = params.optString("query").trim()
+        if (query.isEmpty()) throw EtaSidecarHostBridgeException("INVALID_ARGUMENT", "query is required")
+        JSONObject()
+            .put("query", query.take(2000))
+            .put("max_results", params.optInt("maxResults", 8).coerceIn(1, 10))
+    }
+
+    override fun fetchWeb(params: JSONObject): JSONObject? = callHostWeb("fetch_url") {
+        val url = params.optString("url").trim()
+        if (url.isEmpty()) throw EtaSidecarHostBridgeException("INVALID_ARGUMENT", "url is required")
+        JSONObject()
+            .put("url", url.take(4096))
+            .put("offset_chars", 0)
+            .put("max_chars", 16_000)
+    }
+
+    /**
+     * 复用 Eta 宿主的网页搜索/读取通道（用户已配置的搜索后端、密钥和 URL 校验），
+     * 按调用创建轻量传输包装并在结束后关闭，避免侧车为插件额外常驻一套网络栈。
+     */
+    private fun callHostWeb(tool: String, args: () -> JSONObject): JSONObject {
+        val tools = AgentWebTools(
+            transport = WebHttpTransport(AgentHttpClient.client),
+            localNetworkAccess = { LocalNetworkPermission.accessState(app).name.lowercase(Locale.ROOT) },
+            runtimeConfig = { runBlocking { WebToolsSettingsRepository.resolveRuntimeConfig(app) } },
+        )
+        try {
+            val result = JSONObject(tools.execute(tool, args()))
+            if (!result.optBoolean("ok", false)) {
+                throw EtaSidecarHostBridgeException(
+                    result.optString("code", "WEB_REQUEST_FAILED"),
+                    result.optString("message", "host web request failed").take(240),
+                )
+            }
+            return result
+        } finally {
+            runCatching { tools.close() }
+        }
+    }
 
     private companion object {
         const val MAX_CATALOG_ITEMS = 128
@@ -596,6 +647,16 @@ internal class EtaSidecarHostBridgeDispatcher(
                 val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
                 val id = requireParam(params, "id").take(120)
                 JSONObject().put("removed", EtaSidecarHostRegistry.unregisterAgent(owner.first, owner.second, id))
+            }
+            "web.search" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                catalog.searchWeb(params)
+                    ?: throw EtaSidecarHostBridgeException("WEB_UNAVAILABLE", "host web search is unavailable")
+            }
+            "web.fetch" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                catalog.fetchWeb(params)
+                    ?: throw EtaSidecarHostBridgeException("WEB_UNAVAILABLE", "host web fetch is unavailable")
             }
             "connectors.register" -> {
                 val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)

@@ -857,3 +857,130 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('web service delegates search/fetch to host bridge and falls back to sidecar fetch with turndown shims', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-web-'));
+  const pageServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<h1>Local Page</h1><p>Hello <a href="https://example.com/a">link</a></p><script>bad()</script>');
+  });
+  await new Promise((resolve) => pageServer.listen(0, '127.0.0.1', resolve));
+  const localUrl = `http://127.0.0.1:${pageServer.address().port}/page`;
+  let hostMode = 'ok';
+  const hostServer = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const payload = JSON.parse(body || '{}');
+      const send = (value) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      if (req.headers['x-eta-host-token'] !== 'host-secret') return send({ ok: false, error: { code: 'HOST_CALL_FORBIDDEN', message: 'bad token' } });
+      if (payload.method === 'host.snapshot') return send({ ok: true, result: { host: {}, skills: [], agents: [], sessions: [] } });
+      if (payload.method === 'web.search') {
+        if (hostMode !== 'ok') return send({ ok: false, error: { code: 'HOST_METHOD_UNKNOWN', message: 'unknown host method' } });
+        return send({ ok: true, result: { ok: true, results: [
+          { url: 'https://example.com/one', title: 'One', summary: 'First result', date: '2026-12-27' },
+          { url: 'https://example.com/two', title: 'Two', snippet: 'Second result' },
+        ], truncated: false } });
+      }
+      if (payload.method === 'web.fetch') {
+        if (hostMode !== 'ok') return send({ ok: false, error: { code: 'HOST_METHOD_UNKNOWN', message: 'unknown host method' } });
+        return send({ ok: true, result: { ok: true, final_url: 'https://example.com/host', http_status: 200, text: 'Host fetched body', truncated: false } });
+      }
+      return send({ ok: false, error: { code: 'HOST_METHOD_UNKNOWN', message: 'unknown host method' } });
+    });
+  });
+  await new Promise((resolve) => hostServer.listen(0, '127.0.0.1', resolve));
+  const hostUrl = `http://127.0.0.1:${hostServer.address().port}/host`;
+  writePlugin(root, 'web.probe', {
+    'index.mjs': `import TurndownService from 'turndown';
+import { gfm } from '@joplin/turndown-plugin-gfm';
+export const inject = ['web', 'tools'];
+export function apply(ctx) {
+  const td = new TurndownService({ headingStyle: 'atx' });
+  td.use(gfm);
+  td.remove(['script', 'style', 'noscript']);
+  ctx.tools.register({
+    name: 'web_probe', description: 'probe ctx.web', parameters: {},
+    async execute(args) {
+      const search = args.skipSearch ? null : await ctx.web.search({ query: 'eta web probe', maxResults: 3 }, args.signal);
+      const fetched = await ctx.web.fetch({ url: args.url }, args.signal);
+      return {
+        search,
+        fetched,
+        markdown: fetched.body.kind === 'html' ? td.turndown(fetched.body.content) : fetched.body.content,
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root, ['--host-callback', hostUrl, '--host-token', 'host-secret']);
+  try {
+    const hostCall = await sidecar.rpc('plugins.invokeTool', { plugin: 'web.probe', tool: 'web_probe', args: { url: 'https://example.com/host' } });
+    assert.equal(hostCall.ok, true, JSON.stringify(hostCall));
+    assert.equal(hostCall.result.search.sources.length, 2);
+    assert.equal(hostCall.result.search.sources[0].url, 'https://example.com/one');
+    assert.equal(hostCall.result.search.sources[0].publishedAt, '2026-12-27');
+    assert.equal(hostCall.result.fetched.url, 'https://example.com/host');
+    assert.equal(hostCall.result.fetched.statusCode, 200);
+    assert.equal(hostCall.result.fetched.body.kind, 'text');
+    assert.equal(hostCall.result.markdown, 'Host fetched body');
+    hostMode = 'legacy';
+    const localCall = await sidecar.rpc('plugins.invokeTool', { plugin: 'web.probe', tool: 'web_probe', args: { url: localUrl, skipSearch: true } });
+    assert.equal(localCall.ok, true, JSON.stringify(localCall));
+    assert.equal(localCall.result.fetched.url, localUrl);
+    assert.equal(localCall.result.fetched.statusCode, 200);
+    assert.equal(localCall.result.fetched.body.kind, 'html');
+    assert.match(localCall.result.markdown, /^# Local Page/m);
+    assert.match(localCall.result.markdown, /\[link\]\(https:\/\/example\.com\/a\)/);
+    assert.doesNotMatch(localCall.result.markdown, /bad\(\)/);
+  } finally {
+    await sidecar.stop();
+    hostServer.close();
+    pageServer.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('workspace registry, session query and projection snapshot expose sidecar sessions', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-session-list-'));
+  const workspace = path.join(root, 'ws');
+  fs.mkdirSync(workspace, { recursive: true });
+  writePlugin(root, 'session.list.probe', {
+    'index.mjs': `export const inject = ['sessions', 'workspaceRegistry', 'sessionQuery', 'sessionProjections', 'tools'];
+export function apply(ctx) {
+  const session = ctx.sessions.create({ id: 'seed-session', meta: { cwd: ${JSON.stringify(workspace)}, title: 'Seed title' } });
+  session.append('user/message', { content: [{ type: 'text', text: 'hello' }] });
+  ctx.tools.register({
+    name: 'list_probe', description: 'probe session listing services', parameters: {},
+    async execute() {
+      const workspaces = ctx.workspaceRegistry.list();
+      const headers = await ctx.sessionQuery.listSessions(new AbortController().signal);
+      const live = ctx.sessions.get('seed-session');
+      return {
+        workspaces: workspaces.map((item) => ({ id: item.id, path: item.path, headers: item.getSessionHeaders().length })),
+        headers: headers.map((item) => item.header.id),
+        metadata: ctx.sessionQuery.getListMetadata(live),
+        snapshot: ctx.sessionProjections.snapshot(live, ['title', 'missing']),
+        archived: Array.from(ctx.workspaceRegistry.archivedSessionIds),
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'session.list.probe', tool: 'list_probe', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.workspaces.length, 1);
+    assert.equal(result.result.workspaces[0].path, workspace);
+    assert.equal(result.result.workspaces[0].headers, 1);
+    assert.deepEqual(result.result.headers, ['seed-session']);
+    assert.equal(typeof result.result.metadata.lastPromptAt, 'number');
+    assert.equal(result.result.snapshot.values.title, 'Seed title');
+    assert.equal(result.result.snapshot.values.missing, null);
+    assert.deepEqual(result.result.archived, []);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

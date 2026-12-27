@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1428,6 +1428,242 @@ function createSidecarSubprocessService() {
   return { spawn: spawnSubprocess };
 }
 
+function webClampInt(value, fallback, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(number)));
+}
+
+function webDecodeEntities(text) {
+  return String(text || '').replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos|#39);/gi, (match, entity) => {
+    const key = String(entity).toLowerCase();
+    if (key === 'nbsp') return ' ';
+    if (key === 'amp') return '&';
+    if (key === 'lt') return '<';
+    if (key === 'gt') return '>';
+    if (key === 'quot') return '"';
+    if (key === 'apos' || key === '#39') return "'";
+    if (key.startsWith('#x')) {
+      const code = parseInt(key.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    if (key.startsWith('#')) {
+      const code = parseInt(key.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    return match;
+  });
+}
+
+function webStripHtml(html) {
+  return webDecodeEntities(String(html || '').replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+function webAnchorHref(attrs) {
+  const match = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs || '');
+  if (!match) return '';
+  const raw = webDecodeEntities(match[1] !== undefined ? match[1] : (match[2] !== undefined ? match[2] : match[3] || '')).trim();
+  if (!raw) return '';
+  if (raw.startsWith('//')) return 'https:' + raw;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw, 'https://html.duckduckgo.com');
+    const target = parsed.searchParams.get('uddg');
+    if (target) return target;
+    return parsed.toString();
+  } catch { return raw; }
+}
+
+function webParseDuckDuckGoHtml(html, maxResults) {
+  const sources = [];
+  const titles = [];
+  const snippets = [];
+  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
+  let match;
+  while ((match = anchorRe.exec(String(html || ''))) !== null) {
+    const attrs = match[1] || '';
+    const className = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    const cls = className ? (className[1] !== undefined ? className[1] : className[2] || '') : '';
+    if (/\bresult__a\b|\bresult-link\b/.test(cls)) {
+      const url = webAnchorHref(attrs);
+      const title = webStripHtml(match[2]);
+      if (url && /^https?:\/\//i.test(url)) titles.push({ url, title });
+    } else if (/\bresult__snippet\b|\bresult-snippet\b/.test(cls)) {
+      snippets.push(webStripHtml(match[2]));
+    }
+  }
+  const seen = new Set();
+  for (let index = 0; index < titles.length && sources.length < maxResults; index += 1) {
+    const item = titles[index];
+    if (seen.has(item.url)) continue;
+    seen.add(item.url);
+    sources.push({ url: item.url, title: item.title || item.url, ...(snippets[index] ? { snippet: snippets[index] } : {}) });
+  }
+  return sources;
+}
+
+function webParseBingRss(xml, maxResults) {
+  const sources = [];
+  const itemRe = /<item\b[^>]*>([\s\S]*?)<\/item\s*>/gi;
+  let match;
+  while ((match = itemRe.exec(String(xml || ''))) !== null && sources.length < maxResults) {
+    const body = match[1];
+    const pick = (tag) => {
+      const found = new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)<\\/' + tag + '\\s*>', 'i').exec(body);
+      return found ? webDecodeEntities(found[1].replace(/^<!\[CDATA\[/, '').replace(/\]\]>$/, '').trim()) : '';
+    };
+    const url = pick('link');
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = webStripHtml(pick('title')) || url;
+    const description = webStripHtml(pick('description'));
+    sources.push({ url, title, ...(description ? { snippet: description } : {}) });
+  }
+  return sources;
+}
+
+async function webFetchLimitedText(rawUrl, options) {
+  const timeoutMs = options && Number.isFinite(options.timeoutMs) ? options.timeoutMs : 20000;
+  const maxBytes = options && Number.isFinite(options.maxBytes) ? options.maxBytes : 512 * 1024;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const outerSignal = options && options.signal;
+  const onOuterAbort = () => controller.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) controller.abort();
+    else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  try {
+    const response = await fetch(String(rawUrl), {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 EtaSidecar/1.0',
+        'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.7',
+      },
+      signal: controller.signal,
+    });
+    const contentType = response.headers.get('content-type') || '';
+    const chunks = [];
+    let total = 0;
+    let truncated = false;
+    const reader = response.body && typeof response.body.getReader === 'function' ? response.body.getReader() : null;
+    if (reader) {
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        const value = part.value;
+        if (!value || value.length === 0) continue;
+        const room = maxBytes - total;
+        const take = Math.min(room, value.length);
+        if (take > 0) {
+          chunks.push(Buffer.from(value.subarray(0, take)));
+          total += take;
+        }
+        if (take < value.length || total >= maxBytes) {
+          truncated = true;
+          try { await reader.cancel(); } catch {}
+          break;
+        }
+      }
+    } else {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      truncated = buffer.length > maxBytes;
+      chunks.push(buffer.subarray(0, maxBytes));
+    }
+    return {
+      status: response.status,
+      finalUrl: response.url || String(rawUrl),
+      contentType,
+      text: Buffer.concat(chunks).toString('utf8'),
+      truncated,
+    };
+  } finally {
+    clearTimeout(timer);
+    if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+  }
+}
+
+async function sidecarWebSearch(request) {
+  const query = String(request && request.query !== undefined ? request.query : '').trim();
+  if (!query) throw codedError('INVALID_ARGUMENT', 'query must be a non-empty string');
+  const maxResults = webClampInt(request && request.maxResults, 8, 1, 20);
+  let lastError = null;
+  try {
+    const page = await webFetchLimitedText('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query), { timeoutMs: 15000, maxBytes: 512 * 1024 });
+    if (page.status >= 200 && page.status < 300) {
+      const sources = webParseDuckDuckGoHtml(page.text, maxResults);
+      if (sources.length > 0) return { sources, truncated: page.truncated || sources.length >= maxResults };
+      lastError = new Error('DuckDuckGo returned no parseable results');
+    } else {
+      lastError = new Error('DuckDuckGo HTTP ' + page.status);
+    }
+  } catch (error) {
+    lastError = error;
+  }
+  try {
+    const rss = await webFetchLimitedText('https://www.bing.com/search?format=rss&count=' + maxResults + '&q=' + encodeURIComponent(query), { timeoutMs: 15000, maxBytes: 512 * 1024 });
+    if (rss.status >= 200 && rss.status < 300) {
+      const sources = webParseBingRss(rss.text, maxResults);
+      if (sources.length > 0) return { sources, truncated: rss.truncated || sources.length >= maxResults };
+      lastError = new Error('Bing RSS returned no parseable results');
+    } else {
+      lastError = new Error('Bing RSS HTTP ' + rss.status);
+    }
+  } catch (error) {
+    lastError = error;
+  }
+  throw codedError('WEB_SEARCH_FAILED', 'web search failed: ' + String(lastError && lastError.message ? lastError.message : 'no results').slice(0, 200));
+}
+
+async function sidecarWebFetch(request, signal) {
+  const rawUrl = String(request && request.url !== undefined ? request.url : '').trim();
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { throw codedError('INVALID_ARGUMENT', 'url must be a valid HTTP(S) URL'); }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw codedError('INVALID_ARGUMENT', 'only HTTP(S) URLs are supported');
+  const page = await webFetchLimitedText(parsed.toString(), { timeoutMs: 25000, maxBytes: 256 * 1024, signal });
+  const kind = /html/i.test(page.contentType) ? 'html' : 'text';
+  return {
+    url: page.finalUrl,
+    statusCode: page.status,
+    body: { kind, content: page.text },
+    truncated: page.truncated,
+  };
+}
+
+function hostSearchResultToDsh(result, maxResults) {
+  const list = Array.isArray(result && result.results) ? result.results : [];
+  const sources = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const url = typeof item.url === 'string' ? item.url.trim() : '';
+    if (!url) continue;
+    const source = { url };
+    if (typeof item.title === 'string' && item.title.trim()) source.title = item.title.trim();
+    const snippet = typeof item.summary === 'string' && item.summary.trim() ? item.summary.trim() : (typeof item.snippet === 'string' && item.snippet.trim() ? item.snippet.trim() : '');
+    if (snippet) source.snippet = snippet;
+    if (typeof item.date === 'string' && item.date.trim()) source.publishedAt = item.date.trim();
+    sources.push(source);
+    if (sources.length >= maxResults) break;
+  }
+  const out = { sources, truncated: Boolean(result && result.truncated === true) || list.length > maxResults };
+  if (result && typeof result.content === 'string' && result.content.trim()) out.content = result.content.trim();
+  return out;
+}
+
+function hostFetchResultToDsh(result) {
+  const content = result && typeof result.text === 'string' ? result.text : '';
+  const statusCode = result && Number.isInteger(result.http_status) ? result.http_status : (result && Number.isFinite(Number(result.http_status)) ? Math.trunc(Number(result.http_status)) : 200);
+  const url = result && typeof result.final_url === 'string' && result.final_url.trim() ? result.final_url.trim()
+    : (result && typeof result.requested_url === 'string' ? result.requested_url.trim() : '');
+  return {
+    url,
+    statusCode,
+    body: { kind: 'text', content },
+    truncated: Boolean(result && result.truncated === true),
+  };
+}
+
 function createHostServiceAdapters(meta, store, trackDisposer) {
   const shared = store || pluginHostStore;
   const track = (disposer) => {
@@ -1470,6 +1706,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
         createdAt,
         cwd,
         ...(Number.isSafeInteger(meta.delegationDepth) ? { delegationDepth: meta.delegationDepth } : {}),
+        ...(typeof meta.origin === 'string' && meta.origin ? { origin: meta.origin } : {}),
       });
       const session = {
         id,
@@ -2100,6 +2337,20 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       return undefined;
     },
     readerFor(session, key) { const k = safeId(key, ''); const entry = shared.projections.get(k); if (entry) return () => projectionsService.stateOf(session, k); if (k === 'turnBoundary') return () => projectionsService.stateOf(session, k); return () => undefined; },
+    snapshot(session, keys) {
+      const values = {};
+      const list = Array.isArray(keys) ? keys : [];
+      for (const rawKey of list) {
+        const k = safeId(rawKey, '');
+        if (!k) continue;
+        let value = projectionsService.stateOf(session, k);
+        if (value === undefined && k === 'title') {
+          value = session && session.meta && typeof session.meta.title === 'string' ? session.meta.title : undefined;
+        }
+        values[k] = value === undefined ? null : cloneJson(value);
+      }
+      return { values };
+    },
     list() { return Array.from(shared.projections.values()).map((entry) => ({ key: entry.key, owner: entry.owner, stateVersion: entry.definition.stateVersion })); },
     get(key) { const entry = shared.projections.get(safeId(key, '')); return entry ? entry.definition : undefined; },
     has(key) { return shared.projections.has(safeId(key, '')); },
@@ -2549,7 +2800,111 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
   const jobsService = jobRegistry.jobsFacade(trackDisposer);
   const tasksService = jobRegistry.tasksFacade(trackDisposer);
   const subprocessService = shared.subprocess || (shared.subprocess = createSidecarSubprocessService());
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService };
+  const sessionHeaderList = () => {
+    const headers = [];
+    for (const [id, session] of shared.sessions.entries()) {
+      if (session && session.header) headers.push(cloneJson(session.header));
+      else if (id) headers.push({ id, createdAt: session && Number.isFinite(session.createdAt) ? session.createdAt : Date.now(), cwd: process.cwd() });
+    }
+    for (const [id, session] of shared.hostSessions.entries()) {
+      if (shared.sessions.has(id)) continue;
+      const createdAt = session && Number.isFinite(session.createdAt) ? session.createdAt : Date.now();
+      const cwd = session && session.meta && typeof session.meta.cwd === 'string' && session.meta.cwd ? session.meta.cwd : process.cwd();
+      const header = { id, createdAt, cwd };
+      if (session && session.meta && Number.isSafeInteger(session.meta.delegationDepth)) header.delegationDepth = session.meta.delegationDepth;
+      if (session && session.meta && typeof session.meta.origin === 'string' && session.meta.origin) header.origin = session.meta.origin;
+      headers.push(header);
+    }
+    return headers;
+  };
+  const sidecarWorkspaces = () => {
+    const groups = new Map();
+    for (const header of sessionHeaderList()) {
+      const cwd = typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd();
+      if (!groups.has(cwd)) groups.set(cwd, []);
+      groups.get(cwd).push(header);
+    }
+    if (groups.size === 0) groups.set(process.cwd(), []);
+    return Array.from(groups.entries()).map(([cwd, headers]) => {
+      const times = headers.map((header) => Number(header.createdAt)).filter((value) => Number.isFinite(value));
+      const createdAt = times.length ? Math.min(...times) : Date.now();
+      const updatedAt = times.length ? Math.max(...times) : createdAt;
+      return {
+        id: 'workspace:' + cwd,
+        title: path.basename(cwd) || cwd,
+        path: cwd,
+        createdAt,
+        updatedAt,
+        getSessionHeaders() {
+          return sessionHeaderList().filter((header) => (typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd()) === cwd);
+        },
+      };
+    });
+  };
+  const workspaceRegistryService = {
+    archivedSessionIds: new Set(),
+    list() { return sidecarWorkspaces(); },
+    get(id) {
+      const key = typeof id === 'string' ? id : String(id === undefined || id === null ? '' : id);
+      return sidecarWorkspaces().find((workspace) => workspace.id === key);
+    },
+    has(id) { return Boolean(workspaceRegistryService.get(id)); },
+  };
+  const sessionQueryService = {
+    async listSessions(signal) {
+      if (signal && signal.aborted) throw codedError('ABORTED', 'session listing aborted');
+      return sessionHeaderList().filter((header) => header.origin !== 'subagent').map((header) => ({ header: cloneJson(header) }));
+    },
+    getListMetadata(session) {
+      const events = session && Array.isArray(session.events) ? session.events : [];
+      let lastPromptAt = null;
+      for (const event of events) {
+        if (!event) continue;
+        if (event.type === 'user/message' || event.type === 'user_message') {
+          if (Number.isFinite(event.time)) lastPromptAt = event.time;
+        }
+      }
+      return { lastPromptAt };
+    },
+  };
+  const webService = {
+    async search(request, signal) {
+      const query = String(request && request.query !== undefined ? request.query : '').trim();
+      if (!query) throw codedError('INVALID_ARGUMENT', 'query must be a non-empty string');
+      const maxResults = webClampInt(request && request.maxResults, 8, 1, 20);
+      if (hostCallbackUrl()) {
+        try {
+          const raw = await callHostBridge('web.search', { query, maxResults }, meta, 60000);
+          if (raw && raw.ok === false) throw codedError(String(raw.code || 'WEB_SEARCH_FAILED'), String(raw.message || 'web search failed').slice(0, 240));
+          return hostSearchResultToDsh(raw, maxResults);
+        } catch (error) {
+          const code = error && error.code ? String(error.code) : '';
+          if (code && !/^HOST_(CALL|METHOD|SERVICE)/.test(code)) throw error;
+          console.warn(`[eta-sidecar:${meta.id}] host web.search fallback: ${String(error && error.message ? error.message : error).slice(0, 140)}`);
+        }
+      }
+      if (signal && signal.aborted) throw codedError('WEB_CANCELLED', 'web search aborted');
+      return sidecarWebSearch({ query, maxResults });
+    },
+    async fetch(request, signal) {
+      const url = String(request && request.url !== undefined ? request.url : '').trim();
+      if (!url) throw codedError('INVALID_ARGUMENT', 'url must be a non-empty string');
+      if (hostCallbackUrl()) {
+        try {
+          const raw = await callHostBridge('web.fetch', { url }, meta, 60000);
+          if (raw && raw.ok === false) throw codedError(String(raw.code || 'WEB_FETCH_FAILED'), String(raw.message || 'web fetch failed').slice(0, 240));
+          return hostFetchResultToDsh(raw);
+        } catch (error) {
+          const code = error && error.code ? String(error.code) : '';
+          if (code && !/^HOST_(CALL|METHOD|SERVICE)/.test(code)) throw error;
+          console.warn(`[eta-sidecar:${meta.id}] host web.fetch fallback: ${String(error && error.message ? error.message : error).slice(0, 140)}`);
+        }
+      }
+      if (signal && signal.aborted) throw codedError('WEB_CANCELLED', 'web fetch aborted');
+      return sidecarWebFetch({ url }, signal);
+    },
+  };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, sessionQuery: sessionQueryService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -2576,7 +2931,7 @@ function hostOriginHeaders(originMeta) {
   }
   return headers;
 }
-async function callHostBridge(method, params, originMeta) {
+async function callHostBridge(method, params, originMeta, timeoutMs) {
   const endpoint = hostCallbackUrl();
   if (!endpoint) throw codedError('HOST_CALL_UNAVAILABLE', 'host callback is not configured');
   if (typeof method !== 'string' || !PLUGIN_EVENT_PATTERN.test(method)) {
@@ -2584,7 +2939,8 @@ async function callHostBridge(method, params, originMeta) {
   }
   const payload = params === undefined ? {} : params;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const bridgeTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(120000, timeoutMs) : 8000;
+  const timer = setTimeout(() => controller.abort(), bridgeTimeout);
   try {
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -3032,7 +3388,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -3785,6 +4141,14 @@ const DSH_TIMEOUT_SHIM_ESM = "const MAX_TIMER_DELAY_MS = 2147483647;\nexport { M
 const DSH_TIMEOUT_SHIM_CJS = "'use strict';\nconst MAX_TIMER_DELAY_MS = 2147483647;\nmodule.exports = { MAX_TIMER_DELAY_MS };\nmodule.exports.default = module.exports;\n";
 const VSCODE_RIPGREP_SHIM_ESM = "const rgPath = \"__eta_vscode_ripgrep__\";\nexport { rgPath };\nexport default { rgPath };\n";
 const VSCODE_RIPGREP_SHIM_CJS = "'use strict';\nconst rgPath = \"__eta_vscode_ripgrep__\";\nmodule.exports = { rgPath };\nmodule.exports.default = module.exports;\n";
+const TURNDOWN_SHIM_ESM = "function decodeEntities(text) {\n  return String(text).replace(/&(#x[0-9a-f]+|#\\d+|nbsp|amp|lt|gt|quot|apos|#39);/gi, (match, entity) => {\n    const key = String(entity).toLowerCase();\n    if (key === 'nbsp') return ' ';\n    if (key === 'amp') return '&';\n    if (key === 'lt') return '<';\n    if (key === 'gt') return '>';\n    if (key === 'quot') return '\"';\n    if (key === 'apos' || key === '#39') return \"'\";\n    if (key.startsWith('#x')) {\n      const code = parseInt(key.slice(2), 16);\n      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;\n    }\n    if (key.startsWith('#')) {\n      const code = parseInt(key.slice(1), 10);\n      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;\n    }\n    return match;\n  });\n}\nfunction stripTags(html) {\n  return decodeEntities(String(html).replace(/<[^>]*>/g, ''));\n}\nfunction attr(tag, name) {\n  const re = new RegExp('\\\\b' + name + '\\\\s*=\\\\s*(?:\"([^\"]*)\"|\\'([^\\']*)\\'|([^\\\\s>]+))', 'i');\n  const match = re.exec(tag);\n  return match ? decodeEntities(match[1] !== undefined ? match[1] : (match[2] !== undefined ? match[2] : match[3] || '')) : '';\n}\nfunction inlineMarkdown(fragment) {\n  let text = String(fragment || '');\n  text = text.replace(/<code\\b[^>]*>([\\s\\S]*?)<\\/code>/gi, (_m, body) => {\n    const code = decodeEntities(body.replace(/<[^>]*>/g, ''));\n    const ticks = code.includes('`') ? '``' : '`';\n    return ticks + code + ticks;\n  });\n  text = text.replace(/<img\\b[^>]*>/gi, (tag) => {\n    const alt = attr(tag, 'alt');\n    const src = attr(tag, 'src');\n    return src ? '![' + alt + '](' + src + ')' : alt;\n  });\n  text = text.replace(/<a\\b[^>]*\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))[^>]*>([\\s\\S]*?)<\\/a>/gi, (_m, d, s, u, label) => {\n    const href = decodeEntities(d !== undefined ? d : (s !== undefined ? s : u || ''));\n    const textLabel = stripTags(label).trim() || href;\n    return href ? '[' + textLabel + '](' + href + ')' : textLabel;\n  });\n  text = text.replace(/<(strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '**' + inner.trim() + '**' : '');\n  text = text.replace(/<(em|i)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '*' + inner.trim() + '*' : '');\n  text = text.replace(/<(del|s|strike)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '~~' + inner.trim() + '~~' : '');\n  text = text.replace(/<[^>]*>/g, '');\n  return decodeEntities(text);\n}\nfunction convertTable(tableHtml) {\n  const rows = [];\n  const rowRe = /<tr\\b[^>]*>([\\s\\S]*?)<\\/tr\\s*>/gi;\n  let rowMatch;\n  while ((rowMatch = rowRe.exec(tableHtml)) !== null) {\n    const cells = [];\n    const cellRe = /<(t[hd])\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi;\n    let cellMatch;\n    while ((cellMatch = cellRe.exec(rowMatch[1])) !== null) {\n      const value = inlineMarkdown(cellMatch[2]).replace(/\\s+/g, ' ').trim().replace(/\\|/g, '\\\\|');\n      cells.push({ header: cellMatch[1].toLowerCase() === 'th', value });\n    }\n    if (cells.length > 0) rows.push(cells);\n  }\n  if (rows.length === 0) return '';\n  const columns = Math.max(...rows.map((row) => row.length));\n  const pad = (row) => {\n    const values = row.map((cell) => cell.value);\n    while (values.length < columns) values.push('');\n    return '| ' + values.join(' | ') + ' |';\n  };\n  const lines = [pad(rows[0]), '| ' + Array.from({ length: columns }, () => '---').join(' | ') + ' |'];\n  for (let index = 1; index < rows.length; index += 1) lines.push(pad(rows[index]));\n  return lines.join('\\n');\n}\nfunction convertHtmlToMarkdown(html, removed) {\n  let text = String(html === null || html === undefined ? '' : html);\n  text = text.replace(/<!--[\\s\\S]*?-->/g, '').replace(/<!DOCTYPE[^>]*>/gi, '');\n  for (const tag of removed) {\n    const safe = String(tag).replace(/[^a-z0-9-]/gi, '');\n    if (!safe) continue;\n    text = text.replace(new RegExp('<' + safe + '\\\\b[^>]*>[\\\\s\\\\S]*?<\\\\/' + safe + '\\\\s*>', 'gi'), '');\n    text = text.replace(new RegExp('<' + safe + '\\\\b[^>]*\\\\/?\\\\s*>', 'gi'), '');\n  }\n  text = text.replace(/<head\\b[^>]*>[\\s\\S]*?<\\/head\\s*>/gi, '');\n  text = text.replace(/<(svg|canvas|template|iframe)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, '');\n  const stash = [];\n  const protect = (value) => {\n    const token = '\\u0000ETA' + stash.length + '\\u0000';\n    stash.push(value);\n    return token;\n  };\n  text = text.replace(/<pre\\b[^>]*>([\\s\\S]*?)<\\/pre\\s*>/gi, (_m, body) => {\n    let code = decodeEntities(body.replace(/<[^>]*>/g, ''));\n    code = code.replace(/^\\n+|\\n+$/g, '');\n    const fence = code.includes('```') ? '````' : '```';\n    return protect('\\n\\n' + fence + '\\n' + code + '\\n' + fence + '\\n\\n');\n  });\n  text = text.replace(/<table\\b[^>]*>[\\s\\S]*?<\\/table\\s*>/gi, (table) => {\n    const markdown = convertTable(table);\n    return markdown ? protect('\\n\\n' + markdown + '\\n\\n') : '';\n  });\n  text = text.replace(/<h([1-6])\\b[^>]*>([\\s\\S]*?)<\\/h\\1\\s*>/gi, (_m, level, body) => {\n    const value = inlineMarkdown(body).replace(/\\s+/g, ' ').trim();\n    return value ? '\\n\\n' + '#'.repeat(Number(level)) + ' ' + value + '\\n\\n' : '\\n\\n';\n  });\n  text = text.replace(/<blockquote\\b[^>]*>([\\s\\S]*?)<\\/blockquote\\s*>/gi, (_m, body) => {\n    const inner = inlineMarkdown(body).trim();\n    if (!inner) return '\\n\\n';\n    return '\\n\\n' + inner.split(/\\r?\\n/).map((line) => '> ' + line.trim()).join('\\n') + '\\n\\n';\n  });\n  text = text.replace(/<ol\\b[^>]*>([\\s\\S]*?)<\\/ol\\s*>/gi, (_m, body) => {\n    let index = 0;\n    const items = body.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_mm, item) => '\\n' + (++index) + '. ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n    return '\\n\\n' + items.trim() + '\\n\\n';\n  });\n  text = text.replace(/<ul\\b[^>]*>([\\s\\S]*?)<\\/ul\\s*>/gi, (_m, body) => {\n    const items = body.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_mm, item) => '\\n- ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n    return '\\n\\n' + items.trim() + '\\n\\n';\n  });\n  text = text.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_m, item) => '\\n- ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n  text = text.replace(/<br\\b[^>]*\\/?>/gi, '\\n');\n  text = text.replace(/<hr\\b[^>]*\\/?>/gi, '\\n\\n---\\n\\n');\n  text = text.replace(/<\\/?(?:p|div|section|article|header|footer|main|aside|nav|figure|figcaption|address|dl|dt|dd|details|summary|form|fieldset|legend|center|body|html)\\b[^>]*>/gi, '\\n\\n');\n  text = inlineMarkdown(text);\n  let output = text.replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').replace(/^\\s+|\\s+$/g, '');\n  output = output.replace(/\\u0000ETA(\\d+)\\u0000/g, (_m, index) => stash[Number(index)] || '');\n  output = output.replace(/\\n{3,}/g, '\\n\\n').trim();\n  return output;\n}\nclass TurndownService {\n  constructor(options) {\n    this.options = options || {};\n    this.rules = [];\n    this.removed = new Set(['script', 'style', 'noscript', 'template']);\n  }\n  addRule(key, rule) {\n    if (rule && typeof rule === 'object') this.rules.push(rule);\n    return this;\n  }\n  remove(filter) {\n    const list = Array.isArray(filter) ? filter : [filter];\n    for (const tag of list) if (typeof tag === 'string' && tag.trim()) this.removed.add(tag.trim().toLowerCase());\n    return this;\n  }\n  use(plugin) {\n    if (typeof plugin === 'function') { try { plugin(this); } catch {} }\n    else if (Array.isArray(plugin)) { for (const item of plugin) this.use(item); }\n    return this;\n  }\n  turndown(html) { return convertHtmlToMarkdown(html, this.removed); }\n}\nexport { TurndownService, convertHtmlToMarkdown };\nexport default TurndownService;\n";
+const TURNDOWN_SHIM_CJS = "'use strict';\nfunction decodeEntities(text) {\n  return String(text).replace(/&(#x[0-9a-f]+|#\\d+|nbsp|amp|lt|gt|quot|apos|#39);/gi, (match, entity) => {\n    const key = String(entity).toLowerCase();\n    if (key === 'nbsp') return ' ';\n    if (key === 'amp') return '&';\n    if (key === 'lt') return '<';\n    if (key === 'gt') return '>';\n    if (key === 'quot') return '\"';\n    if (key === 'apos' || key === '#39') return \"'\";\n    if (key.startsWith('#x')) { const code = parseInt(key.slice(2), 16); return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match; }\n    if (key.startsWith('#')) { const code = parseInt(key.slice(1), 10); return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match; }\n    return match;\n  });\n}\nfunction stripTags(html) { return decodeEntities(String(html).replace(/<[^>]*>/g, '')); }\nfunction attr(tag, name) {\n  const re = new RegExp('\\\\b' + name + '\\\\s*=\\\\s*(?:\"([^\"]*)\"|\\'([^\\']*)\\'|([^\\\\s>]+))', 'i');\n  const match = re.exec(tag);\n  return match ? decodeEntities(match[1] !== undefined ? match[1] : (match[2] !== undefined ? match[2] : match[3] || '')) : '';\n}\nfunction inlineMarkdown(fragment) {\n  let text = String(fragment || '');\n  text = text.replace(/<code\\b[^>]*>([\\s\\S]*?)<\\/code>/gi, (_m, body) => { const code = decodeEntities(body.replace(/<[^>]*>/g, '')); const ticks = code.includes('`') ? '``' : '`'; return ticks + code + ticks; });\n  text = text.replace(/<img\\b[^>]*>/gi, (tag) => { const alt = attr(tag, 'alt'); const src = attr(tag, 'src'); return src ? '![' + alt + '](' + src + ')' : alt; });\n  text = text.replace(/<a\\b[^>]*\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))[^>]*>([\\s\\S]*?)<\\/a>/gi, (_m, d, s, u, label) => { const href = decodeEntities(d !== undefined ? d : (s !== undefined ? s : u || '')); const textLabel = stripTags(label).trim() || href; return href ? '[' + textLabel + '](' + href + ')' : textLabel; });\n  text = text.replace(/<(strong|b)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '**' + inner.trim() + '**' : '');\n  text = text.replace(/<(em|i)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '*' + inner.trim() + '*' : '');\n  text = text.replace(/<(del|s|strike)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi, (_m, _tag, inner) => inner.trim() ? '~~' + inner.trim() + '~~' : '');\n  text = text.replace(/<[^>]*>/g, '');\n  return decodeEntities(text);\n}\nfunction convertTable(tableHtml) {\n  const rows = [];\n  const rowRe = /<tr\\b[^>]*>([\\s\\S]*?)<\\/tr\\s*>/gi;\n  let rowMatch;\n  while ((rowMatch = rowRe.exec(tableHtml)) !== null) {\n    const cells = [];\n    const cellRe = /<(t[hd])\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi;\n    let cellMatch;\n    while ((cellMatch = cellRe.exec(rowMatch[1])) !== null) cells.push({ header: cellMatch[1].toLowerCase() === 'th', value: inlineMarkdown(cellMatch[2]).replace(/\\s+/g, ' ').trim().replace(/\\|/g, '\\\\|') });\n    if (cells.length > 0) rows.push(cells);\n  }\n  if (rows.length === 0) return '';\n  const columns = Math.max(...rows.map((row) => row.length));\n  const pad = (row) => { const values = row.map((cell) => cell.value); while (values.length < columns) values.push(''); return '| ' + values.join(' | ') + ' |'; };\n  const lines = [pad(rows[0]), '| ' + Array.from({ length: columns }, () => '---').join(' | ') + ' |'];\n  for (let index = 1; index < rows.length; index += 1) lines.push(pad(rows[index]));\n  return lines.join('\\n');\n}\nfunction convertHtmlToMarkdown(html, removed) {\n  let text = String(html === null || html === undefined ? '' : html);\n  text = text.replace(/<!--[\\s\\S]*?-->/g, '').replace(/<!DOCTYPE[^>]*>/gi, '');\n  for (const tag of removed) {\n    const safe = String(tag).replace(/[^a-z0-9-]/gi, '');\n    if (!safe) continue;\n    text = text.replace(new RegExp('<' + safe + '\\\\b[^>]*>[\\\\s\\\\S]*?<\\\\/' + safe + '\\\\s*>', 'gi'), '');\n    text = text.replace(new RegExp('<' + safe + '\\\\b[^>]*\\\\/?\\\\s*>', 'gi'), '');\n  }\n  text = text.replace(/<head\\b[^>]*>[\\s\\S]*?<\\/head\\s*>/gi, '');\n  text = text.replace(/<(svg|canvas|template|iframe)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, '');\n  const stash = [];\n  const protect = (value) => { const token = '\\u0000ETA' + stash.length + '\\u0000'; stash.push(value); return token; };\n  text = text.replace(/<pre\\b[^>]*>([\\s\\S]*?)<\\/pre\\s*>/gi, (_m, body) => { let code = decodeEntities(body.replace(/<[^>]*>/g, '')); code = code.replace(/^\\n+|\\n+$/g, ''); const fence = code.includes('```') ? '````' : '```'; return protect('\\n\\n' + fence + '\\n' + code + '\\n' + fence + '\\n\\n'); });\n  text = text.replace(/<table\\b[^>]*>[\\s\\S]*?<\\/table\\s*>/gi, (table) => { const markdown = convertTable(table); return markdown ? protect('\\n\\n' + markdown + '\\n\\n') : ''; });\n  text = text.replace(/<h([1-6])\\b[^>]*>([\\s\\S]*?)<\\/h\\1\\s*>/gi, (_m, level, body) => { const value = inlineMarkdown(body).replace(/\\s+/g, ' ').trim(); return value ? '\\n\\n' + '#'.repeat(Number(level)) + ' ' + value + '\\n\\n' : '\\n\\n'; });\n  text = text.replace(/<blockquote\\b[^>]*>([\\s\\S]*?)<\\/blockquote\\s*>/gi, (_m, body) => { const inner = inlineMarkdown(body).trim(); if (!inner) return '\\n\\n'; return '\\n\\n' + inner.split(/\\r?\\n/).map((line) => '> ' + line.trim()).join('\\n') + '\\n\\n'; });\n  text = text.replace(/<ol\\b[^>]*>([\\s\\S]*?)<\\/ol\\s*>/gi, (_m, body) => { let index = 0; const items = body.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_mm, item) => '\\n' + (++index) + '. ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim()); return '\\n\\n' + items.trim() + '\\n\\n'; });\n  text = text.replace(/<ul\\b[^>]*>([\\s\\S]*?)<\\/ul\\s*>/gi, (_m, body) => { const items = body.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_mm, item) => '\\n- ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim()); return '\\n\\n' + items.trim() + '\\n\\n'; });\n  text = text.replace(/<li\\b[^>]*>([\\s\\S]*?)<\\/li\\s*>/gi, (_m, item) => '\\n- ' + inlineMarkdown(item).replace(/\\s+/g, ' ').trim());\n  text = text.replace(/<br\\b[^>]*\\/?>/gi, '\\n');\n  text = text.replace(/<hr\\b[^>]*\\/?>/gi, '\\n\\n---\\n\\n');\n  text = text.replace(/<\\/?(?:p|div|section|article|header|footer|main|aside|nav|figure|figcaption|address|dl|dt|dd|details|summary|form|fieldset|legend|center|body|html)\\b[^>]*>/gi, '\\n\\n');\n  text = inlineMarkdown(text);\n  let output = text.replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').replace(/^\\s+|\\s+$/g, '');\n  output = output.replace(/\\u0000ETA(\\d+)\\u0000/g, (_m, index) => stash[Number(index)] || '');\n  output = output.replace(/\\n{3,}/g, '\\n\\n').trim();\n  return output;\n}\nclass TurndownService {\n  constructor(options) { this.options = options || {}; this.rules = []; this.removed = new Set(['script', 'style', 'noscript', 'template']); }\n  addRule(key, rule) { if (rule && typeof rule === 'object') this.rules.push(rule); return this; }\n  remove(filter) { const list = Array.isArray(filter) ? filter : [filter]; for (const tag of list) if (typeof tag === 'string' && tag.trim()) this.removed.add(tag.trim().toLowerCase()); return this; }\n  use(plugin) { if (typeof plugin === 'function') { try { plugin(this); } catch {} } else if (Array.isArray(plugin)) { for (const item of plugin) this.use(item); } return this; }\n  turndown(html) { return convertHtmlToMarkdown(html, this.removed); }\n}\nmodule.exports = { TurndownService, convertHtmlToMarkdown };\nmodule.exports.default = TurndownService;\n";
+const TURNDOWN_GFM_SHIM_ESM = "function tables() {}\nfunction strikethrough() {}\nfunction taskListItems() {}\nconst gfm = { tables, strikethrough, taskListItems };\nexport { gfm, tables, strikethrough, taskListItems };\nexport default { gfm, tables, strikethrough, taskListItems };\n";
+const TURNDOWN_GFM_SHIM_CJS = "'use strict';\nfunction tables() {}\nfunction strikethrough() {}\nfunction taskListItems() {}\nconst gfm = { tables, strikethrough, taskListItems };\nmodule.exports = { gfm, tables, strikethrough, taskListItems };\nmodule.exports.default = module.exports;\n";
+const DSH_WORKSPACE_SHIM_ESM = "function WorkspaceId(value) { return value === undefined || value === null ? '' : String(value); }\nexport { WorkspaceId };\nexport default { WorkspaceId };\n";
+const DSH_WORKSPACE_SHIM_CJS = "'use strict';\nfunction WorkspaceId(value) { return value === undefined || value === null ? '' : String(value); }\nmodule.exports = { WorkspaceId };\nmodule.exports.default = module.exports;\n";
+const DSH_SESSION_QUERY_SHIM_ESM = "class SessionQueryError extends Error {\n  constructor(message, code, options) { super(message || 'session query error'); this.name = 'SessionQueryError'; this.code = code || 'SESSION_QUERY_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n}\nfunction extractSessionEventText(event) {\n  const data = event && event.data !== undefined ? event.data : event;\n  if (typeof data === 'string') return data;\n  if (!data || typeof data !== 'object') return '';\n  const content = data.content !== undefined ? data.content : (data.message && data.message.content !== undefined ? data.message.content : data.text);\n  if (typeof content === 'string') return content;\n  if (Array.isArray(content)) return content.map((part) => typeof part === 'string' ? part : (part && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\\n');\n  return typeof data.text === 'string' ? data.text : '';\n}\nexport { SessionQueryError, extractSessionEventText };\nexport default { SessionQueryError, extractSessionEventText };\n";
+const DSH_SESSION_QUERY_SHIM_CJS = "'use strict';\nclass SessionQueryError extends Error {\n  constructor(message, code, options) { super(message || 'session query error'); this.name = 'SessionQueryError'; this.code = code || 'SESSION_QUERY_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n}\nfunction extractSessionEventText(event) {\n  const data = event && event.data !== undefined ? event.data : event;\n  if (typeof data === 'string') return data;\n  if (!data || typeof data !== 'object') return '';\n  const content = data.content !== undefined ? data.content : (data.message && data.message.content !== undefined ? data.message.content : data.text);\n  if (typeof content === 'string') return content;\n  if (Array.isArray(content)) return content.map((part) => typeof part === 'string' ? part : (part && typeof part.text === 'string' ? part.text : '')).filter(Boolean).join('\\n');\n  return typeof data.text === 'string' ? data.text : '';\n}\nmodule.exports = { SessionQueryError, extractSessionEventText };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -3825,6 +4189,10 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-retention', esm: DSH_OUTPUT_RETENTION_SHIM_ESM, cjs: DSH_OUTPUT_RETENTION_SHIM_CJS, force: true, wildcard: true },
   { name: '@vscode/ripgrep', esm: VSCODE_RIPGREP_SHIM_ESM, cjs: VSCODE_RIPGREP_SHIM_CJS, force: true, wildcard: true },
   { name: 'diff', esm: DIFF_SHIM_ESM, cjs: DIFF_SHIM_CJS, force: false, wildcard: true },
+  { name: 'turndown', esm: TURNDOWN_SHIM_ESM, cjs: TURNDOWN_SHIM_CJS, force: true, wildcard: true },
+  { name: '@joplin/turndown-plugin-gfm', esm: TURNDOWN_GFM_SHIM_ESM, cjs: TURNDOWN_GFM_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-workspace', esm: DSH_WORKSPACE_SHIM_ESM, cjs: DSH_WORKSPACE_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-session-query', esm: DSH_SESSION_QUERY_SHIM_ESM, cjs: DSH_SESSION_QUERY_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {

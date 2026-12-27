@@ -46,6 +46,18 @@ class EtaSidecarHostBridgeTest {
         override fun listSessions(): List<JSONObject> = listOf(
             JSONObject().put("id", "sub-1").put("agentId", "explore").put("running", true),
         )
+
+        override fun searchWeb(params: JSONObject): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("query", params.optString("query"))
+            .put("results", JSONArray().put(JSONObject().put("url", "https://example.com/").put("title", "Example")))
+
+        override fun fetchWeb(params: JSONObject): JSONObject = JSONObject()
+            .put("ok", true)
+            .put("final_url", params.optString("url"))
+            .put("http_status", 200)
+            .put("text", "host fetched")
+            .put("truncated", false)
     }
 
     private val dispatcher = EtaSidecarHostBridgeDispatcher(
@@ -317,6 +329,35 @@ class EtaSidecarHostBridgeTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun `web methods require sidecar authorization and forward to host catalog`() {
+        val search = JSONObject(
+            dispatcher.handle(
+                "web.search",
+                JSONObject().put("query", "eta web").put("maxResults", 3),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(search.toString(), search.getBoolean("ok"))
+        assertEquals("eta web", search.getJSONObject("result").getString("query"))
+
+        val fetch = JSONObject(
+            dispatcher.handle(
+                "web.fetch",
+                JSONObject().put("url", "https://example.com/page"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(fetch.toString(), fetch.getBoolean("ok"))
+        assertEquals("https://example.com/page", fetch.getJSONObject("result").getString("final_url"))
+
+        val denied = JSONObject(dispatcher.handle("web.search", JSONObject().put("query", "eta"), null, null))
+        assertFalse(denied.getBoolean("ok"))
+        assertEquals("HOST_CALL_FORBIDDEN", denied.getJSONObject("error").getString("code"))
     }
 
     private fun post(
