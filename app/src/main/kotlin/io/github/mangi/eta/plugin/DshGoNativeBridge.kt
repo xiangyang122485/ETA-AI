@@ -77,6 +77,66 @@ object DshGoNativeBridge {
         return result.optJSONArray("effects") ?: JSONArray()
     }
 
+    /**
+     * 调用插件动作并等待 v1.1 延后结果（dshgo.pending）结算。
+     * 阻塞在调用线程上，调用方应放在 Dispatchers.IO；默认最多等待 30 秒。
+     */
+    fun invokeAwaitPending(
+        ownerId: String,
+        pluginId: String,
+        contributionId: String,
+        action: String? = null,
+        value: JSONObject? = null,
+        surface: String = "panel",
+        scope: JSONObject = JSONObject(),
+        draft: String? = null,
+        clipboard: String? = null,
+        message: String? = null,
+        locale: String = "zh-CN",
+        onPendingLabel: ((String) -> Unit)? = null,
+    ): JSONArray {
+        val params = JSONObject()
+            .put("pluginId", pluginId)
+            .put("id", contributionId)
+            .put("surface", surface)
+            .put("scope", scope)
+            .put("locale", locale)
+        if (!action.isNullOrBlank()) params.put("action", action)
+        if (value != null) params.put("value", value)
+        if (draft != null) params.put("draft", draft)
+        if (clipboard != null) params.put("clipboard", clipboard)
+        if (message != null) params.put("message", message)
+        val result = payload(call(ownerId, "dshgo.invoke", params))
+        val pending = result.optJSONObject("pending")
+        if (pending == null) return result.optJSONArray("effects") ?: JSONArray()
+        val pendingId = pending.optString("id")
+        if (pendingId.isBlank()) return result.optJSONArray("effects") ?: JSONArray()
+        val label = pending.optString("label")
+        if (label.isNotBlank()) onPendingLabel?.invoke(label)
+        val timeoutMs = pending.optLong("timeoutMs", 30_000L).coerceIn(1_000L, 30_000L)
+        val deadline = System.currentTimeMillis() + timeoutMs + 1_500L
+        while (System.currentTimeMillis() < deadline) {
+            try { Thread.sleep(280L) } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("已取消等待插件结果")
+            }
+            val state = pending(ownerId, pluginId, pendingId)
+            if (state.optBoolean("done", false)) {
+                val effects = state.optJSONArray("effects")
+                if (effects != null) return effects
+                val reason = state.optString("reason")
+                throw IllegalStateException(
+                    when (reason) {
+                        "timeout" -> "插件处理超时"
+                        "error" -> "插件处理失败"
+                        else -> "插件未返回结果"
+                    }
+                )
+            }
+        }
+        throw IllegalStateException("插件处理超时")
+    }
+
     fun hook(
         ownerId: String,
         action: String,
@@ -112,6 +172,21 @@ object DshGoNativeBridge {
     ): JSONObject {
         val params = JSONObject().put("pluginId", pluginId).put("pending", pendingId)
         return payload(call(ownerId, "dshgo.pending", params))
+    }
+
+    fun client(ownerId: String, pluginId: String): JSONObject =
+        payload(call(ownerId, "dshgo.client", JSONObject().put("pluginId", pluginId)))
+
+    fun media(
+        ownerId: String,
+        pluginId: String,
+        mediaId: String,
+        scope: JSONObject = JSONObject(),
+        key: String? = null,
+    ): JSONObject {
+        val params = JSONObject().put("pluginId", pluginId).put("id", mediaId).put("scope", scope)
+        if (!key.isNullOrBlank()) params.put("key", key)
+        return payload(call(ownerId, "dshgo.media", params))
     }
 
     private fun call(ownerId: String, method: String, params: JSONObject): String =

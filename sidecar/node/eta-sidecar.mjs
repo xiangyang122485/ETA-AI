@@ -76,7 +76,7 @@ const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
 const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi']);
-const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending'];
+const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending', 'dshgo.client', 'dshgo.media', 'dshgo.mcpServers'];
 
 const nodeLogRing = [];
 const NODE_LOG_LIMIT = 300;
@@ -7164,6 +7164,85 @@ function dshGoContributionsSnapshot(params = {}) {
   return { v: 1, rev: dshGoRevision, plugins };
 }
 
+function dshGoResolveRelativeFile(dir, relative) {
+  if (typeof relative !== 'string' || !relative) return '';
+  const clean = relative.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean || clean.startsWith('/') || clean.split('/').some((part) => !part || part === '.' || part === '..')) return '';
+  const base = path.resolve(dir);
+  const target = path.resolve(base, clean);
+  if (target !== base && !target.startsWith(base + path.sep)) return '';
+  return target;
+}
+
+function dshGoClientFor(params = {}) {
+  const record = dshGoRecordFor(params);
+  if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
+  let pkg = null;
+  try { pkg = JSON.parse(fs.readFileSync(path.join(record.dir, 'package.json'), 'utf8')); } catch {}
+  if (!pkg || typeof pkg !== 'object') return { v: 1, pluginId: record.pluginId, pkg: record.pkg, hasClient: false };
+  const clientExport = pkg.exports && typeof pkg.exports === 'object' ? pkg.exports['./client'] : undefined;
+  let relative = '';
+  if (typeof clientExport === 'string') relative = clientExport;
+  else if (clientExport && typeof clientExport === 'object') {
+    relative = clientExport.default || clientExport.import || clientExport.require || clientExport.browser || '';
+    if (relative && typeof relative === 'object') relative = relative.default || relative.import || relative.browser || '';
+  }
+  if (!relative && pkg.dsh && pkg.dsh.client && typeof pkg.dsh.client === 'object') {
+    relative = pkg.dsh.client.entry || pkg.dsh.client.main || pkg.dsh.client.bundle || '';
+  }
+  if (!relative && pkg.dshGo && pkg.dshGo.client && typeof pkg.dshGo.client === 'string') relative = pkg.dshGo.client;
+  const target = dshGoResolveRelativeFile(record.dir, typeof relative === 'string' ? relative : '');
+  if (!target) return { v: 1, pluginId: record.pluginId, pkg: record.pkg, title: record.manifest?.title, hasClient: false };
+  try {
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return { v: 1, pluginId: record.pluginId, pkg: record.pkg, hasClient: false, reason: 'client bundle missing or too large' };
+    const source = fs.readFileSync(target, 'utf8');
+    return {
+      v: 1,
+      pluginId: record.pluginId,
+      pkg: typeof pkg.name === 'string' ? pkg.name : record.pkg,
+      title: record.manifest?.title || pkg.dshGo?.title || pkg.name,
+      version: typeof pkg.version === 'string' ? pkg.version : '',
+      entry: path.relative(path.resolve(record.dir), target),
+      hasClient: true,
+      source,
+      inject: Array.isArray(pkg.dsh?.client?.inject) ? pkg.dsh.client.inject.filter((item) => typeof item === 'string').slice(0, 24) : [],
+    };
+  } catch {
+    return { v: 1, pluginId: record.pluginId, pkg: record.pkg, hasClient: false };
+  }
+}
+
+function dshGoMcpServers() {
+  const servers = [];
+  for (const record of dshGoHostStore.values()) {
+    for (const entry of record.mcpServers.values()) {
+      servers.push({ pluginId: record.pluginId, pkg: record.pkg, id: entry.id, name: entry.name, command: entry.command, args: entry.args.slice(0, 16), trusted: false });
+    }
+  }
+  return { v: 1, servers };
+}
+
+function dshGoMediaFor(params = {}) {
+  const record = dshGoRecordFor(params);
+  if (!record) throw codedError('DSH_GO_PLUGIN_NOT_FOUND', 'DSH Go native plugin is not registered');
+  const id = dshGoSafeId(params.id, '');
+  const handler = id ? record.media.get(id) : undefined;
+  if (typeof handler !== 'function') throw codedError('DSH_GO_MEDIA_NOT_FOUND', 'no media handler registered');
+  return Promise.resolve(handler(dshGoParseEventScope(params.scope), {
+    key: typeof params.key === 'string' ? params.key.slice(0, 128) : undefined,
+    locale: typeof params.locale === 'string' ? params.locale : 'zh-CN',
+    signal: new AbortController().signal,
+  })).then((value) => {
+    if (!value || typeof value !== 'object') throw codedError('DSH_GO_MEDIA_INVALID', 'media handler returned no body');
+    const body = Buffer.isBuffer(value.body) || value.body instanceof Uint8Array ? Buffer.from(value.body) : null;
+    if (!body || body.length < 1 || body.length > 16 * 1024 * 1024) throw codedError('DSH_GO_MEDIA_INVALID', 'invalid media body');
+    const allowed = new Set(['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4', 'audio/aac']);
+    const contentType = allowed.has(value.contentType) ? value.contentType : 'audio/mpeg';
+    return { v: 1, pluginId: record.pluginId, id, contentType, bytes: body.length, base64: body.toString('base64') };
+  });
+}
+
 function dshGoStaticView(record, panelId) {
   const manifest = record.manifest || dshGoReadManifest({ dir: record.dir, id: record.pluginId, name: record.pkg });
   const panels = manifest?.contributes?.panels;
@@ -7752,6 +7831,12 @@ const server = http.createServer((req, res) => {
         send(res, 200, { ok: true, result: await dshGoLiveDataSnapshot(params) });
       } else if (method === 'dshgo.pending') {
         send(res, 200, { ok: true, result: dshGoPendingFor(params) });
+      } else if (method === 'dshgo.client') {
+        send(res, 200, { ok: true, result: dshGoClientFor(params) });
+      } else if (method === 'dshgo.media') {
+        send(res, 200, { ok: true, result: await dshGoMediaFor(params) });
+      } else if (method === 'dshgo.mcpServers') {
+        send(res, 200, { ok: true, result: dshGoMcpServers() });
       } else if (method === 'node.diagnostics') {
         send(res, 200, { ok: true, result: { runtime: runtimeDiagnostics(), plugins: pluginStates.filter((state) => state.state === 'loaded').length } });
       } else if (method === 'node.logs') {

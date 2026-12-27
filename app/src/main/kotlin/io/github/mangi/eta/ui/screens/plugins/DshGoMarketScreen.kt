@@ -98,6 +98,7 @@ internal fun DshGoMarketScreen(
     var tagDialog by remember { mutableStateOf(false) }
     var selectedEntry by remember { mutableStateOf<DshGoMarketEntry?>(null) }
     var nativePanel by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var clientPluginId by remember { mutableStateOf<String?>(null) }
     var confirmInstall by remember { mutableStateOf<DshGoInstallConfirm?>(null) }
     var installing by remember { mutableStateOf(false) }
     var statuses by remember { mutableStateOf(EtaKernel.pluginHost()?.status().orEmpty()) }
@@ -401,7 +402,36 @@ internal fun DshGoMarketScreen(
                 selectedEntry = null
                 nativePanel = Triple(pluginId, panelId, title)
             },
+            onOpenClientUi = { pluginId ->
+                selectedEntry = null
+                clientPluginId = pluginId
+            },
         )
+    }
+
+    clientPluginId?.let { pluginId ->
+        EtaWindowDialog(
+            show = true,
+            title = "DSH 客户端插件界面",
+            summary = "通用 Web 微容器（按需加载）",
+            onDismissRequest = { clientPluginId = null },
+        ) {
+            DshGoClientPluginView(
+                ownerId = "dshgo-market-ui",
+                pluginId = pluginId,
+                onOpenPanel = { targetPlugin, panelId ->
+                    clientPluginId = null
+                    nativePanel = Triple(targetPlugin, panelId, "插件面板")
+                },
+            )
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                DialogActions(
+                    confirmText = "关闭",
+                    onCancel = { clientPluginId = null },
+                    onConfirm = { clientPluginId = null },
+                )
+            }
+        }
     }
 
     nativePanel?.let { panel ->
@@ -547,9 +577,11 @@ private fun DshGoMarketDetailDialog(
     onDismiss: () -> Unit,
     onInstall: () -> Unit,
     onOpenNativePanel: (String, String, String) -> Unit = { _, _, _ -> },
+    onOpenClientUi: (String) -> Unit = {},
 ) {
     val alreadyInstalled = installedVersion == entry.latest.version
     var nativePanels by remember(entry.name, installedVersion) { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
+    var clientPlugin by remember(entry.name, installedVersion) { mutableStateOf<Pair<String, Boolean>?>(null) }
     LaunchedEffect(entry.name, installedVersion) {
         nativePanels = if (installedVersion == null) emptyList() else withContext(Dispatchers.IO) {
             runCatching {
@@ -561,6 +593,10 @@ private fun DshGoMarketDetailDialog(
                     val pkg = plugin.optString("pkg")
                     val pluginId = plugin.optString("pluginId")
                     if (pkg != entry.name && pluginId != entry.name && !pluginId.startsWith(entry.name + ".")) continue
+                    if (clientPlugin == null) {
+                        val info = runCatching { DshGoNativeBridge.client("dshgo-market-ui", pluginId) }.getOrNull()
+                        if (info != null) clientPlugin = pluginId to info.optBoolean("hasClient", false)
+                    }
                     val panels = plugin.optJSONObject("contributes")?.optJSONArray("panels") ?: continue
                     for (panelIndex in 0 until panels.length()) {
                         val panel = panels.optJSONObject(panelIndex) ?: continue
@@ -618,6 +654,16 @@ private fun DshGoMarketDetailDialog(
                 Text(text = "当前已安装此版本")
             }
             entry.plugin.homepage?.let { Text(text = "主页：$it") }
+            if (installedVersion != null) {
+                val client = clientPlugin
+                if (client != null && client.second) {
+                    Text(text = "Web 客户端界面（通用微容器）")
+                    EtaTextButton(text = "打开客户端界面", onClick = { onOpenClientUi(client.first) })
+                } else if (client == null) {
+                    // 安装记录没有对应 DSH Go 宿主插件时，也允许尝试直接读取客户端入口。
+                    EtaTextButton(text = "尝试打开客户端界面", onClick = { onOpenClientUi(entry.name) })
+                }
+            }
             if (nativePanels.isNotEmpty()) {
                 Text(text = "原生界面（通用 DSH Go 协议）")
                 nativePanels.forEach { (pluginId, panelId, title) ->

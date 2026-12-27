@@ -614,7 +614,7 @@ internal fun DshGoPanelView(
                 coroutineScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            DshGoNativeBridge.invoke(
+                            DshGoNativeBridge.invokeAwaitPending(
                                 ownerId = ownerId,
                                 pluginId = pluginId,
                                 contributionId = activePanelId,

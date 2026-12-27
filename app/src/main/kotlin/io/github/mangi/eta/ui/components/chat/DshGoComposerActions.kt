@@ -187,7 +187,7 @@ internal fun DshGoComposerActionsRow(
         coroutineScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    DshGoNativeBridge.invoke(
+                    DshGoNativeBridge.invokeAwaitPending(
                         ownerId = ownerId,
                         pluginId = action.pluginId,
                         contributionId = action.id,
@@ -443,7 +443,7 @@ internal fun DshGoComposerStripRow(
                             coroutineScope.launch {
                                 val result = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        DshGoNativeBridge.invoke(
+                                        DshGoNativeBridge.invokeAwaitPending(
                                             ownerId = ownerId,
                                             pluginId = strip.pluginId,
                                             contributionId = strip.id,
@@ -706,7 +706,7 @@ internal fun DshGoMessageActionsRow(
         coroutineScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    DshGoNativeBridge.invoke(
+                    DshGoNativeBridge.invokeAwaitPending(
                         ownerId = ownerId,
                         pluginId = action.pluginId,
                         contributionId = action.id,
@@ -849,7 +849,7 @@ internal fun DshGoSessionActionsSection(
         coroutineScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    DshGoNativeBridge.invoke(
+                    DshGoNativeBridge.invokeAwaitPending(
                         ownerId = ownerId,
                         pluginId = action.pluginId,
                         contributionId = action.id,
