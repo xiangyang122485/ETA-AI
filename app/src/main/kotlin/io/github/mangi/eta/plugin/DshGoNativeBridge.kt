@@ -9,6 +9,23 @@ import org.json.JSONObject
  * 不识别具体插件名，只转发协议方法：contributions / view / invoke / hooks。
  */
 object DshGoNativeBridge {
+    private val NATIVE_SURFACES = org.json.JSONArray()
+        .put("composer.actions")
+        .put("message.actions")
+        .put("composer.strip")
+        .put("panels")
+        .put("composer.tools")
+        .put("session.actions")
+        .put("turn.note")
+
+    private val NATIVE_COMPONENTS = org.json.JSONArray()
+        .put("stack").put("row").put("text").put("metric").put("chart").put("compare").put("steps")
+        .put("callout").put("options").put("confirm").put("list").put("keyValue").put("progress")
+        .put("table").put("actions").put("image").put("textField").put("number").put("stepper")
+        .put("toggle").put("slider").put("select").put("segmented").put("chips").put("date")
+        .put("time").put("rating").put("form").put("tabs").put("collapsible").put("accordion")
+        .put("carousel").put("timeline").put("grid").put("badge").put("tag").put("avatar")
+        .put("codeBlock").put("divider").put("spacer").put("emptyState").put("gallery")
     fun contributions(ownerId: String, locale: String = "zh-CN"): JSONObject {
         val params = JSONObject().put("locale", locale)
         return payload(call(ownerId, "dshgo.contributions", params))
@@ -26,6 +43,9 @@ object DshGoNativeBridge {
             .put("id", panelId)
             .put("scope", scope)
             .put("locale", locale)
+            .put("v", 2)
+            .put("surfaces", NATIVE_SURFACES)
+            .put("components", NATIVE_COMPONENTS)
         return payload(call(ownerId, "dshgo.view", params))
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,23 +45,31 @@ private val dshGoMutedColor = Color(0x14000000)
 private val dshGoCardColor = Color(0x0D000000)
 private val dshGoAccentColor = Color(0xFF2F6FED)
 
-private fun dshGoResolveBinding(value: Any?, data: JSONObject?): Any? {
+internal fun dshGoResolveBinding(value: Any?, data: JSONObject?, drafts: Map<String, Any?> = emptyMap()): Any? {
     if (value is JSONObject) {
         if (value.length() == 1 && value.has("$")) {
-            return dshGoResolvePath(value.optString("$"), data)
+            return dshGoResolvePath(value.optString("$"), data, drafts)
+        }
+        if (value.length() == 1 && value.has("=")) {
+            return dshGoEvalFormula(value.optString("="), data, drafts) ?: JSONObject.NULL
         }
         val out = JSONObject()
         val keys = value.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            out.put(key, dshGoWrap(dshGoResolveBinding(value.opt(key), data)))
+            out.put(key, dshGoWrap(dshGoResolveBinding(value.opt(key), data, drafts)))
+        }
+        val bind = out.optString("bind")
+        if (bind.startsWith("data.") && !out.has("_bound")) {
+            val bound = if (drafts.containsKey(bind)) drafts[bind] else dshGoResolvePath(bind, data, drafts)
+            out.put("_bound", dshGoWrap(bound))
         }
         return out
     }
     if (value is JSONArray) {
         val out = JSONArray()
         for (index in 0 until value.length()) {
-            out.put(dshGoWrap(dshGoResolveBinding(value.opt(index), data)))
+            out.put(dshGoWrap(dshGoResolveBinding(value.opt(index), data, drafts)))
         }
         return out
     }
@@ -73,7 +82,8 @@ private fun dshGoWrap(value: Any?): Any = when (value) {
     else -> value.toString()
 }
 
-private fun dshGoResolvePath(path: String, data: JSONObject?): Any? {
+internal fun dshGoResolvePath(path: String, data: JSONObject?, drafts: Map<String, Any?> = emptyMap()): Any? {
+    if (drafts.containsKey(path)) return drafts[path]
     if (data == null || path != "data" && !path.startsWith("data.") && !path.startsWith("data[")) return null
     if (path == "data") return data
     var current: Any? = data
@@ -94,7 +104,7 @@ private fun dshGoResolvePath(path: String, data: JSONObject?): Any? {
     return current
 }
 
-private fun dshGoText(value: Any?): String = when (value) {
+internal fun dshGoText(value: Any?): String = when (value) {
     null, JSONObject.NULL -> "—"
     is Boolean -> if (value) "是" else "否"
     is String -> value
@@ -107,7 +117,7 @@ private fun dshGoText(value: Any?): String = when (value) {
     else -> value.toString()
 }
 
-private fun dshGoAction(node: JSONObject): DshGoViewAction? {
+internal fun dshGoAction(node: JSONObject): DshGoViewAction? {
     val raw = node.opt("action") ?: return null
     if (raw is String) return raw.takeIf { it.isNotBlank() }?.let { DshGoViewAction(it) }
     if (raw is JSONObject) {
@@ -142,7 +152,7 @@ private fun dshGoMergePatch(target: JSONObject?, patch: Any?): JSONObject {
     return merged
 }
 
-private fun dshGoToneColor(tone: String): Color = when (tone.lowercase()) {
+internal fun dshGoToneColor(tone: String): Color = when (tone.lowercase()) {
     "good", "success", "positive" -> Color(0x1A2E7D32)
     "warn", "warning", "caution" -> Color(0x1AEF6C00)
     "bad", "danger", "error", "negative" -> Color(0x1AC62828)
@@ -157,18 +167,32 @@ internal fun DshGoNativeView(
     modifier: Modifier = Modifier,
     onAction: (DshGoViewAction) -> Unit = {},
 ) {
-    val resolved = remember(view.toString(), data?.toString()) {
-        dshGoResolveBinding(view, data) as? JSONObject
+    var drafts by remember(view.toString()) { mutableStateOf<Map<String, Any?>>(emptyMap()) }
+    var errors by remember(view.toString()) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val resolved = remember(view.toString(), data?.toString(), drafts) {
+        dshGoResolveBinding(view, data, drafts) as? JSONObject
     }
     if (resolved == null) {
         Text(text = "插件界面有误", modifier = modifier.padding(12.dp))
         return
     }
-    Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        DshGoNode(node = resolved, depth = 0, onAction = onAction)
+    val env = DshGoFormEnv(
+        drafts = drafts,
+        errors = errors,
+        onDraft = { key, value ->
+            drafts = if (value == null) drafts - key else drafts + (key to value)
+            errors = errors - key
+        },
+        onErrors = { errors = it },
+        onAction = onAction,
+    )
+    CompositionLocalProvider(LocalDshGoFormEnv provides env) {
+        Column(
+            modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DshGoNode(node = resolved, depth = 0, onAction = onAction)
+        }
     }
 }
 
@@ -180,7 +204,7 @@ private fun DshGoNode(node: JSONObject, depth: Int, onAction: (DshGoViewAction) 
     }
     val type = node.optString("type").lowercase()
     when (type) {
-        "stack", "column", "container", "card", "section", "form" -> {
+        "stack", "column", "container", "card", "section" -> {
             node.optString("title").takeIf { it.isNotBlank() }?.let { Text(text = it) }
             val children = node.optJSONArray("children")
             if (children != null) {
@@ -193,7 +217,7 @@ private fun DshGoNode(node: JSONObject, depth: Int, onAction: (DshGoViewAction) 
             }
             nodeValueRows(node, depth, onAction)
         }
-        "row", "grid", "carousel" -> {
+        "row" -> {
             val children = node.optJSONArray("children")
             if (children != null) {
                 Row(
@@ -496,9 +520,11 @@ private fun DshGoNode(node: JSONObject, depth: Int, onAction: (DshGoViewAction) 
             Text(text = dshGoText(node.opt("text") ?: node.opt("label")))
         }
         else -> {
-            val text = node.optString("text").ifBlank { node.optString("label") }
-            Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(dshGoCardColor).padding(10.dp)) {
-                Text(text = text.ifBlank { "未支持的插件组件：$type" })
+            if (!dshGoV2Node(node, depth, { child, childDepth -> DshGoNode(child, childDepth, onAction) }, onAction)) {
+                val text = node.optString("text").ifBlank { node.optString("label") }
+                Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(dshGoCardColor).padding(10.dp)) {
+                    Text(text = text.ifBlank { "未支持的插件组件：$type" })
+                }
             }
         }
     }
@@ -517,7 +543,7 @@ private fun nodeValueRows(node: JSONObject, depth: Int, onAction: (DshGoViewActi
 }
 
 @Composable
-private fun DshGoActionButton(label: String, primary: Boolean, onClick: () -> Unit) {
+internal fun DshGoActionButton(label: String, primary: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier.clip(RoundedCornerShape(8.dp))
             .background(if (primary) dshGoAccentColor else dshGoCardColor)
