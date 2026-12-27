@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1534,7 +1534,13 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
     registerFileReceiptResolver() { return () => {}; },
     list() { return Array.from(shared.commands.values()).map((entry) => ({ name: entry.name, description: entry.definition.description, input: entry.definition.input })); },
-    find(_agent, name) { const entry = shared.commands.get(`${meta.id}:${safeId(name, '')}`); return entry ? entry.definition : undefined; },
+    find(_agent, name) {
+      const wanted = safeId(name, '');
+      const own = shared.commands.get(`${meta.id}:${wanted}`);
+      if (own) return own.definition;
+      for (const entry of shared.commands.values()) if (entry.name === wanted) return entry.definition;
+      return undefined;
+    },
     execute(agent, name, rawInput, options) {
       const definition = commandsService.find(agent, name);
       if (!definition) throw codedError('HOST_SERVICE_NOT_FOUND', `unknown command: ${name}`);
@@ -1739,6 +1745,42 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       }
     },
   };
+  const compactService = {
+    busy: false,
+    async compactNow(agent, signal, commandId) {
+      if (signal && signal.aborted) throw codedError('COMPACTION_CANCELLED', 'compaction cancelled');
+      const session = agent && (agent.session || agent);
+      if (!session || typeof session.append !== 'function') return null;
+      const events = Array.isArray(session.events) ? session.events : [];
+      const messageTypes = new Set(['user/message', 'assistant/message', 'developer/message', 'tool/result', 'message']);
+      const compactable = events.filter((event) => event && messageTypes.has(event.type));
+      if (compactable.length < 2) return null;
+      const textOf = (event) => {
+        const data = event.data;
+        if (typeof data === 'string') return data;
+        if (data && typeof data.text === 'string') return data.text;
+        if (data && typeof data.message === 'string') return data.message;
+        if (data && Array.isArray(data.content)) return data.content.map((block) => typeof block === 'string' ? block : (block && block.type === 'text' && typeof block.text === 'string' ? block.text : '')).filter(Boolean).join(' ');
+        if (data && Array.isArray(data.messages)) return data.messages.map((item) => typeof item === 'string' ? item : (item && typeof item.text === 'string' ? item.text : '')).filter(Boolean).join(' ');
+        try { return JSON.stringify(data); } catch { return ''; }
+      };
+      const parts = [];
+      let chars = 0;
+      for (const event of compactable) {
+        const text = textOf(event).trim();
+        if (!text) continue;
+        parts.push(`[${event.type}] ${text}`.slice(0, 800));
+        chars += text.length;
+        if (chars >= 3000) break;
+      }
+      if (parts.length === 0) return null;
+      const summary = ('Compacted history digest:\n' + parts.join('\n')).slice(0, 4000);
+      const shadowedSeqs = compactable.map((event) => event.seq).filter((seq) => Number.isSafeInteger(seq));
+      const shadowedTokenCount = Math.max(1, Math.ceil(chars / 4));
+      const event = session.append('compaction/summary', { summary, shadowedSeqs, shadowedTokenCount, commandId: commandId || null });
+      return { shadowedSeqs, shadowedTokenCount, summarySeq: event.seq };
+    },
+  };
   const bashService = {
     sandboxMode: undefined,
     resolve(request) {
@@ -1819,7 +1861,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     estimateContent(content) { return Math.max(1, Math.ceil(countTextChars(content) / 4)); },
   };
 
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -2302,7 +2344,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -2711,21 +2753,41 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       clearInterval(timer) { return clearInterval(timer); },
       effect(callback) {
         if (typeof callback !== 'function') throw codedError('PLUGIN_LIFECYCLE_INVALID', 'effect requires a function');
+        const cleanups = [];
         const result = callback();
+        if (result && typeof result.next === 'function') {
+          let step = result.next();
+          while (!step.done) {
+            if (typeof step.value === 'function') cleanups.push(step.value);
+            else if (step.value && typeof step.value.then === 'function') cleanups.push(() => step.value);
+            step = result.next();
+          }
+          if (typeof step.value === 'function') cleanups.push(step.value);
+        } else if (typeof result === 'function') {
+          cleanups.push(result);
+        } else if (result && typeof result.then === 'function') {
+          cleanups.push(() => result);
+        }
         let active = true;
+        const runCleanups = () => {
+          for (let index = cleanups.length - 1; index >= 0; index -= 1) {
+            try {
+              const value = cleanups[index]();
+              if (value && typeof value.catch === 'function') value.catch((error) => console.warn(`[eta-sidecar:${meta.id}] effect cleanup failed`, String(error)));
+            } catch (error) { console.warn(`[eta-sidecar:${meta.id}] effect cleanup failed`, String(error)); }
+          }
+        };
         const cleanup = () => {
           if (!active) return;
           active = false;
-          if (typeof result === 'function') return result();
-          return undefined;
+          runCleanups();
         };
-        if (typeof result === 'function') node.disposers.push(cleanup);
+        if (cleanups.length > 0) node.disposers.push(cleanup);
         return () => {
           if (!active) return undefined;
-          active = false;
+          cleanup();
           const index = node.disposers.indexOf(cleanup);
           if (index >= 0) node.disposers.splice(index, 1);
-          if (typeof result === 'function') return result();
           return undefined;
         };
       },

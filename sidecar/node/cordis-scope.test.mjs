@@ -573,3 +573,63 @@ test('session header, turnBoundary projection and tools/result events work for p
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('generator effects register commands and compact service compacts sidecar sessions', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-cordis-compact-'));
+  writePlugin(root, 'compact.command', {
+    'index.mjs': `export const inject = ['commands', 'compact'];
+export function apply(ctx) {
+  let cleaned = false;
+  ctx.effect(function* () {
+    yield async () => { cleaned = true; };
+    yield ctx.commands.register({
+      name: 'compact', description: 'Compact older history',
+      handler: async (invocation) => {
+        if (invocation.rawInput.trim()) return { kind: 'error', text: 'Usage: /compact (no arguments)' };
+        const result = await ctx.compact.compactNow(invocation.agent, invocation.signal, invocation.commandId);
+        return result === null ? { kind: 'success', text: 'No compactable history yet.' } : { kind: 'success', text: 'Compacted ' + result.shadowedSeqs.length, sourceEventSeq: result.summarySeq };
+      },
+    });
+  });
+  ctx.tools.register({ name: 'cleanup_state', description: 'cleanup', parameters: {}, execute: () => cleaned });
+}`,
+  });
+  writePlugin(root, 'compact.caller', {
+    'index.mjs': `export const inject = ['commands', 'sessions'];
+export function apply(ctx) {
+  const s = ctx.sessions.create('compact.session');
+  s.append('user/message', { content: [{ type: 'text', text: 'hello compact history' }] });
+  s.append('assistant/message', { content: [{ type: 'text', text: 'hello response' }] });
+  const empty = ctx.sessions.create('empty.session');
+  ctx.tools.register({
+    name: 'run_compact', description: 'run compact', parameters: {},
+    execute: async () => {
+      const ok = await ctx.commands.execute({ id: 'agent-a', session: s }, 'compact', '', { commandId: 'c1' });
+      const usage = await ctx.commands.execute({ id: 'agent-a', session: s }, 'compact', 'extra', { commandId: 'c2' });
+      const none = await ctx.commands.execute({ id: 'agent-b', session: empty }, 'compact', '', { commandId: 'c3' });
+      return { ok, usage, none, events: s.events.map((event) => event.type), summary: s.events[s.events.length - 1].data.summary };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'compact.caller', tool: 'run_compact', args: {} });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.ok.kind, 'success');
+    assert.equal(result.result.ok.text, 'Compacted 2');
+    assert.equal(result.result.ok.sourceEventSeq, 3);
+    assert.deepEqual(result.result.usage, { kind: 'error', text: 'Usage: /compact (no arguments)' });
+    assert.deepEqual(result.result.none, { kind: 'success', text: 'No compactable history yet.' });
+    assert.deepEqual(result.result.events, ['user/message', 'assistant/message', 'compaction/summary']);
+    assert.match(result.result.summary, /hello compact history/);
+    const reloaded = await sidecar.rpc('plugins.reload', { plugins: ['compact.command'] });
+    assert.equal(reloaded.ok, true, JSON.stringify(reloaded));
+    const after = await sidecar.rpc('plugins.invokeTool', { plugin: 'compact.caller', tool: 'run_compact', args: {} });
+    assert.equal(after.ok, true, JSON.stringify(after));
+    assert.equal(after.result.ok.kind, 'success');
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
