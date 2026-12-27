@@ -283,3 +283,66 @@ test('ctx.host.call, host catalog hydration and registration mirroring use the l
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('real DSH plugin APIs: systemPrompt orders, zod config, userInteraction bridge and exec.agent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-real-plugin-api-'));
+  writePlugin(root, 'demo.real', {
+    'index.mjs': `import { z } from "zod";
+import { UserInteractionError } from "@deepseek-ai/dsh-user-interaction";
+import { defineTool } from "@deepseek-ai/dsh-tools";
+export const inject = ["tools", "systemPrompt"];
+export const Config = z.object({ allowParallelInProgress: z.boolean().required() });
+export function apply(ctx) {
+  const order = ctx.systemPrompt.getSectionOrder("BEHAVIOR_PROGRESS_UPDATES");
+  const contextOrder = ctx.systemPrompt.getContextOrder("WORKING_DIRECTORY");
+  ctx.systemPrompt.section({ name: "real:dynamic", order, text: (context) => context.agent ? "dynamic section" : "" });
+  ctx.tools.register(defineTool({
+    name: "real_probe",
+    description: "probe real plugin APIs",
+    parameters: {},
+    execute: async (_args, exec) => {
+      const askError = await ctx.userInteraction.ask({ questions: [] }).catch((error) => error);
+      exec.agent.session.append("todo/write", { todos: [] });
+      const assembled = await ctx.systemPrompt.assemble({ agent: exec.agent });
+      return {
+        order,
+        contextOrder,
+        askCode: askError.code,
+        interactionError: askError instanceof UserInteractionError,
+        eventCount: exec.agent.session.events.length,
+        sectionText: assembled.sections.find((section) => section.name === "real:dynamic")?.text,
+        estimatedTokens: ctx.tokenMeter.estimateMessage({ content: [{ type: "text", text: "12345678" }] }),
+      };
+    },
+  }));
+}`,
+  }, { config: { allowParallelInProgress: false } });
+  writePlugin(root, 'demo.schema', {
+    'index.mjs': `import { z } from "zod";
+export const Config = z.object({ requiredFlag: z.boolean() });
+export function apply() {}`,
+  }, { config: {} });
+  const sidecar = await startSidecar(root);
+  try {
+    const listed = await sidecar.rpc('plugins.list', {});
+    const real = listed.result.plugins.find((plugin) => plugin.id === 'demo.real');
+    const schema = listed.result.plugins.find((plugin) => plugin.id === 'demo.schema');
+    assert.equal(real.state, 'loaded', real.error);
+    assert.equal(schema.state, 'failed');
+    assert.equal(schema.error, 'PLUGIN_CONFIG_INVALID');
+    const probe = await sidecar.rpc('plugins.invokeTool', { plugin: 'demo.real', tool: 'real_probe', args: {} });
+    assert.equal(probe.ok, true, JSON.stringify(probe));
+    assert.deepEqual(probe.result, {
+      order: 100,
+      contextOrder: 100,
+      askCode: 'ASK_UNAVAILABLE',
+      interactionError: true,
+      eventCount: 1,
+      sectionText: 'dynamic section',
+      estimatedTokens: 2,
+    });
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

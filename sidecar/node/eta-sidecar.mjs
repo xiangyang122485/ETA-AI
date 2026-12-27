@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1086,13 +1086,20 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       for (const skill of providerSkillList()) {
         if (!seen.has(skill.name)) { seen.add(skill.name); result.push(cloneJson(skill)); }
       }
-      return result;
+      return result.map((skill) => skill && typeof skill === 'object' ? {
+        provider: 'sidecar',
+        invocation: { modelInvocable: true, userInvocable: true },
+        ...skill,
+      } : skill);
     },
     get(name) {
-      if (shared.skills.has(name)) return cloneJson(shared.skills.get(name));
-      if (shared.hostSkills.has(name)) return cloneJson(shared.hostSkills.get(name));
-      const provided = providerSkillGet(name);
-      return provided ? cloneJson(provided) : undefined;
+      const skill = shared.skills.has(name) ? cloneJson(shared.skills.get(name))
+        : (shared.hostSkills.has(name) ? cloneJson(shared.hostSkills.get(name)) : providerSkillGet(name));
+      return skill && typeof skill === 'object' ? {
+        provider: 'sidecar',
+        invocation: { modelInvocable: true, userInvocable: true },
+        ...cloneJson(skill),
+      } : skill;
     },
     has(name) { return shared.skills.has(name) || shared.hostSkills.has(name) || !!providerSkillGet(name); },
     async snapshot(_options) {
@@ -1459,8 +1466,37 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     },
     setHost() { return Promise.resolve(); },
   };
+  const userInteractionService = {
+    ask() {
+      const error = new Error('user interaction is unavailable: no Eta host binding is connected for this plugin');
+      error.name = 'UserInteractionError';
+      error.code = 'ASK_UNAVAILABLE';
+      return Promise.reject(error);
+    },
+    cancel() {},
+  };
+  const countTextChars = (value) => {
+    if (typeof value === 'string') return value.length;
+    if (Array.isArray(value)) return value.reduce((total, item) => total + countTextChars(item), 0);
+    if (!value || typeof value !== 'object') return 0;
+    if (typeof value.text === 'string') return value.text.length;
+    let total = 0;
+    for (const key of Object.keys(value)) {
+      if (key === 'data' || key === 'source') continue;
+      total += countTextChars(value[key]);
+    }
+    return total;
+  };
+  const tokenMeterService = {
+    estimateText(text) { return Math.max(1, Math.ceil(String(text || '').length / 4)); },
+    estimateMessage(message) {
+      const chars = countTextChars(message && message.content);
+      return Math.max(1, Math.ceil(chars / 4));
+    },
+    estimateContent(content) { return Math.max(1, Math.ceil(countTextChars(content) / 4)); },
+  };
 
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -1761,14 +1797,20 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
       node.builtinFacades.systemPrompt = {
         section(section) {
           if (typeof section === 'string') section = { text: section };
-          if (!section || typeof section !== 'object' || typeof section.text !== 'string') {
+          const textFn = section && typeof section.text === 'function' ? section.text : null;
+          if (!section || typeof section !== 'object' || (typeof section.text !== 'string' && !textFn)) {
             throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.section requires text');
           }
           if (promptSections.length >= 8) throw codedError('PLUGIN_PROMPT_LIMIT', 'too many prompt sections');
+          let resolvedText = typeof section.text === 'string' ? section.text : '';
+          if (textFn) {
+            try { const value = textFn({}); if (typeof value === 'string') resolvedText = value; } catch {}
+          }
           const entry = {
             name: typeof section.name === 'string' ? section.name.slice(0, 80) : node.meta.name || meta.id,
             order: Number.isFinite(Number(section.order)) ? Number(section.order) : 0,
-            text: section.text.slice(0, 8000),
+            text: resolvedText.slice(0, 8000),
+            textFn,
           };
           promptSections.push(entry);
           let active = true;
@@ -1782,6 +1824,25 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           };
           node.disposers.push(dispose);
           return dispose;
+        },
+        getSectionOrder(name) {
+          const orders = {
+            HARNESS_IDENTITY: -1000, DEPLOYMENT_PERSONA_PREFIX: 0, BEHAVIOR_PROGRESS_UPDATES: 100, PLAN_POLICY: 500,
+            TEAM_POLICY: 600, PTC_ONLY: 800, FILE_REFERENCE: 900, TOOL_BASH: 1000, TOOL_PWSH: 1010, TOOL_READ: 1100,
+            TOOL_WRITE: 1200, TOOL_EDIT: 1300, TOOL_APPLY_PATCH: 1350, TOOL_GLOB: 1400, TOOL_GREP: 1500,
+            TOOL_JOBS: 1600, TOOL_PTY: 1700, TOOL_PTY_PANEL: 1710, TOOL_WEB_SEARCH: 2000, TOOL_WEB_FETCH: 2100,
+            TOOL_LSP: 2200, TOOL_SESSION_QUERY: 2300, TOOL_GOAL: 2400, TOOL_SCHEDULE: 2500, TOOL_SUBAGENT: 2800,
+            TOOL_REPORT: 2900, TOOL_COMPUTER_USE: 3000, MCP_SERVERS: 3100, TOOLS_SDK: 5000,
+            DELIVERABLE_FILE_REFERENCES: 9000, HARNESS_SOURCE: 10000, WEB_SURFACE: 10100, DEPLOYMENT_PERSONA_SUFFIX: 10200,
+          };
+          return orders[name];
+        },
+        getContextOrder(name) {
+          const orders = {
+            WORKING_DIRECTORY: 100, OTHER_DIRECTORIES: 105, SANDBOX_POLICY: 110, APPROVAL_POLICY: 115,
+            SUBAGENT_DELEGATION: 120, HARNESS_SOURCE: 200, WEB_SURFACE: 210, PLUGIN_CLIS: 220,
+          };
+          return orders[name];
         },
         tools(provider) {
           if (typeof provider !== 'function') throw codedError('PLUGIN_PROMPT_INVALID', 'systemPrompt.tools requires a provider');
@@ -1815,8 +1876,15 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
             try { variables[entry.name] = entry.provider(context || {}); } catch { variables[entry.name] = undefined; }
           }
           const schemas = Array.from(tools.values()).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
+          const renderedSections = promptSections.slice().sort((a, b) => a.order - b.order).map((section) => {
+            let text = section.text;
+            if (section.textFn) {
+              try { const value = section.textFn(context || {}); text = typeof value === 'string' ? value : ''; } catch { text = ''; }
+            }
+            return { name: section.name, order: section.order, text: String(text || '').slice(0, 8000) };
+          });
           return {
-            sections: promptSections.slice().sort((a, b) => a.order - b.order).map((section) => ({ name: section.name, order: section.order, text: section.text })),
+            sections: renderedSections,
             tools: schemas,
             variables,
           };
@@ -1906,7 +1974,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -2570,6 +2638,12 @@ const DSH_SESSION_STORE_SHIM_ESM = "\nclass SessionStoreService {\n  constructor
 const DSH_SESSION_STORE_SHIM_CJS = "'use strict';\n\nclass SessionStoreService {\n  constructor(ctx) { this.ctx = ctx; this.name = 'sessionStore'; }\n  list() { return this.ctx && this.ctx.sessions ? this.ctx.sessions.list() : []; }\n  get(id) { return this.ctx && this.ctx.sessions ? this.ctx.sessions.get(id) : undefined; }\n  create(options) { return this.ctx.sessions.create(options); }\n  delete(id) { return this.ctx.sessions.delete ? this.ctx.sessions.delete(id) : false; }\n}\nSessionStoreService.inject = ['sessions'];\nSessionStoreService.Config = {};\n\nmodule.exports = SessionStoreService;\nmodule.exports.SessionStoreService = SessionStoreService;\n";
 const DSH_TOOLS_PIPELINE_SHIM_ESM = "\nclass NativeToolRegistry {\n  constructor(label) { this.label = label || 'a native tool registry'; this.tools = new Map(); this.included = []; }\n  register(tool) { if (!tool || typeof tool.name !== 'string') throw new Error('tool name is required'); if (this.tools.has(tool.name)) throw new Error('duplicate tool \"' + tool.name + '\" in ' + this.label); this.tools.set(tool.name, tool); return () => { if (this.tools.get(tool.name) === tool) this.tools.delete(tool.name); }; }\n  include(registry) { this.included.push(registry); return () => { const i = this.included.indexOf(registry); if (i >= 0) this.included.splice(i, 1); }; }\n  get(name) { if (this.tools.has(name)) return this.tools.get(name); for (const reg of this.included) { const tool = reg.get(name); if (tool) return tool; } return undefined; }\n  getAll() { const out = new Map(this.tools); for (const reg of this.included) for (const tool of reg.getAll() || []) out.set(tool.name, tool); return Array.from(out.values()); }\n}\nclass AgentToolRegistry extends NativeToolRegistry {\n  constructor() { super('an Agent tool registry'); this.added = new WeakMap(); }\n  set(agent, names) { const registered = new Set(super.getAll(agent).map((t) => t.name)); const unknown = (names || []).filter((n) => !registered.has(n)); if (unknown.length) throw new Error('cannot add unregistered tools ' + unknown.join(', ')); this.added.set(agent, new Set(names)); }\n  get(name, scope) { if (scope !== undefined && !(this.added.get(scope) && this.added.get(scope).has(name))) return undefined; return super.get(name, scope); }\n  getAll(scope) { const all = super.getAll(scope); if (scope === undefined) return all; const names = this.added.get(scope); return names ? all.filter((t) => names.has(t.name)) : []; }\n}\nclass ToolEntries extends NativeToolRegistry {}\nconst DEFAULT_MAX_PARALLEL_TOOL_CALLS = 8;\nclass ToolExecutionPipeline { constructor(options) { this.options = options || {}; } async execute(call, ctx) { const registry = this.options.registry || (ctx && ctx.tools); if (!registry) throw new Error('tool pipeline has no registry'); if (registry.execute) return registry.execute(call); const tool = registry.get ? registry.get(call.name) : undefined; if (!tool) throw new Error('unknown tool \"' + call.name + '\"'); return tool.execute(call.arguments || call.args || {}, Object.assign({ signal: call.signal }, ctx || {})); } }\nasync function executeToolBatch(calls, runner) { const results = []; for (const call of calls || []) { try { results.push({ ok: true, value: await runner(call) }); } catch (error) { results.push({ ok: false, error }); } } return { results }; }\n\nexport { NativeToolRegistry, AgentToolRegistry, ToolEntries, DEFAULT_MAX_PARALLEL_TOOL_CALLS, ToolExecutionPipeline, executeToolBatch };\nexport default NativeToolRegistry;\n";
 const DSH_TOOLS_PIPELINE_SHIM_CJS = "'use strict';\n\nclass NativeToolRegistry {\n  constructor(label) { this.label = label || 'a native tool registry'; this.tools = new Map(); this.included = []; }\n  register(tool) { if (!tool || typeof tool.name !== 'string') throw new Error('tool name is required'); if (this.tools.has(tool.name)) throw new Error('duplicate tool \"' + tool.name + '\" in ' + this.label); this.tools.set(tool.name, tool); return () => { if (this.tools.get(tool.name) === tool) this.tools.delete(tool.name); }; }\n  include(registry) { this.included.push(registry); return () => { const i = this.included.indexOf(registry); if (i >= 0) this.included.splice(i, 1); }; }\n  get(name) { if (this.tools.has(name)) return this.tools.get(name); for (const reg of this.included) { const tool = reg.get(name); if (tool) return tool; } return undefined; }\n  getAll() { const out = new Map(this.tools); for (const reg of this.included) for (const tool of reg.getAll() || []) out.set(tool.name, tool); return Array.from(out.values()); }\n}\nclass AgentToolRegistry extends NativeToolRegistry {\n  constructor() { super('an Agent tool registry'); this.added = new WeakMap(); }\n  set(agent, names) { const registered = new Set(super.getAll(agent).map((t) => t.name)); const unknown = (names || []).filter((n) => !registered.has(n)); if (unknown.length) throw new Error('cannot add unregistered tools ' + unknown.join(', ')); this.added.set(agent, new Set(names)); }\n  get(name, scope) { if (scope !== undefined && !(this.added.get(scope) && this.added.get(scope).has(name))) return undefined; return super.get(name, scope); }\n  getAll(scope) { const all = super.getAll(scope); if (scope === undefined) return all; const names = this.added.get(scope); return names ? all.filter((t) => names.has(t.name)) : []; }\n}\nclass ToolEntries extends NativeToolRegistry {}\nconst DEFAULT_MAX_PARALLEL_TOOL_CALLS = 8;\nclass ToolExecutionPipeline { constructor(options) { this.options = options || {}; } async execute(call, ctx) { const registry = this.options.registry || (ctx && ctx.tools); if (!registry) throw new Error('tool pipeline has no registry'); if (registry.execute) return registry.execute(call); const tool = registry.get ? registry.get(call.name) : undefined; if (!tool) throw new Error('unknown tool \"' + call.name + '\"'); return tool.execute(call.arguments || call.args || {}, Object.assign({ signal: call.signal }, ctx || {})); } }\nasync function executeToolBatch(calls, runner) { const results = []; for (const call of calls || []) { try { results.push({ ok: true, value: await runner(call) }); } catch (error) { results.push({ ok: false, error }); } } return { results }; }\n\nmodule.exports = NativeToolRegistry;\nmodule.exports.NativeToolRegistry = NativeToolRegistry;\nmodule.exports.AgentToolRegistry = AgentToolRegistry;\nmodule.exports.ToolEntries = ToolEntries;\nmodule.exports.DEFAULT_MAX_PARALLEL_TOOL_CALLS = DEFAULT_MAX_PARALLEL_TOOL_CALLS;\nmodule.exports.ToolExecutionPipeline = ToolExecutionPipeline;\nmodule.exports.executeToolBatch = executeToolBatch;\n";
+const ZOD_SHIM_ESM = "\nclass ZodError extends Error {\n  constructor(issues) { super((issues && issues[0] && issues[0].message) || 'Invalid input'); this.name = 'ZodError'; this.issues = issues || []; }\n}\nfunction issue(message, path) { return { code: 'custom', message: message || 'Invalid input', path: path || [] }; }\nfunction bad(message, path) { return { ok: false, issues: [issue(message, path)] }; }\nfunction ok(value) { return { ok: true, value }; }\nfunction makeSchema(check) {\n  const base = {\n    parse(value) { const r = check(value, []); if (r.ok) return r.value; throw new ZodError(r.issues); },\n    safeParse(value) { const r = check(value, []); return r.ok ? { success: true, data: r.value } : { success: false, error: new ZodError(r.issues) }; },\n    optional() { const s = makeSchema((v, p) => v === undefined ? ok(undefined) : check(v, p)); s._optional = true; return s; },\n    nullable() { return makeSchema((v, p) => v === null ? ok(null) : check(v, p)); },\n    nullish() { return base.optional().nullable(); },\n    default(def) { const s = makeSchema((v, p) => v === undefined ? ok(typeof def === 'function' ? def() : def) : check(v, p)); s._optional = true; return s; },\n    prefault(def) { return base.default(def); },\n    catch(def) { return makeSchema((v, p) => { const r = check(v, p); return r.ok ? r : ok(typeof def === 'function' ? def() : def); }); },\n    transform(fn) { return makeSchema((v, p) => { const r = check(v, p); return r.ok ? ok(fn(r.value)) : r; }); },\n    refine(fn, msg) { return makeSchema((v, p) => { const r = check(v, p); if (!r.ok) return r; return fn(r.value) ? r : bad(msg || 'Invalid value', p); }); },\n    superRefine(fn) { return makeSchema((v, p) => { const r = check(v, p); if (!r.ok) return r; const issues = []; fn(r.value, { addIssue: (x) => issues.push(x || issue('Invalid value', p)) }); return issues.length ? { ok: false, issues } : r; }); },\n    describe() { return base; },\n    meta() { return base; },\n    brand() { return base; },\n    readonly() { return base; },\n    nonoptional() { return makeSchema((v, p) => v === undefined ? bad('Required', p) : check(v, p)); },\n    required() { return base.nonoptional(); },\n    pipe(other) { return makeSchema((v, p) => { const r = check(v, p); if (!r.ok) return r; const s = other.safeParse(r.value); return s.success ? ok(s.data) : { ok: false, issues: s.error.issues }; }); },\n    and(other) { return base.pipe(other); },\n    or(other) { return union([base, other]); },\n    array() { return array(base); },\n  };\n  base['~standard'] = {\n    version: 1,\n    vendor: 'eta-zod-compat',\n    validate(value) { const r = check(value, []); return r.ok ? { value: r.value } : { issues: r.issues }; },\n    validateAsync: async (value) => base['~standard'].validate(value),\n  };\n  return base;\n}\nfunction string() {\n  const check = (v, p) => typeof v === 'string' ? ok(v) : bad('Expected string', p);\n  const s = makeSchema(check);\n  s.min = (n, msg) => s.refine((v) => v.length >= n, msg || ('String must contain at least ' + n + ' character(s)'));\n  s.max = (n, msg) => s.refine((v) => v.length <= n, msg || ('String must contain at most ' + n + ' character(s)'));\n  s.length = (n, msg) => s.refine((v) => v.length === n, msg || ('String must contain ' + n + ' character(s)'));\n  s.regex = (re, msg) => s.refine((v) => re.test(v), msg || 'Invalid string');\n  s.email = () => s.regex(/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/, 'Invalid email');\n  s.uuid = () => s.refine((v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v), 'Invalid uuid');\n  s.url = () => s.refine((v) => /^https?:\\/\\//.test(v), 'Invalid url');\n  s.trim = () => s.transform((v) => v.trim());\n  s.toLowerCase = () => s.transform((v) => v.toLowerCase());\n  s.toUpperCase = () => s.transform((v) => v.toUpperCase());\n  return s;\n}\nfunction number() {\n  const check = (v, p) => typeof v === 'number' && Number.isFinite(v) ? ok(v) : bad('Expected number', p);\n  const s = makeSchema(check);\n  s.int = () => s.refine(Number.isInteger, 'Expected integer');\n  s.min = (n, msg) => s.refine((v) => v >= n, msg || ('Number must be greater than or equal to ' + n));\n  s.max = (n, msg) => s.refine((v) => v <= n, msg || ('Number must be less than or equal to ' + n));\n  s.positive = () => s.refine((v) => v > 0, 'Number must be greater than 0');\n  s.nonnegative = () => s.refine((v) => v >= 0, 'Number must be greater than or equal to 0');\n  s.nonpositive = () => s.refine((v) => v <= 0, 'Number must be less than or equal to 0');\n  s.negative = () => s.refine((v) => v < 0, 'Number must be less than 0');\n  s.safe = () => s.refine(Number.isSafeInteger, 'Expected safe integer');\n  return s;\n}\nfunction boolean() { return makeSchema((v, p) => typeof v === 'boolean' ? ok(v) : bad('Expected boolean', p)); }\nfunction literal(value) { return makeSchema((v, p) => v === value ? ok(v) : bad('Invalid literal value, expected ' + JSON.stringify(value), p)); }\nfunction array(item) {\n  const inner = item || any();\n  return makeSchema((v, p) => {\n    if (!Array.isArray(v)) return bad('Expected array', p);\n    const out = [];\n    const issues = [];\n    v.forEach((entry, i) => {\n      const r = inner.safeParse(entry);\n      if (r.success) out.push(r.data);\n      else issues.push(...r.error.issues.map((x) => ({ code: x.code, message: x.message, path: [i, ...(x.path || [])] })));\n    });\n    return issues.length ? { ok: false, issues } : ok(out);\n  });\n}\nfunction object(shape) {\n  const fields = shape || {};\n  return makeSchema((v, p) => {\n    if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('Expected object', p);\n    const out = {};\n    const issues = [];\n    for (const key of Object.keys(fields)) {\n      const schema = fields[key];\n      const has = Object.prototype.hasOwnProperty.call(v, key);\n      if (!has && schema && typeof schema.parse === 'function') {\n        if (schema._optional === true) { continue; }\n      }\n      const r = schema.safeParse(v[key]);\n      if (r.success) out[key] = r.data;\n      else issues.push(...r.error.issues.map((x) => ({ code: x.code, message: key + ': ' + x.message, path: [key, ...(x.path || [])] })));\n    }\n    return issues.length ? { ok: false, issues } : ok(out);\n  });\n}\nfunction union(schemas) {\n  return makeSchema((v, p) => {\n    const issues = [];\n    for (const s of schemas || []) {\n      const r = s.safeParse(v);\n      if (r.success) return ok(r.data);\n      issues.push(...r.error.issues);\n    }\n    return { ok: false, issues: issues.length ? issues : [issue('Invalid union', p)] };\n  });\n}\nfunction enumType(values) {\n  const list = Array.isArray(values) ? values.slice() : Object.values(values || {});\n  return makeSchema((v, p) => list.includes(v) ? ok(v) : bad('Invalid enum value', p));\n}\nfunction record(key, value) {\n  const val = value || any();\n  return makeSchema((v, p) => {\n    if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('Expected object', p);\n    const out = {}; const issues = [];\n    for (const [k, x] of Object.entries(v)) {\n      if (key && key.safeParse) { const kr = key.safeParse(k); if (!kr.success) { issues.push(...kr.error.issues); continue; } }\n      const r = val.safeParse(x); if (r.success) out[k] = r.data; else issues.push(...r.error.issues);\n    }\n    return issues.length ? { ok: false, issues } : ok(out);\n  });\n}\nfunction any() { return makeSchema((v) => ok(v)); }\nfunction unknown() { return makeSchema((v) => ok(v)); }\nfunction never() { return makeSchema((v, p) => bad('Invalid input: expected never', p)); }\nfunction undefinedType() { return makeSchema((v, p) => v === undefined ? ok(v) : bad('Expected undefined', p)); }\nfunction nullType() { return makeSchema((v, p) => v === null ? ok(v) : bad('Expected null', p)); }\nconst z = {\n  string, number, boolean, literal, array, object, union, record, any, unknown, never,\n  null: nullType, undefined: undefinedType, void: undefinedType,\n  enum: enumType, nativeEnum: enumType,\n  tuple: (items) => makeSchema((v, p) => Array.isArray(v) && v.length === (items || []).length && items.every((s, i) => s.safeParse(v[i]).success) ? ok(v) : bad('Invalid tuple', p)),\n  coerce: { string: (v) => String(v), number: (v) => Number(v), boolean: (v) => Boolean(v), date: (v) => new Date(v) },\n  ZodError, ZodIssueCode: { custom: 'custom', invalid_type: 'invalid_type', invalid_literal: 'invalid_literal' },\n};\n\n\nexport { ZodError, z, string, number, boolean, literal, array, object, union, record, enumType as enum, any, unknown, never, nullType as null, undefinedType as undefined };\nexport default z;\n";
+const ZOD_SHIM_CJS = "'use strict';\n\nclass ZodError extends Error {\n  constructor(issues) { super((issues && issues[0] && issues[0].message) || 'Invalid input'); this.name = 'ZodError'; this.issues = issues || []; }\n}\nfunction issue(message, path) { return { code: 'custom', message: message || 'Invalid input', path: path || [] }; }\nfunction bad(message, path) { return { ok: false, issues: [issue(message, path)] }; }\nfunction ok(value) { return { ok: true, value }; }\nfunction makeSchema(check) {\n  const base = {\n    parse(value) { const r = check(value, []); if (r.ok) return r.value; throw new ZodError(r.issues); },\n    safeParse(value) { const r = check(value, []); return r.ok ? { success: true, data: r.value } : { success: false, error: new ZodError(r.issues) }; },\n    optional() { const s = makeSchema((v, p) => v === undefined ? ok(undefined) : check(v, p)); s._optional = true; return s; },\n    nullable() { return makeSchema((v, p) => v === null ? ok(null) : check(v, p)); },\n    nullish() { return base.optional().nullable(); },\n    default(def) { const s = makeSchema((v, p) => v === undefined ? ok(typeof def === 'function' ? def() : def) : check(v, p)); s._optional = true; return s; },\n    prefault(def) { return base.default(def); },\n    catch(def) { return makeSchema((v, p) => { const r = check(v, p); return r.ok ? r : ok(typeof def === 'function' ? def() : def); }); },\n    transform(fn) { return makeSchema((v, p) => { const r = check(v, p); return r.ok ? ok(fn(r.value)) : r; }); },\n    refine(fn, msg) { return makeSchema((v, p) => { const r = check(v, p); if (!r.ok) return r; return fn(r.value) ? r : bad(msg || 'Invalid value', p); }); },\n    superRefine(fn) { return makeSchema((v, p) => { const r = check(v, p); if (!r.ok) return r; const issues = []; fn(r.value, { addIssue: (x) => issues.push(x || issue('Invalid value', p)) }); return issues.length ? { ok: false, issues } : r; }); },\n    describe() { return base; },\n    meta() { return base; },\n    brand() { return base; },\n    readonly() { return base; },\n    nonoptional() { return makeSchema((v, p) => v === undefined ? bad('Required', p) : check(v, p)); },\n    required() { return base.nonoptional(); },\n    pipe(other) { return makeSchema((v, p) => { const r = check(v, p); if (!r.ok) return r; const s = other.safeParse(r.value); return s.success ? ok(s.data) : { ok: false, issues: s.error.issues }; }); },\n    and(other) { return base.pipe(other); },\n    or(other) { return union([base, other]); },\n    array() { return array(base); },\n  };\n  base['~standard'] = {\n    version: 1,\n    vendor: 'eta-zod-compat',\n    validate(value) { const r = check(value, []); return r.ok ? { value: r.value } : { issues: r.issues }; },\n    validateAsync: async (value) => base['~standard'].validate(value),\n  };\n  return base;\n}\nfunction string() {\n  const check = (v, p) => typeof v === 'string' ? ok(v) : bad('Expected string', p);\n  const s = makeSchema(check);\n  s.min = (n, msg) => s.refine((v) => v.length >= n, msg || ('String must contain at least ' + n + ' character(s)'));\n  s.max = (n, msg) => s.refine((v) => v.length <= n, msg || ('String must contain at most ' + n + ' character(s)'));\n  s.length = (n, msg) => s.refine((v) => v.length === n, msg || ('String must contain ' + n + ' character(s)'));\n  s.regex = (re, msg) => s.refine((v) => re.test(v), msg || 'Invalid string');\n  s.email = () => s.regex(/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/, 'Invalid email');\n  s.uuid = () => s.refine((v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v), 'Invalid uuid');\n  s.url = () => s.refine((v) => /^https?:\\/\\//.test(v), 'Invalid url');\n  s.trim = () => s.transform((v) => v.trim());\n  s.toLowerCase = () => s.transform((v) => v.toLowerCase());\n  s.toUpperCase = () => s.transform((v) => v.toUpperCase());\n  return s;\n}\nfunction number() {\n  const check = (v, p) => typeof v === 'number' && Number.isFinite(v) ? ok(v) : bad('Expected number', p);\n  const s = makeSchema(check);\n  s.int = () => s.refine(Number.isInteger, 'Expected integer');\n  s.min = (n, msg) => s.refine((v) => v >= n, msg || ('Number must be greater than or equal to ' + n));\n  s.max = (n, msg) => s.refine((v) => v <= n, msg || ('Number must be less than or equal to ' + n));\n  s.positive = () => s.refine((v) => v > 0, 'Number must be greater than 0');\n  s.nonnegative = () => s.refine((v) => v >= 0, 'Number must be greater than or equal to 0');\n  s.nonpositive = () => s.refine((v) => v <= 0, 'Number must be less than or equal to 0');\n  s.negative = () => s.refine((v) => v < 0, 'Number must be less than 0');\n  s.safe = () => s.refine(Number.isSafeInteger, 'Expected safe integer');\n  return s;\n}\nfunction boolean() { return makeSchema((v, p) => typeof v === 'boolean' ? ok(v) : bad('Expected boolean', p)); }\nfunction literal(value) { return makeSchema((v, p) => v === value ? ok(v) : bad('Invalid literal value, expected ' + JSON.stringify(value), p)); }\nfunction array(item) {\n  const inner = item || any();\n  return makeSchema((v, p) => {\n    if (!Array.isArray(v)) return bad('Expected array', p);\n    const out = [];\n    const issues = [];\n    v.forEach((entry, i) => {\n      const r = inner.safeParse(entry);\n      if (r.success) out.push(r.data);\n      else issues.push(...r.error.issues.map((x) => ({ code: x.code, message: x.message, path: [i, ...(x.path || [])] })));\n    });\n    return issues.length ? { ok: false, issues } : ok(out);\n  });\n}\nfunction object(shape) {\n  const fields = shape || {};\n  return makeSchema((v, p) => {\n    if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('Expected object', p);\n    const out = {};\n    const issues = [];\n    for (const key of Object.keys(fields)) {\n      const schema = fields[key];\n      const has = Object.prototype.hasOwnProperty.call(v, key);\n      if (!has && schema && typeof schema.parse === 'function') {\n        if (schema._optional === true) { continue; }\n      }\n      const r = schema.safeParse(v[key]);\n      if (r.success) out[key] = r.data;\n      else issues.push(...r.error.issues.map((x) => ({ code: x.code, message: key + ': ' + x.message, path: [key, ...(x.path || [])] })));\n    }\n    return issues.length ? { ok: false, issues } : ok(out);\n  });\n}\nfunction union(schemas) {\n  return makeSchema((v, p) => {\n    const issues = [];\n    for (const s of schemas || []) {\n      const r = s.safeParse(v);\n      if (r.success) return ok(r.data);\n      issues.push(...r.error.issues);\n    }\n    return { ok: false, issues: issues.length ? issues : [issue('Invalid union', p)] };\n  });\n}\nfunction enumType(values) {\n  const list = Array.isArray(values) ? values.slice() : Object.values(values || {});\n  return makeSchema((v, p) => list.includes(v) ? ok(v) : bad('Invalid enum value', p));\n}\nfunction record(key, value) {\n  const val = value || any();\n  return makeSchema((v, p) => {\n    if (!v || typeof v !== 'object' || Array.isArray(v)) return bad('Expected object', p);\n    const out = {}; const issues = [];\n    for (const [k, x] of Object.entries(v)) {\n      if (key && key.safeParse) { const kr = key.safeParse(k); if (!kr.success) { issues.push(...kr.error.issues); continue; } }\n      const r = val.safeParse(x); if (r.success) out[k] = r.data; else issues.push(...r.error.issues);\n    }\n    return issues.length ? { ok: false, issues } : ok(out);\n  });\n}\nfunction any() { return makeSchema((v) => ok(v)); }\nfunction unknown() { return makeSchema((v) => ok(v)); }\nfunction never() { return makeSchema((v, p) => bad('Invalid input: expected never', p)); }\nfunction undefinedType() { return makeSchema((v, p) => v === undefined ? ok(v) : bad('Expected undefined', p)); }\nfunction nullType() { return makeSchema((v, p) => v === null ? ok(v) : bad('Expected null', p)); }\nconst z = {\n  string, number, boolean, literal, array, object, union, record, any, unknown, never,\n  null: nullType, undefined: undefinedType, void: undefinedType,\n  enum: enumType, nativeEnum: enumType,\n  tuple: (items) => makeSchema((v, p) => Array.isArray(v) && v.length === (items || []).length && items.every((s, i) => s.safeParse(v[i]).success) ? ok(v) : bad('Invalid tuple', p)),\n  coerce: { string: (v) => String(v), number: (v) => Number(v), boolean: (v) => Boolean(v), date: (v) => new Date(v) },\n  ZodError, ZodIssueCode: { custom: 'custom', invalid_type: 'invalid_type', invalid_literal: 'invalid_literal' },\n};\n\n\nmodule.exports = z;\nmodule.exports.z = z;\nmodule.exports.default = z;\nmodule.exports.ZodError = ZodError;\n";
+const DSH_USER_INTERACTION_SHIM_ESM = "\nclass UserInteractionError extends Error {\n  constructor(message, code) { super(message || 'user interaction error'); this.name = 'UserInteractionError'; this.code = code || 'USER_INTERACTION_ERROR'; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'UserInteractionError' && typeof value.code === 'string'); }\n}\nconst USER_INTERACTION_CANCELLED = 'ASK_CANCELLED';\nclass UserInteractionService {\n  constructor(ctx) { this.ctx = ctx; this.name = 'userInteraction'; }\n  ask(request) {\n    if (this.ctx && this.ctx.userInteraction && typeof this.ctx.userInteraction.ask === 'function') return this.ctx.userInteraction.ask(request);\n    return Promise.reject(new UserInteractionError('user interaction is unavailable', 'ASK_UNAVAILABLE'));\n  }\n}\nUserInteractionService.inject = [];\nUserInteractionService.Config = {};\n\nexport { UserInteractionError, USER_INTERACTION_CANCELLED, UserInteractionService };\nexport default UserInteractionService;\n";
+const DSH_USER_INTERACTION_SHIM_CJS = "'use strict';\n\nclass UserInteractionError extends Error {\n  constructor(message, code) { super(message || 'user interaction error'); this.name = 'UserInteractionError'; this.code = code || 'USER_INTERACTION_ERROR'; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'UserInteractionError' && typeof value.code === 'string'); }\n}\nconst USER_INTERACTION_CANCELLED = 'ASK_CANCELLED';\nclass UserInteractionService {\n  constructor(ctx) { this.ctx = ctx; this.name = 'userInteraction'; }\n  ask(request) {\n    if (this.ctx && this.ctx.userInteraction && typeof this.ctx.userInteraction.ask === 'function') return this.ctx.userInteraction.ask(request);\n    return Promise.reject(new UserInteractionError('user interaction is unavailable', 'ASK_UNAVAILABLE'));\n  }\n}\nUserInteractionService.inject = [];\nUserInteractionService.Config = {};\n\nmodule.exports = UserInteractionService;\nmodule.exports.UserInteractionError = UserInteractionError;\nmodule.exports.USER_INTERACTION_CANCELLED = USER_INTERACTION_CANCELLED;\nmodule.exports.UserInteractionService = UserInteractionService;\nmodule.exports.default = UserInteractionService;\n";
+const DSH_COMPACT_SHIM_ESM = "\nclass ManualCompactionError extends Error {\n  constructor(message, code) { super(message || 'manual compaction failed'); this.name = 'ManualCompactionError'; this.code = code || 'busy'; }\n}\nclass CompactionEngine { constructor(ctx) { this.ctx = ctx; this.name = 'compaction'; } async compactNow() { throw new ManualCompactionError('manual compaction is unavailable in the sidecar', 'busy'); } }\nCompactionEngine.inject = [];\nCompactionEngine.Config = {};\n\nexport { ManualCompactionError, CompactionEngine };\nexport default CompactionEngine;\n";
+const DSH_COMPACT_SHIM_CJS = "'use strict';\n\nclass ManualCompactionError extends Error {\n  constructor(message, code) { super(message || 'manual compaction failed'); this.name = 'ManualCompactionError'; this.code = code || 'busy'; }\n}\nclass CompactionEngine { constructor(ctx) { this.ctx = ctx; this.name = 'compaction'; } async compactNow() { throw new ManualCompactionError('manual compaction is unavailable in the sidecar', 'busy'); } }\nCompactionEngine.inject = [];\nCompactionEngine.Config = {};\n\nmodule.exports = CompactionEngine;\nmodule.exports.ManualCompactionError = ManualCompactionError;\nmodule.exports.CompactionEngine = CompactionEngine;\nmodule.exports.default = CompactionEngine;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -2596,6 +2670,10 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-subagent', esm: DSH_SUBAGENT_SHIM_ESM, cjs: DSH_SUBAGENT_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-user-questions', esm: DSH_USER_QUESTIONS_SHIM_ESM, cjs: DSH_USER_QUESTIONS_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-session-store', esm: DSH_SESSION_STORE_SHIM_ESM, cjs: DSH_SESSION_STORE_SHIM_CJS, force: true, wildcard: true },
+  { name: 'zod', esm: ZOD_SHIM_ESM, cjs: ZOD_SHIM_CJS, force: false, wildcard: true },
+  { name: '@deepseek-ai/dsh-user-interaction', esm: DSH_USER_INTERACTION_SHIM_ESM, cjs: DSH_USER_INTERACTION_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-compact', esm: DSH_COMPACT_SHIM_ESM, cjs: DSH_COMPACT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-compaction', esm: DSH_COMPACT_SHIM_ESM, cjs: DSH_COMPACT_SHIM_CJS, force: true, wildcard: true },
 ];
 
 function installShimPackages(shadowDir) {
@@ -3013,6 +3091,40 @@ async function invokePlugin(params) {
   }
 }
 
+function createToolInvocationAgent(pluginId, toolName, params) {
+  const requestedId = params && typeof params.sessionId === 'string' && PLUGIN_ID_PATTERN.test(params.sessionId) ? params.sessionId : '';
+  if (requestedId && pluginHostStore.sessions.has(requestedId)) {
+    return { id: `sidecar-agent:${requestedId}`, session: pluginHostStore.sessions.get(requestedId), inject() {} };
+  }
+  const events = [];
+  const session = {
+    id: requestedId || `sidecar-session:${pluginId}:${toolName}`,
+    header: { cwd: process.cwd() },
+    meta: { cwd: process.cwd() },
+    createdAt: Date.now(),
+    append(type, data) {
+      if (events.length >= 512) events.shift();
+      const event = { type: String(type || 'event').slice(0, 80), seq: events.length + 1, time: Date.now(), data: JSON.parse(JSON.stringify(data === undefined ? null : data)) };
+      events.push(event);
+      return event;
+    },
+    get events() { return events.slice(); },
+    get seq() { return events.length; },
+    requestHeader() { return undefined; },
+    requestContext() { return undefined; },
+    deriveMessages() { return events.slice(); },
+  };
+  const agent = {
+    id: `sidecar-agent:${pluginId}:${toolName}`,
+    session,
+    inject() {},
+    requestHeader() { return undefined; },
+    requestContext() { return undefined; },
+  };
+  if (requestedId) pluginHostStore.sessions.set(requestedId, session);
+  return agent;
+}
+
 async function invokePluginTool(params) {
   const pluginId = params && typeof params.plugin === 'string' ? params.plugin : '';
   const toolName = params && typeof params.tool === 'string' ? params.tool : '';
@@ -3041,8 +3153,9 @@ async function invokePluginTool(params) {
       try { reason = guard({ callId: `sidecar-${Date.now()}`, name: toolName, arguments: args, signal: controller.signal }); } catch (error) { reason = String(error && error.message ? error.message : error); }
       if (typeof reason === 'string' && reason) throw codedError('PLUGIN_TOOL_DENIED', reason.slice(0, 300));
     }
+    const invocationAgent = createToolInvocationAgent(pluginId, toolName, params);
     const result = await withTimeout(
-      Promise.resolve().then(() => tool.execute(args, { signal: controller.signal, pluginId, tool: toolName, callId: `sidecar-${Date.now()}`, deferContext() {}, concludeTurn() {} })),
+      Promise.resolve().then(() => tool.execute(args, { signal: controller.signal, pluginId, tool: toolName, callId: `sidecar-${Date.now()}`, agent: invocationAgent, deferContext() {}, concludeTurn() {} })),
       runtime.meta.timeoutMs,
       'PLUGIN_TIMEOUT',
     );
