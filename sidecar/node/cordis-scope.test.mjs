@@ -805,3 +805,55 @@ export function apply(ctx) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('subprocess service runs ripgrep shim searches and reports collected output', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eta-subproc-'));
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(workspace, 'hello.txt'), 'first\nneedle line\n');
+  writePlugin(root, 'subproc.probe', {
+    'index.mjs': `import { rgPath } from '@vscode/ripgrep';
+export const inject = ['subprocess', 'tools'];
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'search_probe', description: 'probe subprocess', parameters: {},
+    async execute(args, exec) {
+      const run = (argv, maxBytes = 1024 * 1024) => {
+        const handle = ctx.subprocess.spawn({
+          argv, cwd: args.cwd, stdio: { stdin: 'ignore', stdout: { maxBytes }, stderr: { maxBytes: 4096 } }, graceMs: 100, signal: exec.signal,
+        });
+        return handle.done.then((outcome) => ({
+          outcome,
+          stdout: handle.collected.stdout.readFrom(0),
+          stderr: handle.collected.stderr.readFrom(0),
+        }));
+      };
+      return {
+        files: await run([rgPath, '--no-config', '--files', '--glob=*.txt']),
+        grep: await run([rgPath, '--no-config', '--json', '--regexp=needle']),
+        invalid: await run([rgPath, '--no-config', '--json', '--regexp=[']),
+        capped: await run([rgPath, '--no-config', '--json', '--regexp=needle'], 8),
+      };
+    },
+  });
+}`,
+  });
+  const sidecar = await startSidecar(root);
+  try {
+    const result = await sidecar.rpc('plugins.invokeTool', { plugin: 'subproc.probe', tool: 'search_probe', args: { cwd: workspace } });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.result.files.outcome.exitCode, 0);
+    assert.equal(result.result.files.stdout.text, 'hello.txt\n');
+    assert.equal(result.result.files.stdout.lossy, false);
+    assert.equal(result.result.grep.outcome.exitCode, 0);
+    assert.match(result.result.grep.stdout.text, /"type":"match"/);
+    assert.match(result.result.grep.stdout.text, /hello\.txt/);
+    assert.match(result.result.grep.stdout.text, /needle line/);
+    assert.equal(result.result.invalid.outcome.exitCode, 2);
+    assert.match(result.result.invalid.stderr.text, /regex parse error/i);
+    assert.equal(result.result.capped.stdout.lossy, true);
+  } finally {
+    await sidecar.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -74,7 +74,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'host']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'host']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload'];
 
 const nodeLogRing = [];
@@ -1062,6 +1062,7 @@ function createHostStore() {
     hostAgents: new Map(),
     hostSessions: new Map(),
     jobs: null,
+    subprocess: null,
     counter: 0,
   };
 }
@@ -1114,6 +1115,319 @@ function createHostServiceSnapshot(store = pluginHostStore) {
     },
   };
 }
+
+function createSidecarSubprocessService() {
+  let rgAvailable = null;
+  const RG_SENTINEL = '__eta_vscode_ripgrep__';
+  function systemRgAvailable() {
+    if (rgAvailable !== null) return rgAvailable;
+    if (process.env.ETA_SIDECAR_DISABLE_SYSTEM_RG === '1') { rgAvailable = false; return false; }
+    try {
+      const result = spawnSync('rg', ['--version'], { stdio: 'ignore', timeout: 3000 });
+      rgAvailable = result.status === 0;
+    } catch { rgAvailable = false; }
+    return rgAvailable;
+  }
+  function childEnvironment(extra) {
+    const env = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value === undefined) continue;
+      if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.toUpperCase().startsWith('DSH_')) continue;
+      env[key] = value;
+    }
+    if (extra && typeof extra === 'object') for (const [key, value] of Object.entries(extra)) if (value !== undefined) env[key] = String(value);
+    return env;
+  }
+  function expandBraces(pattern) {
+    const start = pattern.indexOf('{');
+    if (start < 0) return [pattern];
+    let depth = 0;
+    let end = -1;
+    for (let i = start; i < pattern.length; i += 1) {
+      if (pattern[i] === '{') depth += 1;
+      else if (pattern[i] === '}') { depth -= 1; if (depth === 0) { end = i; break; } }
+    }
+    if (end < 0) return [pattern];
+    const before = pattern.slice(0, start);
+    const inner = pattern.slice(start + 1, end);
+    const after = pattern.slice(end + 1);
+    const parts = [];
+    let level = 0;
+    let current = '';
+    for (const ch of inner) {
+      if (ch === '{') level += 1;
+      if (ch === '}') level -= 1;
+      if (ch === ',' && level === 0) { parts.push(current); current = ''; } else current += ch;
+    }
+    parts.push(current);
+    if (parts.length === 1) return expandBraces(before + '{' + inner + '}' + after);
+    return parts.flatMap((part) => expandBraces(before + part + after));
+  }
+  function compileGlobPart(pattern) {
+    let regex = '';
+    for (let i = 0; i < pattern.length; i += 1) {
+      const ch = pattern[i];
+      if (ch === '*') {
+        if (pattern[i + 1] === '*') {
+          i += 1;
+          if (pattern[i + 1] === '/') { i += 1; regex += '(?:.*/)?'; } else regex += '.*';
+        } else regex += '[^/]*';
+      } else if (ch === '?') regex += '[^/]';
+      else if (ch === '[') {
+        let j = i + 1;
+        if (pattern[j] === '!' || pattern[j] === '^') j += 1;
+        if (pattern[j] === ']') j += 1;
+        while (j < pattern.length && pattern[j] !== ']') j += 1;
+        if (j < pattern.length) { regex += pattern.slice(i, j + 1).replace(/^\[!/, '[^'); i = j; } else regex += '\\[';
+      } else if (ch === '\\' && i + 1 < pattern.length) {
+        i += 1;
+        regex += pattern[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      } else regex += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+    return new RegExp('^' + regex + '$');
+  }
+  function compileGlob(raw) {
+    const expanded = expandBraces(raw).map(compileGlobPart);
+    return (target) => expanded.some((regex) => regex.test(target));
+  }
+  function buildGlobRules(globs) {
+    return (globs || []).map((raw) => {
+      const neg = typeof raw === 'string' && raw.startsWith('!');
+      const pattern = neg ? String(raw).slice(1) : String(raw || '');
+      const basename = !pattern.includes('/');
+      const match = compileGlob(pattern);
+      return { neg, basename, test: (rel) => match(basename ? path.posix.basename(rel) : rel) };
+    });
+  }
+  function shouldKeepByGlobs(rules, hasPositive, rel) {
+    let state = !hasPositive;
+    for (const rule of rules) if (rule.test(rel)) state = !rule.neg;
+    return state;
+  }
+  function displayRel(cwd, abs) {
+    const rel = path.relative(cwd, abs);
+    return (rel || path.basename(abs)).split(path.sep).join('/');
+  }
+  async function walkFiles(root, options, onFile) {
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (options.cancelled && options.cancelled()) throw Object.assign(new Error('aborted'), { etaAborted: true });
+      if (entry.isSymbolicLink()) continue;
+      const abs = path.join(root, entry.name);
+      const rel = options.relativePath(abs);
+      if (entry.isDirectory()) {
+        if (!options.includeHidden && entry.name.startsWith('.')) continue;
+        if (options.skipDir && options.skipDir(rel)) continue;
+        await walkFiles(abs, options, onFile);
+      } else if (entry.isFile()) {
+        if (!options.includeHidden && entry.name.startsWith('.')) continue;
+        await onFile(abs, rel);
+      }
+    }
+  }
+  async function runBuiltinRg(argv, cwd, signal, isCancelled) {
+    const args = argv.slice(1);
+    let filesMode = false;
+    let jsonMode = false;
+    let sortModified = false;
+    let includeHidden = false;
+    let pattern = '';
+    const globs = [];
+    const targets = [];
+    let afterDash = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (arg === '--no-config') continue;
+      if (!afterDash && arg === '--') { afterDash = true; continue; }
+      if (afterDash || !arg.startsWith('-')) { targets.push(arg); continue; }
+      if (arg === '--files') filesMode = true;
+      else if (arg === '--json') jsonMode = true;
+      else if (arg === '--sort=modified') sortModified = true;
+      else if (arg === '--no-ignore') { /* filesystem search includes ignored files */ }
+      else if (arg === '--hidden') includeHidden = true;
+      else if (arg.startsWith('--regexp=')) pattern = arg.slice('--regexp='.length);
+      else if (arg === '--regexp' && i + 1 < args.length) pattern = args[++i];
+      else if (arg.startsWith('--glob=')) globs.push(arg.slice('--glob='.length));
+      else if (arg === '--glob' && i + 1 < args.length) globs.push(args[++i]);
+    }
+    const cancelled = () => (isCancelled && isCancelled()) || Boolean(signal && signal.aborted);
+    const rootTargets = targets.length > 0 ? targets : ['.'];
+    const rules = buildGlobRules(globs);
+    const hasPositive = rules.some((rule) => !rule.neg);
+    if (filesMode) {
+      const found = [];
+      for (const target of rootTargets) {
+        const absTarget = path.resolve(cwd, target);
+        let stat;
+        try { stat = await fs.promises.stat(absTarget); } catch (error) { return { exitCode: 2, signal: null, stdout: '', stderr: `rg: ${target}: ${error.code === 'ENOENT' ? 'No such file or directory' : error.message}\n` }; }
+        if (stat.isFile()) {
+          const rel = displayRel(cwd, absTarget);
+          if (shouldKeepByGlobs(rules, hasPositive, rel)) found.push({ abs: absTarget, rel, mtimeMs: stat.mtimeMs });
+        } else if (stat.isDirectory()) {
+          await walkFiles(absTarget, {
+            includeHidden: true,
+            relativePath: (abs) => displayRel(cwd, abs),
+            cancelled,
+            skipDir: (rel) => rules.some((rule) => rule.neg && rule.test(rel)),
+          }, async (abs, rel) => {
+            if (shouldKeepByGlobs(rules, hasPositive, rel)) {
+              let mtimeMs = 0;
+              try { mtimeMs = (await fs.promises.stat(abs)).mtimeMs; } catch {}
+              found.push({ abs, rel, mtimeMs });
+            }
+          });
+        }
+      }
+      if (cancelled()) return { exitCode: null, signal: 'SIGTERM', stdout: '', stderr: '' };
+      if (sortModified) found.sort((a, b) => a.mtimeMs - b.mtimeMs || a.rel.localeCompare(b.rel));
+      const stdout = found.length ? found.map((item) => item.rel).join('\n') + '\n' : '';
+      return { exitCode: found.length ? 0 : 1, signal: null, stdout, stderr: '' };
+    }
+    if (jsonMode) {
+      if (!pattern) return { exitCode: 2, signal: null, stdout: '', stderr: 'regex parse error: empty pattern\n' };
+      let regex;
+      let source = pattern;
+      let flags = '';
+      if (source.startsWith('(?i)')) { source = source.slice(4); flags = 'i'; }
+      try { regex = new RegExp(source, flags); } catch (error) { return { exitCode: 2, signal: null, stdout: '', stderr: `regex parse error: ${error.message}\n` }; }
+      const includeRules = buildGlobRules(globs);
+      const includePositive = includeRules.some((rule) => !rule.neg);
+      let linesOut = '';
+      let matchCount = 0;
+      const searchFile = async (abs, rel) => {
+        if (globs.length > 0 && !shouldKeepByGlobs(includeRules, includePositive, rel)) return;
+        let buf;
+        try { buf = await fs.promises.readFile(abs); } catch { return; }
+        if (buf.length === 0 || buf.subarray(0, Math.min(buf.length, 8192)).includes(0)) return;
+        const text = buf.toString('utf8');
+        const lines = text.split(/\r?\n/);
+        for (let index = 0; index < lines.length; index += 1) {
+          if (cancelled()) return;
+          const line = lines[index];
+          regex.lastIndex = 0;
+          if (!regex.test(line)) continue;
+          matchCount += 1;
+          linesOut += JSON.stringify({ type: 'match', data: { path: { text: rel }, lines: { text: line + '\n' }, line_number: index + 1 } }) + '\n';
+        }
+      };
+      for (const target of rootTargets) {
+        const absTarget = path.resolve(cwd, target);
+        let stat;
+        try { stat = await fs.promises.stat(absTarget); } catch (error) { return { exitCode: 2, signal: null, stdout: '', stderr: `rg: ${target}: ${error.code === 'ENOENT' ? 'No such file or directory' : error.message}\n` }; }
+        if (stat.isFile()) await searchFile(absTarget, displayRel(cwd, absTarget));
+        else if (stat.isDirectory()) {
+          await walkFiles(absTarget, {
+            includeHidden,
+            relativePath: (abs) => displayRel(cwd, abs),
+            cancelled,
+            skipDir: (rel) => path.posix.basename(rel) === '.git',
+          }, searchFile);
+        }
+      }
+      if (cancelled()) return { exitCode: null, signal: 'SIGTERM', stdout: '', stderr: '' };
+      return { exitCode: matchCount > 0 ? 0 : 1, signal: null, stdout: linesOut, stderr: '' };
+    }
+    return { exitCode: 2, signal: null, stdout: '', stderr: 'rg: unsupported builtin arguments\n' };
+  }
+  function spawnSubprocess(spec) {
+    if (!spec || !Array.isArray(spec.argv) || typeof spec.argv[0] !== 'string' || !spec.argv[0]) throw new Error('subprocess spawn requires argv');
+    if (spec.signal && spec.signal.aborted) { const error = new Error('subprocess aborted before spawn'); error.name = 'AbortError'; throw error; }
+    const argv = spec.argv.slice();
+    let builtin = false;
+    if (argv[0] === RG_SENTINEL) {
+      if (systemRgAvailable()) argv[0] = 'rg';
+      else builtin = true;
+    }
+    const cwd = typeof spec.cwd === 'string' && spec.cwd ? spec.cwd : process.cwd();
+    const stdio = spec.stdio && typeof spec.stdio === 'object' ? spec.stdio : {};
+    const outMax = stdio.stdout && Number.isFinite(stdio.stdout.maxBytes) && stdio.stdout.maxBytes >= 0 ? stdio.stdout.maxBytes : 2 * 1024 * 1024;
+    const errMax = stdio.stderr && Number.isFinite(stdio.stderr.maxBytes) && stdio.stderr.maxBytes >= 0 ? stdio.stderr.maxBytes : 64 * 1024;
+    const makeCollector = (limit) => {
+      const state = { buf: Buffer.alloc(0), lost: false };
+      return {
+        append(chunk) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+          const room = limit - state.buf.length;
+          if (room > 0) state.buf = Buffer.concat([state.buf, buf.subarray(0, room)]);
+          if (buf.length > Math.max(0, room)) state.lost = true;
+        },
+        readFrom(fromByte) {
+          const offset = Math.max(0, Number.isFinite(Number(fromByte)) ? Math.trunc(Number(fromByte)) : 0);
+          const slice = state.buf.subarray(Math.min(offset, state.buf.length));
+          return { text: slice.toString('utf8'), nextOffset: state.buf.length, lossy: state.lost };
+        },
+        get total() { return state.buf.length; },
+      };
+    };
+    const outCollector = makeCollector(outMax);
+    const errCollector = makeCollector(errMax);
+    let settled = false;
+    let resolveDone;
+    let rejectDone;
+    let child = null;
+    let killTimer = null;
+    let cancelled = false;
+    let abortHandler = null;
+    const done = new Promise((resolve, reject) => { resolveDone = resolve; rejectDone = reject; });
+    done.catch(() => {});
+    const finishResolve = (outcome) => {
+      if (settled) return;
+      settled = true;
+      if (abortHandler && spec.signal) spec.signal.removeEventListener('abort', abortHandler);
+      if (killTimer) clearTimeout(killTimer);
+      resolveDone(outcome);
+    };
+    const finishReject = (error) => {
+      if (settled) return;
+      settled = true;
+      if (abortHandler && spec.signal) spec.signal.removeEventListener('abort', abortHandler);
+      if (killTimer) clearTimeout(killTimer);
+      rejectDone(error);
+    };
+    const graceMs = Number.isFinite(Number(spec.graceMs)) && Number(spec.graceMs) > 0 ? Math.min(Number(spec.graceMs), 30000) : 1000;
+    const terminate = () => {
+      if (settled) return;
+      cancelled = true;
+      if (!child) return;
+      try { child.kill('SIGTERM'); } catch {}
+      if (!killTimer) killTimer = setTimeout(() => { try { if (child) child.kill('SIGKILL'); } catch {} }, graceMs);
+    };
+    const handle = {
+      pid: null,
+      done,
+      collected: { stdout: outCollector, stderr: errCollector },
+      terminate,
+      waitForExit() { return done.then(() => undefined, () => undefined); },
+    };
+    if (spec.signal) {
+      abortHandler = () => terminate();
+      spec.signal.addEventListener('abort', abortHandler, { once: true });
+    }
+    if (builtin) {
+      Promise.resolve().then(() => runBuiltinRg(argv, cwd, spec.signal, () => cancelled)).then((result) => {
+        outCollector.append(result.stdout || '');
+        errCollector.append(result.stderr || '');
+        finishResolve({ exitCode: result.exitCode, signal: result.signal });
+      }, (error) => finishReject(error));
+      return handle;
+    }
+    try {
+      child = spawn(argv[0], argv.slice(1), { cwd, env: childEnvironment(spec.env), stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      finishReject(error);
+      return handle;
+    }
+    handle.pid = child.pid || null;
+    child.stdout.on('data', (chunk) => outCollector.append(chunk));
+    child.stderr.on('data', (chunk) => errCollector.append(chunk));
+    child.on('error', (error) => finishReject(error));
+    child.on('close', (code, signal) => finishResolve({ exitCode: typeof code === 'number' ? code : null, signal: signal || null }));
+    return handle;
+  }
+  return { spawn: spawnSubprocess };
+}
+
 function createHostServiceAdapters(meta, store, trackDisposer) {
   const shared = store || pluginHostStore;
   const track = (disposer) => {
@@ -2234,7 +2548,8 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
   const jobRegistry = shared.jobs || (shared.jobs = createSidecarJobRegistry());
   const jobsService = jobRegistry.jobsFacade(trackDisposer);
   const tasksService = jobRegistry.tasksFacade(trackDisposer);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService };
+  const subprocessService = shared.subprocess || (shared.subprocess = createSidecarSubprocessService());
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -2717,7 +3032,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -3466,6 +3781,10 @@ const DSH_OUTPUT_RETENTION_SHIM_ESM = "\nconst encoder = new TextEncoder();\ncon
 const DSH_OUTPUT_RETENTION_SHIM_CJS = "'use strict';\n\nconst encoder = new TextEncoder();\nconst decoder = new TextDecoder();\nfunction assertBudget(value, name) {\n  if (!Number.isInteger(value) || value < 0) throw new Error(name + ' must be a non-negative integer');\n}\nfunction trimTrailingPartialUtf8(bytes) {\n  let i = bytes.length - 1;\n  while (i >= 0 && (bytes[i] & 0xc0) === 0x80 && bytes.length - i <= 3) i--;\n  if (i < 0) return bytes;\n  const lead = bytes[i];\n  const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 0;\n  if (expected === 0) return bytes;\n  return bytes.length - i < expected ? bytes.subarray(0, i) : bytes;\n}\nfunction trimLeadingContinuationUtf8(bytes) {\n  let i = 0;\n  while (i < bytes.length && (bytes[i] & 0xc0) === 0x80) i++;\n  return bytes.subarray(i);\n}\nfunction concat(chunks) {\n  let length = 0;\n  for (const chunk of chunks) length += chunk.length;\n  const out = new Uint8Array(length);\n  let offset = 0;\n  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length; }\n  return out;\n}\nclass ItemRetainer {\n  constructor(strategy) {\n    const maxItems = strategy && strategy.maxItems;\n    assertBudget(maxItems, 'maxItems');\n    this.maxItems = maxItems; this.items = []; this.seen = 0; this.omittedCount = 0;\n  }\n  push(item) {\n    this.seen++;\n    if (this.items.length < this.maxItems) { this.items.push(item); return { kept: true, truncated: false }; }\n    this.omittedCount++;\n    return { kept: false, truncated: true };\n  }\n  finish() {\n    const truncated = this.omittedCount > 0;\n    return { items: this.items.slice(), truncated, seen: this.seen, kept: this.items.length, omitted: truncated ? { kind: 'exact', count: this.omittedCount } : { kind: 'none' } };\n  }\n}\nclass TextRetainer {\n  constructor(strategy) {\n    const kind = strategy && strategy.kind;\n    if (kind === 'head') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = strategy.maxBytes; this.suffixCap = 0; }\n    else if (kind === 'tail') { assertBudget(strategy.maxBytes, 'maxBytes'); this.prefixCap = 0; this.suffixCap = strategy.maxBytes; }\n    else if (kind === 'headTail') { assertBudget(strategy.headBytes, 'headBytes'); assertBudget(strategy.tailBytes, 'tailBytes'); this.prefixCap = strategy.headBytes; this.suffixCap = strategy.tailBytes; }\n    else throw new Error('invalid text retention strategy');\n    this.prefixChunks = []; this.prefixHeld = 0; this.suffixChunks = []; this.suffixHeld = 0; this.total = 0;\n  }\n  omittedAt(total) {\n    const prefixLen = Math.min(total, this.prefixCap);\n    const suffixLen = Math.min(total - prefixLen, this.suffixCap);\n    return total - prefixLen - suffixLen;\n  }\n  push(chunk) {\n    const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;\n    const before = this.total; this.total += bytes.length;\n    const room = this.prefixCap - this.prefixHeld;\n    const take = Math.max(0, Math.min(room, bytes.length));\n    if (take > 0) { this.prefixChunks.push(bytes.subarray(0, take)); this.prefixHeld += take; }\n    if (this.suffixCap > 0) {\n      this.suffixChunks.push(bytes); this.suffixHeld += bytes.length;\n      let head = this.suffixChunks[0];\n      while (head !== undefined && this.suffixHeld - head.length >= this.suffixCap) {\n        this.suffixChunks.shift(); this.suffixHeld -= head.length; head = this.suffixChunks[0];\n      }\n      if (head !== undefined && this.suffixHeld > this.suffixCap) {\n        const excess = this.suffixHeld - this.suffixCap;\n        this.suffixChunks[0] = head.subarray(excess); this.suffixHeld -= excess;\n      }\n    }\n    return { kept: this.omittedAt(this.total) === this.omittedAt(before), truncated: this.omittedAt(this.total) > 0 };\n  }\n  finish() {\n    const prefixLen = Math.min(this.total, this.prefixCap);\n    const suffixLen = Math.min(this.total - prefixLen, this.suffixCap);\n    const prefix = concat(this.prefixChunks);\n    const suffix = concat(this.suffixChunks).subarray(this.suffixHeld - suffixLen);\n    const budgetOmitted = this.omittedAt(this.total);\n    const keptPrefix = budgetOmitted > 0 ? trimTrailingPartialUtf8(prefix) : prefix;\n    const keptSuffix = budgetOmitted > 0 ? trimLeadingContinuationUtf8(suffix) : suffix;\n    const text = budgetOmitted > 0 ? decoder.decode(keptPrefix) + decoder.decode(keptSuffix) : decoder.decode(concat([prefix, suffix]));\n    const omitted = this.total - keptPrefix.length - keptSuffix.length;\n    return { text, truncated: omitted > 0, omittedBytes: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' } };\n  }\n}\nfunction describeOmitted(omitted, unit) {\n  if (!omitted || omitted.kind === 'none') return '';\n  if (omitted.kind === 'exact') return 'Omitted ' + omitted.count + ' ' + unit + '.';\n  return 'More ' + unit + ' were omitted.';\n}\nfunction formatRetentionNotice(notice, recovery) {\n  return [describeOmitted(notice.omitted, notice.unit), recovery(notice)].filter((part) => part && part.length > 0).join(' ');\n}\nfunction truncateWithoutSplittingSurrogatePair(text, maxChars) {\n  if (text.length <= maxChars) return text;\n  const capped = text.slice(0, maxChars);\n  return /[\\uD800-\\uDBFF]$/.test(capped) ? capped.slice(0, -1) : capped;\n}\n\nmodule.exports = { ItemRetainer, TextRetainer, describeOmitted, formatRetentionNotice, truncateWithoutSplittingSurrogatePair };\nmodule.exports.default = module.exports;\n";
 const DSH_JOBS_SHIM_ESM = "\nfunction JobId(value) { return value; }\nconst JOB_ERROR_CODES = Object.freeze({\n  NOT_FOUND: 'JOB_NOT_FOUND', FOREIGN_SESSION: 'JOB_FOREIGN_SESSION', CONTROLLER_UNAVAILABLE: 'JOB_CONTROLLER_UNAVAILABLE',\n  LIMIT_REACHED: 'JOB_LIMIT_REACHED', STILL_RUNNING: 'JOB_STILL_RUNNING', INVALID_SPEC: 'JOB_INVALID_SPEC',\n});\nclass JobError extends Error {\n  constructor(message, code, options) {\n    super(message || 'job error');\n    this.name = 'JobError';\n    this.code = code || 'JOB_ERROR';\n    if (options && options.cause !== undefined) this.cause = options.cause;\n  }\n}\nclass JobRegistry {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'jobs'; }\n}\n\nexport { JobId, JobError, JOB_ERROR_CODES, JobRegistry };\nexport default JobRegistry;\n";
 const DSH_JOBS_SHIM_CJS = "'use strict';\n\nfunction JobId(value) { return value; }\nconst JOB_ERROR_CODES = Object.freeze({\n  NOT_FOUND: 'JOB_NOT_FOUND', FOREIGN_SESSION: 'JOB_FOREIGN_SESSION', CONTROLLER_UNAVAILABLE: 'JOB_CONTROLLER_UNAVAILABLE',\n  LIMIT_REACHED: 'JOB_LIMIT_REACHED', STILL_RUNNING: 'JOB_STILL_RUNNING', INVALID_SPEC: 'JOB_INVALID_SPEC',\n});\nclass JobError extends Error {\n  constructor(message, code, options) {\n    super(message || 'job error');\n    this.name = 'JobError';\n    this.code = code || 'JOB_ERROR';\n    if (options && options.cause !== undefined) this.cause = options.cause;\n  }\n}\nclass JobRegistry {\n  constructor(ctx, name) { this.ctx = ctx; this.name = name || 'jobs'; }\n}\n\nmodule.exports = { JobId, JobError, JOB_ERROR_CODES, JobRegistry };\nmodule.exports.default = JobRegistry;\n";
+const DSH_TIMEOUT_SHIM_ESM = "const MAX_TIMER_DELAY_MS = 2147483647;\nexport { MAX_TIMER_DELAY_MS };\nexport default { MAX_TIMER_DELAY_MS };\n";
+const DSH_TIMEOUT_SHIM_CJS = "'use strict';\nconst MAX_TIMER_DELAY_MS = 2147483647;\nmodule.exports = { MAX_TIMER_DELAY_MS };\nmodule.exports.default = module.exports;\n";
+const VSCODE_RIPGREP_SHIM_ESM = "const rgPath = \"__eta_vscode_ripgrep__\";\nexport { rgPath };\nexport default { rgPath };\n";
+const VSCODE_RIPGREP_SHIM_CJS = "'use strict';\nconst rgPath = \"__eta_vscode_ripgrep__\";\nmodule.exports = { rgPath };\nmodule.exports.default = module.exports;\n";
 const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-tools', esm: DSH_TOOLS_SHIM_ESM, cjs: DSH_TOOLS_SHIM_CJS, force: true, wildcard: true, subpaths: { './pipeline': { esm: DSH_TOOLS_PIPELINE_SHIM_ESM, cjs: DSH_TOOLS_PIPELINE_SHIM_CJS } } },
   { name: '@deepseek-ai/cordis', esm: CORDIS_SHIM_ESM, cjs: CORDIS_SHIM_CJS, force: true, wildcard: true },
@@ -3502,6 +3821,9 @@ const DSH_SHIM_PACKAGES = [
   { name: '@deepseek-ai/dsh-fs', esm: DSH_FS_SHIM_ESM, cjs: DSH_FS_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-output-retention', esm: DSH_OUTPUT_RETENTION_SHIM_ESM, cjs: DSH_OUTPUT_RETENTION_SHIM_CJS, force: true, wildcard: true },
   { name: '@deepseek-ai/dsh-jobs', esm: DSH_JOBS_SHIM_ESM, cjs: DSH_JOBS_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-timeout', esm: DSH_TIMEOUT_SHIM_ESM, cjs: DSH_TIMEOUT_SHIM_CJS, force: true, wildcard: true },
+  { name: '@deepseek-ai/dsh-retention', esm: DSH_OUTPUT_RETENTION_SHIM_ESM, cjs: DSH_OUTPUT_RETENTION_SHIM_CJS, force: true, wildcard: true },
+  { name: '@vscode/ripgrep', esm: VSCODE_RIPGREP_SHIM_ESM, cjs: VSCODE_RIPGREP_SHIM_CJS, force: true, wildcard: true },
   { name: 'diff', esm: DIFF_SHIM_ESM, cjs: DIFF_SHIM_CJS, force: false, wildcard: true },
 ];
 
