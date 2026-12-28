@@ -4863,13 +4863,61 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     }
     return headers;
   };
-  const sidecarExtraWorkspaces = new Map();
-  const sidecarWorkspaceTitles = new Map();
-  const sidecarRemovedWorkspaces = new Set();
-  const sidecarArchivedSessions = new Set();
-  const sidecarPinnedSessions = new Set();
-  const sidecarWorkspaceOrder = [];
-  const sidecarWorkspaceSessions = (cwd) => sessionHeaderList().filter((header) => (typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd()) === cwd);
+  const workspaceState = shared.workspaceState || (shared.workspaceState = {
+    extraWorkspaces: new Map(),
+    titles: new Map(),
+    removed: new Set(),
+    archived: new Set(),
+    pinned: new Set(),
+    order: [],
+    detached: new Map(),
+    owners: new Map(),
+    environments: new Map(),
+  });
+  const sidecarExtraWorkspaces = workspaceState.extraWorkspaces;
+  const sidecarWorkspaceTitles = workspaceState.titles;
+  const sidecarRemovedWorkspaces = workspaceState.removed;
+  const sidecarArchivedSessions = workspaceState.archived;
+  const sidecarPinnedSessions = workspaceState.pinned;
+  const sidecarWorkspaceOrder = workspaceState.order;
+  const sidecarWorkspaceDetached = workspaceState.detached;
+  const sidecarWorkspaceOwners = workspaceState.owners;
+  const sidecarEnvironments = workspaceState.environments;
+  const workspaceEnvId = (cwd) => 'env:workspace:' + cwd;
+  const isoTime = (value) => new Date(Number.isFinite(Number(value)) ? Number(value) : Date.now()).toISOString();
+  const workspaceExtra = (cwd, create = false) => {
+    let extra = sidecarExtraWorkspaces.get(cwd);
+    if (!extra && create) {
+      extra = { createdAt: Date.now(), attached: new Set(), order: [] };
+      sidecarExtraWorkspaces.set(cwd, extra);
+    }
+    if (extra) {
+      if (!(extra.attached instanceof Set)) extra.attached = new Set(Array.isArray(extra.attached) ? extra.attached : []);
+      if (!Array.isArray(extra.order)) extra.order = [];
+    }
+    return extra;
+  };
+  const sidecarWorkspaceSessions = (cwd) => {
+    const extra = workspaceExtra(cwd, false);
+    const detached = sidecarWorkspaceDetached.get(cwd);
+    const attached = extra && extra.attached instanceof Set ? extra.attached : null;
+    const headers = sessionHeaderList().filter((header) => {
+      const inWorkspace = (typeof header.cwd === 'string' && header.cwd ? header.cwd : process.cwd()) === cwd || Boolean(attached && attached.has(String(header.id)));
+      return inWorkspace && !(detached && detached.has(String(header.id)));
+    });
+    if (extra && extra.order.length > 0) {
+      const order = extra.order;
+      headers.sort((left, right) => {
+        const li = order.indexOf(String(left.id));
+        const ri = order.indexOf(String(right.id));
+        if (li === -1 && ri === -1) return 0;
+        if (li === -1) return 1;
+        if (ri === -1) return -1;
+        return li - ri;
+      });
+    }
+    return headers;
+  };
   const sidecarWorkspaceRows = () => {
     const root = path.resolve(os.homedir());
     const groups = new Map();
@@ -4883,25 +4931,148 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       if (!extra.createdAt) extra.createdAt = Date.now();
     }
     if (groups.size === 0) groups.set(root, []);
-    const rows = Array.from(groups.entries()).map(([cwd, headers]) => {
+    const rows = Array.from(groups.entries()).map(([cwd, _headers]) => {
+      const headers = sidecarWorkspaceSessions(cwd);
       const times = headers.map((header) => Number(header.createdAt)).filter((value) => Number.isFinite(value));
-      const extra = sidecarExtraWorkspaces.get(cwd) || {};
+      const extra = workspaceExtra(cwd, false) || {};
       const createdAt = extra.createdAt || (times.length ? Math.min(...times) : Date.now());
       const updatedAt = extra.updatedAt || (times.length ? Math.max(...times) : createdAt);
-      return {
+      const row = {
         id: 'workspace:' + cwd,
-        title: sidecarWorkspaceTitles.get(cwd) || path.basename(cwd) || cwd,
-        path: cwd,
-        sessionIds: headers.map((header) => String(header.id)),
-        createdAt,
-        updatedAt,
+        get defaultEnvironmentId() { return workspaceEnvId(cwd); },
+        get title() { return sidecarWorkspaceTitles.get(cwd) || extra.title || path.basename(cwd) || cwd; },
+        get path() { return cwd; },
+        get sessionIds() { return sidecarWorkspaceSessions(cwd).map((header) => String(header.id)); },
+        get createdAt() { return createdAt; },
+        get updatedAt() { return extra.updatedAt || updatedAt; },
         getSessionHeaders() { return sidecarWorkspaceSessions(cwd); },
+        async setTitle(title) {
+          const next = String(title === undefined || title === null ? '' : title);
+          sidecarWorkspaceTitles.set(cwd, next);
+          const e = workspaceExtra(cwd, true);
+          e.title = next;
+          e.updatedAt = Date.now();
+        },
+        async attachSession(sessionId) {
+          const id = String(sessionId === undefined || sessionId === null ? '' : sessionId);
+          if (!id) throw codedError('WORKSPACE_SESSION_INVALID', 'session id is required');
+          const known = shared.sessions.has(id) || shared.hostSessions.has(id) || sessionHeaderList().some((header) => String(header.id) === id);
+          if (!known) throw codedError('WORKSPACE_SESSION_UNKNOWN', `unknown session: ${id}`);
+          const owner = sidecarWorkspaceOwners.get(id);
+          if (owner && owner !== cwd) throw codedError('WORKSPACE_SESSION_OWNED', `session ${id} is already attached to another workspace`);
+          const e = workspaceExtra(cwd, true);
+          sidecarWorkspaceOwners.set(id, cwd);
+          e.attached.add(id);
+          const detached = sidecarWorkspaceDetached.get(cwd);
+          if (detached) detached.delete(id);
+          if (!e.order.includes(id)) e.order.unshift(id);
+          e.updatedAt = Date.now();
+        },
+        async insertSessionBefore(sessionId, beforeSessionId) {
+          const id = String(sessionId === undefined || sessionId === null ? '' : sessionId);
+          const before = beforeSessionId === undefined || beforeSessionId === null ? '' : String(beforeSessionId);
+          const e = workspaceExtra(cwd, true);
+          const ids = sidecarWorkspaceSessions(cwd).map((header) => String(header.id));
+          if (!ids.includes(id)) throw codedError('WORKSPACE_SESSION_UNKNOWN', `session ${id} is not in this workspace`);
+          if (before && !ids.includes(before)) throw codedError('WORKSPACE_SESSION_UNKNOWN', `anchor ${before} is not in this workspace`);
+          const current = e.order.length ? e.order.filter((item) => ids.includes(item)) : ids.slice();
+          for (const item of ids) if (!current.includes(item)) current.push(item);
+          const from = current.indexOf(id);
+          if (from >= 0) current.splice(from, 1);
+          if (before) current.splice(current.indexOf(before), 0, id);
+          else current.push(id);
+          e.order = current;
+          e.updatedAt = Date.now();
+        },
+        async detachSession(sessionId) {
+          const id = String(sessionId === undefined || sessionId === null ? '' : sessionId);
+          if (!id) return;
+          const e = workspaceExtra(cwd, true);
+          e.attached.delete(id);
+          e.order = e.order.filter((item) => item !== id);
+          let detached = sidecarWorkspaceDetached.get(cwd);
+          if (!detached) { detached = new Set(); sidecarWorkspaceDetached.set(cwd, detached); }
+          detached.add(id);
+          if (sidecarWorkspaceOwners.get(id) === cwd) sidecarWorkspaceOwners.delete(id);
+          e.updatedAt = Date.now();
+        },
+        async dispose() {
+          sidecarRemovedWorkspaces.add(row.id);
+          sidecarExtraWorkspaces.delete(cwd);
+          return true;
+        },
       };
+      return row;
     }).filter((row) => !sidecarRemovedWorkspaces.has(row.id));
+    if (sidecarWorkspaceOrder.length > 0) {
+      rows.sort((left, right) => {
+        const li = sidecarWorkspaceOrder.indexOf(String(left.id));
+        const ri = sidecarWorkspaceOrder.indexOf(String(right.id));
+        if (li === -1 && ri === -1) return 0;
+        if (li === -1) return 1;
+        if (ri === -1) return -1;
+        return li - ri;
+      });
+    }
     return rows;
   };
   const sidecarWorkspaces = () => sidecarWorkspaceRows();
+  const workspaceEnvironments = {
+    get(id) {
+      const key = String(id === undefined || id === null ? '' : id);
+      const cwd = key.startsWith('env:workspace:') ? key.slice('env:workspace:'.length) : '';
+      if (!cwd || !sidecarWorkspaces().some((row) => row.path === cwd)) return undefined;
+      const extra = workspaceExtra(cwd, false) || {};
+      const row = sidecarWorkspaces().find((item) => item.path === cwd);
+      const stored = sidecarEnvironments.get(key);
+      const resources = stored && Array.isArray(stored.resources) && stored.resources.length > 0 ? stored.resources : [{ kind: 'dir', path: cwd }];
+      return { id: key, resources, createdAt: isoTime(extra.createdAt || (row && row.createdAt)), updatedAt: isoTime(stored && stored.updatedAt ? stored.updatedAt : (extra.updatedAt || extra.createdAt || Date.now())) };
+    },
+    require(id) {
+      const value = workspaceEnvironments.get(id);
+      if (!value) throw codedError('ENVIRONMENT_UNKNOWN', `unknown environment: ${id}`);
+      return value;
+    },
+    mainDirectory(id) {
+      const env = workspaceEnvironments.require(id);
+      const first = env.resources.find((resource) => resource && resource.kind === 'dir' && typeof resource.path === 'string');
+      if (!first) throw codedError('ENVIRONMENT_UNKNOWN', `environment has no main directory: ${id}`);
+      return first.path;
+    },
+    async setResources(id, resources) {
+      const env = workspaceEnvironments.require(id);
+      if (!Array.isArray(resources) || resources.length === 0) throw codedError('ENVIRONMENT_RESOURCES_INVALID', 'environment requires at least one directory');
+      const next = [];
+      const seen = new Set();
+      for (const resource of resources) {
+        if (!resource || resource.kind !== 'dir' || typeof resource.path !== 'string' || !path.isAbsolute(resource.path) || resource.path.includes('\0')) throw codedError('ENVIRONMENT_RESOURCES_INVALID', 'environment resource must be an absolute directory');
+        let canonical = resource.path;
+        try {
+          const existing = env.resources.some((item) => item && item.path === resource.path);
+          if (!existing) canonical = fs.realpathSync(resource.path);
+          if (!fs.statSync(canonical).isDirectory()) throw new Error('not directory');
+        } catch { throw codedError('ENVIRONMENT_RESOURCES_INVALID', `directory is unavailable: ${resource.path}`); }
+        if (seen.has(canonical)) throw codedError('ENVIRONMENT_RESOURCES_INVALID', `duplicate directory: ${canonical}`);
+        seen.add(canonical);
+        next.push({ kind: 'dir', path: canonical });
+      }
+      sidecarEnvironments.set(String(id), { resources: next, updatedAt: Date.now() });
+      return workspaceEnvironments.require(id);
+    },
+    async unavailable(resources) {
+      const bad = [];
+      for (const resource of Array.isArray(resources) ? resources : []) {
+        if (!resource || resource.kind !== 'dir' || typeof resource.path !== 'string') { bad.push(resource); continue; }
+        try {
+          const st = fs.statSync(resource.path);
+          if (!st.isDirectory()) bad.push(resource);
+        } catch { bad.push(resource); }
+      }
+      return bad;
+    },
+  };
   const workspaceRegistryService = {
+    environments: workspaceEnvironments,
     get archivedSessionIds() { return [...sidecarArchivedSessions]; },
     get pinnedSessionIds() { return [...sidecarPinnedSessions].reverse(); },
     list() { return sidecarWorkspaces(); },
@@ -4910,6 +5081,85 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       return sidecarWorkspaces().find((workspace) => workspace.id === key);
     },
     has(id) { return Boolean(workspaceRegistryService.get(id)); },
+    async create(rawPath, title) {
+      if (typeof rawPath !== 'string' || !rawPath.trim()) throw codedError('WORKSPACE_PATH_INVALID', 'workspace path is required');
+      let canonical;
+      try {
+        const resolved = path.resolve(rawPath);
+        const st = fs.statSync(resolved);
+        if (!st.isDirectory()) throw new Error('not directory');
+        canonical = fs.realpathSync(resolved);
+      } catch {
+        throw codedError('WORKSPACE_PATH_INVALID', `workspace directory is unavailable: ${rawPath}`);
+      }
+      const id = 'workspace:' + canonical;
+      sidecarRemovedWorkspaces.delete(id);
+      const extra = workspaceExtra(canonical, true);
+      if (!sidecarWorkspaceOrder.includes(id)) sidecarWorkspaceOrder.unshift(id);
+      if (typeof title === 'string' && title) { sidecarWorkspaceTitles.set(canonical, title); extra.title = title; }
+      extra.updatedAt = Date.now();
+      return workspaceRegistryService.get(id);
+    },
+    async initializeDefault(resolveDirectory) {
+      if (sidecarWorkspaces().length > 0) return sidecarWorkspaces()[0];
+      const directory = typeof resolveDirectory === 'function' ? await resolveDirectory() : os.homedir();
+      return await workspaceRegistryService.create(directory);
+    },
+    async delete(id) {
+      const key = String(id === undefined || id === null ? '' : id);
+      const row = workspaceRegistryService.get(key) || sidecarWorkspaces().find((item) => item.path === key);
+      if (!row) return false;
+      sidecarRemovedWorkspaces.add(row.id);
+      sidecarExtraWorkspaces.delete(row.path);
+      const index = sidecarWorkspaceOrder.indexOf(row.id);
+      if (index >= 0) sidecarWorkspaceOrder.splice(index, 1);
+      return true;
+    },
+    async insertBefore(id, beforeId) {
+      const key = String(id === undefined || id === null ? '' : id);
+      const ids = sidecarWorkspaces().map((row) => String(row.id));
+      if (!ids.includes(key)) throw codedError('WORKSPACE_NOT_FOUND', `unknown workspace: ${key}`);
+      const before = beforeId === undefined || beforeId === null ? '' : String(beforeId);
+      if (before && !ids.includes(before)) throw codedError('WORKSPACE_NOT_FOUND', `unknown workspace: ${before}`);
+      const order = sidecarWorkspaceOrder.length ? sidecarWorkspaceOrder.filter((item) => ids.includes(item)) : ids.slice();
+      for (const item of ids) if (!order.includes(item)) order.push(item);
+      const at = order.indexOf(key);
+      if (at >= 0) order.splice(at, 1);
+      if (before) order.splice(order.indexOf(before), 0, key); else order.push(key);
+      sidecarWorkspaceOrder.splice(0, sidecarWorkspaceOrder.length, ...order);
+      return order;
+    },
+    async resolveByPath(rawPath) {
+      if (typeof rawPath !== 'string' || !rawPath) return undefined;
+      let canonical = path.resolve(rawPath);
+      try { canonical = fs.realpathSync(canonical); } catch {}
+      return sidecarWorkspaces().find((row) => row.path === canonical);
+    },
+    async findByMainDirectory(rawPath) {
+      const row = await workspaceRegistryService.resolveByPath(rawPath);
+      return row ? [row] : [];
+    },
+    resolveBySession(sessionId) {
+      const id = String(sessionId === undefined || sessionId === null ? '' : sessionId);
+      return sidecarWorkspaces().find((row) => row.sessionIds.includes(id));
+    },
+    async archiveSession(sessionId) { const id = String(sessionId || ''); if (id) sidecarArchivedSessions.add(id); },
+    async unarchiveSession(sessionId) { const id = String(sessionId || ''); sidecarArchivedSessions.delete(id); },
+    async pinSession(sessionId) { const id = String(sessionId || ''); if (id) { sidecarPinnedSessions.delete(id); sidecarPinnedSessions.add(id); } },
+    async unpinSession(sessionId) { const id = String(sessionId || ''); sidecarPinnedSessions.delete(id); },
+    async archiveAllSessions(workspaceId) {
+      const row = workspaceRegistryService.get(workspaceId);
+      if (!row) return undefined;
+      const ids = row.sessionIds.slice();
+      for (const id of ids) sidecarArchivedSessions.add(id);
+      return ids;
+    },
+    async deleteSession(sessionId) {
+      const id = String(sessionId || '');
+      if (!id) return [];
+      for (const row of sidecarWorkspaces()) { try { await row.detachSession?.(id); } catch {} }
+      return [id];
+    },
   };
   const sessionQueryEventText = (event) => {
     const data = event && event.data !== undefined ? event.data : event;
