@@ -55,6 +55,17 @@ class BuiltinCompositionSingletonServiceTest {
         }
     }
 
+    @Test fun `builtin catalog lists native plugins and toggles them through patch layers`() {
+        val catalog = BuiltinPlugins.catalog(defaults)
+        assertTrue(catalog.any { it.implementationId == "core.execution.android" && it.enabled })
+        val target = catalog.first { it.implementationId == "core.compaction" }
+        val disabled = BuiltinPlugins.withEnabled(defaults, target.instanceId, false)
+        val afterDisable = BuiltinPlugins.catalog(disabled).first { it.instanceId == target.instanceId }
+        assertEquals(false, afterDisable.enabled)
+        val enabledAgain = BuiltinPlugins.withEnabled(disabled, target.instanceId, true)
+        assertEquals(true, BuiltinPlugins.catalog(enabledAgain).first { it.instanceId == target.instanceId }.enabled)
+    }
+
     @Test fun `save rejects conflict without overwriting the last valid composition`() = withCompositionState { context ->
         val store = SharedPreferencesPluginStateStore(context)
         store.setBuiltinComposition(defaults)

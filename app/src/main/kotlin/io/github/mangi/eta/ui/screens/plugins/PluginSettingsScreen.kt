@@ -284,6 +284,7 @@ internal fun PluginSettingsScreen(
     var registryDownloadJob by remember { mutableStateOf<Job?>(null) }
     var rollbackTarget by remember { mutableStateOf<io.github.mangi.eta.plugin.EtapRollbackSelection?>(null) }
     var rollbackInProgress by remember { mutableStateOf(false) }
+    var builtinCatalog by remember { mutableStateOf<List<io.github.mangi.eta.plugin.builtin.BuiltinPlugins.CatalogItem>>(emptyList()) }
     var compositionDraft by remember { mutableStateOf("") }
     var compositionDialog by remember { mutableStateOf(false) }
     var compositionSaving by remember { mutableStateOf(false) }
@@ -308,6 +309,7 @@ internal fun PluginSettingsScreen(
         compositionDraft = io.github.mangi.eta.plugin.PluginCompositionCodec.encode(
             EtaKernel.builtinComposition(), pretty = true,
         )
+        builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
         registryIndexes = SettingsDataStore.etapMarketIndexes()
         registrySelectedUrl = registryIndexes.firstOrNull { it.enabled }?.url.orEmpty()
         publisherTrustKeys = PersistentEtapPublisherTrustStore(context).all()
@@ -1347,6 +1349,7 @@ internal fun PluginSettingsScreen(
                                     compositionSaving = false
                                     if (failure == null) {
                                         compositionDialog = false
+                                        builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
                                         Toast.makeText(context, context.getString(R.string.plugins_composition_saved), Toast.LENGTH_SHORT).show()
                                     } else {
                                         Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
@@ -1686,6 +1689,41 @@ internal fun PluginSettingsScreen(
                     onSearchQueryChange = { registrySearchQuery = it },
                     publisherStates = registryPublisherStates,
                 )
+            }
+        }
+
+        if (!marketOnly) item(key = "plugins_builtin_catalog") {
+            SmallTitle(stringResource(R.string.plugins_builtin_catalog))
+            EtaPreferenceGroup {
+                EtaArrowPreference(
+                    title = stringResource(R.string.plugins_builtin_catalog),
+                    summary = stringResource(R.string.plugins_builtin_catalog_summary),
+                    onClick = {
+                        builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
+                    },
+                )
+                builtinCatalog.forEach { item ->
+                    EtaSwitchPreference(
+                        title = item.name + " · " + item.version,
+                        summary = item.description,
+                        checked = item.enabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                val failure = withContext(Dispatchers.IO) {
+                                    runCatching { EtaKernel.setBuiltinPluginEnabled(item.instanceId, enabled) }.exceptionOrNull()
+                                }
+                                builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
+                                if (failure != null) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.plugins_builtin_catalog_failed) + ": " + (failure.message ?: failure.javaClass.simpleName),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
 

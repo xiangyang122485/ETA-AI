@@ -512,6 +512,17 @@ internal object EtaKernel {
         }.getOrNull() ?: BuiltinPlugins.defaultComposition
     }
 
+    /** 插件页“内置插件目录”：列出全部内置插件实例及其当前启用状态。 */
+    internal fun builtinPluginCatalog(): List<BuiltinPlugins.CatalogItem> =
+        BuiltinPlugins.catalog(builtinComposition())
+
+    /** 切换一个内置插件实例的启用状态并保存组合；下次内核启动生效。 */
+    internal fun setBuiltinPluginEnabled(instanceId: String, enabled: Boolean): Boolean {
+        val next = BuiltinPlugins.withEnabled(builtinComposition(), instanceId, enabled)
+        saveBuiltinComposition(PluginCompositionCodec.encode(next, pretty = true))
+        return true
+    }
+
     internal fun saveBuiltinComposition(json: String) {
         PluginCompositionCodec.decode(json)
         val context = applicationContext ?: throw PluginException(

@@ -3440,6 +3440,11 @@
   <string name="plugins_trust_revoked">信任已撤销</string>
   <string name="plugins_tap_to_revoke">点击撤销信任</string>
   <string name="plugins_trust_key">信任此密钥</string>
+  <string name="plugins_builtin_catalog">内置插件目录</string>
+  <string name="plugins_builtin_catalog_summary">Eta 原生功能与服务也是插件：关闭内置插件即可关闭对应原生能力，重启后生效。</string>
+  <string name="plugins_builtin_catalog_enabled">已启用 · 重启后生效</string>
+  <string name="plugins_builtin_catalog_disabled">已关闭 · 重启后生效</string>
+  <string name="plugins_builtin_catalog_failed">切换内置插件失败</string>
   <string name="plugins_builtin_composition">内置插件组合</string>
   <string name="plugins_builtin_composition_summary">编辑实例 ID、内置实现 ID、启用状态、配置和依赖绑定；不接受权限字段，修改将在下次内核启动时生效。</string>
   <string name="plugins_composition_json">组合配置 JSON</string>

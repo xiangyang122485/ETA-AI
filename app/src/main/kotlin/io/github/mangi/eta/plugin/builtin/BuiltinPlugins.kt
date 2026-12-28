@@ -142,6 +142,66 @@ internal object BuiltinPlugins {
         return composition.copy(base = composition.base + missing)
     }
 
+    /** 内置插件目录投影：给插件页展示名称、说明、能力与启用状态。 */
+    data class CatalogItem(
+        val instanceId: String,
+        val implementationId: String,
+        val name: String,
+        val version: String,
+        val description: String,
+        val capabilities: Set<String>,
+        val enabled: Boolean,
+        val essential: Boolean,
+        val config: Map<String, Any?>,
+    )
+
+    private val descriptions = mapOf(
+        CoreReflectionPlugin.manifest.id to "运行失败后的反思注入策略；关闭后回落到内核默认行为。",
+        CoreCompactionPlugin.manifest.id to "上下文压缩的工具账本与摘要预算；关闭后使用默认预算。",
+        CorePromptPlugin.manifest.id to "核心提示词策略；关闭后使用内核默认提示词。",
+        CoreAndroidExecutionEnvironment.ID to "Android 原生终端、Shell 与 MCP 进程执行环境。",
+        CoreLinuxExecutionEnvironment.ID to "Linux 用户态终端、Shell 与 MCP 进程执行环境。",
+        CoreMultimodalProvidersPlugin.ID to "生图、生视频、生音频等原生多模态服务商通道。",
+    )
+
+    fun catalog(composition: PluginCompositionSpec): List<CatalogItem> {
+        val resolved = runCatching { PluginComposition.resolve(composition, implementations) }
+            .getOrElse { return emptyList() }
+        return resolved.entries.map { entry ->
+            val manifest = entry.manifest
+            CatalogItem(
+                instanceId = entry.instanceId.value,
+                implementationId = entry.implementationId,
+                name = manifest.name,
+                version = manifest.version,
+                description = descriptions[entry.implementationId]
+                    ?: "原生内置能力插件；关闭后该能力不再注册到内核。",
+                capabilities = manifest.capabilities,
+                enabled = entry.enabled,
+                essential = manifest.essential,
+                config = entry.config,
+            )
+        }
+    }
+
+    /** 追加一层 Patch 切换内置实例，不删除 base 声明；校验冲突/未知目标后返回新组合。 */
+    fun withEnabled(
+        composition: PluginCompositionSpec,
+        instanceId: String,
+        enabled: Boolean,
+    ): PluginCompositionSpec {
+        val resolved = PluginComposition.requireValid(composition, implementations)
+        val entry = resolved.firstOrNull { it.instanceId.value == instanceId }
+            ?: error("unknown builtin plugin instance: $instanceId")
+        val layer = PluginCompositionLayer(
+            id = "builtin-toggle-" + (composition.layers.size + 1),
+            operations = listOf(PluginCompositionOperation.Patch(entry.instanceId, entry.config, enabled)),
+        )
+        val next = composition.copy(layers = composition.layers + layer)
+        validateComposition(next)
+        return next
+    }
+
     internal fun validateComposition(composition: PluginCompositionSpec): List<PluginCompositionEntry> {
         val resolved = PluginComposition.requireValid(composition, implementations)
         val conflicts = resolved.filter { it.enabled && it.implementationId in singletonServiceImplementations }
