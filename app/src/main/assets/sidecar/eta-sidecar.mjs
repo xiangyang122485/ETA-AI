@@ -3487,6 +3487,15 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
       if (!stored) throw codedError('ATTACHMENT_NOT_FOUND', `attachment not found: ${id}`);
       return { ref: cloneJson(stored.ref), data: new Uint8Array(stored.data) };
     },
+    async readImageRequest(refOrId) {
+      const rawRef = refOrId && typeof refOrId === 'object' && refOrId.attachment ? refOrId.attachment : refOrId;
+      const id = safeAttachmentId(rawRef);
+      if (!id) throw codedError('ATTACHMENT_NOT_FOUND', 'attachment reference is invalid');
+      const stored = loadAttachment(id);
+      if (!stored) throw codedError('ATTACHMENT_NOT_FOUND', `attachment not found: ${id}`);
+      const ref = cloneJson(stored.ref);
+      return { variantId: 'imgv_' + id.slice(4, 16), attachment: ref, data: new Uint8Array(stored.data), mediaType: ref.mediaType, bytes: ref.bytes, width: ref.width, height: ref.height, depth: 'uchar', space: 'srgb', hasAlpha: ref.mediaType === 'image/png' || ref.mediaType === 'image/webp' };
+    },
     get(id) {
       const safe = safeAttachmentId(id);
       if (!safe) return null;
@@ -5982,7 +5991,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         },
         renderPrompt(assembly) {
           if (!assembly || !Array.isArray(assembly.sections)) return '';
-          return assembly.sections.map((section) => String(section.text || '')).filter(Boolean).join('\n\n');
+          return assembly.sections.map((section) => String(section.text || '')).filter(Boolean).join('\\n\\n');
         },
       };
     }
@@ -7115,6 +7124,401 @@ class PiAiAdapter {
     return profile && profile.retryPolicy;
   }
 
+  async resolveImageBlock(block) {
+    if (!block || block.offloaded) return null;
+    const ref = block.attachment || block;
+    if (block.data && typeof block.data === 'string' && block.mimeType) return { mediaType: block.mimeType, data: block.data };
+    let store;
+    try { if (this.options && typeof this.options.resolveAttachments === 'function') store = this.options.resolveAttachments(); } catch {}
+    if (store && typeof store.readImage === 'function') {
+      try {
+        const stored = await store.readImage(ref);
+        const bytes = stored && stored.data ? stored.data : null;
+        if (bytes && bytes.length > 0) {
+          let b64 = '';
+          if (typeof Buffer !== 'undefined') b64 = Buffer.from(bytes).toString('base64');
+          else { let binary = ''; for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]); b64 = btoa(binary); }
+          const meta = (stored && stored.ref) || ref || {};
+          return { mediaType: meta.mediaType || ref.mediaType || block.mimeType || 'image/png', data: b64 };
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  async *anthropicStream(options, model, endpoint, headers) {
+    const self = this;
+    const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai anthropic bridge failed') } } });
+    const systemParts = [];
+    if (typeof options.system === 'string' && options.system) systemParts.push(options.system);
+    const messages = [];
+    let toolUseCount = 0;
+    const pushMessage = (role, parts) => {
+      if (!parts || parts.length === 0) return;
+      const last = messages[messages.length - 1];
+      if (last && last.role === role) last.content = last.content.concat(parts);
+      else messages.push({ role, content: parts.slice() });
+    };
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || !message.role) continue;
+      if (message.role === 'system' || message.role === 'developer') {
+        for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'text' && block.text) systemParts.push(String(block.text));
+        if (typeof message.content === 'string' && message.content) systemParts.push(message.content);
+      } else if (message.role === 'user') {
+        const parts = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (typeof block === 'string') parts.push({ type: 'text', text: block });
+          else if (block.type === 'text' && typeof block.text === 'string' && block.text) parts.push({ type: 'text', text: block.text });
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) parts.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } });
+            else parts.push({ type: 'text', text: '[image]' });
+          }
+        }
+        pushMessage('user', parts);
+      } else if (message.role === 'tool') {
+        const inner = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (typeof block === 'string') inner.push({ type: 'text', text: block });
+          else if (block.type === 'text' && typeof block.text === 'string') inner.push({ type: 'text', text: block.text });
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) inner.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } });
+            else inner.push({ type: 'text', text: '[image]' });
+          }
+        }
+        if (inner.length === 0) inner.push({ type: 'text', text: '(no output)' });
+        pushMessage('user', [{ type: 'tool_result', tool_use_id: String(message.toolCallId || message.callId || ''), content: inner, ...(message.isError ? { is_error: true } : {}) }]);
+      } else if (message.role === 'assistant') {
+        const parts = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (block.type === 'text' && typeof block.text === 'string' && block.text) parts.push({ type: 'text', text: block.text });
+          else if (block.type === 'tool-call') {
+            let input = {};
+            if (block.arguments && typeof block.arguments === 'object') input = block.arguments;
+            else if (typeof block.arguments === 'string' && block.arguments) { try { input = JSON.parse(block.arguments); } catch { input = {}; } }
+            const id = String(block.id || block.callId || ('toolu_' + (toolUseCount++)));
+            parts.push({ type: 'tool_use', id, name: String(block.name || 'tool'), input });
+          }
+        }
+        pushMessage('assistant', parts);
+      }
+    }
+    const maxTokens = Number.isInteger(options.maxTokens) && options.maxTokens > 0 ? options.maxTokens : (Number.isInteger(model.maxTokens) && model.maxTokens > 0 ? model.maxTokens : 4096);
+    const body = { model: String(options.model), max_tokens: maxTokens, messages, stream: true };
+    if (systemParts.length > 0) body.system = systemParts.join('\\n\\n');
+    if (Array.isArray(options.tools) && options.tools.length > 0) {
+      body.tools = options.tools.map((tool) => ({ name: String(tool.name), description: String(tool.description || ''), input_schema: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} } }));
+    }
+    if (typeof options.temperature === 'number') body.temperature = options.temperature;
+    if (Array.isArray(options.stop) && options.stop.length > 0) body.stop_sequences = options.stop;
+    if (options.reasoningEffort && options.reasoningEffort !== 'off' && model.reasoning && maxTokens >= 2048) {
+      const budget = Math.max(1024, Math.min(options.reasoningEffort === 'high' ? 4096 : 2048, maxTokens - 1024));
+      body.thinking = { type: 'enabled', budget_tokens: budget };
+      delete body.temperature;
+    }
+    if (options.sessionId) headers['x-session-id'] = String(options.sessionId);
+    let response;
+    try { response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: options.signal }); }
+    catch (error) {
+      const aborted = Boolean(options.signal && options.signal.aborted);
+      yield aborted ? { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: error && error.message ? error.message : 'aborted' } } } : errorFinish('LLM_NETWORK_ERROR', error && error.message ? error.message : error);
+      return;
+    }
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.text()).slice(0, 1500); } catch {}
+      const status = response.status;
+      const code = status === 401 || status === 403 ? 'AUTH' : status === 429 ? 'RATE_LIMIT' : (status === 400 || status === 404 || status === 413 || status === 422) ? 'INVALID_REQUEST' : status >= 500 ? 'SERVER' : 'LLM_STREAM_FAILED';
+      yield errorFinish(code, 'HTTP ' + status + (detail ? ': ' + detail : ''));
+      return;
+    }
+    let blockCount = 0, stopReason = '', streamError = null, sawOutput = false;
+    const blocks = new Map();
+    const pending = [];
+    const ensureBlock = (index, type, meta) => {
+      let entry = blocks.get(index);
+      if (entry) return entry;
+      entry = Object.assign({ dshIndex: blockCount++, type, text: '', args: '', id: '', name: '', ended: false }, meta || {});
+      blocks.set(index, entry);
+      pending.push({ type: 'block-start', index: entry.dshIndex, blockType: type });
+      if (type === 'tool-call') { entry.id = entry.id || ('toolu_' + index); entry.name = entry.name || 'tool'; }
+      return entry;
+    };
+    const closeBlock = (entry) => {
+      if (!entry || entry.ended) return;
+      entry.ended = true;
+      if (entry.type === 'reasoning') pending.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'reasoning', text: entry.text } });
+      else if (entry.type === 'text') pending.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'text', text: entry.text } });
+      else pending.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'tool-call', id: entry.id, name: entry.name, arguments: entry.args || '{}' } });
+    };
+    const handleEvent = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      const type = String(obj.type || '');
+      if (type === 'error') { const err = obj.error || {}; streamError = err.message || err.type || JSON.stringify(err).slice(0, 500); return; }
+      if (type === 'message_start') {
+        const msg = obj.message || {};
+        if (msg.usage) pending.push({ __usage: msg.usage });
+        return;
+      }
+      if (type === 'content_block_start') {
+        const cb = obj.content_block || {};
+        const index = Number.isInteger(obj.index) ? obj.index : 0;
+        if (cb.type === 'thinking' || cb.type === 'redacted_thinking') ensureBlock(index, 'reasoning');
+        else if (cb.type === 'text') ensureBlock(index, 'text');
+        else if (cb.type === 'tool_use') ensureBlock(index, 'tool-call', { id: cb.id, name: cb.name });
+        return;
+      }
+      if (type === 'content_block_delta') {
+        const index = Number.isInteger(obj.index) ? obj.index : 0;
+        const delta = obj.delta || {};
+        const entry = blocks.get(index);
+        if (delta.type === 'thinking_delta' || delta.type === 'signature_delta') {
+          if (entry && delta.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking) { entry.text += delta.thinking; sawOutput = true; pending.push({ type: 'reasoning-delta', index: entry.dshIndex, text: delta.thinking }); }
+        } else if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
+          const target = entry || ensureBlock(index, 'text');
+          target.text += delta.text; sawOutput = true; pending.push({ type: 'text-delta', index: target.dshIndex, text: delta.text });
+        } else if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string' && delta.partial_json) {
+          const target = entry || ensureBlock(index, 'tool-call');
+          target.args += delta.partial_json; sawOutput = true; pending.push({ type: 'tool-call-delta', index: target.dshIndex, id: target.id, ...(target.name ? { name: target.name } : {}), argumentsDelta: delta.partial_json });
+        }
+        return;
+      }
+      if (type === 'content_block_stop') {
+        const index = Number.isInteger(obj.index) ? obj.index : 0;
+        closeBlock(blocks.get(index));
+        return;
+      }
+      if (type === 'message_delta') {
+        if (obj.delta && obj.delta.stop_reason) stopReason = String(obj.delta.stop_reason);
+        if (obj.usage) pending.push({ __usage: obj.usage });
+        return;
+      }
+    };
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.indexOf('text/event-stream') >= 0 && response.body) {
+      const decoder = new TextDecoder(); let buffer = '';
+      const processLine = (line) => {
+        const clean = line.replace(/\\r$/, '');
+        if (!clean.startsWith('data:')) return;
+        const payload = clean.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+        try { handleEvent(JSON.parse(payload)); } catch {}
+      };
+      for await (const part of response.body) {
+        buffer += decoder.decode(part, { stream: true });
+        let lineIndex = buffer.indexOf('\\n');
+        while (lineIndex >= 0) { processLine(buffer.slice(0, lineIndex)); buffer = buffer.slice(lineIndex + 1); lineIndex = buffer.indexOf('\\n'); }
+        for (const item of pending.splice(0)) { if (item && item.__usage) { blocks.__usage = Object.assign(blocks.__usage || {}, item.__usage); } else if (item) yield item; }
+      }
+      if (buffer.trim()) processLine(buffer);
+    } else {
+      const raw = await response.text(); let parsed = null;
+      try { parsed = JSON.parse(raw); } catch {}
+      if (parsed) {
+        if (parsed.error) streamError = parsed.error.message || JSON.stringify(parsed.error).slice(0, 300);
+        else {
+          if (parsed.usage) blocks.__usage = Object.assign(blocks.__usage || {}, parsed.usage);
+          if (parsed.stop_reason) stopReason = String(parsed.stop_reason);
+          const content = Array.isArray(parsed.content) ? parsed.content : [];
+          content.forEach((cb, index) => {
+            let entry;
+            if (cb.type === 'thinking') { entry = ensureBlock(index, 'reasoning'); if (cb.thinking) { entry.text += cb.thinking; sawOutput = true; pending.push({ type: 'reasoning-delta', index: entry.dshIndex, text: cb.thinking }); } }
+            else if (cb.type === 'text') { entry = ensureBlock(index, 'text'); if (cb.text) { entry.text += cb.text; sawOutput = true; pending.push({ type: 'text-delta', index: entry.dshIndex, text: cb.text }); } }
+            else if (cb.type === 'tool_use') { entry = ensureBlock(index, 'tool-call', { id: cb.id, name: cb.name }); const args = JSON.stringify(cb.input || {}); entry.args += args; sawOutput = true; pending.push({ type: 'tool-call-delta', index: entry.dshIndex, id: entry.id, name: entry.name, argumentsDelta: args }); }
+            closeBlock(entry);
+          });
+        }
+      } else streamError = 'unparseable anthropic response: ' + raw.slice(0, 200);
+    }
+    for (const item of pending.splice(0)) if (item && !item.__usage) yield item;
+    for (const entry of Array.from(blocks.values()).sort((a, b) => a.dshIndex - b.dshIndex)) closeBlock(entry);
+    for (const item of pending.splice(0)) if (item && !item.__usage) yield item;
+    const usage = blocks.__usage || null;
+    if (usage && typeof usage === 'object') {
+      const inputTokens = Number(usage.input_tokens || 0) || 0;
+      const outputTokens = Number(usage.output_tokens || 0) || 0;
+      const total = Number(usage.total_tokens || 0) || (inputTokens + outputTokens);
+      const cached = Number(usage.cache_read_input_tokens || 0) || 0;
+      const cacheWrite = Number(usage.cache_creation_input_tokens || 0) || 0;
+      if (inputTokens || outputTokens || total) yield { type: 'usage', usage: { inputTokens, outputTokens, totalTokens: total, ...(cached > 0 ? { cacheReadTokens: cached } : {}), ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}) } };
+    }
+    if (streamError) { yield errorFinish('LLM_STREAM_FAILED', streamError); return; }
+    if (!sawOutput && stopReason !== 'tool_use') { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
+    if (stopReason === 'tool_use') yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    else if (stopReason === 'max_tokens') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
+    else yield { type: 'finish', reason: { kind: 'stop' } };
+  }
+
+  async *googleStream(options, model, rawBase, apiKey, headers) {
+    const self = this;
+    const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai google bridge failed') } } });
+    const toolNames = new Map();
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || message.role !== 'assistant') continue;
+      for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'tool-call') toolNames.set(String(block.id || block.callId || ''), String(block.name || 'tool'));
+    }
+    const systemParts = [];
+    if (typeof options.system === 'string' && options.system) systemParts.push(options.system);
+    const contents = [];
+    const pushContent = (role, parts) => {
+      if (!parts || parts.length === 0) return;
+      const last = contents[contents.length - 1];
+      if (last && last.role === role) last.parts = last.parts.concat(parts);
+      else contents.push({ role, parts: parts.slice() });
+    };
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || !message.role) continue;
+      if (message.role === 'system' || message.role === 'developer') {
+        for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'text' && block.text) systemParts.push(String(block.text));
+        if (typeof message.content === 'string' && message.content) systemParts.push(message.content);
+      } else if (message.role === 'user') {
+        const parts = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (typeof block === 'string') parts.push({ text: block });
+          else if (block.type === 'text' && typeof block.text === 'string' && block.text) parts.push({ text: block.text });
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) parts.push({ inlineData: { mimeType: img.mediaType, data: img.data } });
+            else parts.push({ text: '[image]' });
+          }
+        }
+        pushContent('user', parts);
+      } else if (message.role === 'tool') {
+        const text = (Array.isArray(message.content) ? message.content : []).map((block) => block && typeof block.text === 'string' ? block.text : '').join('') || '(no output)';
+        const callId = String(message.toolCallId || message.callId || '');
+        pushContent('user', [{ functionResponse: { name: toolNames.get(callId) || 'tool', response: { result: text } } }]);
+      } else if (message.role === 'assistant') {
+        const parts = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (block.type === 'text' && typeof block.text === 'string' && block.text) parts.push({ text: block.text });
+          else if (block.type === 'tool-call') {
+            let args = {};
+            if (block.arguments && typeof block.arguments === 'object') args = block.arguments;
+            else if (typeof block.arguments === 'string' && block.arguments) { try { args = JSON.parse(block.arguments); } catch { args = {}; } }
+            parts.push({ functionCall: { name: String(block.name || 'tool'), args } });
+          }
+        }
+        pushContent('model', parts);
+      }
+    }
+    const body = { contents };
+    if (systemParts.length > 0) body.systemInstruction = { parts: [{ text: systemParts.join('\\n\\n') }] };
+    if (Array.isArray(options.tools) && options.tools.length > 0) {
+      body.tools = [{ functionDeclarations: options.tools.map((tool) => ({ name: String(tool.name), description: String(tool.description || ''), parameters: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} } })) }];
+    }
+    const generationConfig = {};
+    if (typeof options.temperature === 'number') generationConfig.temperature = options.temperature;
+    if (Number.isInteger(options.maxTokens) && options.maxTokens > 0) generationConfig.maxOutputTokens = options.maxTokens;
+    if (Array.isArray(options.stop) && options.stop.length > 0) generationConfig.stopSequences = options.stop;
+    if (Object.keys(generationConfig).length > 0) body.generationConfig = generationConfig;
+    if (options.reasoningEffort && options.reasoningEffort !== 'off' && model.reasoning) body.generationConfig = Object.assign(generationConfig, { thinkingConfig: { thinkingBudget: options.reasoningEffort === 'high' ? 4096 : 2048, includeThoughts: true } });
+    let endpoint = rawBase.indexOf('/models') >= 0 ? rawBase + '/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse' : rawBase + '/models/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse';
+    let hasAuth = false;
+    for (const key of Object.keys(headers)) if (/^authorization$/i.test(key)) hasAuth = true;
+    if (apiKey && !hasAuth) endpoint += '&key=' + encodeURIComponent(String(apiKey));
+    if (options.sessionId) headers['x-session-id'] = String(options.sessionId);
+    let response;
+    try { response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: options.signal }); }
+    catch (error) {
+      const aborted = Boolean(options.signal && options.signal.aborted);
+      yield aborted ? { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: error && error.message ? error.message : 'aborted' } } } : errorFinish('LLM_NETWORK_ERROR', error && error.message ? error.message : error);
+      return;
+    }
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.text()).slice(0, 1500); } catch {}
+      const status = response.status;
+      const code = status === 401 || status === 403 ? 'AUTH' : status === 429 ? 'RATE_LIMIT' : (status === 400 || status === 404 || status === 413 || status === 422) ? 'INVALID_REQUEST' : status >= 500 ? 'SERVER' : 'LLM_STREAM_FAILED';
+      yield errorFinish(code, 'HTTP ' + status + (detail ? ': ' + detail : ''));
+      return;
+    }
+    let blockCount = 0, sawOutput = false, streamError = null, finishReason = 'STOP', streamDone = false;
+    let reasoningIndex = -1, reasoningText = '';
+    let textIndex = -1, textText = '';
+    const toolEntries = [];
+    const pending = [];
+    let latestUsage = null;
+    const ensureReasoning = () => { if (reasoningIndex < 0) { reasoningIndex = blockCount++; pending.push({ type: 'block-start', index: reasoningIndex, blockType: 'reasoning' }); } };
+    const ensureText = () => { if (textIndex < 0) { textIndex = blockCount++; pending.push({ type: 'block-start', index: textIndex, blockType: 'text' }); } };
+    const handleChunk = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (obj.error) { streamError = obj.error.message || JSON.stringify(obj.error).slice(0, 300); return; }
+      if (obj.promptFeedback && obj.promptFeedback.blockReason) streamError = 'prompt blocked: ' + obj.promptFeedback.blockReason;
+      if (obj.usageMetadata) latestUsage = obj.usageMetadata;
+      const candidates = Array.isArray(obj.candidates) ? obj.candidates : [];
+      const cand = candidates[0];
+      if (!cand) return;
+      if (cand.finishReason) finishReason = String(cand.finishReason);
+      const parts = cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+      for (const part of parts) {
+        if (!part) continue;
+        if (part.functionCall) {
+          const fc = part.functionCall;
+          const index = blockCount++;
+          const id = String(fc.id || ('call_' + index));
+          const name = String(fc.name || 'tool');
+          let args = '';
+          try { args = JSON.stringify(fc.args === undefined ? {} : fc.args); } catch { args = '{}'; }
+          pending.push({ type: 'block-start', index, blockType: 'tool-call' });
+          pending.push({ type: 'tool-call-delta', index, id, name, argumentsDelta: args });
+          pending.push({ type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: args } });
+          toolEntries.push({ id, name, args });
+          sawOutput = true;
+        } else if (part.thought && typeof part.text === 'string' && part.text) {
+          ensureReasoning(); reasoningText += part.text; sawOutput = true; pending.push({ type: 'reasoning-delta', index: reasoningIndex, text: part.text });
+        } else if (typeof part.text === 'string' && part.text) {
+          ensureText(); textText += part.text; sawOutput = true; pending.push({ type: 'text-delta', index: textIndex, text: part.text });
+        }
+      }
+    };
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.indexOf('text/event-stream') >= 0 && response.body) {
+      const decoder = new TextDecoder(); let buffer = '';
+      const processLine = (line) => {
+        const clean = line.replace(/\\r$/, '');
+        if (!clean.startsWith('data:')) return;
+        const payload = clean.slice(5).trim();
+        if (!payload || payload === '[DONE]') { if (payload === '[DONE]') streamDone = true; return; }
+        try { const parsed = JSON.parse(payload); if (Array.isArray(parsed)) parsed.forEach(handleChunk); else handleChunk(parsed); } catch {}
+      };
+      for await (const part of response.body) {
+        buffer += decoder.decode(part, { stream: true });
+        let lineIndex = buffer.indexOf('\\n');
+        while (lineIndex >= 0) { processLine(buffer.slice(0, lineIndex)); buffer = buffer.slice(lineIndex + 1); if (streamDone) break; lineIndex = buffer.indexOf('\\n'); }
+        for (const item of pending.splice(0)) yield item;
+        if (streamDone) break;
+      }
+      if (!streamDone && buffer.trim()) processLine(buffer);
+    } else {
+      const raw = await response.text(); let parsed = null;
+      try { parsed = JSON.parse(raw); } catch {}
+      if (parsed) { if (Array.isArray(parsed)) parsed.forEach(handleChunk); else handleChunk(parsed); }
+      else streamError = 'unparseable google response: ' + raw.slice(0, 200);
+    }
+    for (const item of pending.splice(0)) yield item;
+    if (reasoningIndex >= 0) yield { type: 'block-end', index: reasoningIndex, block: { type: 'reasoning', text: reasoningText } };
+    if (textIndex >= 0) yield { type: 'block-end', index: textIndex, block: { type: 'text', text: textText } };
+    if (latestUsage && typeof latestUsage === 'object') {
+      const inputTokens = Number(latestUsage.promptTokenCount || 0) || 0;
+      const outputTokens = Number(latestUsage.candidatesTokenCount || latestUsage.outputTokenCount || 0) || 0;
+      const total = Number(latestUsage.totalTokenCount || 0) || (inputTokens + outputTokens);
+      const cached = Number(latestUsage.cachedContentTokenCount || 0) || 0;
+      if (inputTokens || outputTokens || total) yield { type: 'usage', usage: { inputTokens, outputTokens, totalTokens: total, ...(cached > 0 ? { cacheReadTokens: cached } : {}) } };
+    }
+    if (streamError) { yield errorFinish('LLM_STREAM_FAILED', streamError); return; }
+    if (!sawOutput && toolEntries.length === 0) { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
+    if (/^(SAFETY|RECITATION|BLOCKLIST|PROHIBITED_CONTENT|SPII)$/.test(finishReason)) { yield errorFinish('CONTENT_FILTERED', 'google finishReason: ' + finishReason); return; }
+    if (toolEntries.length > 0) yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    else if (finishReason === 'MAX_TOKENS') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
+    else yield { type: 'finish', reason: { kind: 'stop' } };
+  }
+
   async *responsesStream(options, model, endpoint, headers) {
     const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai responses bridge failed') } } });
     const blockText = (content) => {
@@ -7129,6 +7533,26 @@ class PiAiAdapter {
       }
       return parts.join('');
     };
+    const responsesContent = async (content) => {
+      if (typeof content === 'string') return content;
+      const blocks = Array.isArray(content) ? content : [];
+      const parts = [];
+      let hasImage = false;
+      for (const block of blocks) {
+        if (!block) continue;
+        if (typeof block === 'string') { parts.push({ type: 'input_text', text: block }); continue; }
+        if (block.type === 'text' && typeof block.text === 'string') { parts.push({ type: 'input_text', text: block.text }); continue; }
+        if (block.type === 'image') {
+          const img = await this.resolveImageBlock(block);
+          if (img) { hasImage = true; parts.push({ type: 'input_image', image_url: 'data:' + img.mediaType + ';base64,' + img.data }); continue; }
+          parts.push({ type: 'input_text', text: '[image]' });
+          continue;
+        }
+        if (typeof block.text === 'string') parts.push({ type: 'input_text', text: block.text });
+      }
+      if (!hasImage) return parts.map((part) => part.text || '').join('');
+      return parts;
+    };
     const input = [];
     if (typeof options.system === 'string' && options.system.length > 0) input.push({ role: 'system', content: options.system });
     for (const message of Array.isArray(options.messages) ? options.messages : []) {
@@ -7137,9 +7561,9 @@ class PiAiAdapter {
         const text = blockText(message.content);
         if (text) input.push({ role: 'system', content: text });
       } else if (message.role === 'user') {
-        input.push({ role: 'user', content: blockText(message.content) });
+        input.push({ role: 'user', content: await responsesContent(message.content) });
       } else if (message.role === 'tool') {
-        input.push({ type: 'function_call_output', call_id: String(message.toolCallId || message.callId || ''), output: blockText(message.content) });
+        input.push({ type: 'function_call_output', call_id: String(message.toolCallId || message.callId || ''), output: await responsesContent(message.content) });
       } else if (message.role === 'assistant') {
         let text = '';
         for (const block of Array.isArray(message.content) ? message.content : []) {
@@ -7302,9 +7726,12 @@ class PiAiAdapter {
         if (!model) { yield errorFinish('LLM_UNKNOWN_MODEL', 'pi-ai model is unavailable: ' + options.model); return; }
         const protocol = String(model.api || 'openai-completions').toLowerCase();
         const isResponses = protocol.indexOf('responses') >= 0;
+        const isAnthropic = protocol.indexOf('anthropic') >= 0;
+        const isGoogle = protocol.indexOf('google') >= 0 || protocol.indexOf('gemini') >= 0;
+        const isOpenAI = !protocol || protocol.indexOf('openai') >= 0 || protocol.indexOf('completion') >= 0;
         const rawBase = String(model.baseUrl || pi.baseUrl || profile.baseUrl || '').replace(/\\/+$/, '');
         if (!rawBase) { yield errorFinish('LLM_INVALID_REQUEST', 'pi-ai model has no baseUrl'); return; }
-        const endpoint = isResponses ? (/\\/responses$/.test(rawBase) ? rawBase : rawBase + '/responses') : (/\\/chat\\/completions$/.test(rawBase) ? rawBase : rawBase + '/chat/completions');
+        const endpoint = isAnthropic ? (/\\/messages$/.test(rawBase) ? rawBase : (/\\/v1$/.test(rawBase) ? rawBase + '/messages' : rawBase + '/v1/messages')) : isGoogle ? '' : isResponses ? (/\\/responses$/.test(rawBase) ? rawBase : rawBase + '/responses') : (/\\/chat\\/completions$/.test(rawBase) ? rawBase : rawBase + '/chat/completions');
         let apiKey = '';
         try { if (self.options && typeof self.options.resolveApiKey === 'function') apiKey = await self.options.resolveApiKey(providerId, profile, model); }
         catch (error) { yield errorFinish((error && error.code) || 'MISSING_CREDENTIAL', error && error.message ? error.message : error); return; }
@@ -7312,8 +7739,16 @@ class PiAiAdapter {
         if (apiKey && typeof apiKey === 'object') apiKey = apiKey.apiKey || apiKey.key || '';
         const headers = Object.assign({ 'content-type': 'application/json', accept: 'text/event-stream' }, (profile && profile.headers) || {}, pi.headers || {}, model.headers || {});
         let hasAuthHeader = false;
-        for (const headerName of Object.keys(headers)) if (/^(authorization|x-api-key|api-key)$/i.test(headerName)) hasAuthHeader = true;
-        if (!hasAuthHeader && apiKey) headers.authorization = 'Bearer ' + String(apiKey);
+        let hasAnthropicVersion = false;
+        for (const headerName of Object.keys(headers)) { if (/^(authorization|x-api-key|api-key)$/i.test(headerName)) hasAuthHeader = true; if (/^anthropic-version$/i.test(headerName)) hasAnthropicVersion = true; }
+        if (isAnthropic && !hasAnthropicVersion) headers['anthropic-version'] = '2023-06-01';
+        if (!hasAuthHeader && apiKey) {
+          if (isAnthropic) headers['x-api-key'] = String(apiKey);
+          else if (!isGoogle) headers.authorization = 'Bearer ' + String(apiKey);
+        }
+        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
+        if (isAnthropic) { yield* self.anthropicStream(options, model, endpoint, headers); return; }
+        if (isGoogle) { yield* self.googleStream(options, model, rawBase, apiKey, headers); return; }
         if (isResponses) { yield* self.responsesStream(options, model, endpoint, headers); return; }
         const toText = (content) => {
           if (typeof content === 'string') return content;
@@ -7328,6 +7763,28 @@ class PiAiAdapter {
           }
           return parts.join('');
         };
+        const toChatContent = async (content, allowImage) => {
+          if (typeof content === 'string') return content;
+          const blocks = Array.isArray(content) ? content : [];
+          const parts = [];
+          let hasImage = false;
+          for (const block of blocks) {
+            if (!block) continue;
+            if (typeof block === 'string') { parts.push({ type: 'text', text: block }); continue; }
+            if (block.type === 'text' && typeof block.text === 'string') { parts.push({ type: 'text', text: block.text }); continue; }
+            if (block.type === 'image') {
+              if (allowImage) {
+                const img = await self.resolveImageBlock(block);
+                if (img) { hasImage = true; parts.push({ type: 'image_url', image_url: { url: 'data:' + img.mediaType + ';base64,' + img.data } }); continue; }
+              }
+              parts.push({ type: 'text', text: '[image]' });
+              continue;
+            }
+            if (typeof block.text === 'string') parts.push({ type: 'text', text: block.text });
+          }
+          if (!hasImage) return parts.map((part) => part.text || '').join('');
+          return parts;
+        };
         const messages = [];
         if (typeof options.system === 'string' && options.system.length > 0) messages.push({ role: 'system', content: options.system });
         for (const message of Array.isArray(options.messages) ? options.messages : []) {
@@ -7336,9 +7793,9 @@ class PiAiAdapter {
             const text = toText(message.content);
             if (text) messages.push({ role: 'system', content: text });
           } else if (message.role === 'user') {
-            messages.push({ role: 'user', content: toText(message.content) });
+            messages.push({ role: 'user', content: await toChatContent(message.content, true) });
           } else if (message.role === 'tool') {
-            messages.push({ role: 'tool', tool_call_id: String(message.toolCallId || message.callId || ''), content: toText(message.content) });
+            messages.push({ role: 'tool', tool_call_id: String(message.toolCallId || message.callId || ''), content: await toChatContent(message.content, true) });
           } else if (message.role === 'assistant') {
             let text = '';
             const calls = [];
