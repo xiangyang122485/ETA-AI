@@ -3469,6 +3469,183 @@ function createDshMcpManagerService(toolsFacade, trackDisposer) {
   return manager;
 }
 
+const DSH_SANDBOX_MODES = new Set(['read-only', 'workspace-write', 'danger-full-access']);
+const DSH_APPROVAL_POLICIES = new Set(['ask', 'never']);
+const DSH_DEFAULT_PERMISSION_PRESETS = {
+  'workspace-write': {
+    sandbox: 'workspace-write', approval: 'ask', name: 'workspace-write',
+    description: 'Write inside the workspace and permitted temporary directories; wider retries require approval.',
+  },
+  'danger-full-access': {
+    sandbox: 'danger-full-access', approval: 'never', name: 'danger-full-access',
+    description: 'Full file access without approval prompts.',
+  },
+};
+
+let dshPermissionStateInstance = null;
+function getDshPermissionState() {
+  if (dshPermissionStateInstance) return dshPermissionStateInstance;
+  const file = path.join(dataDir, 'dshgo-permission-state.json');
+  const presets = Object.fromEntries(Object.entries(DSH_DEFAULT_PERMISSION_PRESETS).map(([name, spec]) => [name, { ...spec }]));
+  const sessions = new Map();
+  let defaultPreset = 'workspace-write';
+  let approvalDefaultPolicy = 'ask';
+  const sessionKey = (session) => {
+    if (typeof session === 'string' && session) return session;
+    if (session && typeof session === 'object') {
+      if (typeof session.id === 'string' && session.id) return session.id;
+      if (typeof session.sessionId === 'string' && session.sessionId) return session.sessionId;
+    }
+    return '';
+  };
+  const cloneSpec = (spec) => {
+    const out = { sandbox: spec.sandbox, approval: spec.approval };
+    if (spec.name !== undefined) out.name = spec.name;
+    if (spec.description !== undefined) out.description = spec.description;
+    return out;
+  };
+  try {
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        if (typeof raw.defaultPreset === 'string' && Object.prototype.hasOwnProperty.call(presets, raw.defaultPreset)) defaultPreset = raw.defaultPreset;
+        if (DSH_APPROVAL_POLICIES.has(raw.approvalDefaultPolicy)) approvalDefaultPolicy = raw.approvalDefaultPolicy;
+        if (raw.sessions && typeof raw.sessions === 'object' && !Array.isArray(raw.sessions)) {
+          for (const [sid, value] of Object.entries(raw.sessions)) {
+            if (!sid || !value || typeof value !== 'object') continue;
+            const entry = {};
+            if (typeof value.preset === 'string') entry.preset = value.preset;
+            if (DSH_SANDBOX_MODES.has(value.mode)) entry.mode = value.mode;
+            if (DSH_APPROVAL_POLICIES.has(value.approval)) entry.approval = value.approval;
+            if (Object.keys(entry).length) sessions.set(sid.slice(0, 160), entry);
+          }
+        }
+      }
+    }
+  } catch (error) {
+    console.warn('[eta-sidecar] invalid permission state file, starting fresh:', String(error && error.message ? error.message : error));
+  }
+  const persist = () => {
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify({ version: 1, defaultPreset, approvalDefaultPolicy, sessions: Object.fromEntries(sessions) }), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(temp, file);
+    } catch (error) {
+      console.warn('[eta-sidecar] failed to persist permission state:', String(error && error.message ? error.message : error));
+    }
+  };
+  const state = {
+    get defaultPreset() { return defaultPreset; },
+    get approvalDefaultPolicy() { return approvalDefaultPolicy; },
+    setApprovalDefaultPolicy(policy) {
+      if (!DSH_APPROVAL_POLICIES.has(policy)) throw new TypeError('approval policy must be one of "ask" or "never"');
+      approvalDefaultPolicy = policy;
+      persist();
+    },
+    sessionEntry(session, create = false) {
+      const key = sessionKey(session);
+      if (!key) return undefined;
+      let entry = sessions.get(key);
+      if (!entry && create) { entry = {}; sessions.set(key, entry); }
+      return entry;
+    },
+    presetNames() { return Object.keys(presets); },
+    presetSpec(name) { return presets[name]; },
+    resolvePreset(name) {
+      const spec = presets[name];
+      if (!spec) throw new Error(`permission: unknown preset "${name}" (known: ${Object.keys(presets).join(', ')})`);
+      return cloneSpec(spec);
+    },
+    catalog() {
+      const options = Object.keys(presets).map((name) => {
+        const spec = presets[name];
+        const option = { value: name, name: spec.name || name };
+        if (spec.description !== undefined) option.description = spec.description;
+        return option;
+      });
+      return { options: options.map((item) => ({ ...item })), defaultOptions: options.map((item) => ({ ...item })), defaultPreset };
+    },
+    registerPreset(name, spec) {
+      if (typeof name !== 'string' || !name || name === 'custom' || name === 'auto') throw new Error('permission: invalid preset name');
+      if (!spec || !DSH_SANDBOX_MODES.has(spec.sandbox) || !DSH_APPROVAL_POLICIES.has(spec.approval)) throw new TypeError('permission: preset requires sandbox and approval');
+      presets[name] = cloneSpec(spec);
+      persist();
+      return presets[name];
+    },
+    modeOf(session) {
+      const entry = state.sessionEntry(session, false);
+      return entry && entry.mode;
+    },
+    approvalOf(session) {
+      const entry = state.sessionEntry(session, false);
+      if (entry && entry.approval) return entry.approval;
+      if (session && typeof session === 'object' && Array.isArray(session.events)) {
+        for (let index = session.events.length - 1; index >= 0; index -= 1) {
+          const event = session.events[index];
+          if (event && event.type === 'approval/policy' && event.data && DSH_APPROVAL_POLICIES.has(event.data.policy)) return event.data.policy;
+        }
+      }
+      return undefined;
+    },
+    effectiveApproval(session, fallback = approvalDefaultPolicy) {
+      return state.approvalOf(session) || fallback;
+    },
+    currentPreset(session) {
+      const entry = state.sessionEntry(session, false);
+      const sandbox = (entry && entry.mode) || 'workspace-write';
+      const approval = (entry && entry.approval) || approvalDefaultPolicy;
+      const matches = (spec) => spec.sandbox === sandbox && spec.approval === approval;
+      if (entry && typeof entry.preset === 'string') {
+        const spec = presets[entry.preset];
+        if (spec && matches(spec)) return entry.preset;
+      }
+      for (const [name, spec] of Object.entries(presets)) if (matches(spec)) return name;
+      return 'custom';
+    },
+    setPreset(session, name) {
+      const spec = state.resolvePreset(name);
+      const key = sessionKey(session) || '__default__';
+      const entry = sessions.get(key) || {};
+      entry.preset = name;
+      entry.mode = spec.sandbox;
+      entry.approval = spec.approval;
+      sessions.set(key, entry);
+      if (session && typeof session === 'object') {
+        if (!session.meta || typeof session.meta !== 'object') session.meta = {};
+        session.meta.permissionPreset = name;
+        try {
+          if (typeof session.append === 'function') {
+            session.append('permission/preset', { preset: name });
+            session.append('sandbox/mode', { mode: spec.sandbox });
+            session.append('approval/policy', { policy: spec.approval });
+          }
+        } catch {}
+      }
+      persist();
+      return { currentValue: state.currentPreset(session) };
+    },
+    setMode(session, mode) {
+      if (!DSH_SANDBOX_MODES.has(mode)) throw new TypeError('sandbox mode is invalid');
+      const key = sessionKey(session) || '__default__';
+      const entry = sessions.get(key) || {};
+      entry.mode = mode;
+      sessions.set(key, entry);
+      persist();
+    },
+    setApproval(session, policy) {
+      if (!DSH_APPROVAL_POLICIES.has(policy)) throw new TypeError('approval policy must be one of "ask" or "never"');
+      const key = sessionKey(session) || '__default__';
+      const entry = sessions.get(key) || {};
+      entry.approval = policy;
+      sessions.set(key, entry);
+      persist();
+    },
+  };
+  dshPermissionStateInstance = state;
+  return state;
+}
+
 function createDshStorageHub() {
   const backends = new Map();
   const forms = new Map();
@@ -6128,8 +6305,152 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     const stamp = (value) => { const date = new Date(value || Date.now()); return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString(); };
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
+  const permissionState = getDshPermissionState();
+  const executionModeOverrides = new Map();
+  const writableRootRegistrations = new Map();
+  const permissionSubscribers = new Set();
+  const defaultWorkspaceRoot = path.resolve(process.cwd());
+  const validSandboxMode = (value) => typeof value === 'string' && DSH_SANDBOX_MODES.has(value);
+  const validApprovalPolicy = (value) => typeof value === 'string' && DSH_APPROVAL_POLICIES.has(value);
+  const approvalConfig = {
+    get policy() { return permissionState.approvalDefaultPolicy; },
+    set policy(value) { permissionState.setApprovalDefaultPolicy(value); },
+  };
+  const normalizeApprovalOutcome = (value) => ['allowed-once', 'rejected', 'cancelled', 'unavailable'].includes(value) ? value : 'unavailable';
+  const approvalService = {
+    config: approvalConfig,
+    overrideOf(session) { return permissionState.approvalOf(session); },
+    async request(req = {}) {
+      const signal = req && req.signal;
+      if (signal && signal.aborted) return 'cancelled';
+      const session = req && ((req.agent && req.agent.session) || req.session);
+      if (permissionState.effectiveApproval(session, permissionState.approvalDefaultPolicy) === 'never') return 'rejected';
+      const answer = Promise.resolve()
+        .then(() => pluginEventBus.waterfall(meta.id, 'approval/request', [req, () => Promise.resolve('unavailable')]))
+        .then(normalizeApprovalOutcome, () => 'unavailable');
+      if (!signal) return answer;
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          try { signal.removeEventListener('abort', onAbort); } catch {}
+          resolve(value);
+        };
+        const onAbort = () => finish('cancelled');
+        try { signal.addEventListener('abort', onAbort, { once: true }); } catch {}
+        answer.then(finish);
+        if (signal.aborted) finish('cancelled');
+      });
+    },
+    async ask(req = {}) { return await approvalService.request(req); },
+    async decide(req = {}) { return await approvalService.request(req); },
+    setPolicy(agent, policy) {
+      if (!validApprovalPolicy(policy)) throw new TypeError('approval policy must be one of "ask" or "never"');
+      const session = agent && typeof agent === 'object' && agent.session ? agent.session : agent;
+      permissionState.setApproval(session, policy);
+    },
+    register(_channels, handler) {
+      if (typeof _channels === 'function') return pluginEventBus.on(meta.id, 'approval/request', _channels);
+      if (typeof handler === 'function') return pluginEventBus.on(meta.id, 'approval/request', handler);
+      return () => {};
+    },
+    on(event, handler, options) {
+      if (event === 'approval/request' && typeof handler === 'function') return pluginEventBus.on(meta.id, event, handler, options);
+      return () => {};
+    },
+  };
+  const permissionPresetsService = {
+    catalog() { return permissionState.catalog(); },
+    resolve(name) {
+      if (name && typeof name === 'object' && typeof name.preset === 'string') name = name.preset;
+      return permissionState.resolvePreset(String(name));
+    },
+    set(session, name) {
+      if (name === undefined && session && typeof session === 'object' && typeof session.preset === 'string') {
+        name = session.preset;
+        session = session.sessionId ? String(session.sessionId) : session.session;
+      }
+      const result = permissionState.setPreset(session, String(name));
+      for (const listener of Array.from(permissionSubscribers)) { try { listener(); } catch {} }
+      return result;
+    },
+    setPreset(request) { return permissionPresetsService.set(request && (request.sessionId || request.session), request && request.preset); },
+    current(session) { return permissionState.currentPreset(session); },
+    currentValue(session) { return permissionState.currentPreset(session); },
+    selection(session) { return { currentValue: permissionState.currentPreset(session) }; },
+    list() { return permissionState.catalog().options; },
+    get(name) { try { return permissionState.resolvePreset(String(name)); } catch { return undefined; } },
+    register(name, spec) {
+      if (spec === undefined && name && typeof name === 'object' && typeof name.value === 'string') {
+        spec = name;
+        name = name.value;
+      }
+      const registered = permissionState.registerPreset(String(name), spec);
+      for (const listener of Array.from(permissionSubscribers)) { try { listener(); } catch {} }
+      return () => {};
+    },
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      permissionSubscribers.add(listener);
+      return () => { permissionSubscribers.delete(listener); };
+    },
+    on(listener) { return permissionPresetsService.subscribe(listener); },
+  };
+  const sandboxPolicyService = {
+    get defaultMode() { return permissionState.defaultPreset === 'danger-full-access' ? 'danger-full-access' : 'workspace-write'; },
+    get workspaceRoot() { return defaultWorkspaceRoot; },
+    get additionalWritableRoots() { return undefined; },
+    get(session) { return sandboxPolicyService.resolve({ session }).mode; },
+    resolve(request = {}) {
+      const req = typeof request === 'string' ? { session: request } : (request || {});
+      const session = req.session || (req.agent && req.agent.session);
+      const parentMode = req.parent !== undefined ? executionModeOverrides.get(req.parent) : undefined;
+      const sessionMode = permissionState.modeOf(session);
+      const mode = validSandboxMode(req.mode) ? req.mode : (validSandboxMode(parentMode) ? parentMode : (validSandboxMode(sessionMode) ? sessionMode : sandboxPolicyService.defaultMode));
+      let workspaceRoot = defaultWorkspaceRoot;
+      try {
+        const cwd = workingDirectoryService.get(session || {});
+        if (typeof cwd === 'string' && path.isAbsolute(cwd) && !cwd.includes('\0')) workspaceRoot = cwd;
+      } catch {}
+      if (!path.isAbsolute(workspaceRoot)) workspaceRoot = defaultWorkspaceRoot;
+      const key = session && typeof session === 'object' ? (session.id || session.sessionId) : (typeof session === 'string' ? session : undefined);
+      const roots = key ? writableRootRegistrations.get(key) : undefined;
+      const additionalWritableRoots = roots && roots.size > 0 ? Array.from(roots.values()) : undefined;
+      return {
+        mode,
+        workspaceRoot,
+        ...(additionalWritableRoots === undefined ? {} : { additionalWritableRoots }),
+        ...(session && typeof session === 'object' && typeof session.id === 'string' ? { sessionId: session.id } : {}),
+      };
+    },
+    overrideOf(session) { return permissionState.modeOf(session); },
+    set(session, mode) { permissionState.setMode(session, mode); return true; },
+    registerExecutionMode(token, mode) {
+      if (!validSandboxMode(mode)) throw new TypeError('sandbox mode is invalid');
+      executionModeOverrides.set(token, mode);
+      return () => { if (executionModeOverrides.get(token) === mode) executionModeOverrides.delete(token); };
+    },
+    registerWritableRoot(session, directory) {
+      if (typeof directory !== 'string' || !path.isAbsolute(directory) || directory.includes('\0')) throw new Error('sandbox-policy: writable directories must be absolute execution-world paths without NUL bytes');
+      const key = session && typeof session === 'object' ? (session.id || session.sessionId) : (typeof session === 'string' ? session : '__default__');
+      const token = Symbol('writable-root');
+      let map = writableRootRegistrations.get(key);
+      if (!map) { map = new Map(); writableRootRegistrations.set(key, map); }
+      map.set(token, directory);
+      return () => {
+        const current = writableRootRegistrations.get(key);
+        if (!current) return;
+        current.delete(token);
+        if (current.size === 0) writableRootRegistrations.delete(key);
+      };
+    },
+    list() { return Array.from(DSH_SANDBOX_MODES); },
+    register() { return () => {}; },
+  };
+
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
