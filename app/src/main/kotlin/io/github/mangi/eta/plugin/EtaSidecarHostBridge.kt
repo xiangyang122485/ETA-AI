@@ -55,6 +55,8 @@ internal interface EtaSidecarHostCatalog {
     fun refreshMcpServer(id: String): JSONObject? = null
     /** 开关 Eta 原生 MCP 服务器；只改 enabled，不触碰凭据。 */
     fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = false
+    /** 重命名 Eta 主聊天会话；只改标题与更新时间，不触碰置顶与项目归属。 */
+    fun renameChatSession(sessionId: String, title: String): JSONObject? = null
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
     fun searchWeb(params: JSONObject): JSONObject? = null
     fun fetchWeb(params: JSONObject): JSONObject? = null
@@ -177,12 +179,20 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
                             .put("data", JSONObject().put("content", text).put("text", text).put("messageType", message.type)),
                     )
                 }
+                val sessionId = "eta-chat:${meta.id}"
+                val sessionTitle = meta.title.take(200)
                 JSONObject()
-                    .put("id", "eta-chat:${meta.id}")
-                    .put("title", meta.title.take(200))
+                    .put("id", sessionId)
+                    .put("title", sessionTitle)
                     .put("source", "eta-chat")
                     .put("createdAt", meta.createdAt)
                     .put("updatedAt", meta.updatedAt)
+                    .put("header", JSONObject()
+                        .put("id", sessionId)
+                        .put("title", sessionTitle)
+                        .put("cwd", app.filesDir.absolutePath)
+                        .put("createdAt", meta.createdAt)
+                        .put("updatedAt", meta.updatedAt))
                     .put("meta", JSONObject()
                         .put("cwd", app.filesDir.absolutePath)
                         .put("createdAt", meta.createdAt)
@@ -191,6 +201,23 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
             }
         }
     }.getOrDefault(emptyList())
+
+    override fun renameChatSession(sessionId: String, title: String): JSONObject? {
+        val conversationId = sessionId.removePrefix("eta-chat:")
+        if (conversationId.isEmpty() || conversationId == sessionId) return null
+        val clean = title.replace(Regex("[\\u0000-\\u001f\\u007f]+"), " ").replace(Regex("\\s+"), " ").trim().take(160)
+        if (clean.isEmpty()) throw EtaSidecarHostBridgeException("SESSION_TITLE_INVALID", "session title must contain visible characters")
+        return runBlocking {
+            val dao = EtaDatabase.get(app).conversationDao()
+            val meta = dao.conversationMetadataRow(conversationId) ?: return@runBlocking null
+            val now = System.currentTimeMillis()
+            dao.updateConversationTitle(conversationId, clean, now, meta.isPinned)
+            JSONObject()
+                .put("id", sessionId)
+                .put("title", clean)
+                .put("updatedAt", now)
+        }
+    }
 
     override fun listMcpServers(): List<JSONObject> = runCatching {
         val servers = runBlocking { McpServerRepository.servers() }
@@ -871,6 +898,13 @@ internal class EtaSidecarHostBridgeDispatcher(
             "agents.read" -> {
                 val id = requireParam(params, "id").take(120)
                 catalog.readAgent(id) ?: throw EtaSidecarHostBridgeException("AGENT_NOT_FOUND", "agent $id is not defined")
+            }
+            "sessions.rename" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                val title = requireParam(params, "title").take(160)
+                catalog.renameChatSession(id, title)
+                    ?: throw EtaSidecarHostBridgeException("SESSION_NOT_FOUND", "session $id is not available")
             }
             "sessions.list" -> JSONArray(catalog.listSessions())
             "mcp.servers.list" -> JSONArray(catalog.listMcpServers())

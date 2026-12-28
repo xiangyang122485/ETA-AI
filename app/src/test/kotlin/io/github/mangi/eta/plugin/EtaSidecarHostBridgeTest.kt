@@ -66,6 +66,12 @@ class EtaSidecarHostBridgeTest {
 
         override fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = id == "mcp-1"
 
+        override fun renameChatSession(sessionId: String, title: String): JSONObject? = if (sessionId == "eta-chat:conv-1") JSONObject()
+            .put("id", sessionId)
+            .put("title", title)
+            .put("updatedAt", 3L)
+        else null
+
         override fun searchWeb(params: JSONObject): JSONObject = JSONObject()
             .put("ok", true)
             .put("query", params.optString("query"))
@@ -388,6 +394,42 @@ class EtaSidecarHostBridgeTest {
         assertTrue(toggle.getJSONObject("result").getBoolean("updated"))
 
         val denied = JSONObject(dispatcher.handle("mcp.servers.refresh", JSONObject().put("id", "mcp-1"), null, null))
+        assertFalse(denied.getBoolean("ok"))
+        assertEquals("HOST_CALL_FORBIDDEN", denied.getJSONObject("error").getString("code"))
+    }
+
+    @Test
+    fun `host chat session rename requires sidecar authorization`() {
+        val renamed = JSONObject(
+            dispatcher.handle(
+                "sessions.rename",
+                JSONObject().put("id", "eta-chat:conv-1").put("title", "新标题"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(renamed.toString(), renamed.getBoolean("ok"))
+        assertEquals("新标题", renamed.getJSONObject("result").getString("title"))
+
+        val missing = JSONObject(
+            dispatcher.handle(
+                "sessions.rename",
+                JSONObject().put("id", "eta-chat:missing").put("title", "新标题"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertFalse(missing.getBoolean("ok"))
+        assertEquals("SESSION_NOT_FOUND", missing.getJSONObject("error").getString("code"))
+
+        val denied = JSONObject(
+            dispatcher.handle(
+                "sessions.rename",
+                JSONObject().put("id", "eta-chat:conv-1").put("title", "新标题"),
+                null,
+                null,
+            ),
+        )
         assertFalse(denied.getBoolean("ok"))
         assertEquals("HOST_CALL_FORBIDDEN", denied.getJSONObject("error").getString("code"))
     }

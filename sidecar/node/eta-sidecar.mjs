@@ -4667,6 +4667,31 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     }
     throw makeFsError(`[sandbox: file access denied under workspace-write mode] cannot write "${display}": file access denied under workspace-write mode`, 'FS_SANDBOX_DENIED');
   };
+  const applyFsHunks = (text, hunks) => {
+    const raw = String(text);
+    const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+    let lines = raw.replace(/\r\n/g, '\n').split('\n');
+    for (const hunk of Array.isArray(hunks) ? hunks : []) {
+      const oldLines = Array.isArray(hunk && hunk.oldLines) ? hunk.oldLines.map(String) : [];
+      const newLines = Array.isArray(hunk && hunk.newLines) ? hunk.newLines.map(String) : [];
+      const anchor = Math.max(0, (Number(hunk && hunk.lineNumber) || 1) - 1);
+      const matchesAt = (start) => start >= 0 && start + oldLines.length <= lines.length && oldLines.every((line, index) => lines[start + index] === line);
+      let found = -1;
+      if (matchesAt(anchor)) found = anchor;
+      if (found < 0) {
+        const from = Math.max(0, anchor - 20);
+        const to = Math.min(lines.length, anchor + 40);
+        for (let index = from; index <= to; index += 1) { if (matchesAt(index)) { found = index; break; } }
+      }
+      if (found < 0) {
+        for (let index = 0; index < lines.length; index += 1) { if (matchesAt(index)) { found = index; break; } }
+      }
+      if (found < 0) throw makeFsError('patch hunk did not match the current file', 'FS_PATCH_MISMATCH');
+      lines.splice(found, oldLines.length, ...newLines);
+    }
+    const joined = lines.join('\n');
+    return eol === '\r\n' ? joined.split('\n').join('\r\n') : joined;
+  };
   const fsService = {
     get sandboxMode() { return permissionState.defaultPreset === 'danger-full-access' ? 'danger-full-access' : 'workspace-write'; },
     async resolve(inputPath, options) {
@@ -4752,6 +4777,40 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
         throw makeFsError(String(error && error.message ? error.message : error), 'FS_READ_FAILED');
       }
     },
+    async readBytes(target, signal, maxBytes) {
+      try {
+        const limit = Number.isFinite(maxBytes) && maxBytes >= 0 ? maxBytes : 16 * 1024 * 1024;
+        const info = await fs.promises.stat(target.path);
+        if (!info.isFile()) throw makeFsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+        if (info.size > limit) throw makeFsError(`cannot read "${target.displayPath}": file exceeds ${limit} bytes`, 'FS_TOO_LARGE');
+        return await fs.promises.readFile(target.path, { signal });
+      } catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND');
+        if (error && error.name === 'FsError') throw error;
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_READ_FAILED');
+      }
+    },
+    async readByteRange(target, range, signal) {
+      const offset = Math.max(0, Math.floor(Number(range && range.offset) || 0));
+      const length = Math.max(0, Math.floor(Number(range && range.length) || 0));
+      let handle;
+      try {
+        handle = await fs.promises.open(target.path, 'r');
+        const info = await handle.stat();
+        if (!info.isFile()) throw makeFsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+        if (length === 0 || offset >= info.size) return Buffer.alloc(0);
+        const want = Math.min(length, info.size - offset);
+        const buffer = Buffer.alloc(want);
+        const { bytesRead } = await handle.read(buffer, 0, want, offset);
+        return buffer.subarray(0, bytesRead);
+      } catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND');
+        if (error && error.name === 'FsError') throw error;
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_READ_FAILED');
+      } finally {
+        if (handle) await handle.close().catch(() => {});
+      }
+    },
     async *streamText(target, signal) {
       const stream = fs.createReadStream(target.path, { encoding: 'utf8', signal });
       for await (const chunk of stream) yield chunk;
@@ -4812,6 +4871,123 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       } catch (error) {
         throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
       }
+    },
+    async writeBytes(target, data, expected, signal, sandboxPolicy) {
+      await assertFsWritable(target, sandboxPolicy);
+      let exists = false;
+      let currentVersion = null;
+      try {
+        const info = await fs.promises.stat(target.path);
+        if (!info.isFile()) throw makeFsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+        exists = true;
+        currentVersion = `${info.mtimeMs}:${info.size}`;
+      } catch (error) {
+        if (error && error.name === 'FsError') throw error;
+        if (!error || error.code !== 'ENOENT') throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      if (expected && expected.kind === 'createIfAbsent' && exists) throw makeFsError(`cannot create "${target.displayPath}": already exists`, 'FS_NOT_OBSERVED');
+      if (expected && expected.kind === 'replaceIfVersion' && (!exists || currentVersion !== expected.version)) throw makeFsError(`cannot write "${target.displayPath}": stale version`, 'FS_STALE_VERSION');
+      let bytes;
+      if (Buffer.isBuffer(data)) bytes = data;
+      else if (data instanceof Uint8Array) bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+      else if (ArrayBuffer.isView(data)) bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+      else if (data instanceof ArrayBuffer) bytes = Buffer.from(data);
+      else if (Array.isArray(data)) bytes = Buffer.from(data);
+      else if (typeof data === 'string') bytes = Buffer.from(data, 'utf8');
+      else throw new TypeError('writeBytes requires a Uint8Array or ArrayBuffer');
+      if (signal && signal.aborted) throw makeFsError('operation aborted', 'FS_ABORTED');
+      try {
+        await fs.promises.writeFile(target.path, bytes);
+        const info = await fs.promises.stat(target.path);
+        return { operation: exists ? 'update' : 'create', version: `${info.mtimeMs}:${info.size}` };
+      } catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot write "${target.displayPath}": parent directory is missing`, 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+    },
+    async patchText(target, hunks, expected, signal, sandboxPolicy) {
+      await assertFsWritable(target, sandboxPolicy);
+      let before;
+      try { before = await fs.promises.readFile(target.path, { encoding: 'utf8', signal }); }
+      catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot patch "${target.displayPath}": ${expected ? 'stale version' : 'not found'}`, expected ? 'FS_STALE_VERSION' : 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      if (expected && expected.version !== undefined) {
+        const info = await fs.promises.stat(target.path);
+        if (`${info.mtimeMs}:${info.size}` !== expected.version) throw makeFsError(`cannot patch "${target.displayPath}": stale version`, 'FS_STALE_VERSION');
+      }
+      if (!Array.isArray(hunks) || hunks.length === 0) throw makeFsError('patch hunks are required', 'FS_IO_ERROR');
+      const after = applyFsHunks(before, hunks);
+      try {
+        await fs.promises.writeFile(target.path, after, { encoding: 'utf8' });
+        const info = await fs.promises.stat(target.path);
+        return { before, after, version: `${info.mtimeMs}:${info.size}` };
+      } catch (error) {
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+    },
+    async deleteFile(target, expected, signal, sandboxPolicy) {
+      await assertFsWritable(target, sandboxPolicy);
+      let info;
+      try { info = await fs.promises.stat(target.path); }
+      catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot delete "${target.displayPath}": ${expected ? 'stale version' : 'not found'}`, expected ? 'FS_STALE_VERSION' : 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      if (!info.isFile()) throw makeFsError(`cannot delete "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+      if (expected && expected.version !== undefined && `${info.mtimeMs}:${info.size}` !== expected.version) throw makeFsError(`cannot delete "${target.displayPath}": stale version`, 'FS_STALE_VERSION');
+      let before = null;
+      try {
+        if (info.size <= 256 * 1024) {
+          const raw = await fs.promises.readFile(target.path);
+          if (!raw.includes(0)) before = raw.toString('utf8');
+        }
+      } catch {}
+      if (signal && signal.aborted) throw makeFsError('operation aborted', 'FS_ABORTED');
+      try { await fs.promises.unlink(target.path); }
+      catch (error) { throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR'); }
+      return { before };
+    },
+    async moveFile(source, destination, options, signal, sandboxPolicy) {
+      const opts = options && typeof options === 'object' ? options : {};
+      await assertFsWritable(source, sandboxPolicy);
+      await assertFsWritable(destination, sandboxPolicy);
+      if (path.resolve(source.path) === path.resolve(destination.path)) throw makeFsError('source and destination are the same file', 'FS_SAME_TARGET');
+      let sourceInfo;
+      try { sourceInfo = await fs.promises.stat(source.path); }
+      catch (error) {
+        if (error && error.code === 'ENOENT') throw makeFsError(`cannot move "${source.displayPath}": ${opts.expectedSource ? 'stale version' : 'not found'}`, opts.expectedSource ? 'FS_STALE_VERSION' : 'FS_NOT_FOUND');
+        throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      if (!sourceInfo.isFile()) throw makeFsError(`cannot move "${source.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+      if (opts.expectedSource && opts.expectedSource.version !== undefined && `${sourceInfo.mtimeMs}:${sourceInfo.size}` !== opts.expectedSource.version) throw makeFsError(`cannot move "${source.displayPath}": stale source version`, 'FS_STALE_VERSION');
+      const sourceBefore = await fs.promises.readFile(source.path, { encoding: 'utf8' });
+      const after = Array.isArray(opts.hunks) && opts.hunks.length > 0 ? applyFsHunks(sourceBefore, opts.hunks) : sourceBefore;
+      let destinationExists = false;
+      let destVersion = null;
+      let destinationBefore = null;
+      try {
+        const destInfo = await fs.promises.stat(destination.path);
+        if (!destInfo.isFile()) throw makeFsError(`cannot write "${destination.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+        destinationExists = true;
+        destVersion = `${destInfo.mtimeMs}:${destInfo.size}`;
+        destinationBefore = await fs.promises.readFile(destination.path, { encoding: 'utf8' });
+      } catch (error) {
+        if (error && error.name === 'FsError') throw error;
+        if (!error || error.code !== 'ENOENT') throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
+      }
+      if (opts.expectedDestination && opts.expectedDestination.kind === 'createIfAbsent' && destinationExists) throw makeFsError(`cannot create "${destination.displayPath}": already exists`, 'FS_NOT_OBSERVED');
+      if (opts.expectedDestination && opts.expectedDestination.kind === 'replaceIfVersion' && (!destinationExists || destVersion !== opts.expectedDestination.version)) throw makeFsError(`cannot write "${destination.displayPath}": stale version`, 'FS_STALE_VERSION');
+      if (signal && signal.aborted) throw makeFsError('operation aborted', 'FS_ABORTED');
+      await fs.promises.writeFile(destination.path, after, { encoding: 'utf8' });
+      const destInfo = await fs.promises.stat(destination.path);
+      const destinationOutcome = { operation: destinationExists ? 'update' : 'create', before: destinationBefore, after, version: `${destInfo.mtimeMs}:${destInfo.size}` };
+      try { await fs.promises.unlink(source.path); }
+      catch (error) {
+        return { sourceBefore, destination: destinationOutcome, sourceDeleted: false, sourceFailure: { code: 'FS_IO_ERROR', message: `cannot remove moved source "${source.displayPath}": ${String(error && error.message ? error.message : error)}` } };
+      }
+      return { sourceBefore, destination: destinationOutcome, sourceDeleted: true };
     },
   };
   const compactService = {
@@ -6466,6 +6642,15 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     sessionTitleWrite(key, id, snap);
     return snap;
   };
+  const persistHostChatTitle = (id, title) => {
+    if (typeof id !== 'string' || !id.startsWith('eta-chat:')) return;
+    const hosted = shared.hostSessions.get(id);
+    if (hosted && typeof hosted === 'object') {
+      hosted.title = title;
+      if (hosted.header && typeof hosted.header === 'object') hosted.header.title = title;
+    }
+    mirrorHost('sessions.rename', { id, title });
+  };
   const sessionTitleService = {
     name: 'sessionTitle',
     get(session) { return sessionTitleSnapshot(session, true); },
@@ -6477,6 +6662,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       const snap = { title: normalized, messageSeqs: [], source: { kind: 'user' }, eventSeq: Number.isSafeInteger(seq) ? seq : 0, updatedAt: Date.now() };
       const id = session && typeof session === 'object' && session.id !== undefined ? session.id : session;
       sessionTitleWrite(session, id, snap);
+      persistHostChatTitle(id, normalized);
       return snap;
     },
     async refresh(session, signal) {
@@ -6495,6 +6681,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
         const snap = { title, messageSeqs: seqs, source, eventSeq: Number.isSafeInteger(seq) ? seq : 0, updatedAt: Date.now() };
         const id = session && typeof session === 'object' && session.id !== undefined ? session.id : session;
         sessionTitleWrite(session, id, snap);
+        persistHostChatTitle(id, title);
         return snap;
       } catch { return current; }
     },
