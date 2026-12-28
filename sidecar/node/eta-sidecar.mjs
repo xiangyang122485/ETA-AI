@@ -102,7 +102,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'compaction', 'sessionTitle', 'typert', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'configEditor', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'compaction', 'sessionTitle', 'typert', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication']);
 const PLUGIN_OVERRIDABLE_SERVICES = new Set(['mcpManager', 'pluginManager', 'sessionTitle', 'compaction', 'compact', 'storage', 'sessionPersistence', 'permissionPresets', 'sandboxPolicy', 'configForms', 'workspaceRegistry', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication', 'settingsSchema', 'resources', 'modules', 'loader', 'shell']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending', 'dshgo.client', 'dshgo.media', 'dshgo.mcpServers'];
 
@@ -5686,7 +5686,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: { config: { baseUrl: dataDir + path.sep }, get() { return undefined; }, list() { return []; }, register() { return () => {}; }, load() { return Promise.resolve(undefined); } }, shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -6199,7 +6199,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'configEditor', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -9229,6 +9229,7 @@ function scanPluginGraph(root) {
     let meta = null;
     try {
       meta = readManifest(dir, directoryName);
+      applyPluginConfigOverlay(meta);
       if (usedIds.has(meta.id)) throw codedError('PLUGIN_ID_DUPLICATE', `duplicate plugin id: ${meta.id}`);
       for (const service of meta.provides) {
         if (serviceProviders.has(service)) {
@@ -9300,12 +9301,218 @@ function writeVirtualDshProfile(candidates) {
     console.warn('[eta-sidecar] virtual DSH profile write failed: ' + String(error && error.message ? error.message : error).slice(0, 120));
   }
 }
+const PLUGIN_CONFIG_LIMIT = 262144;
+let pluginConfigOverrides = null;
+const pluginLoaderEntries = new WeakMap();
+function pluginConfigStatePath() { return path.join(dataDir, 'dshgo-plugin-config.json'); }
+function snapshotPluginConfig(value) {
+  try { return JSON.parse(JSON.stringify(value && typeof value === 'object' && !Array.isArray(value) ? value : {})); } catch { return {}; }
+}
+function pluginConfigOverridesMap() {
+  if (pluginConfigOverrides) return pluginConfigOverrides;
+  const result = new Map();
+  try {
+    const raw = JSON.parse(fs.readFileSync(pluginConfigStatePath(), 'utf8'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [id, config] of Object.entries(raw)) {
+        if (typeof id === 'string' && id && config && typeof config === 'object' && !Array.isArray(config)) result.set(id, snapshotPluginConfig(config));
+      }
+    }
+  } catch {}
+  pluginConfigOverrides = result;
+  return result;
+}
+function persistPluginConfigOverrides() {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const rows = Array.from(pluginConfigOverridesMap().entries()).sort((left, right) => left[0].localeCompare(right[0]));
+    const temp = pluginConfigStatePath() + '.tmp';
+    fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(rows), null, 2));
+    fs.renameSync(temp, pluginConfigStatePath());
+  } catch (error) {
+    console.warn('[eta-sidecar] plugin config persist failed: ' + String(error && error.message ? error.message : error).slice(0, 160));
+  }
+}
+function applyPluginConfigOverlay(meta) {
+  if (!meta) return;
+  const defaults = snapshotPluginConfig(meta.config || {});
+  meta.defaultConfig = defaults;
+  const override = pluginConfigOverridesMap().get(meta.id);
+  if (override !== undefined) meta.config = snapshotPluginConfig(override);
+}
+function pluginDshEntryId(meta) {
+  if (!meta) return '';
+  const pkgName = pluginManagerPackageName(meta);
+  try {
+    const bundle = meta.dshPackage && Array.isArray(meta.dshPackage.bundleEntries) ? meta.dshPackage.bundleEntries : null;
+    if (bundle && bundle.length > 0) {
+      for (const item of bundle) if (item && typeof item.id === 'string' && item.id) return item.id;
+    }
+    const paths = meta.dshPackage && Array.isArray(meta.dshPackage.bundlePatchPaths) ? meta.dshPackage.bundlePatchPaths : [];
+    for (const relative of paths) {
+      const file = path.resolve(meta.dir || '', relative);
+      if (!file.startsWith(path.resolve(meta.dir || '') + path.sep)) continue;
+      let text;
+      try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+      const rows = parseCordisPatchRows(text);
+      for (const row of rows) {
+        if (!row || row.disabled || !row.id || !row.name) continue;
+        if (row.name === pkgName || row.name.startsWith(pkgName + '/') || row.name.startsWith('.')) return row.id;
+      }
+    }
+  } catch {}
+  return meta.id;
+}
+function pluginLoaderEntry(meta) {
+  let entry = pluginLoaderEntries.get(meta);
+  if (entry) return entry;
+  const id = meta.id;
+  const entryId = pluginDshEntryId(meta) || id;
+  const runtime = pluginRuntimes.get(id);
+  const config = snapshotPluginConfig(meta.config || {});
+  const options = { id: entryId, name: pluginManagerPackageName(meta) || meta.name || id, config: snapshotPluginConfig(config) };
+  entry = {
+    id: entryId,
+    metaId: id,
+    options,
+    config: snapshotPluginConfig(config),
+    fiber: runtime ? { entry: { id: entryId }, state: 'active' } : undefined,
+    parent: { tree: { ctx: { fiber: { entry: { id: 'include' } } } } },
+    meta,
+  };
+  pluginLoaderEntries.set(meta, entry);
+  return entry;
+}
+function resolveLoaderMeta(target) {
+  const raw = String(target === undefined || target === null ? '' : target).trim();
+  if (!raw) return null;
+  for (const meta of pluginManagerCatalog.values()) {
+    if (meta.id === raw || meta.name === raw || pluginManagerPackageName(meta) === raw || pluginDshEntryId(meta) === raw || path.basename(meta.dir || '') === raw) return meta;
+  }
+  return null;
+}
+function resolveEditorMeta(entry) {
+  if (!entry) return null;
+  if (typeof entry === 'object') {
+    const metaId = entry.metaId;
+    if (metaId !== undefined && metaId !== null && pluginManagerCatalog.has(String(metaId))) return pluginManagerCatalog.get(String(metaId));
+  }
+  const id = typeof entry === 'string' ? entry : (entry.options && entry.options.id) || entry.id;
+  if (id === undefined || id === null) return null;
+  return pluginManagerCatalog.get(String(id)) || resolveLoaderMeta(id);
+}
+let sharedLoaderService = null;
+function getLoaderService() {
+  if (sharedLoaderService) return sharedLoaderService;
+  const entries = () => Array.from(pluginManagerCatalog.values()).map(pluginLoaderEntry);
+  sharedLoaderService = {
+    config: { baseUrl: dataDir + path.sep },
+    entries,
+    [Symbol.iterator]() { return entries()[Symbol.iterator](); },
+    list() { return entries(); },
+    get(target) { const meta = resolveLoaderMeta(target); return meta ? pluginLoaderEntry(meta) : undefined; },
+    locate(fiber) {
+      if (!fiber) return undefined;
+      if (fiber.entry && typeof fiber.entry.id === 'string') return fiber.entry.id;
+      if (fiber.meta && typeof fiber.meta.id === 'string') return fiber.meta.id;
+      if (typeof fiber.id === 'string') return fiber.id;
+      return undefined;
+    },
+    register() { return () => {}; },
+    load() { return Promise.resolve(undefined); },
+    resolve() { return undefined; },
+    async reload() { await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); }); return entries(); },
+  };
+  return sharedLoaderService;
+}
+let sharedConfigEditorService = null;
+function getConfigEditorService() {
+  if (sharedConfigEditorService) return sharedConfigEditorService;
+  const editConfig = async (entry, change) => {
+    if (typeof change !== 'function') throw codedError('CONFIG_EDITOR_CHANGE_INVALID', 'change must be a function');
+    const meta = resolveEditorMeta(entry);
+    if (!meta) throw codedError('CONFIG_EDITOR_ENTRY_UNAVAILABLE', 'Configuration entry is no longer available');
+    const requestedId = typeof entry === 'string' ? entry : (entry && (entry.metaId || (entry.options && entry.options.id) || entry.id));
+    if (requestedId !== undefined && requestedId !== null && String(requestedId) !== meta.id && String(requestedId) !== pluginDshEntryId(meta)) {
+      throw codedError('CONFIG_EDITOR_ENTRY_UNAVAILABLE', 'Configuration entry is no longer available');
+    }
+    const id = meta.id;
+    const overrides = pluginConfigOverridesMap();
+    const hadPrevious = overrides.has(id);
+    const previousOverride = hadPrevious ? snapshotPluginConfig(overrides.get(id)) : undefined;
+    let next = await change(snapshotPluginConfig(meta.config || {}), snapshotPluginConfig(meta.defaultConfig || {}));
+    if (!next || typeof next !== 'object' || Array.isArray(next)) throw codedError('CONFIG_EDITOR_CONFIG_INVALID', 'config must be a plain object');
+    let serialized;
+    try { serialized = JSON.stringify(next); } catch { throw codedError('CONFIG_EDITOR_CONFIG_INVALID', 'config is not JSON serializable'); }
+    if (!serialized || Buffer.byteLength(serialized, 'utf8') > PLUGIN_CONFIG_LIMIT) throw codedError('CONFIG_EDITOR_CONFIG_INVALID', 'config is too large or not JSON serializable');
+    next = JSON.parse(serialized);
+    const restore = async () => {
+      if (hadPrevious) overrides.set(id, previousOverride); else overrides.delete(id);
+      persistPluginConfigOverrides();
+    };
+    overrides.set(id, next);
+    persistPluginConfigOverrides();
+    meta.config = snapshotPluginConfig(next);
+    pluginLoaderEntries.delete(meta);
+    if (pluginManagerDisabledSet().has(id)) return;
+    const reloadWithConfig = async () => {
+      try { await disposeRuntime(id); } catch {}
+      await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); });
+    };
+    try {
+      await reloadWithConfig();
+    } catch (error) {
+      await restore();
+      try { await reloadWithConfig(); } catch {}
+      throw error;
+    }
+    const state = pluginStates.find((item) => item.id === id);
+    if (state && state.state !== 'loaded') {
+      const reason = String(state.error || state.state || 'failed').slice(0, 240);
+      await restore();
+      try { await reloadWithConfig(); } catch {}
+      throw codedError('CONFIG_EDITOR_CONFIG_REJECTED', 'plugin rejected configuration: ' + reason);
+    }
+  };
+  sharedConfigEditorService = {
+    get documentPath() { return pluginConfigStatePath(); },
+    entries() {
+      const seen = new Set();
+      const list = [];
+      for (const meta of pluginManagerCatalog.values()) {
+        if (seen.has(meta.id)) continue;
+        seen.add(meta.id);
+        list.push(pluginLoaderEntry(meta));
+      }
+      return list;
+    },
+    configuration() {
+      const overrides = pluginConfigOverridesMap();
+      return Array.from(pluginManagerCatalog.values()).map((meta) => {
+        const saved = overrides.get(meta.id);
+        return {
+          entry: pluginLoaderEntry(meta),
+          inherited: snapshotPluginConfig(meta.defaultConfig || {}),
+          override: snapshotPluginConfig(saved !== undefined ? saved : (meta.config || {})),
+          inserted: true,
+        };
+      });
+    },
+    canWrite(entry) { return resolveEditorMeta(entry) !== null; },
+    edit(entry, change) { return editConfig(entry, change); },
+    editRow(entry, change) { return editConfig(entry, change); },
+    async insert() { throw codedError('CONFIG_EDITOR_INSERT_UNSUPPORTED', 'install plugins with the Eta plugin installer before configuring them'); },
+    async remove() { throw codedError('CONFIG_EDITOR_REMOVE_UNSUPPORTED', 'remove plugins with the Eta plugin manager'); },
+  };
+  return sharedConfigEditorService;
+}
+
 function createPluginManagerService() {
   const resolveEntry = (target) => {
     const raw = String(target === undefined || target === null ? '' : target).trim();
     if (!raw) return null;
     for (const meta of pluginManagerCatalog.values()) {
-      if (meta.id === raw || meta.name === raw || pluginManagerPackageName(meta) === raw || path.basename(meta.dir || '') === raw) return meta;
+      if (meta.id === raw || meta.name === raw || pluginManagerPackageName(meta) === raw || pluginDshEntryId(meta) === raw || path.basename(meta.dir || '') === raw) return meta;
     }
     return null;
   };
@@ -9332,6 +9539,7 @@ function createPluginManagerService() {
       error: enabled && state ? (state.error || null) : null,
       provides: Array.isArray(meta.provides) ? meta.provides.slice() : [],
       requires: Array.isArray(meta.requires) ? meta.requires.slice() : [],
+      config: snapshotPluginConfig(meta.config || {}),
       dependencies,
       dir: meta.dir || null,
     };
