@@ -3469,6 +3469,55 @@ function createDshMcpManagerService(toolsFacade, trackDisposer) {
   return manager;
 }
 
+function createDshStorageHub() {
+  const backends = new Map();
+  const forms = new Map();
+  const legacy = new Map();
+  const storageError = (code, message) => {
+    const error = new Error(message);
+    error.name = 'StorageError';
+    error.code = code;
+    return error;
+  };
+  const hub = {
+    backend: {
+      register(name, backend) {
+        if (typeof name !== 'string' || !name) throw storageError('duplicate-backend', 'storage backend name must be a non-empty string');
+        if (backends.has(name)) throw storageError('duplicate-backend', `storage backend '${name}' is already registered`);
+        backends.set(name, backend);
+        return () => { if (backends.get(name) === backend) backends.delete(name); };
+      },
+      get(name) {
+        if (!backends.has(name)) throw storageError('backend-not-found', `storage backend '${name}' is not registered (registered: ${[...backends.keys()].join(', ') || 'none'})`);
+        return backends.get(name);
+      },
+      names() { return Array.from(backends.keys()); },
+    },
+    mount(form, facility) {
+      if (forms.has(form)) throw storageError('duplicate-mount', `storage form '${String(form)}' is already mounted`);
+      forms.set(form, facility);
+      return () => { if (forms.get(form) === facility) forms.delete(form); };
+    },
+    form(form) {
+      if (!forms.has(form)) throw storageError('form-not-mounted', `storage form '${String(form)}' is not mounted`);
+      return forms.get(form);
+    },
+    get domain() { return hub.form('domain'); },
+    get(key) { return legacy.get(key); },
+    set(key, value) { legacy.set(key, value); },
+    delete(key) { return legacy.delete(key); },
+    list() { return Array.from(legacy.keys()); },
+    clear() { legacy.clear(); },
+  };
+  return hub;
+}
+
+let dshStorageHubInstance = null;
+function getDshStorageHub() {
+  if (!dshStorageHubInstance) dshStorageHubInstance = createDshStorageHub();
+  return dshStorageHubInstance;
+}
+
 function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
   const shared = store || pluginHostStore;
   const track = (disposer) => {
@@ -6080,7 +6129,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -6224,6 +6273,15 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
   const runtimeDependencies = new Set();
   const pluginBaseUrl = meta.dir ? pathToFileURL(meta.dir).href : undefined;
   const storage = createPluginStorage(meta.id);
+  const sharedStorageHub = getDshStorageHub();
+  try {
+    Object.defineProperties(storage, {
+      backend: { value: sharedStorageHub.backend, enumerable: true, configurable: true },
+      mount: { value: (form, facility) => sharedStorageHub.mount(form, facility), enumerable: true, configurable: true },
+      form: { value: (form) => sharedStorageHub.form(form), enumerable: true, configurable: true },
+      domain: { get() { return sharedStorageHub.form('domain'); }, enumerable: true, configurable: true },
+    });
+  } catch {}
   const hostService = {
     name: 'eta-host',
     available: () => Boolean(hostCallbackUrl()),
@@ -7182,6 +7240,10 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
         if (prop === 'config') return node.config;
         if (prop === 'baseUrl') return node.meta.baseUrl;
         if (prop === 'name') return node.meta.name || meta.id;
+        if (prop === 'storage') {
+          if (node.injectedValues.has('storage')) return node.injectedValues.get('storage');
+          if (provided.has('storage')) return provided.get('storage');
+        }
         if (Object.prototype.hasOwnProperty.call(_target, prop)) return Reflect.get(_target, prop, receiver);
         if (node.meta && Object.prototype.hasOwnProperty.call(node.meta, prop) && !['isolateLabels', 'intercepts'].includes(prop)) {
           return node.meta[prop];
