@@ -72,6 +72,28 @@ test('PiAiAdapter supports multimodal chat, Anthropic Messages and Google Gemini
         res.end();
         return;
       }
+      if (url.pathname.includes('/publishers/google/models/mock-vertex:streamGenerateContent')) {
+        if (url.pathname !== '/v1/projects/demo-proj/locations/us-central1/publishers/google/models/mock-vertex:streamGenerateContent' || req.headers.authorization !== 'Bearer sk-test-piai' || url.searchParams.get('key') !== null || url.searchParams.get('alt') !== 'sse') {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'bad vertex project request ' + req.url + ' ' + req.headers.authorization } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'vertex' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1, totalTokenCount: 4 } })}\n\n`);
+        res.end('data: [DONE]\n\n');
+        return;
+      }
+      if (url.pathname.includes('/publishers/google/models/mock-vertex-express:streamGenerateContent')) {
+        if (url.pathname !== '/v1/publishers/google/models/mock-vertex-express:streamGenerateContent' || req.headers.authorization !== undefined || url.searchParams.get('key') !== 'sk-test-piai' || url.searchParams.get('alt') !== 'sse') {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'bad vertex express request ' + req.url } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'vertex-express' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1, totalTokenCount: 4 } })}\n\n`);
+        res.end('data: [DONE]\n\n');
+        return;
+      }
       if (url.pathname.includes('/models/mock-google:streamGenerateContent')) {
         if (url.searchParams.get('key') !== 'sk-test-piai' || url.searchParams.get('alt') !== 'sse') {
           res.writeHead(401, { 'content-type': 'application/json' });
@@ -93,6 +115,14 @@ test('PiAiAdapter supports multimodal chat, Anthropic Messages and Google Gemini
           return;
         }
         res.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (body.model === 'mock-mistral') {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: [{ type: 'thinking', thinking: [{ type: 'text', text: 'mthink ' }] }] }, finish_reason: null }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: [{ type: 'text', text: 'Hi ' }, 'mistral'] }, finish_reason: null }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: null, tool_calls: [{ id: 'AbCdEf123', index: 0, function: { name: 'lookup', arguments: '{"q":' } }] }, finish_reason: null }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"m"}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16, prompt_tokens_details: { cached_tokens: 2 } } })}\n\n`);
+          res.end('data: [DONE]\n\n');
+          return;
+        }
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'seen' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 } })}\n\n`);
         res.end('data: [DONE]\n\n');
         return;
@@ -122,6 +152,9 @@ export function apply(ctx) {
     { ...base, id: 'mock-chat', name: 'Mock Chat', api: 'openai-completions', baseUrl: 'http://127.0.0.1:${mockPort}/v1' },
     { ...base, id: 'mock-anthropic', name: 'Mock Anthropic', api: 'anthropic-messages', baseUrl: 'http://127.0.0.1:${mockPort}' },
     { ...base, id: 'mock-google', name: 'Mock Google', api: 'google-generative-ai', baseUrl: 'http://127.0.0.1:${mockPort}/v1beta' },
+    { ...base, id: 'mock-mistral', name: 'Mock Mistral', api: 'mistral-conversations', baseUrl: 'http://127.0.0.1:${mockPort}' },
+    { ...base, id: 'mock-vertex', name: 'Mock Vertex', api: 'google-vertex', baseUrl: 'http://127.0.0.1:${mockPort}/v1', project: 'demo-proj', location: 'us-central1' },
+    { ...base, id: 'mock-vertex-express', name: 'Mock Vertex Express', api: 'google-vertex', baseUrl: 'http://127.0.0.1:${mockPort}/v1' },
   ];
   const provider = Object.assign(createProvider({ id: 'piai-demo', name: 'PIAI Demo', models, api: {} }), { getModels: () => models });
   const profiles = new Map([['piai-demo', { provider: 'piai-demo', displayName: 'PIAI Demo', piProvider: provider }]]);
@@ -212,6 +245,46 @@ export function apply(ctx) {
     assert.deepEqual(googleReq.body.tools, [{ functionDeclarations: [{ name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }] }]);
     assert.equal(googleReq.body.generationConfig.maxOutputTokens, 256);
     assert.deepEqual(googleReq.body.generationConfig.thinkingConfig, { thinkingBudget: 4096, includeThoughts: true });
+
+    const mistralLines = await callStream({
+      provider: 'piai-demo', model: 'mock-mistral', system: 'Be brief.', maxTokens: 512, reasoningEffort: 'high', sessionId: 'sess-mistral-1',
+      messages: [
+        { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, imageBlock] },
+        { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'piai-demo', model: 'mock-mistral' }, content: [{ type: 'text', text: 'calling' }, { type: 'tool-call', id: 'call_prev_long_id', name: 'lookup', arguments: '{"q":"prev"}' }] },
+        { id: 't1', role: 'tool', source: { kind: 'tool', callId: 'call_prev_long_id' }, toolCallId: 'call_prev_long_id', content: [{ type: 'text', text: 'prev-result' }] },
+      ],
+      tools: [{ name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }],
+    });
+    const mistralChunks = mistralLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(mistralChunks.some((chunk) => chunk.type === 'reasoning-delta' && chunk.text === 'mthink '), JSON.stringify(mistralLines));
+    assert.equal(mistralChunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join(''), 'Hi mistral');
+    assert.equal(mistralChunks.filter((chunk) => chunk.type === 'tool-call-delta').map((chunk) => chunk.argumentsDelta).join(''), '{"q":"m"}');
+    assert.ok(mistralChunks.some((chunk) => chunk.type === 'block-end' && chunk.block.type === 'tool-call' && chunk.block.id === 'AbCdEf123' && chunk.block.name === 'lookup' && chunk.block.arguments === '{"q":"m"}'));
+    assert.ok(mistralChunks.some((chunk) => chunk.type === 'usage' && chunk.usage.inputTokens === 12 && chunk.usage.outputTokens === 4 && chunk.usage.cacheReadTokens === 2));
+    assert.ok(mistralChunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'tool-calls'));
+    const mistralReq = requests.find((item) => item.body.model === 'mock-mistral');
+    assert.equal(mistralReq.path, '/v1/chat/completions');
+    assert.equal(mistralReq.headers.authorization, 'Bearer sk-test-piai');
+    assert.equal(mistralReq.headers['x-affinity'], 'sess-mistral-1');
+    assert.equal(mistralReq.body.prompt_mode, undefined);
+    assert.equal(mistralReq.body.reasoning_effort, 'high');
+    assert.deepEqual(mistralReq.body.messages[0], { role: 'system', content: 'Be brief.' });
+    assert.deepEqual(mistralReq.body.messages[1], { role: 'user', content: [{ type: 'text', text: 'see' }, { type: 'image_url', image_url: 'data:image/png;base64,' + PNG_B64 }] });
+    assert.equal(mistralReq.body.messages[2].role, 'assistant');
+    assert.equal(mistralReq.body.messages[2].prefix, false);
+    const mistralCallId = mistralReq.body.messages[2].tool_calls[0].id;
+    assert.match(mistralCallId, /^[A-Za-z0-9]{9}$/);
+    assert.equal(mistralReq.body.messages[3].tool_call_id, mistralCallId);
+    assert.equal(mistralReq.body.tools[0].function.name, 'lookup');
+
+    const vertexLines = await callStream({ provider: 'piai-demo', model: 'mock-vertex', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }] });
+    const vertexChunks = vertexLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(vertexChunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'vertex'), JSON.stringify(vertexLines));
+    assert.ok(vertexChunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'stop'));
+
+    const vertexExpressLines = await callStream({ provider: 'piai-demo', model: 'mock-vertex-express', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }] });
+    const vertexExpressChunks = vertexExpressLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(vertexExpressChunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'vertex-express'), JSON.stringify(vertexExpressLines));
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));

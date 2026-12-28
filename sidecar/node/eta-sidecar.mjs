@@ -102,7 +102,7 @@ const PLUGIN_STORAGE_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const PLUGIN_STORAGE_KEY_LIMIT = 128;
 const PLUGIN_STORAGE_BYTES_LIMIT = 256 * 1024;
 const PLUGIN_COMPAT_VALUES = new Set(['eta', 'cordis']);
-const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'configEditor', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'compaction', 'sessionTitle', 'typert', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication']);
+const CORDIS_SERVICES = new Set(['tools', 'systemPrompt', 'logger', 'sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'host', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'configEditor', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'compaction', 'sessionTitle', 'typert', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication', 'agentDefaultModel']);
 const PLUGIN_OVERRIDABLE_SERVICES = new Set(['mcpManager', 'pluginManager', 'sessionTitle', 'compaction', 'compact', 'storage', 'sessionPersistence', 'permissionPresets', 'sandboxPolicy', 'configForms', 'workspaceRegistry', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication', 'settingsSchema', 'resources', 'modules', 'loader', 'shell']);
 const PLUGIN_CAPABILITIES = ['node.info', 'node.diagnostics', 'node.logs', 'sidecar.echo', 'js.eval', 'plugins.list', 'plugins.invoke', 'plugins.invokeTool', 'plugins.reload', 'llm.providers', 'llm.models', 'llm.stream', 'dshgo.contributions', 'dshgo.view', 'dshgo.invoke', 'dshgo.hooks', 'dshgo.data', 'dshgo.pending', 'dshgo.client', 'dshgo.media', 'dshgo.mcpServers'];
 
@@ -5693,7 +5693,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -6206,7 +6206,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     } else if (name === 'host') {
       value = hostService;
       found = true;
-    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'configEditor', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication'].includes(name)) {
+    } else if (['sessions', 'agents', 'subagents', 'skills', 'attachments', 'connectors', 'sessionProjections', 'commands', 'workingDirectory', 'userInteraction', 'userQuestions', 'settings', 'tokenMeter', 'bash', 'bashEnv', 'fs', 'compact', 'jobs', 'tasks', 'subprocess', 'web', 'workspaceRegistry', 'sessionQuery', 'sessionController', 'pty', 'terminals', 'goals', 'agentTeams', 'llm', 'credentials', 'remote.credentials', 'locale', 'slots', 'webServer', 'connection', 'remote', 'remote.commands', 'dshGo', 'storageDomain', 'invariants', 'commandUi', 'approval', 'permissionPresets', 'sandboxPolicy', 'compaction', 'sessionTitle', 'typert', 'configForms', 'configEditor', 'cmdlineArgs', 'workspaces', 'mcpManager', 'pluginManager', 'storage', 'sessionPersistence', 'settingsSchema', 'resources', 'modules', 'loader', 'shell', 'timer', 'std:timer', 'workspaceController', 'settingsController', 'credentialsController', 'agentPresets', 'sessionData', 'deepseekAuth', 'connection.authentication', 'connection:authentication', 'agentDefaultModel'].includes(name)) {
       value = getNodeHostServices(node)[name];
       found = true;
     } else {
@@ -7482,7 +7482,7 @@ class PiAiAdapter {
     else yield { type: 'finish', reason: { kind: 'stop' } };
   }
 
-  async *googleStream(options, model, rawBase, apiKey, headers) {
+  async *googleStream(options, model, rawBase, apiKey, headers, vertex) {
     const self = this;
     const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai google bridge failed') } } });
     const toolNames = new Map();
@@ -7547,9 +7547,23 @@ class PiAiAdapter {
     if (Array.isArray(options.stop) && options.stop.length > 0) generationConfig.stopSequences = options.stop;
     if (Object.keys(generationConfig).length > 0) body.generationConfig = generationConfig;
     if (options.reasoningEffort && options.reasoningEffort !== 'off' && model.reasoning) body.generationConfig = Object.assign(generationConfig, { thinkingConfig: { thinkingBudget: options.reasoningEffort === 'high' ? 4096 : 2048, includeThoughts: true } });
-    let endpoint = rawBase.indexOf('/models') >= 0 ? rawBase + '/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse' : rawBase + '/models/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse';
+    let endpoint;
+    let isVertexProject = false;
+    if (vertex && vertex.vertex) {
+      let vertexBase = vertex.template ? 'https://aiplatform.googleapis.com/v1' : rawBase;
+      if (!(vertexBase.endsWith('/v1') || vertexBase.indexOf('/v1/') >= 0)) vertexBase += '/v1';
+      if (vertex.project) {
+        isVertexProject = true;
+        endpoint = vertexBase + '/projects/' + encodeURIComponent(vertex.project) + '/locations/' + encodeURIComponent(vertex.location || 'us-central1') + '/publishers/google/models/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse';
+      } else {
+        endpoint = vertexBase + '/publishers/google/models/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse';
+      }
+    } else {
+      endpoint = rawBase.indexOf('/models') >= 0 ? rawBase + '/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse' : rawBase + '/models/' + encodeURIComponent(String(options.model)) + ':streamGenerateContent?alt=sse';
+    }
     let hasAuth = false;
     for (const key of Object.keys(headers)) if (/^authorization$/i.test(key)) hasAuth = true;
+    if (isVertexProject && apiKey && !hasAuth) { headers = Object.assign({}, headers, { authorization: 'Bearer ' + String(apiKey) }); hasAuth = true; }
     if (apiKey && !hasAuth) endpoint += '&key=' + encodeURIComponent(String(apiKey));
     if (options.sessionId) headers['x-session-id'] = String(options.sessionId);
     let response;
@@ -7856,16 +7870,23 @@ class PiAiAdapter {
         const protocol = String(model.api || 'openai-completions').toLowerCase();
         const isResponses = protocol.indexOf('responses') >= 0;
         const isAnthropic = protocol.indexOf('anthropic') >= 0;
-        const isGoogle = protocol.indexOf('google') >= 0 || protocol.indexOf('gemini') >= 0;
+        const isGoogleVertex = protocol.indexOf('vertex') >= 0;
+        const isGoogle = isGoogleVertex || protocol.indexOf('google') >= 0 || protocol.indexOf('gemini') >= 0;
+        const isMistral = protocol.indexOf('mistral') >= 0;
         const isOpenAI = !protocol || protocol.indexOf('openai') >= 0 || protocol.indexOf('completion') >= 0;
-        const rawBase = String(model.baseUrl || pi.baseUrl || profile.baseUrl || '').replace(/\\/+$/, '');
+        const originalBase = String(model.baseUrl || pi.baseUrl || profile.baseUrl || '').replace(/\\/+$/, '');
+        const vertexProject = String((profile && profile.project) || (model && model.project) || (pi && pi.project) || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT || '').trim();
+        const vertexLocation = String((profile && profile.location) || (model && model.location) || (self.options && self.options.location) || process.env.GOOGLE_CLOUD_LOCATION || 'us-central1').trim();
+        const rawBase = originalBase.replace(/\\{location\\}/g, vertexLocation);
         if (!rawBase) { yield errorFinish('LLM_INVALID_REQUEST', 'pi-ai model has no baseUrl'); return; }
-        const endpoint = isAnthropic ? (/\\/messages$/.test(rawBase) ? rawBase : (/\\/v1$/.test(rawBase) ? rawBase + '/messages' : rawBase + '/v1/messages')) : isGoogle ? '' : isResponses ? (/\\/responses$/.test(rawBase) ? rawBase : rawBase + '/responses') : (/\\/chat\\/completions$/.test(rawBase) ? rawBase : rawBase + '/chat/completions');
+        const endpoint = isAnthropic ? (/\\/messages$/.test(rawBase) ? rawBase : (/\\/v1$/.test(rawBase) ? rawBase + '/messages' : rawBase + '/v1/messages')) : isGoogle ? '' : isMistral ? (/\\/chat\\/completions$/.test(rawBase) ? rawBase : (/\\/v1$/.test(rawBase) ? rawBase + '/chat/completions' : rawBase + '/v1/chat/completions')) : isResponses ? (/\\/responses$/.test(rawBase) ? rawBase : rawBase + '/responses') : (/\\/chat\\/completions$/.test(rawBase) ? rawBase : rawBase + '/chat/completions');
         let apiKey = '';
         try { if (self.options && typeof self.options.resolveApiKey === 'function') apiKey = await self.options.resolveApiKey(providerId, profile, model); }
         catch (error) { yield errorFinish((error && error.code) || 'MISSING_CREDENTIAL', error && error.message ? error.message : error); return; }
         if (!apiKey) apiKey = model.apiKey || pi.apiKey || '';
         if (apiKey && typeof apiKey === 'object') apiKey = apiKey.apiKey || apiKey.key || '';
+        if (isGoogleVertex && (apiKey === 'gcp-vertex-credentials' || /^<[^>]+>$/.test(String(apiKey)))) apiKey = '';
+        if (isGoogleVertex && !apiKey) apiKey = String(process.env.GOOGLE_ACCESS_TOKEN || '').trim();
         const headers = Object.assign({ 'content-type': 'application/json', accept: 'text/event-stream' }, (profile && profile.headers) || {}, pi.headers || {}, model.headers || {});
         let hasAuthHeader = false;
         let hasAnthropicVersion = false;
@@ -7875,10 +7896,22 @@ class PiAiAdapter {
           if (isAnthropic) headers['x-api-key'] = String(apiKey);
           else if (!isGoogle) headers.authorization = 'Bearer ' + String(apiKey);
         }
-        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
+        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle && !isMistral) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
         if (isAnthropic) { yield* self.anthropicStream(options, model, endpoint, headers); return; }
-        if (isGoogle) { yield* self.googleStream(options, model, rawBase, apiKey, headers); return; }
+        if (isGoogle) { yield* self.googleStream(options, model, rawBase, apiKey, headers, { vertex: isGoogleVertex, project: vertexProject, location: vertexLocation, template: originalBase.indexOf('{location}') >= 0 }); return; }
         if (isResponses) { yield* self.responsesStream(options, model, endpoint, headers); return; }
+        const mistralToolId = (rawId) => {
+          if (!isMistral) return String(rawId || '');
+          const text = String(rawId || '');
+          if (/^[A-Za-z0-9]{9}$/.test(text)) return text;
+          let h1 = 2166136261, h2 = 5381;
+          for (let i = 0; i < text.length; i++) { h1 ^= text.charCodeAt(i); h1 = Math.imul(h1, 16777619) >>> 0; h2 = (Math.imul(h2, 33) + text.charCodeAt(i)) >>> 0; }
+          const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+          let out = '';
+          let a = h1, b = h2;
+          for (let i = 0; i < 9; i++) { const v = (a + b + i * 7) >>> 0; out += alphabet[v % alphabet.length]; a = (Math.imul(a, 1103515245) + 12345) >>> 0; b = (Math.imul(b, 22695477) + 1) >>> 0; }
+          return out;
+        };
         const toText = (content) => {
           if (typeof content === 'string') return content;
           if (!Array.isArray(content)) return content && typeof content.text === 'string' ? content.text : '';
@@ -7904,7 +7937,7 @@ class PiAiAdapter {
             if (block.type === 'image') {
               if (allowImage) {
                 const img = await self.resolveImageBlock(block);
-                if (img) { hasImage = true; parts.push({ type: 'image_url', image_url: { url: 'data:' + img.mediaType + ';base64,' + img.data } }); continue; }
+                if (img) { hasImage = true; const dataUri = 'data:' + img.mediaType + ';base64,' + img.data; parts.push(isMistral ? { type: 'image_url', image_url: dataUri } : { type: 'image_url', image_url: { url: dataUri } }); continue; }
               }
               parts.push({ type: 'text', text: '[image]' });
               continue;
@@ -7924,7 +7957,7 @@ class PiAiAdapter {
           } else if (message.role === 'user') {
             messages.push({ role: 'user', content: await toChatContent(message.content, true) });
           } else if (message.role === 'tool') {
-            messages.push({ role: 'tool', tool_call_id: String(message.toolCallId || message.callId || ''), content: await toChatContent(message.content, true) });
+            messages.push({ role: 'tool', tool_call_id: mistralToolId(message.toolCallId || message.callId || ''), content: await toChatContent(message.content, true) });
           } else if (message.role === 'assistant') {
             let text = '';
             const calls = [];
@@ -7934,10 +7967,10 @@ class PiAiAdapter {
               else if (block.type === 'tool-call') {
                 let args = block.arguments;
                 if (typeof args !== 'string') { try { args = JSON.stringify(args === undefined ? {} : args); } catch { args = '{}'; } }
-                calls.push({ id: String(block.id || block.callId || ('call_' + calls.length)), type: 'function', function: { name: String(block.name || 'tool'), arguments: args || '{}' } });
+                calls.push({ id: mistralToolId(block.id || block.callId || ('call_' + calls.length)), type: 'function', ...(isMistral ? { index: 0 } : {}), function: { name: String(block.name || 'tool'), arguments: args || '{}' } });
               }
             }
-            const entry = { role: 'assistant', content: text || (calls.length > 0 ? null : '') };
+            const entry = { role: 'assistant', ...(isMistral ? { prefix: false } : {}), content: text || (calls.length > 0 ? null : '') };
             if (calls.length > 0) entry.tool_calls = calls;
             messages.push(entry);
           }
@@ -7949,8 +7982,13 @@ class PiAiAdapter {
         if (typeof options.temperature === 'number') body.temperature = options.temperature;
         if (Number.isInteger(options.maxTokens) && options.maxTokens > 0) body.max_tokens = options.maxTokens;
         if (Array.isArray(options.stop) && options.stop.length > 0) body.stop = options.stop;
-        if (options.reasoningEffort && options.reasoningEffort !== 'off' && model.reasoning) body.reasoning_effort = String(options.reasoningEffort);
-        if (options.sessionId) { headers['x-session-id'] = String(options.sessionId); headers['x-session-affinity'] = String(options.sessionId); }
+        if (options.reasoningEffort && options.reasoningEffort !== 'off' && model.reasoning) {
+          if (isMistral) {
+            if (model.thinkingLevelMap) body.reasoning_effort = String(options.reasoningEffort);
+            else body.prompt_mode = 'reasoning';
+          } else body.reasoning_effort = String(options.reasoningEffort);
+        }
+        if (options.sessionId) { headers['x-session-id'] = String(options.sessionId); headers['x-session-affinity'] = String(options.sessionId); if (isMistral && !Object.keys(headers).some((name) => name.toLowerCase() === 'x-affinity')) headers['x-affinity'] = String(options.sessionId); }
         let response;
         try { response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: options.signal }); }
         catch (error) {
@@ -8015,7 +8053,21 @@ class PiAiAdapter {
           if (typeof delta.reasoning === 'string' && delta.reasoning) { ensureReasoning(); reasoningText += delta.reasoning; sawOutput = true; pending.push({ type: 'reasoning-delta', index: reasoningIndex, text: delta.reasoning }); }
           let contentText = '';
           if (typeof delta.content === 'string') contentText = delta.content;
-          else if (Array.isArray(delta.content)) for (const part of delta.content) if (part && typeof part.text === 'string') contentText += part.text;
+          else if (Array.isArray(delta.content)) {
+            for (const part of delta.content) {
+              if (typeof part === 'string') { contentText += part; continue; }
+              if (!part) continue;
+              if (part.type === 'thinking') {
+                let thinkingText = '';
+                if (typeof part.thinking === 'string') thinkingText = part.thinking;
+                else if (Array.isArray(part.thinking)) for (const item of part.thinking) if (item && typeof item.text === 'string') thinkingText += item.text;
+                else if (typeof part.text === 'string') thinkingText = part.text;
+                if (thinkingText) { ensureReasoning(); reasoningText += thinkingText; sawOutput = true; pending.push({ type: 'reasoning-delta', index: reasoningIndex, text: thinkingText }); }
+                continue;
+              }
+              if (typeof part.text === 'string') contentText += part.text;
+            }
+          }
           if (contentText) { ensureText(); textText += contentText; sawOutput = true; pending.push({ type: 'text-delta', index: textIndex, text: contentText }); }
           if (Array.isArray(delta.tool_calls)) for (const call of delta.tool_calls) addToolDelta(call && call.index, call);
           if (choice.finish_reason !== undefined && choice.finish_reason !== null) rawFinish = String(choice.finish_reason);
@@ -8065,13 +8117,13 @@ class PiAiAdapter {
           const output = Number(usage.completion_tokens !== undefined ? usage.completion_tokens : (usage.output_tokens || 0)) || 0;
           const total = Number(usage.total_tokens !== undefined ? usage.total_tokens : (input + output)) || (input + output);
           const details = usage.prompt_tokens_details || usage.input_tokens_details || {};
-          const cached = Number(details.cached_tokens || 0) || 0;
+          const cached = Number(details.cached_tokens || usage.cached_tokens || (usage.prompt_tokens_details && usage.prompt_tokens_details.cache_read_input_tokens) || 0) || 0;
           if (input || output || total) yield { type: 'usage', usage: { inputTokens: input, outputTokens: output, totalTokens: total, ...(cached > 0 ? { cacheReadTokens: cached } : {}) } };
         }
         if (streamError) { yield errorFinish('LLM_STREAM_FAILED', streamError); return; }
         if (!sawOutput && toolCalls.size === 0) { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
         if (toolCalls.size > 0) yield { type: 'finish', reason: { kind: 'tool-calls' } };
-        else if (rawFinish === 'length') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
+        else if (rawFinish === 'length' || rawFinish === 'max_tokens') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
         else yield { type: 'finish', reason: { kind: 'stop' } };
       } catch (error) {
         if (options && options.signal && options.signal.aborted) yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: error && error.message ? error.message : 'aborted' } } };
@@ -9431,6 +9483,46 @@ function getLoaderService() {
     async reload() { await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); }); return entries(); },
   };
   return sharedLoaderService;
+}
+const DEFAULT_MODEL_STATE_FILE = 'dshgo-default-model.json';
+let sharedAgentDefaultModelService = null;
+function defaultModelStatePath() { return path.join(dataDir, DEFAULT_MODEL_STATE_FILE); }
+function readSavedDefaultModel() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(defaultModelStatePath(), 'utf8'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.provider === 'string' && typeof raw.model === 'string') {
+      return { provider: raw.provider, model: raw.model, ...(typeof raw.reasoningEffort === 'string' && raw.reasoningEffort ? { reasoningEffort: raw.reasoningEffort } : {}) };
+    }
+  } catch {}
+  return null;
+}
+function getAgentDefaultModelService() {
+  if (sharedAgentDefaultModelService) return sharedAgentDefaultModelService;
+  let current = readSavedDefaultModel() || { provider: '', model: '' };
+  sharedAgentDefaultModelService = {
+    currentSelection() { return { ...current }; },
+    async saveSelection(next) {
+      if (!next || typeof next !== 'object') throw codedError('DEFAULT_MODEL_INVALID', 'selection must be an object');
+      const provider = typeof next.provider === 'string' ? next.provider.trim() : '';
+      const model = typeof next.model === 'string' ? next.model.trim() : '';
+      if (!provider || !model) throw codedError('DEFAULT_MODEL_INVALID', 'provider and model are required');
+      const reasoningEffort = typeof next.reasoningEffort === 'string' && next.reasoningEffort.trim() ? next.reasoningEffort.trim() : undefined;
+      const saved = { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) };
+      try {
+        fs.mkdirSync(dataDir, { recursive: true });
+        const temp = defaultModelStatePath() + '.tmp';
+        fs.writeFileSync(temp, JSON.stringify(saved, null, 2) + '\n');
+        fs.renameSync(temp, defaultModelStatePath());
+      } catch (error) {
+        throw codedError('DEFAULT_MODEL_PERSIST_FAILED', error && error.message ? error.message : String(error));
+      }
+      current = saved;
+      try { sharedAgentDefaultModelService.onChange && sharedAgentDefaultModelService.onChange.forEach((listener) => { try { listener({ ...saved }); } catch {} }); } catch {}
+    },
+    subscribe(listener) { if (typeof listener !== 'function') return () => {}; if (!sharedAgentDefaultModelService.onChange) sharedAgentDefaultModelService.onChange = new Set(); sharedAgentDefaultModelService.onChange.add(listener); return () => { sharedAgentDefaultModelService.onChange.delete(listener); }; },
+    onChange: null,
+  };
+  return sharedAgentDefaultModelService;
 }
 let sharedConfigEditorService = null;
 function getConfigEditorService() {
