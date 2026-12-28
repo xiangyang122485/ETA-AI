@@ -71,7 +71,23 @@ export function apply(ctx) {
       const savedConfig = ctx.mcpManager.config.servers.get()['native-mcp'];
       const removed = await ctx.mcpManager.removeServer('native-mcp');
       const afterRemove = ctx.mcpManager.get('native-mcp');
+      const remoteConnectors = ctx.remote && ctx.remote.connectors;
+      const abort = new AbortController();
+      const watchIter = remoteConnectors ? remoteConnectors.watchServers(abort.signal) : null;
+      const firstList = watchIter ? (await watchIter.next()).value : null;
+      abort.abort();
+      const scanImports = remoteConnectors ? await remoteConnectors.scanImports() : null;
+      let oauthRefusal = null;
+      if (remoteConnectors && firstList && firstList.available) {
+        try {
+          await remoteConnectors.saveServer({ name: 'oauth-mcp', transport: 'streamable-http', url: 'https://example.com/mcp', auth: 'oauth', headers: [], env: [] }, firstList.revision);
+        } catch (error) { oauthRefusal = error && error.code ? error.code : String(error && error.message ? error.message : error); }
+      }
       return {
+        remoteConnectors: !!remoteConnectors,
+        firstList,
+        scanImports,
+        oauthRefusal,
         saved,
         afterSaveState: afterSave && afterSave.status && afterSave.status.state,
         savedUrl: savedConfig && savedConfig.url,
@@ -196,6 +212,10 @@ test('DSH mcpManager reads native Eta MCP servers and probes through host bridge
     assert.deepEqual(out.savedHeaders, { Authorization: '***' });
     assert.equal(out.removed, true);
     assert.equal(out.afterRemove, false);
+    assert.equal(out.remoteConnectors, true);
+    assert.equal(out.firstList.available, true);
+    assert.deepEqual(out.scanImports, []);
+    assert.equal(out.oauthRefusal, 'connectors/refused');
     const saveCall = calls.find((call) => call.method === 'mcp.servers.save');
     assert.equal(saveCall.params.server.id, 'mcp-1');
     assert.equal(saveCall.params.server.name, 'native-mcp');

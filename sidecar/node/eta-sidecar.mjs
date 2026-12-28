@@ -2909,9 +2909,10 @@ function createDshGoLocaleService() {
   };
 }
 
-function createDshGoLooseRemote(credentials) {
+function createDshGoLooseRemote(credentials, extras) {
   const cache = new Map();
   const loose = (label) => {
+    if (label === 'remote.connectors' && extras && extras.connectors) return extras.connectors;
     if (cache.has(label)) return cache.get(label);
     const fn = function () { return loose(`${label}()`); };
     const proxy = new Proxy(fn, {
@@ -2921,6 +2922,7 @@ function createDshGoLooseRemote(credentials) {
         if (prop === '$on' || prop === 'on') return () => () => {};
         if (prop === '$mount') return async () => ({ dispose() {} });
         if (prop === 'pluginManager') return loose(`${label}.pluginManager`);
+        if (prop === 'connectors' && label === 'remote' && extras && extras.connectors) return extras.connectors;
         if (prop === Symbol.toPrimitive || prop === 'toString') return () => label;
         if (prop === 'toJSON') return () => ({});
         return loose(`${label}.${String(prop)}`);
@@ -3838,6 +3840,97 @@ let dshStorageHubInstance = null;
 function getDshStorageHub() {
   if (!dshStorageHubInstance) dshStorageHubInstance = createDshStorageHub();
   return dshStorageHubInstance;
+}
+
+function createDshConnectorsRemoteService(mcpManager, meta) {
+  const rowId = (key) => 'mcp-server-' + key;
+  const keyOf = (id) => String(id || '').replace(/^mcp-server-/, '');
+  const revisionOf = (list) => crypto.createHash('sha256').update(JSON.stringify(list)).digest('hex').slice(0, 16);
+  const listNow = () => {
+    if (!hostCallbackUrl()) return { available: false };
+    const servers = [];
+    let rows = [];
+    try { rows = mcpManager.config.servers.get ? Object.entries(mcpManager.config.servers.get()) : []; } catch { rows = []; }
+    for (const [key, row] of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const stateName = row.status && row.status.state;
+      const state = stateName === 'disabled' ? { state: 'off' }
+        : stateName === 'failed' ? { state: 'failed', error: 'MCP server failed to start' } : { state: 'on' };
+      const raw = { serverName: row.name || key, ...(row.entry && typeof row.entry === 'object' ? row.entry : {}) };
+      servers.push({ id: rowId(key), name: row.name || key, inherited: false, raw, ...state });
+    }
+    const digestList = servers.map((item) => ({ id: item.id, name: item.name, raw: item.raw, state: item.state }));
+    return { available: true, revision: revisionOf(digestList), servers };
+  };
+  const assertRevision = (revision, server) => {
+    const current = listNow();
+    if (!current.available) throw codedError('connectors/refused', 'Eta host binding is not connected', { server: String(server || '') });
+    if (!revision || revision !== current.revision) throw codedError('connectors/conflict', 'the server list changed; wait for the next list', { server: String(server || '') });
+    return current;
+  };
+  const draftToEntry = (draft) => {
+    const source = draft && typeof draft === 'object' ? draft : {};
+    const name = String(source.name || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) throw codedError('connectors/refused', 'invalid server name', { server: name });
+    const auth = source.auth === 'oauth' ? 'oauth' : source.auth === 'token' ? 'token' : 'none';
+    if (auth === 'oauth') throw codedError('connectors/refused', 'MCP OAuth authorization is not available in Eta yet', { server: name });
+    const transport = source.transport === 'stdio' ? 'stdio' : 'streamable-http';
+    const rowsToObject = (rows) => {
+      const out = {};
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || typeof row.key !== 'string' || !row.key) continue;
+        const value = typeof row.value === 'string' && row.value ? row.value : (row.secret && row.ref ? '' : '');
+        if (value) out[row.key] = value;
+      }
+      return out;
+    };
+    const entry = {
+      name, transport, enabled: true,
+      ...(transport === 'stdio' ? { command: String(source.command || ''), args: Array.isArray(source.args) ? source.args.map(String) : [] } : { url: String(source.url || '') }),
+      headers: rowsToObject(source.headers),
+      env: rowsToObject(source.env),
+    };
+    if (auth === 'token' && source.token) entry.headers = { ...entry.headers, Authorization: 'Bearer ' + String(source.token) };
+    return { name, entry };
+  };
+  const service = {
+    async *watchServers(signal) {
+      let last = '';
+      for await (const _snapshot of mcpManager.watch(signal)) {
+        const list = listNow();
+        const text = JSON.stringify(list);
+        if (text !== last) { last = text; yield list; }
+        if (signal && signal.aborted) break;
+      }
+    },
+    async saveServer(draft, revision, id) {
+      const { name, entry } = draftToEntry(draft);
+      const key = id ? keyOf(id) : name;
+      const current = assertRevision(revision, name);
+      if (id && !current.servers.some((item) => item.id === id)) throw codedError('connectors/refused', 'the server row is gone', { server: name });
+      return await mcpManager.saveServer(key, entry);
+    },
+    async removeServer(id, revision) {
+      const key = keyOf(id);
+      assertRevision(revision, id);
+      const removed = await mcpManager.removeServer(key);
+      if (!removed) throw codedError('connectors/refused', 'the server row is gone', { server: id });
+    },
+    async setServerEnabled(id, enabled, revision) {
+      const key = keyOf(id);
+      assertRevision(revision, id);
+      const map = pluginHostStore && pluginHostStore.hostMcpServers;
+      const row = map && map.get(key);
+      if (!row || !row.id) throw codedError('connectors/refused', 'unknown MCP server row', { server: id });
+      const result = await callHostBridge('mcp.servers.setEnabled', { id: row.id, enabled: !!enabled }, meta, 120000);
+      if (!result) throw codedError('connectors/refused', 'the switch did not take effect', { server: id });
+      map.set(key, { ...row, status: enabled ? { state: 'closed', result: { closeConfirmed: true } } : { state: 'disabled' } });
+      return undefined;
+    },
+    async scanImports() { return []; },
+    async importServers() { return []; },
+  };
+  return service;
 }
 
 function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
@@ -7492,7 +7585,9 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     };
   })();
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: createDshMcpManagerService(toolsFacade, track, meta), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
+  const mcpManagerService = createDshMcpManagerService(toolsFacade, track, meta);
+  const connectorsRemoteService = createDshConnectorsRemoteService(mcpManagerService, meta);
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials, { connectors: connectorsRemoteService }), 'remote.connectors': connectorsRemoteService, 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: mcpManagerService, pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
