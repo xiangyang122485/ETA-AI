@@ -7441,7 +7441,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
           for (const [key, value] of Object.entries(source)) if (value !== undefined) hostEnv[key] = String(value);
         }
         try {
-          const hostResult = await callHostBridge('shell.execute', { command: spec.command, timeoutMs: spec.timeoutMs, env: hostEnv }, meta, spec.timeoutMs + 15000);
+          const hostResult = await callHostBridge('shell.execute', { command: spec.command, timeoutMs: spec.timeoutMs, env: hostEnv, ...(spec.workdir ? { workdir: String(spec.workdir) } : {}) }, meta, spec.timeoutMs + 15000);
           if (hostResult && typeof hostResult === 'object' && ('exitCode' in hostResult || 'stdout' in hostResult)) {
             const rawOut = Buffer.from(String(hostResult.stdout || ''), 'utf8');
             const outTrunc = rawOut.length > outCap;

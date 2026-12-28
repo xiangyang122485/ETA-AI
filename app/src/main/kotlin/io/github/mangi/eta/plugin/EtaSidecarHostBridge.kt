@@ -9,7 +9,9 @@ import io.github.mangi.eta.agent.askuser.AgentAskUserQuestion
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.mcp.McpClientFactory
 import io.github.mangi.eta.agent.mcp.McpGuestProcessStarter
+import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
@@ -29,6 +31,7 @@ import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
 import io.github.mangi.eta.kernel.EtaSkillCatalog
 import java.io.BufferedInputStream
+import java.io.File
 import java.io.Closeable
 import java.io.InputStream
 import java.net.InetAddress
@@ -69,7 +72,7 @@ internal interface EtaSidecarHostCatalog {
     /** 删除 Eta 原生 MCP 服务器并清理其凭据。 */
     fun removeMcpServer(id: String): Boolean = false
     /** 直接在 Eta 现有 Linux rootfs 环境里执行命令（不另套沙箱）；环境未就绪返回 null。 */
-    fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>): JSONObject? = null
+    fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>, workdir: String? = null): JSONObject? = null
     /** 重命名 Eta 主聊天会话；只改标题与更新时间，不触碰置顶与项目归属。 */
     fun renameChatSession(sessionId: String, title: String): JSONObject? = null
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
@@ -429,11 +432,13 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         return true
     }
 
-    override fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>): JSONObject? {
+    override fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>, workdir: String?): JSONObject? {
         val distribution = runBlocking { LinuxEnvironmentSettingsRepository.current(app) }
         val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution).absolutePath
         if (!LinuxEnvironmentPaths.rootfsReady(rootfs)) return null
-        val process = McpGuestProcessStarter(app).start(listOf("/bin/sh", "-lc", command), environment)
+        val guestWorkdir = mapGuestWorkdir(workdir)
+        val guestCommand = if (guestWorkdir.isNullOrBlank()) command else "cd ${shellQuote(guestWorkdir)} && " + command
+        val process = McpGuestProcessStarter(app).start(listOf("/bin/sh", "-lc", guestCommand), environment)
         val stdout = java.io.ByteArrayOutputStream()
         val reader = Thread {
             runCatching {
@@ -470,6 +475,25 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
             .put("stdout", stdout.toString("UTF-8"))
             .put("stderr", stderr)
             .put("timedOut", timedOut)
+    }
+
+    /** 把 DSH 的工作目录映射到现有 rootfs 的 /workspace；不新建第二层沙箱，也不额外复制文件。 */
+    private fun mapGuestWorkdir(rawWorkdir: String?): String? {
+        val raw = rawWorkdir?.trim().orEmpty()
+        if (raw.isEmpty() || raw.length > 4096 || raw.any { it == '\u0000' || it == '\n' || it == '\r' }) return null
+        if (raw == "/workspace" || raw.startsWith("/workspace/") || raw == "/root" || raw.startsWith("/root/") || raw == "/tmp" || raw.startsWith("/tmp/")) {
+            if (raw.split('/').any { it == ".." }) return null
+            return raw.trimEnd('/').ifEmpty { "/workspace" }
+        }
+        val hostWorkspace = runCatching { File(TerminalRuntime.userWorkspacePath).canonicalFile }.getOrNull() ?: return null
+        val candidate = runCatching { File(raw).canonicalFile }.getOrNull() ?: return null
+        val relative = when {
+            candidate == hostWorkspace -> ""
+            candidate.path.startsWith(hostWorkspace.path + File.separator) ->
+                candidate.path.removePrefix(hostWorkspace.path).trimStart(File.separatorChar).replace(File.separatorChar, '/')
+            else -> return null
+        }
+        return if (relative.isEmpty()) "/workspace" else "/workspace/$relative"
     }
 
     private fun mcpServerJson(server: McpServerSetting, key: String): JSONObject {
@@ -1177,7 +1201,8 @@ internal class EtaSidecarHostBridgeDispatcher(
                         if (value.isNotEmpty()) environment[name] = value
                     }
                 }
-                catalog.executeLinuxShell(command, timeoutMs, environment)
+                val workdir = params.optString("workdir").trim().takeIf { it.isNotEmpty() }?.take(4096)
+                catalog.executeLinuxShell(command, timeoutMs, environment, workdir)
                     ?: throw EtaSidecarHostBridgeException("EXECUTION_ENVIRONMENT_UNAVAILABLE", "Linux environment is not installed")
             }
             "host.snapshot" -> buildSnapshot()

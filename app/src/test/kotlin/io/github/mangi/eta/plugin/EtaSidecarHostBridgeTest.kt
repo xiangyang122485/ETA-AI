@@ -75,7 +75,7 @@ class EtaSidecarHostBridgeTest {
 
         override fun removeMcpServer(id: String): Boolean = id == "mcp-1"
 
-        override fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>): JSONObject? =
+        override fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>, workdir: String?): JSONObject? =
             JSONObject().put("exitCode", 0).put("stdout", "linux:" + command).put("stderr", "").put("timedOut", false)
 
         override fun renameChatSession(sessionId: String, title: String): JSONObject? = if (sessionId == "eta-chat:conv-1") JSONObject()
