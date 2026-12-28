@@ -14,6 +14,33 @@ const sidecarPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'eta
 const PNG_BYTES = [137, 80, 78, 71, 13, 10, 26, 10];
 const PNG_B64 = Buffer.from(PNG_BYTES).toString('base64');
 
+function strHeader(name, value) {
+  const nameBuf = Buffer.from(name, 'utf8');
+  const valueBuf = Buffer.from(value, 'utf8');
+  const out = Buffer.alloc(1 + nameBuf.length + 1 + 2 + valueBuf.length);
+  let offset = 0;
+  out[offset++] = nameBuf.length;
+  nameBuf.copy(out, offset); offset += nameBuf.length;
+  out[offset++] = 7;
+  out.writeUInt16BE(valueBuf.length, offset); offset += 2;
+  valueBuf.copy(out, offset);
+  return out;
+}
+
+function eventFrame(eventType, payload) {
+  const headers = Buffer.concat([
+    strHeader(':event-type', eventType),
+    strHeader(':content-type', 'application/json'),
+    strHeader(':message-type', 'event'),
+  ]);
+  const payloadBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const total = 12 + headers.length + payloadBuf.length + 4;
+  const prelude = Buffer.alloc(12);
+  prelude.writeUInt32BE(total, 0);
+  prelude.writeUInt32BE(headers.length, 4);
+  return Buffer.concat([prelude, headers, payloadBuf, Buffer.alloc(4)]);
+}
+
 async function freePort() {
   return await new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -36,7 +63,7 @@ async function waitForListening(child) {
   });
 }
 
-test('PiAiAdapter supports multimodal chat, Anthropic Messages and Google Gemini streaming', async () => {
+test('PiAiAdapter supports multimodal chat, Anthropic Messages, Google, Mistral, pi-messages, google-interactions and Bedrock streaming', async () => {
   const requests = [];
   const mock = http.createServer((req, res) => {
     let raw = '';
@@ -175,6 +202,34 @@ test('PiAiAdapter supports multimodal chat, Anthropic Messages and Google Gemini
         res.end('data: [DONE]\n\n');
         return;
       }
+      if (url.pathname === '/bedrock/model/mock-bedrock/converse-stream' || url.pathname === '/bedrock/model/mock-bedrock-sigv4/converse-stream') {
+        const isSigv4 = url.pathname.includes('mock-bedrock-sigv4');
+        const authOk = isSigv4
+          ? String(req.headers.authorization || '').startsWith('AWS4-HMAC-SHA256 Credential=AKIATEST/') && req.headers['x-amz-date'] !== undefined && req.headers['x-amz-content-sha256'] !== undefined
+          : req.headers.authorization === 'Bearer sk-test-piai';
+        if (!authOk) {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ message: 'bad bedrock auth ' + String(req.headers.authorization || '') }));
+          return;
+        }
+        const frames = [
+          eventFrame('messageStart', { role: 'assistant' }),
+          eventFrame('contentBlockDelta', { contentBlockIndex: 0, delta: { reasoningContent: { text: 'bthink ' } } }),
+          eventFrame('contentBlockStop', { contentBlockIndex: 0 }),
+          eventFrame('contentBlockDelta', { contentBlockIndex: 1, delta: { text: 'Bedrock ' } }),
+          eventFrame('contentBlockDelta', { contentBlockIndex: 1, delta: { text: 'ok' } }),
+          eventFrame('contentBlockStop', { contentBlockIndex: 1 }),
+          eventFrame('contentBlockStart', { contentBlockIndex: 2, start: { toolUse: { toolUseId: 'btool_1', name: 'lookup' } } }),
+          eventFrame('contentBlockDelta', { contentBlockIndex: 2, delta: { toolUse: { input: '{"q":' } } }),
+          eventFrame('contentBlockDelta', { contentBlockIndex: 2, delta: { toolUse: { input: '"b"}' } } }),
+          eventFrame('contentBlockStop', { contentBlockIndex: 2 }),
+          eventFrame('messageStop', { stopReason: 'tool_use' }),
+          eventFrame('metadata', { usage: { inputTokens: 11, outputTokens: 6, cacheReadInputTokens: 2, cacheWriteInputTokens: 1, totalTokens: 17 } }),
+        ];
+        res.writeHead(200, { 'content-type': 'application/vnd.amazon.eventstream' });
+        res.end(Buffer.concat(frames));
+        return;
+      }
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'unexpected path ' + url.pathname } }));
     });
@@ -203,21 +258,27 @@ export function apply(ctx) {
     { ...base, id: 'mock-mistral', name: 'Mock Mistral', api: 'mistral-conversations', baseUrl: 'http://127.0.0.1:${mockPort}' },
     { ...base, id: 'mock-pi-messages', name: 'Mock Pi Messages', api: 'pi-messages', baseUrl: 'http://127.0.0.1:${mockPort}/pi' },
     { ...base, id: 'mock-google-interactions', name: 'Mock Google Interactions', api: 'google-interactions', baseUrl: 'http://127.0.0.1:${mockPort}/google' },
+    { ...base, id: 'mock-bedrock', name: 'Mock Bedrock', api: 'bedrock-converse-stream', baseUrl: 'http://127.0.0.1:${mockPort}/bedrock', reasoning: true, thinkingLevelMap: { high: 'high' } },
+    { ...base, id: 'mock-bedrock-sigv4', name: 'Mock Bedrock SigV4', api: 'bedrock-converse-stream', baseUrl: 'http://127.0.0.1:${mockPort}/bedrock' },
     { ...base, id: 'mock-vertex', name: 'Mock Vertex', api: 'google-vertex', baseUrl: 'http://127.0.0.1:${mockPort}/v1', project: 'demo-proj', location: 'us-central1' },
     { ...base, id: 'mock-vertex-express', name: 'Mock Vertex Express', api: 'google-vertex', baseUrl: 'http://127.0.0.1:${mockPort}/v1' },
   ];
   const provider = Object.assign(createProvider({ id: 'piai-demo', name: 'PIAI Demo', models, api: {} }), { getModels: () => models });
-  const profiles = new Map([['piai-demo', { provider: 'piai-demo', displayName: 'PIAI Demo', piProvider: provider }]]);
+  const awsProvider = Object.assign(createProvider({ id: 'piai-aws', name: 'PIAI AWS', models, api: {} }), { getModels: () => models });
+  const profiles = new Map([
+    ['piai-demo', { provider: 'piai-demo', displayName: 'PIAI Demo', piProvider: provider }],
+    ['piai-aws', { provider: 'piai-aws', displayName: 'PIAI AWS', piProvider: awsProvider }],
+  ]);
   const bytes = new Uint8Array([${PNG_BYTES.join(',')}]);
   const store = { async readImage(ref) { return { ref, data: bytes }; } };
-  const adapter = new PiAiAdapter({ profiles: () => profiles, auth: {}, resolveApiKey: async () => 'sk-test-piai', resolveAttachments: () => store });
-  ctx.llm.registerAdapter(['piai-demo'], adapter);
+  const adapter = new PiAiAdapter({ profiles: () => profiles, auth: {}, resolveApiKey: async (provider) => provider === 'piai-aws' ? '' : 'sk-test-piai', resolveAttachments: () => store });
+  ctx.llm.registerAdapter(['piai-demo', 'piai-aws'], adapter);
   ctx.llm.registerConfigurableProviders([{ provider: 'piai-demo', displayName: 'PIAI Demo', settingsNs: 'piai.demo', settingsPath: [] }]);
 }
 `);
   const port = await freePort();
   const token = 'piai-protocol-token';
-  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', path.join(root, 'plugins'), '--data-dir', path.join(root, 'data')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [sidecarPath, '--port', String(port), '--token', token, '--plugins', path.join(root, 'plugins'), '--data-dir', path.join(root, 'data')], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, AWS_ACCESS_KEY_ID: 'AKIATEST', AWS_SECRET_ACCESS_KEY: 'test-secret', AWS_REGION: 'us-east-1' } });
   const callStream = async (payload) => {
     const response = await fetch(`http://127.0.0.1:${port}/llm/stream`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-eta-sidecar-token': token }, body: JSON.stringify(payload) });
     assert.equal(response.status, 200);
@@ -386,6 +447,47 @@ export function apply(ctx) {
       { type: 'function_call', id: 'call_prev', name: 'lookup', arguments: { q: 'prev' } },
       { type: 'function_result', call_id: 'call_prev', name: 'lookup', result: 'prev-result' },
     ]);
+
+    const bedrockInput = {
+      system: 'Be brief.', maxTokens: 320, temperature: 0.3,
+      messages: [
+        { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, imageBlock] },
+        { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'piai-demo', model: 'mock-bedrock' }, content: [{ type: 'text', text: 'calling' }, { type: 'tool-call', id: 'call_prev', name: 'lookup', arguments: '{"q":"prev"}' }] },
+        { id: 't1', role: 'tool', source: { kind: 'tool', callId: 'call_prev' }, toolCallId: 'call_prev', content: [{ type: 'text', text: 'prev-result' }] },
+      ],
+      tools: [{ name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }],
+    };
+    const bedrockLines = await callStream({ provider: 'piai-demo', model: 'mock-bedrock', ...bedrockInput });
+    const bedrockChunks = bedrockLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(bedrockChunks.some((chunk) => chunk.type === 'reasoning-delta' && chunk.text === 'bthink '), JSON.stringify(bedrockLines));
+    assert.equal(bedrockChunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join(''), 'Bedrock ok');
+    assert.equal(bedrockChunks.filter((chunk) => chunk.type === 'tool-call-delta').map((chunk) => chunk.argumentsDelta).join(''), '{"q":"b"}');
+    assert.ok(bedrockChunks.some((chunk) => chunk.type === 'block-end' && chunk.block.type === 'tool-call' && chunk.block.id === 'btool_1' && chunk.block.name === 'lookup' && chunk.block.arguments === '{"q":"b"}'));
+    assert.ok(bedrockChunks.some((chunk) => chunk.type === 'usage' && chunk.usage.inputTokens === 11 && chunk.usage.outputTokens === 6 && chunk.usage.cacheReadTokens === 2 && chunk.usage.cacheWriteTokens === 1 && chunk.usage.totalTokens === 17));
+    assert.ok(bedrockChunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'tool-calls'));
+    const bedrockReq = requests.find((item) => item.path === '/bedrock/model/mock-bedrock/converse-stream');
+    assert.equal(bedrockReq.headers.authorization, 'Bearer sk-test-piai');
+    assert.equal(bedrockReq.body.system[0].text, 'Be brief.');
+    assert.equal(bedrockReq.body.inferenceConfig.maxTokens, 320);
+    assert.equal(bedrockReq.body.inferenceConfig.temperature, 0.3);
+    assert.deepEqual(bedrockReq.body.toolConfig.tools, [{ toolSpec: { name: 'lookup', description: 'Lookup a thing', inputSchema: { json: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } } } }]);
+    assert.deepEqual(bedrockReq.body.messages, [
+      { role: 'user', content: [{ text: 'see' }, { image: { format: 'png', source: { bytes: PNG_B64 } } }] },
+      { role: 'assistant', content: [{ text: 'calling' }, { toolUse: { toolUseId: 'call_prev', name: 'lookup', input: { q: 'prev' } } }] },
+      { role: 'user', content: [{ toolResult: { toolUseId: 'call_prev', content: [{ text: 'prev-result' }], status: 'success' } }] },
+    ]);
+
+    const bedrockSigv4Lines = await callStream({
+      provider: 'piai-aws', model: 'mock-bedrock-sigv4', system: 'Sig test',
+      messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }],
+    });
+    const bedrockSigv4Chunks = bedrockSigv4Lines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(bedrockSigv4Chunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'tool-calls'), JSON.stringify(bedrockSigv4Lines));
+    const bedrockSigv4Req = requests.find((item) => item.path === '/bedrock/model/mock-bedrock-sigv4/converse-stream');
+    assert.match(String(bedrockSigv4Req.headers.authorization), /^AWS4-HMAC-SHA256 Credential=AKIATEST\/\d{8}\/us-east-1\/bedrock\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/);
+    assert.match(String(bedrockSigv4Req.headers['x-amz-date']), /^\d{8}T\d{6}Z$/);
+    assert.match(String(bedrockSigv4Req.headers['x-amz-content-sha256']), /^[0-9a-f]{64}$/);
+    assert.equal(bedrockSigv4Req.body.system[0].text, 'Sig test');
 
     const vertexLines = await callStream({ provider: 'piai-demo', model: 'mock-vertex', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }] });
     const vertexChunks = vertexLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);

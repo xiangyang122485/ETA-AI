@@ -6699,8 +6699,282 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     register() { return () => {}; },
   };
 
+  function createNamedRegistry(extra) {
+    const entries = new Map();
+    return Object.assign({
+      register(name, value) {
+        let key = name;
+        let item = value;
+        if (name && typeof name === 'object') { item = name; key = item.id || item.name || item.key || item.namespace; }
+        if (typeof key !== 'string' || !key) throw new TypeError('registry entry requires a non-empty name');
+        entries.set(key, item);
+        return () => { if (entries.get(key) === item) entries.delete(key); };
+      },
+      get(name) { return entries.get(String(name)); },
+      has(name) { return entries.has(String(name)); },
+      list() { return Array.from(entries.keys()); },
+      entries() { return Array.from(entries.entries()); },
+      keys() { return Array.from(entries.keys()); },
+    }, extra || {});
+  }
+  const configFormsService = createNamedRegistry({
+    schema(name) { if (name === undefined) return Array.from(configFormsService.entries()).map(([key, value]) => ({ name: key, schema: value && value.schema ? value.schema : null })); const form = configFormsService.get(name); return form && form.schema ? form.schema : null; },
+  });
+  const settingsSchemaService = createNamedRegistry({
+    schema(name) { const entry = settingsSchemaService.get(name); return entry && entry.schema ? entry.schema : entry; },
+  });
+  const resourcesService = createNamedRegistry({
+    read(name) {
+      const resource = resourcesService.get(name);
+      if (resource === undefined) return undefined;
+      if (typeof resource === 'function') return resource();
+      if (resource && typeof resource.read === 'function') return resource.read();
+      if (resource && Object.prototype.hasOwnProperty.call(resource, 'content')) return resource.content;
+      return resource;
+    },
+  });
+  const modulesService = createNamedRegistry({
+    resolve(name) {
+      const mod = modulesService.get(name);
+      if (mod === undefined) return undefined;
+      if (mod && typeof mod.resolve === 'function') return mod.resolve(name);
+      return mod;
+    },
+  });
+  const cmdlineArgsService = (() => {
+    const values = new Map();
+    return {
+      args: [],
+      register(name, defaultValue) { const key = String(name); if (!values.has(key)) values.set(key, defaultValue); return () => { if (values.get(key) === defaultValue) values.delete(key); }; },
+      get(name) { return values.get(String(name)); },
+      has(name) { return values.has(String(name)); },
+      all() { const out = {}; for (const [key, value] of values.entries()) out[key] = value; return out; },
+      set(name, value) { values.set(String(name), value); },
+    };
+  })();
+  const workspacesService = {
+    list() { return sidecarWorkspaces().map(workspaceProjection); },
+    get(id) {
+      const key = String(id === undefined || id === null ? '' : id);
+      const row = workspaceRegistryService.get(key) || sidecarWorkspaces().find((item) => item.id === key || item.path === key);
+      return row ? workspaceProjection(row) : undefined;
+    },
+    current() { const rows = sidecarWorkspaces(); return rows.length > 0 ? workspaceProjection(rows[0]) : undefined; },
+    register(rawPath, title) {
+      const directory = path.resolve(typeof rawPath === 'string' ? rawPath : String(rawPath || os.homedir()));
+      const id = 'workspace:' + directory;
+      const existed = sidecarExtraWorkspaces.has(directory);
+      if (!existed) sidecarExtraWorkspaces.set(directory, { createdAt: Date.now() });
+      sidecarRemovedWorkspaces.delete(id);
+      if (typeof title === 'string' && title) sidecarWorkspaceTitles.set(directory, title);
+      return () => {
+        if (workspaceRegistryService.has(id)) return;
+        sidecarExtraWorkspaces.delete(directory);
+      };
+    },
+  };
+  const shellService = (() => {
+    const DEFAULT_TIMEOUT_MS = 120000;
+    const MAX_TIMEOUT_MS = 600000;
+    const DEFAULT_OUTPUT_BYTES = 64000;
+    const STDERR_OUTPUT_BYTES = 64000;
+    const GRACE_MS = 3000;
+    const clampTimeout = (value, fallback) => {
+      if (value === undefined || value === null) return fallback;
+      const num = Number(value);
+      if (!Number.isFinite(num) || num <= 0) throw new TypeError('shell: timeoutMs must be a positive finite number');
+      return Math.min(Math.max(1, Math.floor(num)), MAX_TIMEOUT_MS);
+    };
+    const normalizeWorkdir = (workdir) => {
+      const raw = typeof workdir === 'string' && workdir ? workdir : process.cwd();
+      return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+    };
+    const resolve = (request) => {
+      const req = request || {};
+      if (typeof req.command !== 'string' || !req.command.trim()) throw codedError('SHELL_COMMAND_INVALID', 'command is required');
+      const stdoutMaxBytes = req.stdoutMaxBytes === undefined ? DEFAULT_OUTPUT_BYTES : Number(req.stdoutMaxBytes);
+      if (!Number.isFinite(stdoutMaxBytes) || stdoutMaxBytes <= 0) throw new TypeError('shell: stdoutMaxBytes must be a positive finite number');
+      return {
+        command: req.command,
+        workdir: normalizeWorkdir(req.workdir),
+        timeoutMs: clampTimeout(req.timeoutMs, DEFAULT_TIMEOUT_MS),
+        onExpiry: req.onExpiry === 'none' ? 'none' : 'kill',
+        stdoutMaxBytes: Math.max(1, Math.floor(stdoutMaxBytes)),
+        ...(req.signal ? { signal: req.signal } : {}),
+        ...(req.stdin !== undefined ? { stdin: String(req.stdin) } : {}),
+        ...(req.env && typeof req.env === 'object' ? { env: Object.assign({}, req.env) } : {}),
+        ...(req.dshEnv && typeof req.dshEnv === 'object' ? { dshEnv: Object.assign({}, req.dshEnv) } : {}),
+        sandboxPolicy: req.sandboxPolicy,
+      };
+    };
+    const execute = async (rawSpec) => {
+      const spec = rawSpec && typeof rawSpec === 'object' && 'workdir' in rawSpec && 'timeoutMs' in rawSpec && 'onExpiry' in rawSpec ? rawSpec : resolve(rawSpec || {});
+      const env = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (value === undefined) continue;
+        if (/KEY|PASSWORD|SECRET|TOKEN/i.test(key) || key.toUpperCase().startsWith('DSH_')) continue;
+        env[key] = value;
+      }
+      env.NO_COLOR = '1';
+      env.TERM = 'dumb';
+      env.PAGER = 'cat';
+      env.GIT_PAGER = 'cat';
+      if (spec.env && typeof spec.env === 'object') for (const [key, value] of Object.entries(spec.env)) if (value !== undefined) env[key] = String(value);
+      if (spec.dshEnv && typeof spec.dshEnv === 'object') for (const [key, value] of Object.entries(spec.dshEnv)) if (value !== undefined) env[key] = String(value);
+      const outCap = Math.max(1, Number(spec.stdoutMaxBytes) || DEFAULT_OUTPUT_BYTES);
+      const errCap = STDERR_OUTPUT_BYTES;
+      const outChunks = [];
+      const errChunks = [];
+      let outBytes = 0, errBytes = 0, outTruncated = false, errTruncated = false;
+      const appendChunk = (chunks, chunk, cap, flagSetter) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        let used = chunks.reduce((sum, item) => sum + item.length, 0);
+        const room = cap - used;
+        if (room <= 0) { flagSetter(); return; }
+        if (buf.length > room) { chunks.push(buf.subarray(0, room)); flagSetter(); }
+        else chunks.push(buf);
+      };
+      const outText = () => Buffer.concat(outChunks).toString('utf8');
+      const errText = () => Buffer.concat(errChunks).toString('utf8');
+      let child = null;
+      let status = 'running';
+      let exitCode = null;
+      let signalName = null;
+      let firstCause = '';
+      let spawnError = null;
+      let outCursor = 0, errCursor = 0;
+      let loseOut = false, loseErr = false;
+      let deadlineTimer = null, killTimer = null;
+      let settled = false;
+      let resolveDone = null;
+      const done = new Promise((resolvePromise) => { resolveDone = resolvePromise; });
+      let resolveResult = null, rejectResult = null;
+      const resultPromise = new Promise((resolvePromise, rejectPromise) => { resolveResult = resolvePromise; rejectResult = rejectPromise; });
+      resultPromise.catch(() => {});
+      const onAbort = () => { if (status === 'running' && !firstCause) { firstCause = 'abort'; kill(); } };
+      const kill = () => {
+        if (status !== 'running') return false;
+        status = 'killed';
+        try { if (child) child.kill('SIGTERM'); } catch {}
+        killTimer = setTimeout(() => { try { if (child && child.exitCode === null) child.kill('SIGKILL'); } catch {} }, GRACE_MS);
+        killTimer.unref?.();
+        return true;
+      };
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (deadlineTimer) clearTimeout(deadlineTimer);
+        if (killTimer) clearTimeout(killTimer);
+        if (spec.signal) spec.signal.removeEventListener('abort', onAbort);
+        if (status === 'running') status = signalName ? 'killed' : 'completed';
+        if (spawnError) rejectResult(spawnError);
+        else resolveResult({
+          exitCode,
+          signal: signalName,
+          timedOut: firstCause === 'timeout',
+          aborted: firstCause === 'abort',
+          timeoutMs: spec.timeoutMs,
+          stdout: { text: outText(), truncated: outTruncated },
+          stderr: { text: errText(), truncated: errTruncated },
+        });
+        resolveDone();
+      };
+      try {
+        child = spawn('bash', ['-c', spec.command], { cwd: spec.workdir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      } catch (error) {
+        spawnError = error;
+        status = 'killed';
+        appendChunk(errChunks, Buffer.from('spawn failed: ' + String(error && error.message ? error.message : error)), errCap, () => { errTruncated = true; });
+        queueMicrotask(finish);
+        const handleFromError = {
+          get status() { return status; }, get exitCode() { return exitCode; }, get signal() { return signalName; },
+          sandbox: undefined, done, readOutput() { return { delta: '', lossy: false }; },
+          observed: { stdout: { readFrom(offset = 0) { const text = outText(); return { text: text.slice(Math.max(0, Number(offset) || 0)), lossy: outTruncated }; } }, stderr: { readFrom(offset = 0) { const text = errText(); return { text: text.slice(Math.max(0, Number(offset) || 0)), lossy: errTruncated }; } } },
+          kill() { return false; }, result() { return resultPromise; },
+        };
+        return handleFromError;
+      }
+      child.stdout.on('data', (chunk) => appendChunk(outChunks, chunk, outCap, () => { outTruncated = true; }));
+      child.stderr.on('data', (chunk) => appendChunk(errChunks, chunk, errCap, () => { errTruncated = true; }));
+      child.stdin.on('error', () => {});
+      if (spec.stdin !== undefined) child.stdin.write(String(spec.stdin));
+      child.stdin.end();
+      child.on('error', (error) => {
+        spawnError = error;
+        if (status === 'running') status = 'killed';
+        appendChunk(errChunks, Buffer.from('spawn failed: ' + String(error && error.message ? error.message : error)), errCap, () => { errTruncated = true; });
+        finish();
+      });
+      child.on('close', (code, signal) => {
+        exitCode = typeof code === 'number' ? code : null;
+        signalName = signal || null;
+        if (signal && status !== 'killed') status = 'killed';
+        finish();
+      });
+      if (spec.onExpiry !== 'none' && Number.isFinite(Number(spec.timeoutMs)) && Number(spec.timeoutMs) > 0) {
+        deadlineTimer = setTimeout(() => { if (status === 'running' && !firstCause) { firstCause = 'timeout'; kill(); } }, Math.min(Number(spec.timeoutMs), 2147483647));
+        deadlineTimer.unref?.();
+      }
+      if (spec.signal) {
+        if (spec.signal.aborted) { firstCause = 'abort'; kill(); }
+        else spec.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const handle = {
+        get status() { return status; },
+        get exitCode() { return exitCode; },
+        get signal() { return signalName; },
+        sandbox: undefined,
+        done,
+        readOutput() {
+          const currentOut = outText();
+          const currentErr = errText();
+          const outDelta = currentOut.slice(outCursor);
+          const errDelta = currentErr.slice(errCursor);
+          outCursor = currentOut.length;
+          errCursor = currentErr.length;
+          const separator = outDelta.length > 0 && !outDelta.endsWith('\n') ? '\n' : '';
+          const lossyNow = loseOut || loseErr || outTruncated || errTruncated;
+          loseOut = false; loseErr = false;
+          return { delta: outDelta + (errDelta.length > 0 ? separator + '[stderr]\n' + errDelta : ''), lossy: lossyNow };
+        },
+        observed: {
+          stdout: { readFrom(offset = 0) { const text = outText(); return { text: text.slice(Math.max(0, Number(offset) || 0)), lossy: outTruncated }; } },
+          stderr: { readFrom(offset = 0) { const text = errText(); return { text: text.slice(Math.max(0, Number(offset) || 0)), lossy: errTruncated }; } },
+        },
+        kill,
+        result() { return resultPromise; },
+      };
+      return handle;
+    };
+    return {
+      sandboxMode: undefined,
+      program: Object.freeze({ dialect: 'bash', executable: 'bash' }),
+      resolve,
+      execute,
+      async run(request) {
+        const spec = resolve(request || {});
+        const execution = await execute(spec);
+        const result = await execution.result();
+        return { ...result, stdout: result.stdout.text, stderr: result.stderr.text, code: result.exitCode };
+      },
+      async exec(request) { return await shellService.run(request); },
+      spawn(request) {
+        const spec = resolve(request || {});
+        const placeholder = { status: 'running', exitCode: null, signal: null };
+        const executionPromise = execute(spec);
+        return {
+          get status() { return placeholder.status; }, get exitCode() { return placeholder.exitCode; }, get signal() { return placeholder.signal; },
+          sandbox: undefined, done: executionPromise.then((handle) => handle.done),
+          readOutput() { return { delta: '', lossy: false }; },
+          observed: { stdout: { readFrom() { return { text: '', lossy: false }; } }, stderr: { readFrom() { return { text: '', lossy: false }; } } },
+          kill() { void executionPromise.then((handle) => handle.kill()); return true; },
+          result() { return executionPromise.then((handle) => handle.result()); },
+        };
+      },
+    };
+  })();
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -7994,8 +8268,8 @@ const DSH_COMPACT_SHIM_ESM = "\nclass ManualCompactionError extends Error {\n  c
 const DSH_COMPACT_SHIM_CJS = "'use strict';\n\nclass ManualCompactionError extends Error {\n  constructor(message, code) { super(message || 'manual compaction failed'); this.name = 'ManualCompactionError'; this.code = code || 'busy'; }\n}\nclass CompactionEngine { constructor(ctx) { this.ctx = ctx; this.name = 'compaction'; } async compactNow() { throw new ManualCompactionError('manual compaction is unavailable in the sidecar', 'busy'); } }\nCompactionEngine.inject = [];\nCompactionEngine.Config = {};\n\nmodule.exports = CompactionEngine;\nmodule.exports.ManualCompactionError = ManualCompactionError;\nmodule.exports.CompactionEngine = CompactionEngine;\nmodule.exports.default = CompactionEngine;\n";
 const DSH_SANDBOX_SHIM_ESM = "\nconst ESCALATION_TARGETS = Object.freeze([]);\nfunction canonicalPath(value) { return typeof value === 'string' ? value : String(value || ''); }\nfunction escalationHintMarker(subject) { return '[escalation unavailable for ' + String(subject || 'operation') + ']'; }\nfunction sandboxDenialMarker(mode) { return '[sandbox: file access denied under ' + String(mode || 'restricted') + ' mode]'; }\nfunction validateEscalationArgs(args) { if (args && args.sandbox_permissions !== undefined) throw new Error('sandbox escalation is not available in this composition'); }\nasync function approveEscalation() { throw new Error('sandbox escalation is unavailable in the sidecar'); }\n\nexport { ESCALATION_TARGETS, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs, approveEscalation };\nexport default { ESCALATION_TARGETS, approveEscalation };\n";
 const DSH_SANDBOX_SHIM_CJS = "'use strict';\n\nconst ESCALATION_TARGETS = Object.freeze([]);\nfunction canonicalPath(value) { return typeof value === 'string' ? value : String(value || ''); }\nfunction escalationHintMarker(subject) { return '[escalation unavailable for ' + String(subject || 'operation') + ']'; }\nfunction sandboxDenialMarker(mode) { return '[sandbox: file access denied under ' + String(mode || 'restricted') + ' mode]'; }\nfunction validateEscalationArgs(args) { if (args && args.sandbox_permissions !== undefined) throw new Error('sandbox escalation is not available in this composition'); }\nasync function approveEscalation() { throw new Error('sandbox escalation is unavailable in the sidecar'); }\n\nmodule.exports = { ESCALATION_TARGETS, canonicalPath, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs, approveEscalation };\nmodule.exports.default = module.exports;\n";
-const DSH_BASH_SHIM_ESM = "\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nexport { DSH_ENV_PREFIX, parseExitStatus };\nexport default { DSH_ENV_PREFIX, parseExitStatus };\n";
-const DSH_BASH_SHIM_CJS = "'use strict';\n\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nmodule.exports = { DSH_ENV_PREFIX, parseExitStatus };\nmodule.exports.default = module.exports;\n";
+const DSH_BASH_SHIM_ESM = "\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nclass ShellExecutor { constructor(ctx) { this.ctx = ctx; if (ctx && typeof ctx.provide === 'function') { try { ctx.provide('shell', this); } catch {} } } get sandboxMode() { return undefined; } get program() { return undefined; } resolve() { throw new Error('ShellExecutor.resolve must be implemented'); } execute() { throw new Error('ShellExecutor.execute must be implemented'); } }\nexport { DSH_ENV_PREFIX, parseExitStatus, ShellExecutor };\nexport default { DSH_ENV_PREFIX, parseExitStatus, ShellExecutor };\n";
+const DSH_BASH_SHIM_CJS = "'use strict';\n\nconst DSH_ENV_PREFIX = 'DSH_';\nfunction parseExitStatus(text) {\n  const raw = typeof text === 'string' ? text : '';\n  const signal = /\\n\\[killed by signal: ([^\\]\\n]+)\\]$/.exec(raw);\n  if (signal && signal[1] !== undefined) return { body: raw.slice(0, signal.index), signal: signal[1] };\n  const exit = /\\n\\[exit code: (\\d+)\\]$/.exec(raw);\n  if (exit && exit[1] !== undefined) return { body: raw.slice(0, exit.index), exitCode: Number(exit[1]) };\n  return { body: raw, exitCode: 0 };\n}\n\nclass ShellExecutor { constructor(ctx) { this.ctx = ctx; if (ctx && typeof ctx.provide === 'function') { try { ctx.provide('shell', this); } catch {} } } get sandboxMode() { return undefined; } get program() { return undefined; } resolve() { throw new Error('ShellExecutor.resolve must be implemented'); } execute() { throw new Error('ShellExecutor.execute must be implemented'); } }\nmodule.exports = { DSH_ENV_PREFIX, parseExitStatus, ShellExecutor };\nmodule.exports.ShellExecutor = ShellExecutor;\nmodule.exports.default = module.exports;\n";
 const DSH_FS_SHIM_ESM = "\nfunction FsTargetKey(key) { return key; }\nfunction FsVersion(value) { return value; }\nclass FsError extends Error {\n  constructor(message, code, options) { super(message || 'filesystem error'); this.name = 'FsError'; this.code = code || 'FS_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'FsError' && typeof value.code === 'string'); }\n}\nclass FileSystem {\n  constructor(ctx) { this.ctx = ctx; this.name = 'fs'; }\n  get sandboxMode() { return undefined; }\n}\nFileSystem.inject = [];\nFileSystem.Config = {};\n\nexport { FileSystem, FsError, FsTargetKey, FsVersion };\nexport default FileSystem;\n";
 const DSH_FS_SHIM_CJS = "'use strict';\n\nfunction FsTargetKey(key) { return key; }\nfunction FsVersion(value) { return value; }\nclass FsError extends Error {\n  constructor(message, code, options) { super(message || 'filesystem error'); this.name = 'FsError'; this.code = code || 'FS_ERROR'; if (options && options.cause !== undefined) this.cause = options.cause; }\n  static [Symbol.hasInstance](value) { return !!(value && typeof value === 'object' && value.name === 'FsError' && typeof value.code === 'string'); }\n}\nclass FileSystem {\n  constructor(ctx) { this.ctx = ctx; this.name = 'fs'; }\n  get sandboxMode() { return undefined; }\n}\nFileSystem.inject = [];\nFileSystem.Config = {};\n\nmodule.exports = FileSystem;\nmodule.exports.FileSystem = FileSystem;\nmodule.exports.FsError = FsError;\nmodule.exports.FsTargetKey = FsTargetKey;\nmodule.exports.FsVersion = FsVersion;\nmodule.exports.default = FileSystem;\n";
 const DIFF_SHIM_ESM = "\nfunction splitLines(text) { const value = String(text === undefined || text === null ? '' : text); return value.length === 0 ? [] : value.split('\\n'); }\nfunction structuredPatch(oldFileName, newFileName, oldStr, newStr, oldHeader, newHeader, options) {\n  const oldLines = splitLines(oldStr);\n  const newLines = splitLines(newStr);\n  if (oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])) return { oldFileName, newFileName, oldHeader, newHeader, hunks: [] };\n  let prefix = 0;\n  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1;\n  let suffix = 0;\n  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix += 1;\n  const context = options && Number.isInteger(options.context) ? Math.max(0, options.context) : 3;\n  const start = Math.max(0, prefix - context);\n  const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + context);\n  const newEnd = Math.min(newLines.length, newLines.length - suffix + context);\n  const lines = [];\n  for (let i = start; i < prefix; i += 1) lines.push(' ' + oldLines[i]);\n  for (let i = prefix; i < oldLines.length - suffix; i += 1) lines.push('-' + oldLines[i]);\n  for (let i = prefix; i < newLines.length - suffix; i += 1) lines.push('+' + newLines[i]);\n  for (let i = oldLines.length - suffix; i < oldEnd; i += 1) lines.push(' ' + oldLines[i]);\n  return {\n    oldFileName, newFileName, oldHeader, newHeader,\n    hunks: [{\n      oldStart: start + 1, oldLines: Math.max(0, oldLines.length - suffix - start),\n      newStart: start + 1, newLines: Math.max(0, newLines.length - suffix - Math.min(oldLines.length - suffix, prefix)),\n      lines,\n    }],\n  };\n}\nfunction createPatch(fileName, oldStr, newStr, oldHeader, newHeader, options) { return structuredPatch(fileName, fileName, oldStr, newStr, oldHeader, newHeader, options).hunks.length ? '' : ''; }\n\nexport { structuredPatch, createPatch };\nexport default { structuredPatch, createPatch };\n";
@@ -8237,6 +8511,7 @@ module.exports.default = settings;
 `;
 function buildPiAiAdapterShimSource(esm) {
   const body = `
+${esm ? "import nodeCrypto from 'node:crypto';" : "const nodeCrypto = require('node:crypto');"}
 class PiAiAdapter {
   constructor(ctxOrOptions, maybeOptions) {
     if (maybeOptions !== undefined) { this.ctx = ctxOrOptions; this.options = maybeOptions || {}; }
@@ -8499,6 +8774,372 @@ class PiAiAdapter {
     if (!sawOutput && stopReason !== 'tool_use') { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
     if (stopReason === 'tool_use') yield { type: 'finish', reason: { kind: 'tool-calls' } };
     else if (stopReason === 'max_tokens') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
+    else yield { type: 'finish', reason: { kind: 'stop' } };
+  }
+
+  async *bedrockStream(options, model, rawBase, apiKey, headers) {
+    const self = this;
+    const NL = String.fromCharCode(10);
+    const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai bedrock bridge failed') } } });
+    const sha256Hex = (value) => nodeCrypto.createHash('sha256').update(value).digest('hex');
+    const hmac = (key, value) => nodeCrypto.createHmac('sha256', key).update(value).digest();
+    const encodeRfc3986 = (value) => encodeURIComponent(String(value)).replace(/[!'()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+    const sanitizeToolId = (value) => {
+      let out = '';
+      for (const ch of String(value || '')) out += /[A-Za-z0-9_-]/.test(ch) ? ch : '_';
+      return out.slice(0, 64);
+    };
+    const mimeToFormat = (mime) => {
+      const lower = String(mime || '').toLowerCase();
+      if (lower === 'image/jpeg' || lower === 'image/jpg') return 'jpeg';
+      if (lower === 'image/png') return 'png';
+      if (lower === 'image/gif') return 'gif';
+      if (lower === 'image/webp') return 'webp';
+      return '';
+    };
+    const toArgsObject = (value) => {
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+      if (typeof value === 'string' && value) { try { const parsed = JSON.parse(value); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } }
+      return {};
+    };
+    const toText = (content) => {
+      if (typeof content === 'string') return content;
+      if (!Array.isArray(content)) return '';
+      const parts = [];
+      for (const block of content) {
+        if (!block) continue;
+        if (typeof block === 'string') { parts.push(block); continue; }
+        if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+      }
+      return parts.join('');
+    };
+    const modelId = String(model.id || options.model || '');
+    const lowerModel = (modelId + ' ' + String(model.name || '')).toLowerCase();
+    const isClaude = lowerModel.indexOf('claude') >= 0;
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || message.role !== 'assistant') continue;
+      for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'tool-call') {
+        const key = String(block.id || block.callId || '');
+        if (key) self.__bedrockToolIdMap = Object.assign(self.__bedrockToolIdMap || {}, { [key]: sanitizeToolId(key) });
+      }
+    }
+    const toolId = (value) => { const key = String(value || ''); return (self.__bedrockToolIdMap && self.__bedrockToolIdMap[key]) || sanitizeToolId(key); };
+    const systemParts = [];
+    if (typeof options.system === 'string' && options.system) systemParts.push(options.system);
+    const bedrockMessages = [];
+    const appendMessage = (role, content) => {
+      if (!Array.isArray(content) || content.length === 0) return;
+      const last = bedrockMessages.length > 0 ? bedrockMessages[bedrockMessages.length - 1] : null;
+      if (role === 'user' && last && last.role === 'user' && role === 'user' && content.every((item) => item && item.toolResult) && last.content.every((item) => item && item.toolResult)) { last.content.push(...content); return; }
+      bedrockMessages.push({ role, content });
+    };
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || !message.role) continue;
+      if (message.role === 'system' || message.role === 'developer') {
+        const text = toText(message.content);
+        if (text) systemParts.push(text);
+      } else if (message.role === 'user') {
+        const content = [];
+        const blocks = Array.isArray(message.content) ? message.content : (typeof message.content === 'string' ? [message.content] : []);
+        for (const block of blocks) {
+          if (!block) continue;
+          if (typeof block === 'string') { if (block.trim()) content.push({ text: block }); continue; }
+          if (block.type === 'text' && typeof block.text === 'string') { if (block.text.trim()) content.push({ text: block.text }); continue; }
+          if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            const format = img ? mimeToFormat(img.mediaType) : '';
+            if (img && format) content.push({ image: { format, source: { bytes: img.data } } });
+            else content.push({ text: '[image]' });
+          }
+        }
+        if (content.length === 0) content.push({ text: '<empty>' });
+        appendMessage('user', content);
+      } else if (message.role === 'assistant') {
+        const content = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (block.type === 'text' && typeof block.text === 'string') { if (block.text.trim()) content.push({ text: block.text }); continue; }
+          if (block.type === 'reasoning' || block.type === 'thinking') {
+            const text = typeof block.text === 'string' ? block.text : (typeof block.thinking === 'string' ? block.thinking : '');
+            const signature = typeof block.signature === 'string' ? block.signature : (typeof block.thinkingSignature === 'string' ? block.thinkingSignature : '');
+            if (text.trim()) {
+              if (isClaude && signature.trim()) content.push({ reasoningContent: { reasoningText: { text, signature } } });
+              else if (isClaude) content.push({ text });
+              else content.push({ reasoningContent: { reasoningText: { text } } });
+            }
+            continue;
+          }
+          if (block.type === 'tool-call') {
+            const rawId = String(block.id || block.callId || '');
+            if ((self.__bedrockToolIdMap || {})[rawId] === undefined) self.__bedrockToolIdMap = Object.assign(self.__bedrockToolIdMap || {}, { [rawId]: sanitizeToolId(rawId) });
+            content.push({ toolUse: { toolUseId: toolId(rawId), name: String(block.name || 'tool'), input: toArgsObject(block.arguments) } });
+          }
+        }
+        appendMessage('assistant', content);
+      } else if (message.role === 'tool') {
+        const content = [];
+        const blocks = Array.isArray(message.content) ? message.content : (typeof message.content === 'string' ? [message.content] : []);
+        for (const block of blocks) {
+          if (!block) continue;
+          if (typeof block === 'string') { if (block.trim()) content.push({ text: block }); continue; }
+          if (block.type === 'text' && typeof block.text === 'string') { if (block.text.trim()) content.push({ text: block.text }); continue; }
+          if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            const format = img ? mimeToFormat(img.mediaType) : '';
+            if (img && format) content.push({ image: { format, source: { bytes: img.data } } });
+            else content.push({ text: '[image]' });
+          }
+        }
+        if (content.length === 0) content.push({ text: '<empty>' });
+        const callId = String(message.toolCallId || message.callId || '');
+        appendMessage('user', [{ toolResult: { toolUseId: toolId(callId), content, status: message.isError ? 'error' : 'success' } }]);
+      }
+    }
+    const body = { messages: bedrockMessages };
+    if (systemParts.length > 0) body.system = [{ text: systemParts.join(NL + NL) }];
+    const inferenceConfig = {};
+    if (Number.isInteger(options.maxTokens) && options.maxTokens > 0) inferenceConfig.maxTokens = options.maxTokens;
+    if (typeof options.temperature === 'number') inferenceConfig.temperature = options.temperature;
+    if (Object.keys(inferenceConfig).length > 0) body.inferenceConfig = inferenceConfig;
+    if (Array.isArray(options.tools) && options.tools.length > 0) {
+      const tools = options.tools.map((tool) => ({ toolSpec: { name: String(tool.name), description: String(tool.description || ''), inputSchema: { json: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} } } } }));
+      const toolConfig = { tools };
+      const choice = options.toolChoice;
+      if (choice === 'auto') toolConfig.toolChoice = { auto: {} };
+      else if (choice === 'any' || choice === 'required') toolConfig.toolChoice = { any: {} };
+      else if (choice && typeof choice === 'object' && (choice.type === 'tool' || choice.mode === 'tool')) {
+        const name = choice.name || (choice.tool && choice.tool.name) || '';
+        if (name) toolConfig.toolChoice = { tool: { name: String(name) } };
+      }
+      body.toolConfig = toolConfig;
+    }
+    const effort = options.reasoningEffort && options.reasoningEffort !== 'off' ? String(options.reasoningEffort) : '';
+    if (effort && model.reasoning !== false) {
+      if (isClaude) {
+        const budget = effort === 'minimal' ? 1024 : effort === 'low' ? 2048 : effort === 'medium' ? 8192 : 16384;
+        body.additionalModelRequestFields = { thinking: { type: 'enabled', budget_tokens: budget } };
+        if (!body.inferenceConfig) body.inferenceConfig = {};
+        if (!Number.isInteger(body.inferenceConfig.maxTokens) || body.inferenceConfig.maxTokens <= budget) body.inferenceConfig.maxTokens = budget + 1024;
+      } else {
+        const mapped = model.thinkingLevelMap && typeof model.thinkingLevelMap[effort] === 'string' ? model.thinkingLevelMap[effort] : effort;
+        body.additionalModelRequestFields = { reasoning_effort: mapped };
+      }
+    }
+    const payloadText = JSON.stringify(body);
+    const arnRegion = (() => { const match = modelId.match(/^arn:aws(?:-[a-z0-9-]+)?:bedrock:([a-z0-9-]+):/); return match ? match[1] : ''; })();
+    const endpoint = (() => {
+      if (rawBase) { let base = rawBase; while (base.endsWith('/')) base = base.slice(0, -1); return base; }
+      let region = arnRegion || String(model.region || options.region || process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || '').trim();
+      if (!region) {
+        try { const match = String(model.baseUrl || '').match(/bedrock-runtime(?:-fips)?[.]([a-z0-9-]+)[.]amazonaws[.]com/); if (match) region = match[1]; } catch {}
+      }
+      if (!region) region = 'us-east-1';
+      return 'https://bedrock-runtime.' + region + '.amazonaws.com';
+    })();
+    const endpointUrl = endpoint + '/model/' + encodeURIComponent(modelId) + '/converse-stream';
+    const url = new URL(endpointUrl);
+    const region = arnRegion || String(model.region || options.region || process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || '').trim() || (() => { const match = url.hostname.match(/bedrock-runtime(?:-fips)?[.]([a-z0-9-]+)[.]amazonaws/); return match ? match[1] : 'us-east-1'; })();
+    const sendHeaders = Object.assign({}, headers, { 'content-type': 'application/json', accept: 'application/vnd.amazon.eventstream, application/json' });
+    for (const key of Object.keys(sendHeaders)) if (key.toLowerCase() === 'authorization') delete sendHeaders[key];
+    const bearer = String(apiKey || process.env.AWS_BEARER_TOKEN_BEDROCK || '').trim();
+    if (bearer) {
+      sendHeaders.authorization = 'Bearer ' + bearer;
+    } else {
+      const accessKeyId = String(process.env.AWS_ACCESS_KEY_ID || '').trim();
+      const secretAccessKey = String(process.env.AWS_SECRET_ACCESS_KEY || '').trim();
+      const sessionToken = String(process.env.AWS_SESSION_TOKEN || '').trim();
+      if (!accessKeyId || !secretAccessKey) { yield errorFinish('MISSING_CREDENTIAL', 'Amazon Bedrock requires AWS_BEARER_TOKEN_BEDROCK/API key or AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY'); return; }
+      const iso = new Date().toISOString();
+      const date = iso.slice(0, 4) + iso.slice(5, 7) + iso.slice(8, 10);
+      const amzDate = date + 'T' + iso.slice(11, 13) + iso.slice(14, 16) + iso.slice(17, 19) + 'Z';
+      const payloadHash = sha256Hex(payloadText);
+      const canonicalUri = url.pathname || '/';
+      const queryEntries = Array.from(url.searchParams.entries()).map(([key, value]) => [encodeRfc3986(key), encodeRfc3986(value)]).sort((a, b) => a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : (a[0] < b[0] ? -1 : 1));
+      const canonicalQuery = queryEntries.map(([key, value]) => key + '=' + value).join('&');
+      const headerMap = { host: url.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
+      if (sessionToken) headerMap['x-amz-security-token'] = sessionToken;
+      const signedKeys = Object.keys(headerMap).sort();
+      const canonicalHeaders = signedKeys.map((key) => key + ':' + String(headerMap[key]).trim() + NL).join('');
+      const signedHeaders = signedKeys.join(';');
+      const canonicalRequest = ['POST', canonicalUri, canonicalQuery, canonicalHeaders, signedHeaders, payloadHash].join(NL);
+      const scope = date + '/' + region + '/bedrock/aws4_request';
+      const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join(NL);
+      const kDate = hmac('AWS4' + secretAccessKey, date);
+      const kRegion = hmac(kDate, region);
+      const kService = hmac(kRegion, 'bedrock');
+      const kSigning = hmac(kService, 'aws4_request');
+      const signature = nodeCrypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+      sendHeaders['x-amz-content-sha256'] = payloadHash;
+      sendHeaders['x-amz-date'] = amzDate;
+      if (sessionToken) sendHeaders['x-amz-security-token'] = sessionToken;
+      sendHeaders.authorization = 'AWS4-HMAC-SHA256 Credential=' + accessKeyId + '/' + scope + ', SignedHeaders=' + signedHeaders + ', Signature=' + signature;
+    }
+    let response;
+    try { response = await fetch(endpointUrl, { method: 'POST', headers: sendHeaders, body: payloadText, signal: options.signal }); }
+    catch (error) {
+      const aborted = Boolean(options.signal && options.signal.aborted);
+      yield aborted ? { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: error && error.message ? error.message : 'aborted' } } } : errorFinish('LLM_NETWORK_ERROR', error && error.message ? error.message : error);
+      return;
+    }
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.text()).slice(0, 1500); } catch {}
+      const status = response.status;
+      const code = status === 401 || status === 403 ? 'AUTH' : status === 429 ? 'RATE_LIMIT' : (status === 400 || status === 404 || status === 413 || status === 422) ? 'INVALID_REQUEST' : status >= 500 ? 'SERVER' : 'LLM_STREAM_FAILED';
+      yield errorFinish(code, 'HTTP ' + status + (detail ? ': ' + detail : ''));
+      return;
+    }
+    let blockCount = 0, sawOutput = false, stopReason = '', streamError = null, stopped = false, usage = null;
+    const blocks = new Map();
+    const ensureBlock = (wireIndex, type, meta) => {
+      let entry = blocks.get(wireIndex);
+      if (entry) return entry;
+      entry = Object.assign({ dshIndex: blockCount++, type, text: '', args: '', id: '', name: '', ended: false }, meta || {});
+      blocks.set(wireIndex, entry);
+      return entry;
+    };
+    const closeEntry = (entry, chunks) => {
+      if (!entry || entry.ended) return;
+      entry.ended = true;
+      if (entry.type === 'text') chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'text', text: entry.text } });
+      else if (entry.type === 'reasoning') chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'reasoning', text: entry.text } });
+      else chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'tool-call', id: entry.id, name: entry.name, arguments: entry.args || '{}' } });
+    };
+    const applyBedrockEvent = (eventType, payload) => {
+      const chunks = [];
+      let data = {};
+      if (payload && payload.length > 0) { try { data = JSON.parse(Buffer.from(payload).toString('utf8')); } catch { data = {}; } }
+      if (eventType === 'contentBlockStart') {
+        const index = Number(data.contentBlockIndex || 0);
+        const start = data.start && typeof data.start === 'object' ? data.start : {};
+        if (start.toolUse) {
+          const entry = ensureBlock(index, 'tool-call', { id: sanitizeToolId(start.toolUse.toolUseId || ''), name: String(start.toolUse.name || '') });
+          chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'tool-call' });
+        }
+      } else if (eventType === 'contentBlockDelta') {
+        const index = Number(data.contentBlockIndex || 0);
+        const delta = data.delta && typeof data.delta === 'object' ? data.delta : {};
+        if (delta.text !== undefined) {
+          const text = String(delta.text || '');
+          let entry = blocks.get(index);
+          if (!entry) { entry = ensureBlock(index, 'text'); chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'text' }); }
+          if (entry.type === 'text' && text) { entry.text += text; sawOutput = true; chunks.push({ type: 'text-delta', index: entry.dshIndex, text }); }
+        } else if (delta.toolUse && typeof delta.toolUse === 'object') {
+          let entry = blocks.get(index);
+          if (!entry) { entry = ensureBlock(index, 'tool-call'); chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'tool-call' }); }
+          const inputDelta = String(delta.toolUse.input || '');
+          if (entry.type === 'tool-call' && inputDelta) { entry.args += inputDelta; sawOutput = true; chunks.push({ type: 'tool-call-delta', index: entry.dshIndex, id: entry.id, ...(entry.name ? { name: entry.name } : {}), argumentsDelta: inputDelta }); }
+        } else if (delta.reasoningContent && typeof delta.reasoningContent === 'object') {
+          let entry = blocks.get(index);
+          if (!entry) { entry = ensureBlock(index, 'reasoning'); chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'reasoning' }); }
+          if (entry.type === 'reasoning') {
+            if (delta.reasoningContent.text) { const text = String(delta.reasoningContent.text); entry.text += text; sawOutput = true; chunks.push({ type: 'reasoning-delta', index: entry.dshIndex, text }); }
+            if (typeof delta.reasoningContent.signature === 'string') entry.signature = (entry.signature || '') + delta.reasoningContent.signature;
+            if (delta.reasoningContent.redactedContent && !entry.redacted) {
+              const placeholder = '[Reasoning redacted]';
+              entry.redacted = true; entry.text += placeholder; sawOutput = true; chunks.push({ type: 'reasoning-delta', index: entry.dshIndex, text: placeholder });
+            }
+          }
+        }
+      } else if (eventType === 'contentBlockStop') {
+        const index = Number(data.contentBlockIndex || 0);
+        const entry = blocks.get(index);
+        if (entry) closeEntry(entry, chunks);
+      } else if (eventType === 'messageStop') {
+        stopped = true;
+        stopReason = String(data.stopReason || '');
+        if (stopReason === 'end_turn' || stopReason === 'stop_sequence') stopReason = 'stop';
+        else if (stopReason === 'max_tokens' || stopReason === 'model_context_window_exceeded') stopReason = 'max-tokens';
+        else if (stopReason === 'tool_use') stopReason = 'tool-calls';
+        else { streamError = 'Provider stopped with: ' + (stopReason || 'unknown'); stopReason = 'error'; }
+      } else if (eventType === 'metadata') {
+        if (data.usage && typeof data.usage === 'object') usage = data.usage;
+      }
+      return chunks;
+    };
+    const parseHeaders = (buf) => {
+      const out = {};
+      let offset = 0;
+      while (offset < buf.length) {
+        const nameLen = buf[offset]; offset += 1; if (nameLen === 0) break;
+        const name = buf.subarray(offset, offset + nameLen).toString('utf8'); offset += nameLen;
+        const type = buf[offset]; offset += 1;
+        let value = undefined;
+        if (type === 0) value = true;
+        else if (type === 1) value = false;
+        else if (type === 2) { value = buf.readInt8(offset); offset += 1; }
+        else if (type === 3) { value = buf.readInt16BE(offset); offset += 2; }
+        else if (type === 4) { value = buf.readInt32BE(offset); offset += 4; }
+        else if (type === 5) { value = Number(buf.readBigInt64BE(offset)); offset += 8; }
+        else if (type === 6 || type === 7) { const len = buf.readUInt16BE(offset); offset += 2; const raw = buf.subarray(offset, offset + len); offset += len; value = type === 7 ? raw.toString('utf8') : raw; }
+        else if (type === 8) { value = Number(buf.readBigInt64BE(offset)); offset += 8; }
+        else if (type === 9) { value = buf.subarray(offset, offset + 16).toString('hex'); offset += 16; }
+        else break;
+        out[name] = value;
+      }
+      return out;
+    };
+    if (response.body) {
+      const reader = response.body.getReader();
+      let buffer = Buffer.alloc(0);
+      try {
+        while (true) {
+          if (options.signal && options.signal.aborted) break;
+          const read = await reader.read();
+          if (read.done) break;
+          buffer = Buffer.concat([buffer, Buffer.from(read.value)]);
+          let progressed = true;
+          while (progressed) {
+            progressed = false;
+            if (buffer.length < 12) break;
+            const totalLen = buffer.readUInt32BE(0);
+            const headersLen = buffer.readUInt32BE(4);
+            if (totalLen < 16 || headersLen > totalLen - 16) { streamError = 'invalid Bedrock eventstream frame'; break; }
+            if (buffer.length < totalLen) break;
+            const message = buffer.subarray(0, totalLen);
+            buffer = buffer.subarray(totalLen);
+            const headers = parseHeaders(message.subarray(12, 12 + headersLen));
+            const payload = message.subarray(12 + headersLen, totalLen - 4);
+            const messageType = String(headers[':message-type'] || 'event');
+            if (messageType === 'exception' || messageType === 'error') {
+              const excType = String(headers[':exception-type'] || headers[':error-code'] || 'BedrockException');
+              let detail = '';
+              try { const parsed = JSON.parse(payload.toString('utf8')); detail = parsed && (parsed.message || parsed.Message) ? String(parsed.message || parsed.Message) : payload.toString('utf8'); } catch { detail = payload.toString('utf8'); }
+              streamError = excType + ': ' + detail.slice(0, 500);
+              progressed = false;
+              break;
+            }
+            const eventType = String(headers[':event-type'] || '');
+            for (const chunk of applyBedrockEvent(eventType, payload)) yield chunk;
+            if (streamError) break;
+            progressed = true;
+          }
+          if (streamError) break;
+        }
+      } catch (error) {
+        if (options.signal && options.signal.aborted) streamError = null;
+        else streamError = error && error.message ? error.message : String(error);
+      } finally { try { await reader.cancel(); } catch {} }
+    } else {
+      streamError = 'Bedrock response has no event stream body';
+    }
+    for (const entry of Array.from(blocks.values()).sort((a, b) => a.dshIndex - b.dshIndex)) {
+      if (!entry.ended) { const chunks = []; closeEntry(entry, chunks); for (const chunk of chunks) yield chunk; }
+    }
+    if (usage && typeof usage === 'object') {
+      const inputTokens = Number(usage.inputTokens || 0) || 0;
+      const outputTokens = Number(usage.outputTokens || 0) || 0;
+      const cacheRead = Number(usage.cacheReadInputTokens || 0) || 0;
+      const cacheWrite = Number(usage.cacheWriteInputTokens || 0) || 0;
+      const total = Number(usage.totalTokens || 0) || (inputTokens + outputTokens);
+      if (inputTokens || outputTokens || total) yield { type: 'usage', usage: { inputTokens, outputTokens, totalTokens: total, ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}), ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}) } };
+    }
+    if (options.signal && options.signal.aborted) { yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request was aborted' } } }; return; }
+    if (streamError) { yield errorFinish('LLM_STREAM_FAILED', streamError); return; }
+    if (!stopped || !stopReason) { yield errorFinish('LLM_STREAM_FAILED', 'Bedrock stream ended without a stop reason'); return; }
+    if (!sawOutput && stopReason !== 'tool-calls') { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
+    if (stopReason === 'tool-calls') yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    else if (stopReason === 'max-tokens') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
     else yield { type: 'finish', reason: { kind: 'stop' } };
   }
 
@@ -9347,15 +9988,16 @@ class PiAiAdapter {
         const isAnthropic = protocol.indexOf('anthropic') >= 0;
         const isPiMessages = protocol.indexOf('pi-messages') >= 0;
         const isGoogleVertex = protocol.indexOf('vertex') >= 0;
+        const isBedrock = protocol.indexOf('bedrock') >= 0;
         const isGoogleInteractions = protocol.indexOf('interactions') >= 0;
         const isGoogle = !isGoogleInteractions && (isGoogleVertex || protocol.indexOf('google') >= 0 || protocol.indexOf('gemini') >= 0);
         const isMistral = protocol.indexOf('mistral') >= 0;
-        const isOpenAI = !isPiMessages && !isGoogleInteractions && (!protocol || protocol.indexOf('openai') >= 0 || protocol.indexOf('completion') >= 0);
+        const isOpenAI = !isPiMessages && !isGoogleInteractions && !isBedrock && (!protocol || protocol.indexOf('openai') >= 0 || protocol.indexOf('completion') >= 0);
         const originalBase = String(model.baseUrl || pi.baseUrl || profile.baseUrl || '').replace(/\\/+$/, '');
         const vertexProject = String((profile && profile.project) || (model && model.project) || (pi && pi.project) || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT || '').trim();
         const vertexLocation = String((profile && profile.location) || (model && model.location) || (self.options && self.options.location) || process.env.GOOGLE_CLOUD_LOCATION || 'us-central1').trim();
         const rawBase = originalBase.replace(/\\{location\\}/g, vertexLocation);
-        if (!rawBase) { yield errorFinish('LLM_INVALID_REQUEST', 'pi-ai model has no baseUrl'); return; }
+        if (!rawBase && !isBedrock) { yield errorFinish('LLM_INVALID_REQUEST', 'pi-ai model has no baseUrl'); return; }
         const endpoint = isAnthropic ? (/\\/messages$/.test(rawBase) ? rawBase : (/\\/v1$/.test(rawBase) ? rawBase + '/messages' : rawBase + '/v1/messages')) : isGoogle ? '' : isMistral ? (/\\/chat\\/completions$/.test(rawBase) ? rawBase : (/\\/v1$/.test(rawBase) ? rawBase + '/chat/completions' : rawBase + '/v1/chat/completions')) : isResponses ? (/\\/responses$/.test(rawBase) ? rawBase : rawBase + '/responses') : (/\\/chat\\/completions$/.test(rawBase) ? rawBase : rawBase + '/chat/completions');
         let apiKey = '';
         try { if (self.options && typeof self.options.resolveApiKey === 'function') apiKey = await self.options.resolveApiKey(providerId, profile, model); }
@@ -9371,9 +10013,10 @@ class PiAiAdapter {
         if (isAnthropic && !hasAnthropicVersion) headers['anthropic-version'] = '2023-06-01';
         if (!hasAuthHeader && apiKey) {
           if (isAnthropic) headers['x-api-key'] = String(apiKey);
-          else if (!isGoogle || isGoogleInteractions) headers.authorization = 'Bearer ' + String(apiKey);
+          else if ((!isGoogle || isGoogleInteractions) && !isBedrock) headers.authorization = 'Bearer ' + String(apiKey);
         }
-        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle && !isMistral && !isPiMessages && !isGoogleInteractions) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
+        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle && !isMistral && !isPiMessages && !isGoogleInteractions && !isBedrock) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
+        if (isBedrock) { yield* self.bedrockStream(options, model, rawBase, apiKey, headers); return; }
         if (isPiMessages) { yield* self.piMessagesStream(options, model, rawBase, apiKey, headers); return; }
         if (isGoogleInteractions) { yield* self.googleInteractionsStream(options, model, rawBase, apiKey, headers); return; }
         if (isAnthropic) { yield* self.anthropicStream(options, model, endpoint, headers); return; }
