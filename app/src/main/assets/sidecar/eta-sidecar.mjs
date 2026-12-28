@@ -927,10 +927,16 @@ async function fetchBufferLimited(url, maxBytes, timeoutMs = 20000) {
   }
 }
 
+function npmRegistryBase() {
+  const raw = String(process.env.ETA_NPM_REGISTRY || '').trim().replace(/\/+$/, '');
+  if (!raw) return 'https://registry.npmjs.org';
+  if (raw.startsWith('https://') || raw.startsWith('http://127.0.0.1:') || raw.startsWith('http://localhost:')) return raw;
+  return 'https://registry.npmjs.org';
+}
 async function fetchNpmPackument(name) {
   const key = String(name || '');
   if (npmMetaCache.has(key)) return npmMetaCache.get(key);
-  const url = `https://registry.npmjs.org/${encodeURIComponent(key).replace(/%40/g, '@').replace(/%2F/gi, '%2f')}`;
+  const url = `${npmRegistryBase()}/${encodeURIComponent(key).replace(/%40/g, '@').replace(/%2F/gi, '%2f')}`;
   const buffer = await fetchBufferLimited(url, 16 * 1024 * 1024, 20000);
   const packument = JSON.parse(buffer.toString('utf8'));
   if (npmMetaCache.size >= 80) npmMetaCache.delete(npmMetaCache.keys().next().value);
@@ -988,7 +994,8 @@ function extractNpmTarball(tarballBuffer, destDir, options = {}) {
 async function fetchNpmPackageToDir(name, version, tmpDir, metaDoc) {
   const cacheDir = path.join(dataDir, '.npm-cache', 'tarballs');
   try { fs.mkdirSync(cacheDir, { recursive: true }); } catch {}
-  const cacheKey = crypto.createHash('sha1').update(`${name}@${version}`).digest('hex') + '.tgz';
+  const registryBase = npmRegistryBase();
+  const cacheKey = crypto.createHash('sha1').update(`${registryBase}|${name}@${version}`).digest('hex') + '.tgz';
   const cacheFile = path.join(cacheDir, cacheKey);
   let tarball;
   try { tarball = fs.readFileSync(cacheFile); } catch { tarball = null; }
@@ -999,7 +1006,7 @@ async function fetchNpmPackageToDir(name, version, tmpDir, metaDoc) {
   } else {
     const dist = metaDoc && metaDoc.dist ? metaDoc.dist : {};
     const tarballUrl = typeof dist.tarball === 'string' ? dist.tarball : '';
-    if (!tarballUrl.startsWith('https://registry.npmjs.org/')) throw new Error('unexpected npm tarball host');
+    if (!tarballUrl.startsWith(registryBase + '/') && !tarballUrl.startsWith('https://registry.npmjs.org/')) throw new Error('unexpected npm tarball host');
     const expectedIntegrity = typeof dist.integrity === 'string' ? dist.integrity : '';
     tarball = await fetchBufferLimited(tarballUrl, largeEffect ? 24 * 1024 * 1024 : 12 * 1024 * 1024, 30000);
     if (expectedIntegrity.startsWith('sha512-')) {
@@ -9507,6 +9514,236 @@ function getConfigEditorService() {
   return sharedConfigEditorService;
 }
 
+function parsePluginManagerSpec(raw) {
+  let spec = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (!spec || spec.length > 300) throw codedError('PLUGIN_SPEC_INVALID', 'plugin spec is empty or too long');
+  if (spec.startsWith('npm:')) spec = spec.slice(4);
+  let match = /^github:([^/#\s]+)\/([^/#\s]+?)(?:#(.+))?$/.exec(spec);
+  if (match) return { kind: 'github', owner: match[1], repo: match[2].replace(/\.git$/, ''), ref: (match[3] || '').trim() };
+  match = /^https?:\/\/github\.com\/([^/#\s]+)\/([^/#\s]+?)(?:\.git)?(?:\/tree\/([^/#\s]+))?\/?$/.exec(spec);
+  if (match) return { kind: 'github', owner: match[1], repo: match[2].replace(/\.git$/, ''), ref: (match[3] || '').trim() };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(spec)) throw codedError('PLUGIN_SPEC_UNSUPPORTED', 'only registry package names, npm: and GitHub specs are supported');
+  let name = spec;
+  let versionSpec = 'latest';
+  const at = spec.lastIndexOf('@');
+  if (at > 0) { name = spec.slice(0, at); versionSpec = spec.slice(at + 1).trim() || 'latest'; }
+  if (!/^(@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+$/.test(name)) throw codedError('PLUGIN_SPEC_INVALID', 'invalid npm package name');
+  return { kind: 'npm', name, spec: versionSpec };
+}
+function pluginInstallDirId(pkgName) {
+  const base = String(pkgName || '').replace(/^@/, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 36) || 'plugin';
+  const hash = crypto.createHash('sha1').update(String(pkgName || '')).digest('hex').slice(0, 6);
+  return ('pkg-' + base + '-' + hash).slice(0, 64);
+}
+async function downloadGithubPluginTo(tmpDir, owner, repo, ref) {
+  const safeOwner = encodeURIComponent(owner);
+  const safeRepo = encodeURIComponent(repo);
+  const safeRef = encodeURIComponent(ref || 'HEAD');
+  const url = `https://codeload.github.com/${safeOwner}/${safeRepo}/tar.gz/${safeRef}`;
+  const buffer = await fetchBufferLimited(url, 24 * 1024 * 1024, 30000);
+  const stage = tmpDir + '-gh';
+  try {
+    extractNpmTarball(buffer, stage, { maxFiles: 2000, maxTotal: 64 * 1024 * 1024 });
+    let source = stage;
+    const entries = fs.readdirSync(stage, { withFileTypes: true });
+    if (!fs.existsSync(path.join(stage, 'package.json')) && entries.length === 1 && entries[0].isDirectory()) source = path.join(stage, entries[0].name);
+    fs.cpSync(source, tmpDir, { recursive: true });
+  } finally {
+    try { fs.rmSync(stage, { recursive: true, force: true }); } catch {}
+  }
+}
+async function checkInstallablePluginDir(dir, directoryId, expectedName) {
+  let pkg;
+  try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { throw codedError('PLUGIN_NOT_BUNDLE', 'package.json is missing or invalid'); }
+  if (!pkg || typeof pkg !== 'object' || typeof pkg.name !== 'string' || !pkg.name.trim()) throw codedError('PLUGIN_NOT_BUNDLE', 'package.json has no package name');
+  const name = pkg.name.trim();
+  if (expectedName && name !== expectedName) throw codedError('PLUGIN_UNEXPECTED_PACKAGE', `package name mismatch: expected ${expectedName}, got ${name}`);
+  if (name.startsWith('@deepseek-ai/')) throw codedError('PLUGIN_SPEC_UNSUPPORTED', 'host-shipped @deepseek-ai packages are not installable here');
+  const dshMeta = readDshPackageManifest(dir, directoryId);
+  if (!dshMeta) throw codedError('PLUGIN_NOT_BUNDLE', 'package does not declare a DSH/Cordis plugin');
+  return { name, version: typeof pkg.version === 'string' ? pkg.version : dshMeta.version };
+}
+async function fetchNpmPluginToDir(name, versionSpec, tmpDir) {
+  const packument = await fetchNpmPackument(name);
+  const versions = packument && packument.versions && typeof packument.versions === 'object' ? packument.versions : {};
+  const version = pickNpmVersion(packument, versionSpec || 'latest');
+  if (!version || !versions[version]) throw codedError('PLUGIN_VERSION_NOT_FOUND', `no published version for ${name}@${versionSpec || 'latest'}`);
+  const exact = parseSemverParts(versionSpec);
+  if (exact && String(versionSpec).trim() !== version) throw codedError('PLUGIN_VERSION_NOT_FOUND', `version ${versionSpec} is not published for ${name}`);
+  await fetchNpmPackageToDir(name, version, tmpDir, versions[version]);
+  return { name, version };
+}
+function pluginChangeError(code, diagnostic, target, stage) {
+  return { changed: false, application: 'failed', stage: stage || 'install', target: target || '', error: { code: code || 'operation-error', diagnostic: String(diagnostic || 'plugin manager operation failed').slice(0, 300) } };
+}
+async function installPluginBundle(rawSpec, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  let tmpDir = '';
+  try {
+    const parsed = parsePluginManagerSpec(rawSpec);
+    let resolvedName = parsed.kind === 'npm' ? parsed.name : '';
+    let resolvedVersion = '';
+    tmpDir = fs.mkdtempSync(path.join(dataDir, '.plugin-install-'));
+    if (parsed.kind === 'npm') {
+      const got = await fetchNpmPluginToDir(parsed.name, parsed.spec, tmpDir);
+      resolvedName = got.name;
+      resolvedVersion = got.version;
+    } else {
+      await downloadGithubPluginTo(tmpDir, parsed.owner, parsed.repo, parsed.ref);
+      let pkg = null;
+      try { pkg = JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8')); } catch {}
+      if (!pkg || typeof pkg.name !== 'string') throw codedError('PLUGIN_NOT_BUNDLE', 'GitHub repository root has no valid package.json');
+      resolvedName = pkg.name.trim();
+      resolvedVersion = typeof pkg.version === 'string' ? pkg.version : '';
+    }
+    if (opts.expected && typeof opts.expected === 'object') {
+      if (opts.expected.name && resolvedName !== opts.expected.name) throw codedError('PLUGIN_UNEXPECTED_PACKAGE', 'installed package does not match expected name');
+      if (opts.expected.version && resolvedVersion !== opts.expected.version) throw codedError('PLUGIN_UNEXPECTED_PACKAGE', 'installed package does not match expected version');
+    }
+    for (const meta of pluginManagerCatalog.values()) {
+      if (pluginManagerPackageName(meta) === resolvedName) return pluginChangeError('already-installed', `${resolvedName} is already installed`, rawSpec || resolvedName, 'install');
+    }
+    const targetId = pluginInstallDirId(resolvedName);
+    const checked = await checkInstallablePluginDir(tmpDir, targetId, resolvedName);
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    let targetDir = path.join(pluginsDir, targetId);
+    let suffix = 1;
+    while (fs.existsSync(targetDir)) { targetDir = path.join(pluginsDir, `${targetId}-${++suffix}`); if (suffix > 20) throw codedError('PLUGIN_INSTALL_FAILED', 'cannot allocate plugin directory'); }
+    const finalId = path.basename(targetDir);
+    fs.cpSync(tmpDir, targetDir, { recursive: true });
+    const enabled = opts.enabled !== false && opts.enabled !== 'false';
+    const disabled = pluginManagerDisabledSet();
+    if (!enabled) { disabled.add(finalId); persistPluginManagerDisabled(); }
+    try {
+      await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); });
+    } catch (error) {
+      try { if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true }); } catch {}
+      disabled.delete(finalId); persistPluginManagerDisabled();
+      try { await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); }); } catch {}
+      return pluginChangeError((error && error.code) || 'operation-error', error && error.message ? error.message : error, resolvedName, 'enable');
+    }
+    const state = pluginStates.find((item) => item.id === finalId);
+    if (enabled && (!state || state.state !== 'loaded')) {
+      const reason = state && state.error ? state.error : 'plugin failed to load';
+      try { if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true }); } catch {}
+      disabled.delete(finalId); persistPluginManagerDisabled();
+      try { await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); }); } catch {}
+      return pluginChangeError('operation-error', reason, resolvedName, 'enable');
+    }
+    return { changed: true, application: 'applied', stage: 'enable', target: resolvedName, bundle: resolvedName, version: checked.version || resolvedVersion, enabled, id: finalId };
+  } catch (error) {
+    return pluginChangeError((error && error.code) || 'operation-error', error && error.message ? error.message : error, rawSpec, 'install');
+  } finally {
+    if (tmpDir) { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {} }
+  }
+}
+async function removePluginBundle(target) {
+  const meta = resolveLoaderMeta(target);
+  if (!meta) return pluginChangeError('unknown-plugin', `plugin not found: ${String(target || '')}`, target, 'remove');
+  const root = path.resolve(pluginsDir);
+  const dir = path.resolve(meta.dir || '');
+  if (!dir.startsWith(root + path.sep) || path.basename(dir) !== meta.id) return pluginChangeError('not-removable', 'plugin directory is outside the managed plugin folder', target, 'remove');
+  const name = pluginManagerPackageName(meta) || meta.name || meta.id;
+  try {
+    await disposeRuntime(meta.id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    const disabled = pluginManagerDisabledSet();
+    if (disabled.delete(meta.id)) persistPluginManagerDisabled();
+    const overrides = pluginConfigOverridesMap();
+    if (overrides.delete(meta.id)) persistPluginConfigOverrides();
+    await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); });
+    return { changed: true, application: 'applied', stage: 'remove', target: name, enabled: false, id: meta.id };
+  } catch (error) {
+    return pluginChangeError((error && error.code) || 'operation-error', error && error.message ? error.message : error, name, 'remove');
+  }
+}
+async function updatePluginBundle(target, version, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const meta = resolveLoaderMeta(target);
+  if (!meta) return { from: '', to: String(version || ''), step: 'check', result: pluginChangeError('unknown-plugin', `plugin not found: ${String(target || '')}`, target, 'install') };
+  const name = pluginManagerPackageName(meta);
+  const fromVersion = String(meta.version || '');
+  if (!name || name.startsWith('@deepseek-ai/')) return { from: fromVersion, to: String(version || ''), step: 'check', result: pluginChangeError('not-removable', 'plugin is not a registry-installed bundle', name || meta.id, 'install') };
+  let tmpDir = '';
+  let backupDir = '';
+  let movedOriginal = false;
+  try {
+    tmpDir = fs.mkdtempSync(path.join(dataDir, '.plugin-update-'));
+    const got = await fetchNpmPluginToDir(name, version && String(version).trim() ? String(version).trim() : 'latest', tmpDir);
+    const toVersion = got.version;
+    if (toVersion === fromVersion) {
+      return { from: fromVersion, to: toVersion, step: 'check', result: { changed: false, application: 'applied', stage: 'install', target: name, bundle: name, version: fromVersion, enabled: !pluginManagerDisabledSet().has(meta.id), id: meta.id } };
+    }
+    await checkInstallablePluginDir(tmpDir, meta.id, name);
+    const pluginsRoot = path.resolve(pluginsDir);
+    const originalDir = path.resolve(meta.dir || '');
+    if (!originalDir.startsWith(pluginsRoot + path.sep) || path.basename(originalDir) !== meta.id) throw codedError('not-removable', 'plugin directory is outside the managed plugin folder');
+    backupDir = fs.mkdtempSync(path.join(dataDir, '.plugin-update-backup-'));
+    fs.cpSync(originalDir, path.join(backupDir, 'plugin'), { recursive: true });
+    await disposeRuntime(meta.id);
+    fs.rmSync(originalDir, { recursive: true, force: true });
+    fs.cpSync(tmpDir, originalDir, { recursive: true });
+    movedOriginal = true;
+    await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); });
+    const enabled = !pluginManagerDisabledSet().has(meta.id);
+    const state = pluginStates.find((item) => item.id === meta.id);
+    if (enabled && (!state || state.state !== 'loaded')) {
+      const reason = state && state.error ? state.error : 'updated plugin failed to load';
+      fs.rmSync(originalDir, { recursive: true, force: true });
+      fs.cpSync(path.join(backupDir, 'plugin'), originalDir, { recursive: true });
+      try { await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); }); } catch {}
+      return { from: fromVersion, to: toVersion, step: 'install', result: pluginChangeError('operation-error', reason, name, 'install'), restore: { changed: true, application: 'applied', stage: 'install', target: name, bundle: name, version: fromVersion, enabled } };
+    }
+    return { from: fromVersion, to: toVersion, step: 'install', result: { changed: true, application: 'applied', stage: 'enable', target: name, bundle: name, version: toVersion, enabled, id: meta.id } };
+  } catch (error) {
+    if (movedOriginal && backupDir) {
+      try {
+        const originalDir = path.resolve(meta.dir || '');
+        fs.rmSync(originalDir, { recursive: true, force: true });
+        fs.cpSync(path.join(backupDir, 'plugin'), originalDir, { recursive: true });
+        await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); });
+      } catch {}
+    }
+    return { from: fromVersion, to: String(version || ''), step: 'install', result: pluginChangeError((error && error.code) || 'operation-error', error && error.message ? error.message : error, name, 'install') };
+  } finally {
+    if (tmpDir) { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {} }
+    if (backupDir) { try { fs.rmSync(backupDir, { recursive: true, force: true }); } catch {} }
+  }
+}
+async function listPluginRegistryVersions(target) {
+  const meta = resolveLoaderMeta(target);
+  if (!meta) return { status: 'refused', problem: 'not-found', reason: 'plugin is not installed', attempts: [] };
+  const name = pluginManagerPackageName(meta);
+  if (!name || name.startsWith('@deepseek-ai/')) return { status: 'refused', problem: 'not-updatable', reason: 'plugin is not a registry-installed bundle', attempts: [] };
+  const registry = npmRegistryBase();
+  try {
+    const packument = await fetchNpmPackument(name);
+    const installed = String(meta.version || '');
+    const installedParts = parseSemverParts(installed);
+    const versions = packument && packument.versions && typeof packument.versions === 'object' ? packument.versions : {};
+    const tags = packument && packument['dist-tags'] && typeof packument['dist-tags'] === 'object' ? packument['dist-tags'] : {};
+    const time = packument && packument.time && typeof packument.time === 'object' ? packument.time : {};
+    const newer = [];
+    for (const [version, doc] of Object.entries(versions)) {
+      const parts = parseSemverParts(version);
+      if (!parts || (installedParts && compareSemver(parts, installedParts) <= 0)) continue;
+      const dshMeta = doc && doc.dsh && typeof doc.dsh === 'object' ? doc.dsh : null;
+      newer.push({
+        version,
+        ...(typeof time[version] === 'string' ? { publishedAt: time[version] } : {}),
+        tags: Object.entries(tags).filter(([, value]) => value === version).map(([tag]) => tag),
+        prerelease: !!parts.pre,
+        ...(doc && typeof doc.deprecated === 'string' && doc.deprecated ? { deprecated: doc.deprecated } : {}),
+        bundle: !!(dshMeta && dshMeta.bundle && dshMeta.bundle.patch),
+      });
+    }
+    newer.sort((left, right) => compareSemver(parseSemverParts(right.version), parseSemverParts(left.version)));
+    const limited = newer.slice(0, 50);
+    return { status: 'listed', installed, registry, attempts: [{ registry }], versions: limited, omitted: Math.max(0, newer.length - limited.length) };
+  } catch (error) {
+    return { status: 'refused', problem: 'network', reason: String(error && error.message ? error.message : error).slice(0, 200), attempts: [{ registry, problem: 'network' }] };
+  }
+}
 function createPluginManagerService() {
   const resolveEntry = (target) => {
     const raw = String(target === undefined || target === null ? '' : target).trim();
@@ -9572,14 +9809,14 @@ function createPluginManagerService() {
     registerBundle() { return () => {}; },
     registries() { return []; },
     listRegistries() { return []; },
-    listVersions() { return []; },
+    listVersions(target) { return listPluginRegistryVersions(target); },
     listVersionExemptions() { return []; },
     async setVersionExemption() { return { ok: true }; },
     async waitForInstall() { return null; },
     async cancelInstall() { return { ok: true, cancelled: false }; },
-    async installBundle() { return { error: { code: 'PLUGIN_INSTALL_UNSUPPORTED', diagnostic: 'use the Eta plugin installer to add plugins' } }; },
-    async removeBundle() { return { error: { code: 'PLUGIN_REMOVE_UNSUPPORTED', diagnostic: 'use the Eta plugin manager to remove plugins' } }; },
-    async updateBundle() { return { error: { code: 'PLUGIN_UPDATE_UNSUPPORTED', diagnostic: 'use the Eta plugin installer to update plugins' } }; },
+    async installBundle(spec, options) { return installPluginBundle(spec, options); },
+    async removeBundle(target) { return removePluginBundle(target); },
+    async updateBundle(target, version, options) { return updatePluginBundle(target, version, options); },
   };
 }
 
