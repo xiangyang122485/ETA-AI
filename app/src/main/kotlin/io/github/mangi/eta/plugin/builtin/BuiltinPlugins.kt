@@ -14,6 +14,7 @@ import io.github.mangi.eta.plugin.PluginRuntime
 import io.github.mangi.eta.plugin.PluginComposition
 import io.github.mangi.eta.plugin.PluginCompositionEntry
 import io.github.mangi.eta.plugin.PluginCompositionId
+import io.github.mangi.eta.plugin.PluginCompositionLayer
 import io.github.mangi.eta.plugin.PluginCompositionOperation
 import io.github.mangi.eta.plugin.PluginCompositionSpec
 
