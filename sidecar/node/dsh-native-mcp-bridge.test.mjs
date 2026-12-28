@@ -63,7 +63,21 @@ export function apply(ctx) {
       const refreshed = ctx.mcpManager.get('native-mcp');
       const nativeTool = ctx.tools.get('mcp__native-mcp__echo');
       const called = nativeTool ? await nativeTool.execute({ text: 'hi' }, {}) : null;
+      const saved = await ctx.mcpManager.saveServer('native-mcp', {
+        transport: 'streamable-http', url: 'https://example.com/mcp-v2',
+        headers: { Authorization: 'Bearer secret-token' }, enabled: true,
+      });
+      const afterSave = ctx.mcpManager.get('native-mcp');
+      const savedConfig = ctx.mcpManager.config.servers.get()['native-mcp'];
+      const removed = await ctx.mcpManager.removeServer('native-mcp');
+      const afterRemove = ctx.mcpManager.get('native-mcp');
       return {
+        saved,
+        afterSaveState: afterSave && afterSave.status && afterSave.status.state,
+        savedUrl: savedConfig && savedConfig.url,
+        savedHeaders: savedConfig && savedConfig.headers,
+        removed,
+        afterRemove: !!afterRemove,
         nativeTool: nativeTool ? nativeTool.name : null,
         called,
         keys: Object.keys(config),
@@ -123,6 +137,18 @@ test('DSH mcpManager reads native Eta MCP servers and probes through host bridge
           ok: true,
           result: { content: [{ type: 'text', text: 'echo:' + String((request.params && request.params.args && request.params.args.text) || '') }], isError: false },
         };
+      } else if (request.method === 'mcp.servers.save') {
+        const server = request.params && request.params.server ? request.params.server : {};
+        envelope = {
+          ok: true,
+          result: {
+            key: server.name, id: server.id || 'mcp-1', name: server.name, native: true, toolCount: 0,
+            entry: { transport: server.transport, url: server.url, enabled: true, headers: { Authorization: '***' }, startupTimeoutMs: 30000, toolLoading: 'eager' },
+            status: { state: 'closed', result: { closeConfirmed: true } },
+          },
+        };
+      } else if (request.method === 'mcp.servers.remove') {
+        envelope = { ok: true, result: true };
       } else {
         envelope = { ok: false, error: { code: 'HOST_METHOD_UNKNOWN', message: request.method } };
       }
@@ -165,6 +191,17 @@ test('DSH mcpManager reads native Eta MCP servers and probes through host bridge
     assert.equal(callToolCalls[0].params.id, 'mcp-1');
     assert.equal(callToolCalls[0].params.tool, 'echo');
     assert.deepEqual(callToolCalls[0].params.args, { text: 'hi' });
+    assert.equal(out.afterSaveState, 'closed');
+    assert.equal(out.savedUrl, 'https://example.com/mcp-v2');
+    assert.deepEqual(out.savedHeaders, { Authorization: '***' });
+    assert.equal(out.removed, true);
+    assert.equal(out.afterRemove, false);
+    const saveCall = calls.find((call) => call.method === 'mcp.servers.save');
+    assert.equal(saveCall.params.server.id, 'mcp-1');
+    assert.equal(saveCall.params.server.name, 'native-mcp');
+    assert.deepEqual(saveCall.params.server.headers, { Authorization: 'Bearer secret-token' });
+    const removeCall = calls.find((call) => call.method === 'mcp.servers.remove');
+    assert.equal(removeCall.params.id, 'mcp-1');
     const refreshCalls = calls.filter((call) => call.method === 'mcp.servers.refresh');
     assert.equal(refreshCalls.length, 1);
     assert.equal(refreshCalls[0].params.id, 'mcp-1');

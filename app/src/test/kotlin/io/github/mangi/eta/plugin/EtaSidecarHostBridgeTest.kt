@@ -70,6 +70,11 @@ class EtaSidecarHostBridgeTest {
             JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text").put("text", toolName + ":" + args.optString("text")))).put("isError", false)
         } else null
 
+        override fun saveMcpServer(payload: JSONObject): JSONObject? =
+            JSONObject().put("key", payload.optString("name")).put("id", "mcp-2").put("native", true)
+
+        override fun removeMcpServer(id: String): Boolean = id == "mcp-1"
+
         override fun renameChatSession(sessionId: String, title: String): JSONObject? = if (sessionId == "eta-chat:conv-1") JSONObject()
             .put("id", sessionId)
             .put("title", title)
@@ -397,6 +402,27 @@ class EtaSidecarHostBridgeTest {
         )
         assertTrue(call.toString(), call.getBoolean("ok"))
         assertEquals("echo:hi", call.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text"))
+
+        val save = JSONObject(
+            dispatcher.handle(
+                "mcp.servers.save",
+                JSONObject().put("server", JSONObject().put("name", "saved-mcp").put("transport", "streamable-http").put("url", "https://example.com/mcp")),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(save.toString(), save.getBoolean("ok"))
+        assertEquals("mcp-2", save.getJSONObject("result").getString("id"))
+
+        val remove = JSONObject(
+            dispatcher.handle(
+                "mcp.servers.remove",
+                JSONObject().put("id", "mcp-1"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(remove.toString(), remove.getBoolean("ok"))
 
         val toggle = JSONObject(
             dispatcher.handle(

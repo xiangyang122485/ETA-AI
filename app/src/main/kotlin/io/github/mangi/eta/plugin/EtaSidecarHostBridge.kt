@@ -17,7 +17,9 @@ import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.McpAuthorizationType
+import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
+import io.github.mangi.eta.data.model.McpTransportKind
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
 import io.github.mangi.eta.kernel.EtaCoreKernel
@@ -59,6 +61,10 @@ internal interface EtaSidecarHostCatalog {
     fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = false
     /** 通过 Eta 原生 MCP 客户端调用一个工具；每次按需连接、用完即关，不在侧车维护连接。 */
     fun callMcpTool(id: String, toolName: String, args: JSONObject): JSONObject? = null
+    /** 新增或更新 Eta 原生 MCP 服务器；凭据仍写入 Eta Keystore，侧车不保存副本。 */
+    fun saveMcpServer(payload: JSONObject): JSONObject? = null
+    /** 删除 Eta 原生 MCP 服务器并清理其凭据。 */
+    fun removeMcpServer(id: String): Boolean = false
     /** 重命名 Eta 主聊天会话；只改标题与更新时间，不触碰置顶与项目归属。 */
     fun renameChatSession(sessionId: String, title: String): JSONObject? = null
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
@@ -288,6 +294,134 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         } finally {
             runCatching { client.close() }
         }
+    }
+
+    override fun saveMcpServer(payload: JSONObject): JSONObject? {
+        val existingId = payload.optString("id").trim()
+        val existing = if (existingId.isNotEmpty()) runBlocking { McpServerRepository.serverById(existingId) } else null
+        if (existingId.isNotEmpty() && existing == null) {
+            throw EtaSidecarHostBridgeException("MCP_SERVER_NOT_FOUND", "MCP server is not available")
+        }
+        val name = payload.optString("name").trim().ifBlank { existing?.name.orEmpty() }.trim()
+        if (name.isEmpty()) throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", "MCP server name is required")
+        val transportRaw = payload.optString("transport", existing?.transport ?: McpTransportKind.HTTP)
+        val transport = if (transportRaw == "stdio" || transportRaw == McpTransportKind.STDIO) {
+            McpTransportKind.STDIO
+        } else {
+            McpTransportKind.HTTP
+        }
+        val url = payload.optString("url", existing?.url.orEmpty()).trim()
+        val command = if (transport == McpTransportKind.STDIO) {
+            payload.optString("command", existing?.command.orEmpty()).trim().let { raw ->
+                val args = payload.optJSONArray("args")
+                if (args == null || args.length() == 0) raw else buildString {
+                    append(raw)
+                    for (index in 0 until args.length()) {
+                        val part = args.optString(index)
+                        if (part.isEmpty()) continue
+                        append(' ')
+                        if (part.any { it.isWhitespace() || it == '"' }) {
+                            append('"').append(part.replace("\"", "\\\"")).append('"')
+                        } else {
+                            append(part)
+                        }
+                    }
+                }.trim()
+            }
+        } else {
+            ""
+        }
+        if (transport == McpTransportKind.STDIO && command.isBlank()) {
+            throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", "MCP stdio server requires a command")
+        }
+        if (transport != McpTransportKind.STDIO && url.isBlank()) {
+            throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", "MCP HTTP server requires a url")
+        }
+        val headersObject = payload.optJSONObject("headers")
+        val environmentObject = payload.optJSONObject("environment") ?: payload.optJSONObject("env")
+        val headers = linkedMapOf<String, String>()
+        var bearerToken: String? = null
+        if (headersObject != null) {
+            for (key in headersObject.keys()) {
+                val value = headersObject.optString(key)
+                if (key.equals("Authorization", ignoreCase = true) && value.startsWith("Bearer ", ignoreCase = true)) {
+                    bearerToken = value.substringAfter(' ').trim().ifBlank { null }
+                } else if (key.isNotBlank() && value.isNotEmpty()) {
+                    headers[key] = value
+                }
+            }
+        }
+        val environment = linkedMapOf<String, String>()
+        if (environmentObject != null) {
+            for (key in environmentObject.keys()) {
+                val value = environmentObject.optString(key)
+                if (key.isNotBlank() && value.isNotEmpty()) environment[key] = value
+            }
+        }
+        val authorizationType = when {
+            bearerToken != null -> McpAuthorizationType.BEARER
+            existing != null -> existing.authorizationType
+            headers.isNotEmpty() -> McpAuthorizationType.CUSTOM_HEADERS
+            else -> McpAuthorizationType.NONE
+        }
+        val enabled = payload.optBoolean("enabled", existing?.enabled ?: true)
+        val customHeaderNames = when (authorizationType) {
+            McpAuthorizationType.BEARER -> (listOf("Authorization") + headers.keys).distinct()
+            McpAuthorizationType.CUSTOM_HEADERS -> headers.keys.toList()
+            else -> existing?.customHeaderNames.orEmpty()
+        }
+        val saved = try {
+            if (existing == null) {
+                val added = McpServerSetting(
+                    id = "",
+                    name = name,
+                    url = url,
+                    transport = transport,
+                    command = command,
+                    enabled = enabled,
+                    protocolMode = McpProtocolMode.AUTO,
+                    authorizationType = authorizationType,
+                    customHeaderNames = customHeaderNames,
+                )
+                runBlocking {
+                    McpServerRepository.add(
+                        added,
+                        bearerToken = bearerToken.orEmpty(),
+                        environment = environment,
+                        headers = if (headersObject != null) headers else emptyMap(),
+                    )
+                }
+            } else {
+                val updated = existing.copy(
+                    name = name,
+                    url = url,
+                    transport = transport,
+                    command = command,
+                    enabled = enabled,
+                    authorizationType = authorizationType,
+                    customHeaderNames = customHeaderNames,
+                )
+                runBlocking {
+                    McpServerRepository.update(
+                        updated,
+                        bearerToken = bearerToken,
+                        environment = if (environmentObject != null) environment else null,
+                        headers = if (headersObject != null) headers else null,
+                    )
+                }
+                runBlocking { McpServerRepository.serverById(existing.id) } ?: updated
+            }
+        } catch (failure: IllegalArgumentException) {
+            throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", failure.message ?: "invalid MCP server")
+        }
+        return listMcpServers().firstOrNull { it.optString("id") == saved.id }
+            ?: mcpServerJson(saved, saved.name.trim().ifEmpty { "mcp-${saved.id.take(8)}" })
+    }
+
+    override fun removeMcpServer(id: String): Boolean {
+        val existing = runBlocking { McpServerRepository.serverById(id) } ?: return false
+        runBlocking { McpServerRepository.delete(existing.id) }
+        return true
     }
 
     private fun mcpServerJson(server: McpServerSetting, key: String): JSONObject {
@@ -965,6 +1099,20 @@ internal class EtaSidecarHostBridgeDispatcher(
                 val args = params.optJSONObject("args") ?: JSONObject()
                 catalog.callMcpTool(id, tool, args)
                     ?: throw EtaSidecarHostBridgeException("MCP_SERVER_NOT_FOUND", "MCP server is not available")
+            }
+            "mcp.servers.save" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val payload = params.optJSONObject("server") ?: params
+                catalog.saveMcpServer(payload)
+                    ?: throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", "MCP server could not be saved")
+            }
+            "mcp.servers.remove" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                runCatching { catalog.removeMcpServer(id) }.getOrElse { failure ->
+                    if (failure is EtaSidecarHostBridgeException) throw failure
+                    throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", failure.message ?: "MCP server could not be removed")
+                }
             }
             "host.snapshot" -> buildSnapshot()
             "skills.register" -> {

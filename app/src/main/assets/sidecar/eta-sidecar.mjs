@@ -3534,6 +3534,34 @@ function createDshMcpManagerService(toolsFacade, trackDisposer, meta) {
     async startAuthorization(name) { throw codedError('MCP_OAUTH_UNAVAILABLE', 'MCP OAuth authorization is not available in Eta sidecar'); },
     async cancelAuthorization(name, id) {},
     async signOut(name) {},
+    async saveServer(name, entry) {
+      if (disposed) throw codedError('MCP_MANAGER_DISPOSED', 'mcp-manager: the manager is disposed');
+      const serverName = String(name || '');
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(serverName)) throw codedError('MCP_SERVER_NAME_INVALID', 'MCP server name must match [A-Za-z0-9_-]{1,32}: ' + serverName);
+      if (records.has(serverName)) throw codedError('MCP_SERVER_LOCAL', 'mcp-manager: local registered server "' + serverName + '" is owned by its plugin');
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw codedError('MCP_SERVER_ENTRY_INVALID', 'MCP server entry must be an object');
+      const native = nativeRecords().find((item) => item && item.key === serverName);
+      const payload = { ...JSON.parse(JSON.stringify(entry)), id: native ? native.id : '', name: serverName };
+      const saved = await callHostBridge('mcp.servers.save', { server: payload }, meta, 120000);
+      const map = pluginHostStore && pluginHostStore.hostMcpServers;
+      if (map && saved && typeof saved === 'object' && saved.key) {
+        map.set(saved.key, JSON.parse(JSON.stringify(saved)));
+      }
+      notify();
+      return saved;
+    },
+    async removeServer(name) {
+      if (disposed) throw codedError('MCP_MANAGER_DISPOSED', 'mcp-manager: the manager is disposed');
+      const key = String(name || '');
+      if (records.has(key)) throw codedError('MCP_SERVER_LOCAL', 'mcp-manager: local registered server "' + key + '" is owned by its plugin');
+      const native = nativeRecords().find((item) => item && item.key === key);
+      if (!native) throw codedError('MCP_SERVER_NOT_FOUND', 'unknown MCP server: ' + key);
+      const removed = await callHostBridge('mcp.servers.remove', { id: native.id }, meta, 120000);
+      const map = pluginHostStore && pluginHostStore.hostMcpServers;
+      if (removed && map && map.get(key)) map.delete(key);
+      notify();
+      return !!removed;
+    },
     async *watch(signal) {
       while (!disposed) {
         yield snapshotList();
