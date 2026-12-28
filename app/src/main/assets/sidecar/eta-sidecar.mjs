@@ -5693,7 +5693,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -9483,6 +9483,235 @@ function getLoaderService() {
     async reload() { await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); }); return entries(); },
   };
   return sharedLoaderService;
+}
+let sharedSessionPersistenceService = null;
+const sessionPersistenceActiveWriters = new Set();
+const sessionPersistenceReservedIds = new Set();
+function sessionPersistenceRootDir() { return path.join(dataDir, 'sessions'); }
+function sessionPersistencePath(id) { return path.join(sessionPersistenceRootDir(), 'sess-' + crypto.createHash('sha256').update(String(id)).digest('hex').slice(0, 40) + '.json'); }
+function sessionPersistenceClone(value) {
+  try { return JSON.parse(JSON.stringify(value)); } catch { return value; }
+}
+function sessionPersistenceError(name, message, extra) {
+  const error = new Error(message);
+  error.name = name;
+  if (extra && typeof extra === 'object') Object.assign(error, extra);
+  return error;
+}
+function sessionPersistenceLoadById(id) {
+  const file = sessionPersistencePath(id);
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (error) { if (error && error.code === 'ENOENT') return null; throw error; }
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { throw sessionPersistenceError('SessionPersistenceCorruptionError', 'stored session is not valid JSON: ' + id, { sessionId: String(id) }); }
+  if (!parsed || typeof parsed !== 'object' || !parsed.header || typeof parsed.header !== 'object') throw sessionPersistenceError('SessionPersistenceCorruptionError', 'stored session header is invalid: ' + id, { sessionId: String(id) });
+  const events = Array.isArray(parsed.events) ? parsed.events : [];
+  return {
+    header: parsed.header,
+    inheritedEventCount: Number.isInteger(parsed.inheritedEventCount) && parsed.inheritedEventCount >= 0 ? parsed.inheritedEventCount : 0,
+    events,
+    revision: typeof parsed.revision === 'string' && parsed.revision ? parsed.revision : 'rev-0',
+    file,
+  };
+}
+function sessionPersistenceWriteRecord(record) {
+  try {
+    fs.mkdirSync(sessionPersistenceRootDir(), { recursive: true });
+    const text = JSON.stringify({ format: 1, header: record.header, inheritedEventCount: record.inheritedEventCount, events: record.events, revision: record.revision }, null, 2) + '\n';
+    const temp = record.file + '.tmp-' + process.pid + '-' + Math.random().toString(36).slice(2, 8);
+    fs.writeFileSync(temp, text);
+    fs.renameSync(temp, record.file);
+  } catch (error) {
+    throw sessionPersistenceError('SessionPersistenceWriteFailed', error && error.message ? error.message : String(error));
+  }
+}
+function sessionPersistenceSnapshot(record) {
+  let sizeBytes;
+  let revision = record.revision || 'rev-0';
+  try {
+    const raw = fs.readFileSync(record.file);
+    sizeBytes = raw.length;
+    revision = 'v1:' + crypto.createHash('sha1').update(raw).digest('hex').slice(0, 24);
+  } catch {}
+  return {
+    header: sessionPersistenceClone(record.header),
+    formatStatus: 'current',
+    revision,
+    eventCount: record.events.length,
+    ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+    location: { kind: 'json', path: record.file },
+  };
+}
+function sessionPersistenceNormalizeEvents(events, expectedStart) {
+  if (!Array.isArray(events)) throw codedError('SESSION_EVENTS_INVALID', 'events must be an array');
+  const result = [];
+  let expected = expectedStart;
+  for (const raw of events) {
+    if (!raw || typeof raw !== 'object') throw codedError('SESSION_EVENTS_INVALID', 'each event must be an object');
+    const event = sessionPersistenceClone(raw);
+    if (event.seq === undefined || event.seq === null) event.seq = expected;
+    if (!Number.isInteger(event.seq) || event.seq !== expected) throw codedError('SESSION_SEQUENCE_MISMATCH', 'event seq must be contiguous at ' + expected + ' (got ' + String(event.seq) + ')');
+    result.push(event);
+    expected++;
+  }
+  return result;
+}
+function sessionPersistenceUpdateRevision(record) {
+  record.revision = 'rev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+function createSessionPersistenceHandle(record, access) {
+  const id = String(record.header.id);
+  let closed = false;
+  const ensureOpen = (operation) => {
+    if (closed) throw sessionPersistenceError('SessionHandleClosedError', 'session "' + id + '": ' + operation + ' on a closed handle', { sessionId: id });
+  };
+  const ensureWrite = (operation) => {
+    ensureOpen(operation);
+    if (access !== 'write') throw sessionPersistenceError('SessionReadOnlyError', 'session "' + id + '": ' + operation + ' is not available on a read handle', { sessionId: id, operation });
+    if (!sessionPersistenceActiveWriters.has(id) || sessionPersistenceReservedIds.has(id)) throw sessionPersistenceError('SessionOwnershipLostError', 'session "' + id + '": write ownership was lost; close this handle and reopen', { sessionId: id });
+  };
+  const handle = {
+    id,
+    header: sessionPersistenceClone(record.header),
+    inheritedEventCount: record.inheritedEventCount,
+    access,
+    async read(offset = 0, length, options) {
+      ensureOpen('read');
+      const data = sessionPersistenceLoadById(id);
+      if (!data) throw sessionPersistenceError('SessionPersistenceNotFoundError', 'session "' + id + '" not found', { sessionId: id });
+      const start = Number.isFinite(Number(offset)) ? Math.max(0, Math.floor(Number(offset))) : 0;
+      const count = length === undefined || length === null ? data.events.length - start : Math.max(0, Math.floor(Number(length)));
+      const events = data.events.slice(start, start + count).map(sessionPersistenceClone);
+      return { eventState: 'detached', events };
+    },
+    async append(events, options) {
+      ensureWrite('append');
+      const data = sessionPersistenceLoadById(id);
+      if (!data) throw sessionPersistenceError('SessionPersistenceNotFoundError', 'session "' + id + '" not found', { sessionId: id });
+      const normalized = sessionPersistenceNormalizeEvents(events, data.events.length);
+      if (normalized.length === 0) return;
+      data.events = data.events.concat(normalized);
+      sessionPersistenceUpdateRevision(data);
+      sessionPersistenceWriteRecord(data);
+    },
+    async flush(options) {
+      ensureWrite('flush');
+      const data = sessionPersistenceLoadById(id);
+      if (!data) throw sessionPersistenceError('SessionPersistenceNotFoundError', 'session "' + id + '" not found', { sessionId: id });
+      sessionPersistenceWriteRecord(data);
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      if (access === 'write') sessionPersistenceActiveWriters.delete(id);
+    },
+    async [Symbol.asyncDispose]() { await handle.close(); },
+  };
+  return handle;
+}
+function getSessionPersistenceService() {
+  if (sharedSessionPersistenceService) return sharedSessionPersistenceService;
+  const ensureId = (raw) => {
+    const id = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' && raw.id !== undefined ? String(raw.id) : String(raw === undefined || raw === null ? '' : raw));
+    if (!id) throw codedError('SESSION_ID_REQUIRED', 'session id is required');
+    return id;
+  };
+  const service = {
+    root: sessionPersistenceRootDir(),
+    name: 'eta-sidecar',
+    identity: Symbol('sessionPersistence'),
+    persistenceId: 'eta-json:' + sessionPersistenceRootDir(),
+    async create(header, options = {}) {
+      if (!header || typeof header !== 'object' || Array.isArray(header)) throw codedError('SESSION_HEADER_INVALID', 'session header must be an object');
+      const id = ensureId(header.id);
+      if (sessionPersistenceLoadById(id)) throw sessionPersistenceError('SessionAlreadyExistsError', 'session "' + id + '" already exists', { sessionId: id });
+      if (sessionPersistenceReservedIds.has(id)) throw sessionPersistenceError('SessionAlreadyOwnedError', 'session "' + id + '" is already owned by an active write handle', { sessionId: id });
+      if (sessionPersistenceActiveWriters.has(id)) throw sessionPersistenceError('SessionAlreadyOwnedError', 'session "' + id + '" is already owned by an active write handle', { sessionId: id });
+      const copyHeader = sessionPersistenceClone(header);
+      copyHeader.id = id;
+      let inheritedEventCount = Number.isInteger(options.inheritedEventCount) && options.inheritedEventCount >= 0 ? options.inheritedEventCount : 0;
+      let events = [];
+      const parentSource = options.parentSource;
+      if (parentSource && typeof parentSource === 'object') {
+        const parentId = ensureId(parentSource.sessionId);
+        const endSeq = Number.isInteger(parentSource.endSeq) && parentSource.endSeq >= 0 ? parentSource.endSeq : -1;
+        if (endSeq < 0) throw codedError('SESSION_FORK_PREFIX_INVALID', 'parentSource.endSeq must be a non-negative integer');
+        if (copyHeader.isSeeded && inheritedEventCount !== endSeq) throw codedError('SESSION_FORK_INHERITED_COUNT_MISMATCH', 'inheritedEventCount must equal parentSource.endSeq for a seeded header');
+        const parent = sessionPersistenceLoadById(parentId);
+        if (!parent) throw sessionPersistenceError('SessionPersistenceNotFoundError', 'session "' + parentId + '" not found', { sessionId: parentId });
+        if (parent.events.length < endSeq) throw codedError('SESSION_FORK_PREFIX_NOT_PERSISTED', 'parent session stores fewer than ' + endSeq + ' events');
+        const continuation = sessionPersistenceNormalizeEvents(parentSource.continuation || [], endSeq);
+        events = parent.events.slice(0, endSeq).map(sessionPersistenceClone).concat(continuation);
+        inheritedEventCount = endSeq;
+      } else {
+        if (copyHeader.isSeeded && options.inheritedEventCount === undefined) throw codedError('SESSION_FORK_INHERITED_COUNT_MISMATCH', 'inheritedEventCount is required for a seeded header');
+      }
+      const record = { header: copyHeader, inheritedEventCount, events, revision: 'rev-0', file: sessionPersistencePath(id) };
+      sessionPersistenceUpdateRevision(record);
+      sessionPersistenceWriteRecord(record);
+      sessionPersistenceActiveWriters.add(id);
+      try { return createSessionPersistenceHandle(record, 'write'); }
+      catch (error) { sessionPersistenceActiveWriters.delete(id); throw error; }
+    },
+    async open(rawId, access = 'read', options = {}) {
+      const id = ensureId(rawId);
+      if (access !== 'read' && access !== 'write') throw codedError('SESSION_ACCESS_INVALID', 'access must be read or write');
+      const record = sessionPersistenceLoadById(id);
+      if (!record) throw sessionPersistenceError('SessionPersistenceNotFoundError', 'session "' + id + '" not found', { sessionId: id });
+      if (access === 'write') {
+        if (sessionPersistenceReservedIds.has(id) || sessionPersistenceActiveWriters.has(id)) throw sessionPersistenceError('SessionAlreadyOwnedError', 'session "' + id + '" is already owned by an active write handle', { sessionId: id });
+        sessionPersistenceActiveWriters.add(id);
+      }
+      return createSessionPersistenceHandle(record, access);
+    },
+    async flush() {},
+    async stat(rawId, options = {}) {
+      const id = ensureId(rawId);
+      const record = sessionPersistenceLoadById(id);
+      return record ? sessionPersistenceSnapshot(record) : undefined;
+    },
+    async list(options = {}) {
+      const dir = sessionPersistenceRootDir();
+      let names = [];
+      try { names = fs.readdirSync(dir).filter((name) => name.startsWith('sess-') && name.endsWith('.json')); } catch (error) { if (!error || error.code !== 'ENOENT') throw error; return []; }
+      const rows = [];
+      for (const name of names) {
+        const file = path.join(dir, name);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (!parsed || !parsed.header) continue;
+          const record = { header: parsed.header, inheritedEventCount: Number.isInteger(parsed.inheritedEventCount) ? parsed.inheritedEventCount : 0, events: Array.isArray(parsed.events) ? parsed.events : [], revision: typeof parsed.revision === 'string' ? parsed.revision : 'rev-0', file };
+          rows.push(sessionPersistenceSnapshot(record));
+        } catch {}
+      }
+      return rows;
+    },
+    capabilities() { return { delete: true }; },
+    async reserveDeletion(rawId, options = {}) {
+      const id = ensureId(rawId);
+      if (sessionPersistenceReservedIds.has(id) || sessionPersistenceActiveWriters.has(id)) throw sessionPersistenceError('SessionAlreadyOwnedError', 'session "' + id + '" is already owned by an active write handle', { sessionId: id });
+      sessionPersistenceReservedIds.add(id);
+      let released = false;
+      const reservation = {
+        async delete() {
+          if (released) throw codedError('SESSION_RESERVATION_RELEASED', 'deletion reservation has already been released');
+          try { fs.rmSync(sessionPersistencePath(id), { force: true }); } catch (error) { sessionPersistenceReservedIds.delete(id); released = true; throw error; }
+          sessionPersistenceReservedIds.delete(id);
+          released = true;
+        },
+        async release() {
+          if (released) return;
+          released = true;
+          sessionPersistenceReservedIds.delete(id);
+        },
+        async [Symbol.asyncDispose]() { await reservation.release(); },
+      };
+      return reservation;
+    },
+    drainFlushed() {},
+  };
+  sharedSessionPersistenceService = service;
+  return service;
 }
 const DEFAULT_MODEL_STATE_FILE = 'dshgo-default-model.json';
 let sharedAgentDefaultModelService = null;
