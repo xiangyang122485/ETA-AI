@@ -3082,7 +3082,394 @@ function createDshGoUiShims(meta) {
   return { slots, webServer, connection };
 }
 
-function createHostServiceAdapters(meta, store, trackDisposer) {
+function mcpPublicToolName(serverName, rawName) {
+  const joined = 'mcp__' + serverName + '__' + rawName;
+  const normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_');
+  if (normalized === joined && normalized.length <= 64) return normalized;
+  const hash = crypto.createHash('sha256').update(serverName + '\0' + rawName).digest('hex').slice(0, 12);
+  return normalized.slice(0, 64 - 12 - 1) + '_' + hash;
+}
+function mcpErrorFromRpc(error) {
+  const message = error && typeof error === 'object' && typeof error.message === 'string' ? error.message : 'MCP request failed';
+  const result = new Error(message);
+  result.name = 'McpError';
+  if (error && typeof error === 'object' && error.code !== undefined) result.code = String(error.code);
+  return result;
+}
+function mcpCloseBody(response) {
+  try { if (response && response.body && typeof response.body.cancel === 'function') void response.body.cancel().catch(() => {}); } catch {}
+}
+async function mcpReadHttpPayload(response, requestId) {
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.indexOf('text/event-stream') >= 0) {
+    const raw = await response.text();
+    for (const block of raw.split(/\r?\n\r?\n/)) {
+      const dataLines = [];
+      for (const line of block.split(/\r?\n/)) if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+      if (!dataLines.length) continue;
+      const data = dataLines.join('\n').trim();
+      if (!data || data === '[DONE]') continue;
+      let parsed;
+      try { parsed = JSON.parse(data); } catch { continue; }
+      const messages = Array.isArray(parsed) ? parsed : [parsed];
+      for (const message of messages) {
+        if (!message || typeof message !== 'object') continue;
+        if (message.id === requestId || message.result !== undefined || message.error !== undefined) return message;
+      }
+    }
+    throw new Error('MCP SSE stream ended before the response arrived');
+  }
+  const raw = await response.text();
+  if (!raw.trim()) return null;
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { throw new Error('MCP server returned invalid JSON'); }
+  if (Array.isArray(parsed)) return parsed.find((item) => item && item.id === requestId) || parsed[0] || null;
+  return parsed;
+}
+function createMcpHttpClient(entry) {
+  const baseUrl = String(entry.url || '').trim();
+  if (!baseUrl) throw new Error('MCP streamable-http server requires url');
+  const configuredHeaders = {};
+  if (entry.headers && typeof entry.headers === 'object') for (const [key, value] of Object.entries(entry.headers)) if (typeof value === 'string' && value) configuredHeaders[key] = value;
+  let sessionId = '';
+  let protocolVersion = '';
+  let nextId = 0;
+  const request = async (method, params, options = {}) => {
+    const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (Number(entry.startupTimeoutMs) || 30000);
+    const notification = options.notification === true;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch {} }, timeoutMs);
+    const parentSignal = options.signal;
+    const onAbort = () => { try { controller.abort(); } catch {} };
+    if (parentSignal) { if (parentSignal.aborted) onAbort(); else parentSignal.addEventListener('abort', onAbort, { once: true }); }
+    try {
+      const body = { jsonrpc: '2.0', method, ...(notification ? {} : { id: ++nextId }) };
+      if (params !== undefined) body.params = params;
+      const headers = { ...configuredHeaders, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+      if (sessionId) headers['mcp-session-id'] = sessionId;
+      if (protocolVersion) headers['mcp-protocol-version'] = protocolVersion;
+      const response = await fetch(baseUrl, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+      const receivedSession = response.headers.get('mcp-session-id');
+      if (receivedSession) sessionId = receivedSession;
+      if (!response.ok) {
+        let detail = '';
+        try { detail = (await response.text()).slice(0, 1200); } catch {}
+        const error = new Error('MCP HTTP ' + response.status + (detail ? ': ' + detail : ''));
+        error.name = 'McpHttpError';
+        error.status = response.status;
+        throw error;
+      }
+      if (notification) { mcpCloseBody(response); return null; }
+      const payload = await mcpReadHttpPayload(response, body.id);
+      if (payload && payload.error) throw mcpErrorFromRpc(payload.error);
+      return payload && Object.prototype.hasOwnProperty.call(payload, 'result') ? payload.result : null;
+    } catch (error) {
+      if (timedOut && !(parentSignal && parentSignal.aborted)) { const timeoutError = new Error('MCP request timed out after ' + timeoutMs + 'ms'); timeoutError.name = 'McpTimeoutError'; throw timeoutError; }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      if (parentSignal) parentSignal.removeEventListener('abort', onAbort);
+    }
+  };
+  return {
+    async initialize(signal) {
+      const result = await request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'eta-sidecar', version: '4.0.0' } }, { signal });
+      if (result && typeof result.protocolVersion === 'string' && result.protocolVersion) protocolVersion = result.protocolVersion;
+      try { await request('notifications/initialized', undefined, { notification: true, signal, timeoutMs: 10000 }); } catch {}
+      return result || {};
+    },
+    async listTools(signal) {
+      const tools = [];
+      let cursor;
+      for (let page = 0; page < 20; page++) {
+        const result = await request('tools/list', cursor === undefined ? {} : { cursor }, { signal });
+        if (result && Array.isArray(result.tools)) tools.push(...result.tools);
+        cursor = result && typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : undefined;
+        if (cursor === undefined) break;
+      }
+      return tools;
+    },
+    async callTool(name, args, options = {}) {
+      return await request('tools/call', { name, arguments: args && typeof args === 'object' ? args : {} }, { signal: options.signal, timeoutMs: options.timeoutMs || entry.toolCallTimeoutMs || 60000 });
+    },
+    async close() {
+      if (!sessionId) return;
+      try {
+        const headers = { ...configuredHeaders, ...(protocolVersion ? { 'mcp-protocol-version': protocolVersion } : {}) };
+        headers['mcp-session-id'] = sessionId;
+        await fetch(baseUrl, { method: 'DELETE', headers, signal: AbortSignal.timeout(1500) });
+      } catch {}
+      sessionId = '';
+    },
+  };
+}
+function createMcpStdioClient(entry) {
+  const command = String(entry.command || '').trim();
+  if (!command) throw new Error('MCP stdio server requires command');
+  const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+  const env = { ...process.env };
+  if (entry.env && typeof entry.env === 'object') for (const [key, value] of Object.entries(entry.env)) if (typeof value === 'string') env[key] = value;
+  const child = spawn(command, args, { cwd: typeof entry.cwd === 'string' && entry.cwd ? entry.cwd : undefined, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let buffer = '';
+  let stderrTail = '';
+  let nextId = 0;
+  let closed = false;
+  const pending = new Map();
+  const failPending = (error) => { for (const item of pending.values()) { clearTimeout(item.timer); item.reject(error); } pending.clear(); };
+  child.stderr.on('data', (chunk) => { stderrTail = (stderrTail + String(chunk)).slice(-1600); });
+  child.on('error', (error) => { closed = true; failPending(error); });
+  child.on('exit', (code, signal) => { closed = true; failPending(new Error('MCP stdio server exited (' + String(code === null ? signal : code) + ')' + (stderrTail ? ': ' + stderrTail.slice(-400) : ''))); });
+  child.stdout.on('data', (chunk) => {
+    buffer += String(chunk);
+    for (;;) {
+      const index = buffer.indexOf('\n');
+      if (index < 0) break;
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line) continue;
+      let message;
+      try { message = JSON.parse(line); } catch { continue; }
+      if (!message || message.id === undefined || message.id === null) continue;
+      const item = pending.get(message.id);
+      if (!item) continue;
+      pending.delete(message.id);
+      clearTimeout(item.timer);
+      if (message.error) item.reject(mcpErrorFromRpc(message.error));
+      else item.resolve(Object.prototype.hasOwnProperty.call(message, 'result') ? message.result : null);
+    }
+  });
+  const writeMessage = (message) => { if (closed) throw new Error('MCP stdio server is closed'); child.stdin.write(JSON.stringify(message) + '\n'); };
+  const request = async (method, params, options = {}) => {
+    const id = ++nextId;
+    const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : (Number(entry.startupTimeoutMs) || 30000);
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pending.delete(id); const error = new Error('MCP stdio request timed out after ' + timeoutMs + 'ms'); error.name = 'McpTimeoutError'; reject(error); }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      const onAbort = () => { if (pending.delete(id)) { clearTimeout(timer); const error = new Error('MCP request aborted'); error.name = 'AbortError'; reject(error); } };
+      if (options.signal) { if (options.signal.aborted) { onAbort(); return; } options.signal.addEventListener('abort', onAbort, { once: true }); }
+      try { writeMessage({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) }); } catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
+    });
+  };
+  const notify = async (method, params) => { try { writeMessage({ jsonrpc: '2.0', method, ...(params === undefined ? {} : { params }) }); } catch {} };
+  return {
+    async initialize(signal) {
+      const result = await request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'eta-sidecar', version: '4.0.0' } }, { signal });
+      await notify('notifications/initialized');
+      return result || {};
+    },
+    async listTools(signal) {
+      const tools = [];
+      let cursor;
+      for (let page = 0; page < 20; page++) {
+        const result = await request('tools/list', cursor === undefined ? {} : { cursor }, { signal });
+        if (result && Array.isArray(result.tools)) tools.push(...result.tools);
+        cursor = result && typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : undefined;
+        if (cursor === undefined) break;
+      }
+      return tools;
+    },
+    async callTool(name, args, options = {}) {
+      return await request('tools/call', { name, arguments: args && typeof args === 'object' ? args : {} }, { signal: options.signal, timeoutMs: options.timeoutMs || entry.toolCallTimeoutMs || 60000 });
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      failPending(new Error('MCP stdio server closed'));
+      try { child.stdin.end(); } catch {}
+      try { child.kill('SIGTERM'); } catch {}
+    },
+  };
+}
+function mcpResultText(result) {
+  const content = result && Array.isArray(result.content) ? result.content : [];
+  const text = content.map((item) => item && item.type === 'text' && typeof item.text === 'string' ? item.text : '').filter(Boolean).join('\n');
+  if (text) return text;
+  try { return JSON.stringify(result === undefined ? null : result); } catch { return String(result); }
+}
+function mcpRenderToolResult(_args, value) {
+  const blocks = [];
+  const content = value && Array.isArray(value.content) ? value.content : [];
+  for (const item of content) {
+    if (item && item.type === 'text' && typeof item.text === 'string') blocks.push({ type: 'text', text: item.text });
+    else blocks.push({ type: 'text', text: JSON.stringify(item === undefined ? null : item) });
+  }
+  if (blocks.length === 0 && value && value.structuredContent !== undefined) blocks.push({ type: 'text', text: JSON.stringify(value.structuredContent) });
+  if (blocks.length === 0) blocks.push({ type: 'text', text: mcpResultText(value) });
+  return blocks;
+}
+function createDshMcpManagerService(toolsFacade, trackDisposer) {
+  const records = new Map();
+  const watchers = new Set();
+  let disposed = false;
+  const notify = () => { for (const wake of Array.from(watchers)) { try { wake(); } catch {} } };
+  const snapshotList = () => Array.from(records.values()).map((record) => ({
+    name: record.name,
+    configured: true,
+    status: { ...record.status },
+    authorization: null,
+  }));
+  const setStatus = (record, status) => { record.status = status; notify(); };
+  const clearTools = (record) => {
+    for (const dispose of record.disposers.splice(0)) { try { dispose(); } catch {} }
+  };
+  const closeClient = (record) => {
+    const client = record.client;
+    record.client = null;
+    if (client && typeof client.close === 'function') { try { Promise.resolve(client.close()).catch(() => {}); } catch {} }
+  };
+  const registerServerTools = (record, client, list) => {
+    const tools = Array.isArray(list) ? list : [];
+    const newly = [];
+    for (const tool of tools) {
+      if (!tool || typeof tool.name !== 'string' || !tool.name) continue;
+      const publicName = mcpPublicToolName(record.name, tool.name);
+      const rawName = tool.name;
+      const definition = {
+        name: publicName,
+        description: typeof tool.description === 'string' ? tool.description : '',
+        parameters: tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : { type: 'object', properties: {} },
+        output: { render: mcpRenderToolResult },
+        async execute(args, exec) {
+          const result = await client.callTool(rawName, args && typeof args === 'object' && !Array.isArray(args) ? args : {}, { signal: exec && exec.signal, timeoutMs: record.entry.toolCallTimeoutMs });
+          if (result && result.isError === true) {
+            const error = new Error(mcpResultText(result) || ('MCP tool failed: ' + rawName));
+            error.name = 'McpToolError';
+            error.code = 'MCP_TOOL_ERROR';
+            throw error;
+          }
+          return result || { content: [] };
+        },
+      };
+      newly.push({ publicName, dispose: toolsFacade.register(definition) });
+    }
+    for (const item of newly) record.disposers.push(item.dispose);
+  };
+  const connectRecord = async (record, signal) => {
+    if (disposed || record.retired) throw new Error('MCP manager is disposed');
+    const generation = ++record.generation;
+    record.error = null;
+    clearTools(record);
+    closeClient(record);
+    setStatus(record, { state: 'connecting', attempt: 0 });
+    let client;
+    try {
+      if (!record.entry.transport) throw new Error('MCP server entry requires transport');
+      if (record.entry.transport === 'streamable-http') client = createMcpHttpClient(record.entry);
+      else if (record.entry.transport === 'stdio') client = createMcpStdioClient(record.entry);
+      else throw new Error('MCP transport is not supported: ' + String(record.entry.transport));
+      record.client = client;
+      const serverInfo = await client.initialize(signal);
+      const list = await client.listTools(signal);
+      if (disposed || record.retired || record.generation !== generation) { try { await client.close(); } catch {} return; }
+      registerServerTools(record, client, list);
+      record.tools = list;
+      record.serverInfo = serverInfo || {};
+      setStatus(record, { state: 'connected', toolCount: record.disposers.length, connectedAt: Date.now() });
+      return client;
+    } catch (error) {
+      if (client) { try { Promise.resolve(client.close()).catch(() => {}); } catch {} }
+      if (record.generation === generation) {
+        clearTools(record);
+        record.client = null;
+        record.tools = [];
+        record.error = String(error && error.message ? error.message : error).slice(0, 800);
+        setStatus(record, { state: 'failed', reason: 'load', lastError: record.error });
+      }
+      throw error;
+    }
+  };
+  const startConnect = (record) => {
+    if (record.connectPromise) return record.connectPromise;
+    const promise = connectRecord(record).catch(() => {}).finally(() => { if (record.connectPromise === promise) record.connectPromise = null; });
+    record.connectPromise = promise;
+    return promise;
+  };
+  const disposeRecord = (name) => {
+    const record = records.get(name);
+    if (!record) return;
+    record.retired = true;
+    record.generation++;
+    clearTools(record);
+    closeClient(record);
+    records.delete(name);
+    notify();
+  };
+  const manager = {
+    list() { return snapshotList(); },
+    get(name) { const record = records.get(String(name || '')); return record ? { name: record.name, configured: true, status: { ...record.status }, authorization: null } : undefined; },
+    servers() { return snapshotList(); },
+    async whenSettled(signal) {
+      const pending = [];
+      for (const record of records.values()) if (record.connectPromise) pending.push(record.connectPromise);
+      await Promise.all(pending);
+      return Array.from(records.keys());
+    },
+    register(name, entry) {
+      if (disposed) throw codedError('MCP_MANAGER_DISPOSED', 'mcp-manager: the manager is disposed');
+      const serverName = String(name || '');
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(serverName)) throw codedError('MCP_SERVER_NAME_INVALID', 'MCP server name must match [A-Za-z0-9_-]{1,32}: ' + serverName);
+      if (records.has(serverName)) throw codedError('MCP_SERVER_DUPLICATE', 'mcp-manager: server "' + serverName + '" is already configured or registered');
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw codedError('MCP_SERVER_ENTRY_INVALID', 'MCP server entry must be an object');
+      const copy = JSON.parse(JSON.stringify(entry));
+      copy.enabled = true;
+      if (!copy.transport) throw codedError('MCP_SERVER_ENTRY_INVALID', 'MCP server entry requires transport');
+      const record = { name: serverName, entry: copy, status: { state: 'connecting', attempt: 0 }, tools: [], serverInfo: {}, disposers: [], client: null, generation: 0, connectPromise: null, retired: false, error: null };
+      records.set(serverName, record);
+      trackDisposer(() => disposeRecord(serverName));
+      startConnect(record);
+      notify();
+      let removed = false;
+      return () => { if (removed) return; removed = true; disposeRecord(serverName); };
+    },
+    async restart(name) {
+      const record = records.get(String(name || ''));
+      if (!record) throw codedError('MCP_SERVER_NOT_FOUND', 'unknown MCP server: ' + String(name || ''));
+      record.connectPromise = null;
+      record.generation++;
+      clearTools(record);
+      closeClient(record);
+      await startConnect(record);
+    },
+    async probe(name, options = {}) {
+      const record = records.get(String(name || ''));
+      if (!record) return { ok: false, error: { message: 'unknown MCP server: ' + String(name || '') } };
+      if (record.status && record.status.state === 'connected' && record.client) return { ok: true, serverInfo: record.serverInfo || {}, tools: record.tools.map((tool) => tool && tool.name).filter(Boolean) };
+      try {
+        if (record.connectPromise) await record.connectPromise;
+        if (!record.client || !record.status || record.status.state !== 'connected') await connectRecord(record, options && options.signal);
+        return { ok: true, serverInfo: record.serverInfo || {}, tools: record.tools.map((tool) => tool && tool.name).filter(Boolean) };
+      } catch (error) {
+        return { ok: false, error: { message: String(error && error.message ? error.message : error).slice(0, 800) } };
+      }
+    },
+    async startAuthorization(name) { throw codedError('MCP_OAUTH_UNAVAILABLE', 'MCP OAuth authorization is not available in Eta sidecar'); },
+    async cancelAuthorization(name, id) {},
+    async signOut(name) {},
+    async *watch(signal) {
+      while (!disposed) {
+        yield snapshotList();
+        if (signal && signal.aborted) break;
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => { if (done) return; done = true; watchers.delete(finish); if (signal) signal.removeEventListener('abort', finish); resolve(); };
+          watchers.add(finish);
+          if (signal) signal.addEventListener('abort', finish, { once: true });
+        });
+      }
+    },
+  };
+  manager.config = { servers: { get() { return {}; } } };
+  trackDisposer(() => {
+    disposed = true;
+    for (const name of Array.from(records.keys())) disposeRecord(name);
+    for (const wake of Array.from(watchers)) { try { wake(); } catch {} }
+    watchers.clear();
+  });
+  return manager;
+}
+
+function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
   const shared = store || pluginHostStore;
   const track = (disposer) => {
     if (typeof trackDisposer === 'function') trackDisposer(disposer);
@@ -5693,7 +6080,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: getSessionPersistenceService(), settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -6131,7 +6518,7 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
     if (!node.hostServices) {
       node.hostServices = createHostServiceAdapters(meta, pluginHostStore, (disposer) => {
         if (typeof disposer === 'function') node.disposers.push(disposer);
-      });
+      }, getNodeToolsFacade(node));
     }
     return node.hostServices;
   }
