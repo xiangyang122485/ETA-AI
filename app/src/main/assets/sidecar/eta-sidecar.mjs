@@ -8502,6 +8502,461 @@ class PiAiAdapter {
     else yield { type: 'finish', reason: { kind: 'stop' } };
   }
 
+  async *piMessagesStream(options, model, rawBase, apiKey, headers) {
+    const self = this;
+    const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai pi-messages bridge failed') } } });
+    const joinLines = (parts) => parts.join(String.fromCharCode(10).repeat(2));
+    const toArgs = (block) => {
+      if (block && block.arguments && typeof block.arguments === 'object') return block.arguments;
+      if (block && typeof block.arguments === 'string' && block.arguments) { try { return JSON.parse(block.arguments); } catch { return {}; } }
+      return {};
+    };
+    const systemParts = [];
+    if (typeof options.system === 'string' && options.system) systemParts.push(options.system);
+    const toolNames = new Map();
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || message.role !== 'assistant') continue;
+      for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'tool-call') toolNames.set(String(block.id || block.callId || ''), String(block.name || 'tool'));
+    }
+    const piMessages = [];
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || !message.role) continue;
+      if (message.role === 'system' || message.role === 'developer') {
+        if (typeof message.content === 'string' && message.content) systemParts.push(message.content);
+        else for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'text' && typeof block.text === 'string' && block.text) systemParts.push(block.text);
+      } else if (message.role === 'user') {
+        const content = [];
+        const blocks = Array.isArray(message.content) ? message.content : (typeof message.content === 'string' ? [message.content] : []);
+        for (const block of blocks) {
+          if (!block) continue;
+          if (typeof block === 'string') { if (block) content.push({ type: 'text', text: block }); }
+          else if (block.type === 'text' && typeof block.text === 'string' && block.text) content.push({ type: 'text', text: block.text });
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) content.push({ type: 'image', data: img.data, mimeType: img.mediaType });
+            else content.push({ type: 'text', text: '[image]' });
+          }
+        }
+        if (content.length > 0) piMessages.push({ role: 'user', content, timestamp: Date.now() });
+      } else if (message.role === 'tool') {
+        const content = [];
+        const blocks = Array.isArray(message.content) ? message.content : (typeof message.content === 'string' ? [message.content] : []);
+        for (const block of blocks) {
+          if (!block) continue;
+          if (typeof block === 'string') { if (block) content.push({ type: 'text', text: block }); }
+          else if (block.type === 'text' && typeof block.text === 'string' && block.text) content.push({ type: 'text', text: block.text });
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) content.push({ type: 'image', data: img.data, mimeType: img.mediaType });
+            else content.push({ type: 'text', text: '[image]' });
+          }
+        }
+        if (content.length === 0) content.push({ type: 'text', text: '(no output)' });
+        const callId = String(message.toolCallId || message.callId || '');
+        piMessages.push({ role: 'toolResult', toolCallId: callId, toolName: String(message.toolName || toolNames.get(callId) || 'tool'), content, ...(message.isError ? { isError: true } : {}) });
+      } else if (message.role === 'assistant') {
+        const content = [];
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (block.type === 'text' && typeof block.text === 'string' && block.text) content.push({ type: 'text', text: block.text });
+          else if (block.type === 'reasoning' || block.type === 'thinking') {
+            const text = typeof block.text === 'string' ? block.text : (typeof block.thinking === 'string' ? block.thinking : '');
+            if (text) content.push({ type: 'thinking', thinking: text });
+          } else if (block.type === 'tool-call') content.push({ type: 'toolCall', id: String(block.id || block.callId || ''), name: String(block.name || 'tool'), arguments: toArgs(block) });
+        }
+        if (content.length > 0) piMessages.push({ role: 'assistant', content, timestamp: Date.now() });
+      }
+    }
+    if (systemParts.length > 0) piMessages.unshift({ role: 'system', content: joinLines(systemParts), timestamp: Date.now() });
+    const context = { messages: piMessages };
+    if (Array.isArray(options.tools) && options.tools.length > 0) {
+      context.tools = options.tools.map((tool) => ({ name: String(tool.name), description: String(tool.description || ''), parameters: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} } }));
+    }
+    const requestOptions = {};
+    if (typeof options.temperature === 'number') requestOptions.temperature = options.temperature;
+    if (Number.isInteger(options.maxTokens) && options.maxTokens > 0) requestOptions.maxTokens = options.maxTokens;
+    if (options.reasoningEffort && options.reasoningEffort !== 'off') requestOptions.reasoning = options.reasoningEffort;
+    if (options.sessionId) requestOptions.sessionId = String(options.sessionId);
+    if (options.toolChoice !== undefined) requestOptions.toolChoice = options.toolChoice;
+    let endpoint = rawBase;
+    while (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+    if (!endpoint.endsWith('/messages')) endpoint += '/messages';
+    const sendHeaders = Object.assign({ accept: 'text/event-stream', 'content-type': 'application/json' }, headers);
+    let hasAuth = false;
+    for (const key of Object.keys(sendHeaders)) if (key.toLowerCase() === 'authorization') hasAuth = true;
+    if (!hasAuth && apiKey) sendHeaders.authorization = 'Bearer ' + String(apiKey);
+    let response;
+    try { response = await fetch(endpoint, { method: 'POST', headers: sendHeaders, body: JSON.stringify({ model: String(options.model), context, options: requestOptions }), signal: options.signal }); }
+    catch (error) {
+      const aborted = Boolean(options.signal && options.signal.aborted);
+      yield aborted ? { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: error && error.message ? error.message : 'aborted' } } } : errorFinish('LLM_NETWORK_ERROR', error && error.message ? error.message : error);
+      return;
+    }
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.text()).slice(0, 1500); } catch {}
+      const status = response.status;
+      const code = status === 401 || status === 403 ? 'AUTH' : status === 429 ? 'RATE_LIMIT' : (status === 400 || status === 404 || status === 413 || status === 422) ? 'INVALID_REQUEST' : status >= 500 ? 'SERVER' : 'LLM_STREAM_FAILED';
+      yield errorFinish(code, 'HTTP ' + status + (detail ? ': ' + detail : ''));
+      return;
+    }
+    let blockCount = 0, sawOutput = false, finishKind = 'stop', streamError = null, terminal = false, usage = null;
+    const blocks = new Map();
+    const ensureBlock = (index, type, meta) => {
+      let entry = blocks.get(index);
+      if (entry) return entry;
+      entry = Object.assign({ dshIndex: blockCount++, type, text: '', args: '', id: '', name: '', ended: false }, meta || {});
+      blocks.set(index, entry);
+      return entry;
+    };
+    const closeEntry = (entry, chunks) => {
+      if (!entry || entry.ended) return;
+      entry.ended = true;
+      if (entry.type === 'text') chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'text', text: entry.text } });
+      else if (entry.type === 'reasoning') chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'reasoning', text: entry.text } });
+      else chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'tool-call', id: entry.id, name: entry.name, arguments: entry.args || '{}' } });
+    };
+    const applyEvent = (obj) => {
+      const chunks = [];
+      if (!obj || typeof obj !== 'object') return chunks;
+      const type = String(obj.type || '');
+      const index = Number.isInteger(obj.contentIndex) ? obj.contentIndex : (Number.isInteger(obj.index) ? obj.index : 0);
+      if (type === 'text_start') {
+        const entry = ensureBlock(index, 'text');
+        if (!entry.ended) chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'text' });
+      } else if (type === 'text_delta') {
+        const entry = ensureBlock(index, 'text');
+        const delta = typeof obj.delta === 'string' ? obj.delta : '';
+        if (delta) { entry.text += delta; sawOutput = true; chunks.push({ type: 'text-delta', index: entry.dshIndex, text: delta }); }
+      } else if (type === 'text_end') {
+        const entry = ensureBlock(index, 'text');
+        if (typeof obj.content === 'string') entry.text = obj.content;
+        if (entry.text) sawOutput = true;
+        closeEntry(entry, chunks);
+      } else if (type === 'thinking_start') {
+        const entry = ensureBlock(index, 'reasoning');
+        if (!entry.ended) chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'reasoning' });
+      } else if (type === 'thinking_delta') {
+        const entry = ensureBlock(index, 'reasoning');
+        const delta = typeof obj.delta === 'string' ? obj.delta : '';
+        if (delta) { entry.text += delta; sawOutput = true; chunks.push({ type: 'reasoning-delta', index: entry.dshIndex, text: delta }); }
+      } else if (type === 'thinking_end') {
+        const entry = ensureBlock(index, 'reasoning');
+        if (typeof obj.content === 'string') entry.text = obj.content;
+        if (entry.text) sawOutput = true;
+        closeEntry(entry, chunks);
+      } else if (type === 'toolcall_start') {
+        const entry = ensureBlock(index, 'tool-call', { id: String(obj.id || ('call_' + index)), name: String(obj.toolName || 'tool') });
+        if (!entry.ended) chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'tool-call' });
+      } else if (type === 'toolcall_delta') {
+        const entry = ensureBlock(index, 'tool-call');
+        const delta = typeof obj.delta === 'string' ? obj.delta : '';
+        if (delta) { entry.args += delta; sawOutput = true; chunks.push({ type: 'tool-call-delta', index: entry.dshIndex, id: entry.id, ...(entry.name ? { name: entry.name } : {}), argumentsDelta: delta }); }
+      } else if (type === 'toolcall_end') {
+        const entry = ensureBlock(index, 'tool-call');
+        const toolCall = obj.toolCall && typeof obj.toolCall === 'object' ? obj.toolCall : {};
+        if (toolCall.id) entry.id = String(toolCall.id);
+        if (toolCall.name) entry.name = String(toolCall.name);
+        if (!entry.args && toolCall.arguments !== undefined) { try { entry.args = JSON.stringify(toolCall.arguments); } catch { entry.args = '{}'; } }
+        sawOutput = true;
+        closeEntry(entry, chunks);
+      } else if (type === 'done') {
+        terminal = true;
+        finishKind = String(obj.reason || 'stop');
+        if (obj.usage && typeof obj.usage === 'object') usage = obj.usage;
+      } else if (type === 'error') {
+        terminal = true;
+        finishKind = 'error';
+        streamError = typeof obj.errorMessage === 'string' && obj.errorMessage ? obj.errorMessage : 'pi-messages stream error';
+        if (obj.usage && typeof obj.usage === 'object') usage = obj.usage;
+      }
+      return chunks;
+    };
+    const emitObject = (obj) => applyEvent(obj);
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.indexOf('text/event-stream') >= 0 && response.body) {
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const consume = (line) => {
+        let clean = line;
+        if (clean.endsWith('\\r')) clean = clean.slice(0, -1);
+        if (!clean.startsWith('data:')) return [];
+        const payload = clean.slice(5).trim();
+        if (!payload || payload === '[DONE]') return [];
+        let obj;
+        try { obj = JSON.parse(payload); } catch { return []; }
+        return emitObject(obj);
+      };
+      for await (const part of response.body) {
+        buffer += decoder.decode(part, { stream: true });
+        let lineIndex = buffer.indexOf('\\n');
+        while (lineIndex >= 0) {
+          const chunks = consume(buffer.slice(0, lineIndex));
+          buffer = buffer.slice(lineIndex + 1);
+          for (const chunk of chunks) yield chunk;
+          if (terminal) break;
+          lineIndex = buffer.indexOf('\\n');
+        }
+        if (terminal) break;
+      }
+      if (!terminal && buffer.trim()) for (const chunk of consume(buffer)) yield chunk;
+    } else {
+      const raw = await response.text();
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch {}
+      const events = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.events) ? parsed.events : (parsed ? [parsed] : []));
+      for (const event of events) for (const chunk of emitObject(event)) yield chunk;
+    }
+    if (!terminal) streamError = 'pi-messages stream ended without terminal event';
+    if (usage && typeof usage === 'object') {
+      const inputTokens = Number(usage.input || 0) || 0;
+      const outputTokens = Number(usage.output || 0) || 0;
+      const cached = Number(usage.cacheRead || 0) || 0;
+      const cacheWrite = Number(usage.cacheWrite || 0) || 0;
+      const total = Number(usage.totalTokens || 0) || (inputTokens + outputTokens + cached + cacheWrite);
+      if (inputTokens || outputTokens || total) yield { type: 'usage', usage: { inputTokens, outputTokens, totalTokens: total, ...(cached > 0 ? { cacheReadTokens: cached } : {}), ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}) } };
+    }
+    if (streamError) { yield errorFinish('LLM_STREAM_FAILED', streamError); return; }
+    const kind = finishKind === 'toolUse' || finishKind === 'tool_use' || finishKind === 'tool-calls' ? 'tool-calls' : (finishKind === 'length' || finishKind === 'max_tokens' || finishKind === 'max-tokens') ? 'max-tokens' : (finishKind === 'aborted' ? 'aborted' : 'stop');
+    if (kind === 'aborted') { yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'aborted' } } }; return; }
+    for (const entry of Array.from(blocks.values()).sort((a, b) => a.dshIndex - b.dshIndex)) {
+      if (!entry.ended) { const chunks = []; closeEntry(entry, chunks); for (const chunk of chunks) yield chunk; }
+    }
+    if (!sawOutput && kind !== 'tool-calls') { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
+    if (kind === 'tool-calls') yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    else if (kind === 'max-tokens') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
+    else yield { type: 'finish', reason: { kind: 'stop' } };
+  }
+
+  async *googleInteractionsStream(options, model, rawBase, apiKey, headers) {
+    const self = this;
+    const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai google-interactions bridge failed') } } });
+    const joinLines = (parts) => parts.join(String.fromCharCode(10).repeat(2));
+    const toArgs = (block) => {
+      if (block && block.arguments && typeof block.arguments === 'object') return block.arguments;
+      if (block && typeof block.arguments === 'string' && block.arguments) { try { return JSON.parse(block.arguments); } catch { return {}; } }
+      return {};
+    };
+    const toolNames = new Map();
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || message.role !== 'assistant') continue;
+      for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'tool-call') toolNames.set(String(block.id || block.callId || ''), String(block.name || 'tool'));
+    }
+    const systemParts = [];
+    if (typeof options.system === 'string' && options.system) systemParts.push(options.system);
+    const steps = [];
+    for (const message of Array.isArray(options.messages) ? options.messages : []) {
+      if (!message || !message.role) continue;
+      if (message.role === 'system' || message.role === 'developer') {
+        if (typeof message.content === 'string' && message.content) systemParts.push(message.content);
+        else for (const block of Array.isArray(message.content) ? message.content : []) if (block && block.type === 'text' && typeof block.text === 'string' && block.text) systemParts.push(block.text);
+      } else if (message.role === 'user') {
+        const content = [];
+        const blocks = Array.isArray(message.content) ? message.content : (typeof message.content === 'string' ? [message.content] : []);
+        for (const block of blocks) {
+          if (!block) continue;
+          if (typeof block === 'string') { if (block) content.push({ type: 'text', text: block }); }
+          else if (block.type === 'text' && typeof block.text === 'string' && block.text) content.push({ type: 'text', text: block.text });
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) content.push({ type: 'image', mime_type: img.mediaType, data: img.data });
+            else content.push({ type: 'text', text: '[image]' });
+          }
+        }
+        if (content.length > 0) steps.push({ type: 'user_input', content });
+      } else if (message.role === 'tool') {
+        const images = [];
+        const textParts = [];
+        const blocks = Array.isArray(message.content) ? message.content : (typeof message.content === 'string' ? [message.content] : []);
+        for (const block of blocks) {
+          if (!block) continue;
+          if (typeof block === 'string') { if (block) textParts.push(block); }
+          else if (block.type === 'text' && typeof block.text === 'string' && block.text) textParts.push(block.text);
+          else if (block.type === 'image') {
+            const img = await self.resolveImageBlock(block);
+            if (img) images.push({ type: 'image', mime_type: img.mediaType, data: img.data });
+            else textParts.push('[image]');
+          }
+        }
+        const text = textParts.join(String.fromCharCode(10));
+        const callId = String(message.toolCallId || message.callId || '');
+        const result = images.length > 0 ? [...(text ? [{ type: 'text', text }] : []), ...images] : (text || '(no output)');
+        steps.push({ type: 'function_result', call_id: callId, name: String(message.toolName || toolNames.get(callId) || 'tool'), result, ...(message.isError ? { is_error: true } : {}) });
+      } else if (message.role === 'assistant') {
+        let signed = false;
+        for (const block of Array.isArray(message.content) ? message.content : []) {
+          if (!block) continue;
+          if (block.type === 'reasoning' || block.type === 'thinking') {
+            const text = typeof block.text === 'string' ? block.text : (typeof block.thinking === 'string' ? block.thinking : '');
+            const signature = typeof block.signature === 'string' ? block.signature : (typeof block.thinkingSignature === 'string' ? block.thinkingSignature : '');
+            if (signature) signed = true;
+            steps.push({ type: 'thought', ...(signature ? { signature } : {}), ...(text.trim() ? { summary: [{ type: 'text', text }] } : {}) });
+          } else if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+            const previous = steps.length > 0 ? steps[steps.length - 1] : null;
+            const textStep = { type: 'text', text: block.text };
+            if (previous && previous.type === 'model_output') previous.content = (previous.content || []).concat([textStep]);
+            else steps.push({ type: 'model_output', content: [textStep] });
+          } else if (block.type === 'tool-call') {
+            if (!signed) { steps.push({ type: 'thought', signature: 'skip_thought_signature_validator' }); signed = true; }
+            steps.push({ type: 'function_call', id: String(block.id || block.callId || ''), name: String(block.name || 'tool'), arguments: toArgs(block) });
+          }
+        }
+      }
+    }
+    const body = { model: String(options.model), store: false, stream: true, input: steps };
+    if (systemParts.length > 0) body.system_instruction = joinLines(systemParts);
+    if (Array.isArray(options.tools) && options.tools.length > 0) {
+      body.tools = options.tools.map((tool) => ({ type: 'function', name: String(tool.name), description: String(tool.description || ''), parameters: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} } }));
+    }
+    const generationConfig = {};
+    if (options.reasoningEffort && options.reasoningEffort !== 'off') {
+      generationConfig.thinking_level = options.reasoningEffort;
+      generationConfig.thinking_summaries = 'auto';
+    }
+    if (Number.isInteger(options.maxTokens) && options.maxTokens > 0) generationConfig.max_output_tokens = options.maxTokens;
+    if (options.toolChoice !== undefined) generationConfig.tool_choice = options.toolChoice;
+    if (Object.keys(generationConfig).length > 0) body.generation_config = generationConfig;
+    let endpoint = rawBase;
+    while (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+    if (!endpoint.endsWith('/interactions:createPerUserQuota')) endpoint += '/interactions:createPerUserQuota';
+    const sendHeaders = Object.assign({ accept: 'text/event-stream', 'content-type': 'application/json' }, headers);
+    let hasAuth = false;
+    for (const key of Object.keys(sendHeaders)) if (key.toLowerCase() === 'authorization') hasAuth = true;
+    if (!hasAuth && apiKey) { sendHeaders.authorization = 'Bearer ' + String(apiKey); hasAuth = true; }
+    if (!hasAuth) { yield errorFinish('MISSING_CREDENTIAL', 'No credentials for provider: ' + String(options.provider || model.provider || 'google-interactions')); return; }
+    let response;
+    try { response = await fetch(endpoint, { method: 'POST', headers: sendHeaders, body: JSON.stringify(body), signal: options.signal }); }
+    catch (error) {
+      const aborted = Boolean(options.signal && options.signal.aborted);
+      yield aborted ? { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: error && error.message ? error.message : 'aborted' } } } : errorFinish('LLM_NETWORK_ERROR', error && error.message ? error.message : error);
+      return;
+    }
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.text()).slice(0, 1500); } catch {}
+      const status = response.status;
+      const code = status === 401 || status === 403 ? 'AUTH' : status === 429 ? 'RATE_LIMIT' : (status === 400 || status === 404 || status === 413 || status === 422) ? 'INVALID_REQUEST' : status >= 500 ? 'SERVER' : 'LLM_STREAM_FAILED';
+      yield errorFinish(code, 'HTTP ' + status + (detail ? ': ' + detail : ''));
+      return;
+    }
+    let blockCount = 0, sawOutput = false, status = '', streamError = null, completed = false, usage = null;
+    const blocks = new Map();
+    const ensureBlock = (index, type, meta) => {
+      let entry = blocks.get(index);
+      if (entry) return entry;
+      entry = Object.assign({ dshIndex: blockCount++, type, text: '', args: '', id: '', name: '', ended: false }, meta || {});
+      blocks.set(index, entry);
+      return entry;
+    };
+    const closeEntry = (entry, chunks) => {
+      if (!entry || entry.ended) return;
+      entry.ended = true;
+      if (entry.type === 'text') chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'text', text: entry.text } });
+      else if (entry.type === 'reasoning') chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'reasoning', text: entry.text } });
+      else chunks.push({ type: 'block-end', index: entry.dshIndex, block: { type: 'tool-call', id: entry.id, name: entry.name, arguments: entry.args || '{}' } });
+    };
+    const applyEvent = (event) => {
+      const chunks = [];
+      if (!event || typeof event !== 'object') return chunks;
+      const kind = String(event.event_type || '');
+      const wireIndex = Number.isInteger(event.index) ? event.index : 0;
+      if (kind === 'step.start') {
+        const step = event.step && typeof event.step === 'object' ? event.step : {};
+        if (step.type === 'thought') {
+          const entry = ensureBlock(wireIndex, 'reasoning');
+          if (!entry.ended) chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'reasoning' });
+        } else if (step.type === 'model_output') {
+          const entry = ensureBlock(wireIndex, 'text');
+          if (!entry.ended) chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'text' });
+        } else if (step.type === 'function_call') {
+          const entry = ensureBlock(wireIndex, 'tool-call', { id: String(step.id || ('call_' + wireIndex)), name: String(step.name || 'tool') });
+          if (!entry.ended) chunks.push({ type: 'block-start', index: entry.dshIndex, blockType: 'tool-call' });
+        }
+      } else if (kind === 'step.delta') {
+        const delta = event.delta && typeof event.delta === 'object' ? event.delta : {};
+        const entry = blocks.get(wireIndex);
+        if (!entry || entry.ended) return chunks;
+        if (delta.type === 'text' && entry.type === 'text') {
+          const text = typeof delta.text === 'string' ? delta.text : '';
+          if (text) { entry.text += text; sawOutput = true; chunks.push({ type: 'text-delta', index: entry.dshIndex, text }); }
+        } else if (delta.type === 'thought_summary' && entry.type === 'reasoning') {
+          const text = delta.content && delta.content.type === 'text' && typeof delta.content.text === 'string' ? delta.content.text : '';
+          if (text) { entry.text += text; sawOutput = true; chunks.push({ type: 'reasoning-delta', index: entry.dshIndex, text }); }
+        } else if (delta.type === 'thought_signature') {
+          if (typeof delta.signature === 'string') entry.signature = (entry.signature || '') + delta.signature;
+        } else if (delta.type === 'arguments_delta' && entry.type === 'tool-call') {
+          const argsDelta = typeof delta.arguments === 'string' ? delta.arguments : '';
+          if (argsDelta) { entry.args += argsDelta; sawOutput = true; chunks.push({ type: 'tool-call-delta', index: entry.dshIndex, id: entry.id, name: entry.name, argumentsDelta: argsDelta }); }
+        }
+      } else if (kind === 'step.stop') {
+        const entry = blocks.get(wireIndex);
+        if (entry) closeEntry(entry, chunks);
+      } else if (kind === 'interaction.completed') {
+        completed = true;
+        const interaction = event.interaction && typeof event.interaction === 'object' ? event.interaction : {};
+        if (typeof interaction.status === 'string') status = interaction.status;
+        if (interaction.usage && typeof interaction.usage === 'object') usage = interaction.usage;
+      } else if (kind === 'error') {
+        streamError = event.error && typeof event.error.message === 'string' ? event.error.message : 'Google stream error';
+      }
+      return chunks;
+    };
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.indexOf('text/event-stream') >= 0 && response.body) {
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const consume = (line) => {
+        let clean = line;
+        if (clean.endsWith('\\r')) clean = clean.slice(0, -1);
+        if (!clean.startsWith('data:')) return [];
+        const payload = clean.slice(5).trim();
+        if (!payload || payload === '[DONE]') return [];
+        let obj;
+        try { obj = JSON.parse(payload); } catch { return []; }
+        return applyEvent(obj);
+      };
+      for await (const part of response.body) {
+        buffer += decoder.decode(part, { stream: true });
+        let lineIndex = buffer.indexOf('\\n');
+        while (lineIndex >= 0) {
+          const chunks = consume(buffer.slice(0, lineIndex));
+          buffer = buffer.slice(lineIndex + 1);
+          for (const chunk of chunks) yield chunk;
+          if (completed || streamError) break;
+          lineIndex = buffer.indexOf('\\n');
+        }
+        if (completed || streamError) break;
+      }
+      if (!completed && !streamError && buffer.trim()) for (const chunk of consume(buffer)) yield chunk;
+    } else {
+      const raw = await response.text();
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch {}
+      const events = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.events) ? parsed.events : (parsed ? [parsed] : []));
+      for (const event of events) for (const chunk of applyEvent(event)) yield chunk;
+    }
+    for (const entry of Array.from(blocks.values()).sort((a, b) => a.dshIndex - b.dshIndex)) {
+      if (!entry.ended) { const chunks = []; closeEntry(entry, chunks); for (const chunk of chunks) yield chunk; }
+    }
+    if (options.signal && options.signal.aborted && !completed) { yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Request was aborted' } } }; return; }
+    if (streamError) { yield errorFinish('LLM_STREAM_FAILED', streamError); return; }
+    if (!completed) { yield errorFinish('LLM_STREAM_FAILED', 'Google stream ended before interaction.completed'); return; }
+    if (usage && typeof usage === 'object') {
+      const cached = Number(usage.total_cached_tokens || 0) || 0;
+      const thought = Number(usage.total_thought_tokens || 0) || 0;
+      const inputTokens = Math.max(0, (Number(usage.total_input_tokens || 0) || 0) - cached);
+      const outputTokens = (Number(usage.total_output_tokens || 0) || 0) + thought;
+      const total = Number(usage.total_tokens || 0) || (inputTokens + outputTokens + cached);
+      if (inputTokens || outputTokens || total) yield { type: 'usage', usage: { inputTokens, outputTokens, totalTokens: total, ...(cached > 0 ? { cacheReadTokens: cached } : {}) } };
+    }
+    const finishKind = status === 'completed' ? 'stop' : status === 'requires_action' ? 'tool-calls' : status === 'incomplete' ? 'max-tokens' : 'error';
+    if (finishKind === 'error') { yield errorFinish('LLM_STREAM_FAILED', 'Interaction ended with status ' + String(status || 'unknown')); return; }
+    if (!sawOutput && finishKind !== 'tool-calls') { yield errorFinish('EMPTY_RESPONSE', 'model returned a completed response with no content'); return; }
+    if (finishKind === 'tool-calls') yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    else if (finishKind === 'max-tokens') yield { type: 'finish', reason: { kind: 'max-tokens', ...(options.maxTokens ? { maxTokens: options.maxTokens } : {}) } };
+    else yield { type: 'finish', reason: { kind: 'stop' } };
+  }
+
   async *googleStream(options, model, rawBase, apiKey, headers, vertex) {
     const self = this;
     const errorFinish = (code, message) => ({ type: 'finish', reason: { kind: 'error', failure: { code: code || 'LLM_STREAM_FAILED', message: String(message || 'pi-ai google bridge failed') } } });
@@ -8890,10 +9345,12 @@ class PiAiAdapter {
         const protocol = String(model.api || 'openai-completions').toLowerCase();
         const isResponses = protocol.indexOf('responses') >= 0;
         const isAnthropic = protocol.indexOf('anthropic') >= 0;
+        const isPiMessages = protocol.indexOf('pi-messages') >= 0;
         const isGoogleVertex = protocol.indexOf('vertex') >= 0;
-        const isGoogle = isGoogleVertex || protocol.indexOf('google') >= 0 || protocol.indexOf('gemini') >= 0;
+        const isGoogleInteractions = protocol.indexOf('interactions') >= 0;
+        const isGoogle = !isGoogleInteractions && (isGoogleVertex || protocol.indexOf('google') >= 0 || protocol.indexOf('gemini') >= 0);
         const isMistral = protocol.indexOf('mistral') >= 0;
-        const isOpenAI = !protocol || protocol.indexOf('openai') >= 0 || protocol.indexOf('completion') >= 0;
+        const isOpenAI = !isPiMessages && !isGoogleInteractions && (!protocol || protocol.indexOf('openai') >= 0 || protocol.indexOf('completion') >= 0);
         const originalBase = String(model.baseUrl || pi.baseUrl || profile.baseUrl || '').replace(/\\/+$/, '');
         const vertexProject = String((profile && profile.project) || (model && model.project) || (pi && pi.project) || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT || '').trim();
         const vertexLocation = String((profile && profile.location) || (model && model.location) || (self.options && self.options.location) || process.env.GOOGLE_CLOUD_LOCATION || 'us-central1').trim();
@@ -8914,9 +9371,11 @@ class PiAiAdapter {
         if (isAnthropic && !hasAnthropicVersion) headers['anthropic-version'] = '2023-06-01';
         if (!hasAuthHeader && apiKey) {
           if (isAnthropic) headers['x-api-key'] = String(apiKey);
-          else if (!isGoogle) headers.authorization = 'Bearer ' + String(apiKey);
+          else if (!isGoogle || isGoogleInteractions) headers.authorization = 'Bearer ' + String(apiKey);
         }
-        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle && !isMistral) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
+        if (!isOpenAI && !isResponses && !isAnthropic && !isGoogle && !isMistral && !isPiMessages && !isGoogleInteractions) { yield errorFinish('LLM_STREAM_UNAVAILABLE', 'pi-ai protocol is not bridged: ' + protocol); return; }
+        if (isPiMessages) { yield* self.piMessagesStream(options, model, rawBase, apiKey, headers); return; }
+        if (isGoogleInteractions) { yield* self.googleInteractionsStream(options, model, rawBase, apiKey, headers); return; }
         if (isAnthropic) { yield* self.anthropicStream(options, model, endpoint, headers); return; }
         if (isGoogle) { yield* self.googleStream(options, model, rawBase, apiKey, headers, { vertex: isGoogleVertex, project: vertexProject, location: vertexLocation, template: originalBase.indexOf('{location}') >= 0 }); return; }
         if (isResponses) { yield* self.responsesStream(options, model, endpoint, headers); return; }

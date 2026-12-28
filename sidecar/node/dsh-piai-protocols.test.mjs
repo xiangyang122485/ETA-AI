@@ -127,6 +127,54 @@ test('PiAiAdapter supports multimodal chat, Anthropic Messages and Google Gemini
         res.end('data: [DONE]\n\n');
         return;
       }
+      if (url.pathname === '/pi/messages') {
+        if (req.headers.authorization !== 'Bearer sk-test-piai' || body.model !== 'mock-pi-messages') {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'bad pi-messages auth/model' } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+        send({ type: 'start' });
+        send({ type: 'thinking_start', contentIndex: 0 });
+        send({ type: 'thinking_delta', contentIndex: 0, delta: 'pthink ' });
+        send({ type: 'thinking_end', contentIndex: 0, content: 'pthink ' });
+        send({ type: 'text_start', contentIndex: 1 });
+        send({ type: 'text_delta', contentIndex: 1, delta: 'Hi ' });
+        send({ type: 'text_delta', contentIndex: 1, delta: 'pi' });
+        send({ type: 'text_end', contentIndex: 1, content: 'Hi pi' });
+        send({ type: 'toolcall_start', contentIndex: 2, id: 'pi_call_1', toolName: 'lookup' });
+        send({ type: 'toolcall_delta', contentIndex: 2, delta: '{"q":' });
+        send({ type: 'toolcall_delta', contentIndex: 2, delta: '"p"}' });
+        send({ type: 'toolcall_end', contentIndex: 2, toolCall: { id: 'pi_call_1', name: 'lookup', arguments: { q: 'p' } } });
+        send({ type: 'done', reason: 'toolUse', usage: { input: 20, output: 7, cacheRead: 3, cacheWrite: 1, totalTokens: 31 } });
+        res.end();
+        return;
+      }
+      if (url.pathname === '/google/interactions:createPerUserQuota') {
+        if (req.headers.authorization !== 'Bearer sk-test-piai' || body.model !== 'mock-google-interactions') {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'bad google interactions auth/model' } }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+        send({ event_type: 'step.start', index: 0, step: { type: 'thought' } });
+        send({ event_type: 'step.delta', index: 0, delta: { type: 'thought_summary', content: { type: 'text', text: 'gthink ' } } });
+        send({ event_type: 'step.delta', index: 0, delta: { type: 'thought_signature', signature: 'sig-1' } });
+        send({ event_type: 'step.stop', index: 0 });
+        send({ event_type: 'step.start', index: 1, step: { type: 'model_output' } });
+        send({ event_type: 'step.delta', index: 1, delta: { type: 'text', text: 'Google ' } });
+        send({ event_type: 'step.delta', index: 1, delta: { type: 'text', text: 'interactions' } });
+        send({ event_type: 'step.stop', index: 1 });
+        send({ event_type: 'step.start', index: 2, step: { type: 'function_call', id: 'gcall_1', name: 'lookup' } });
+        send({ event_type: 'step.delta', index: 2, delta: { type: 'arguments_delta', arguments: '{"q":' } });
+        send({ event_type: 'step.delta', index: 2, delta: { type: 'arguments_delta', arguments: '"g"}' } });
+        send({ event_type: 'step.stop', index: 2 });
+        send({ event_type: 'interaction.completed', interaction: { id: 'int_1', status: 'requires_action', usage: { total_input_tokens: 30, total_cached_tokens: 4, total_output_tokens: 8, total_thought_tokens: 2, total_tokens: 42 } } });
+        res.end('data: [DONE]\n\n');
+        return;
+      }
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'unexpected path ' + url.pathname } }));
     });
@@ -153,6 +201,8 @@ export function apply(ctx) {
     { ...base, id: 'mock-anthropic', name: 'Mock Anthropic', api: 'anthropic-messages', baseUrl: 'http://127.0.0.1:${mockPort}' },
     { ...base, id: 'mock-google', name: 'Mock Google', api: 'google-generative-ai', baseUrl: 'http://127.0.0.1:${mockPort}/v1beta' },
     { ...base, id: 'mock-mistral', name: 'Mock Mistral', api: 'mistral-conversations', baseUrl: 'http://127.0.0.1:${mockPort}' },
+    { ...base, id: 'mock-pi-messages', name: 'Mock Pi Messages', api: 'pi-messages', baseUrl: 'http://127.0.0.1:${mockPort}/pi' },
+    { ...base, id: 'mock-google-interactions', name: 'Mock Google Interactions', api: 'google-interactions', baseUrl: 'http://127.0.0.1:${mockPort}/google' },
     { ...base, id: 'mock-vertex', name: 'Mock Vertex', api: 'google-vertex', baseUrl: 'http://127.0.0.1:${mockPort}/v1', project: 'demo-proj', location: 'us-central1' },
     { ...base, id: 'mock-vertex-express', name: 'Mock Vertex Express', api: 'google-vertex', baseUrl: 'http://127.0.0.1:${mockPort}/v1' },
   ];
@@ -276,6 +326,66 @@ export function apply(ctx) {
     assert.match(mistralCallId, /^[A-Za-z0-9]{9}$/);
     assert.equal(mistralReq.body.messages[3].tool_call_id, mistralCallId);
     assert.equal(mistralReq.body.tools[0].function.name, 'lookup');
+
+    const piMessagesLines = await callStream({
+      provider: 'piai-demo', model: 'mock-pi-messages', system: 'Be brief.', maxTokens: 512, reasoningEffort: 'high', sessionId: 'sess-pi-1',
+      messages: [
+        { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, imageBlock] },
+        { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'piai-demo', model: 'mock-pi-messages' }, content: [{ type: 'text', text: 'calling' }, { type: 'tool-call', id: 'call_prev', name: 'lookup', arguments: '{"q":"prev"}' }] },
+        { id: 't1', role: 'tool', source: { kind: 'tool', callId: 'call_prev' }, toolCallId: 'call_prev', content: [{ type: 'text', text: 'prev-result' }] },
+      ],
+      tools: [{ name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }],
+    });
+    const piMessagesChunks = piMessagesLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(piMessagesChunks.some((chunk) => chunk.type === 'reasoning-delta' && chunk.text === 'pthink '), JSON.stringify(piMessagesLines));
+    assert.equal(piMessagesChunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join(''), 'Hi pi');
+    assert.equal(piMessagesChunks.filter((chunk) => chunk.type === 'tool-call-delta').map((chunk) => chunk.argumentsDelta).join(''), '{"q":"p"}');
+    assert.ok(piMessagesChunks.some((chunk) => chunk.type === 'block-end' && chunk.block.type === 'tool-call' && chunk.block.id === 'pi_call_1' && chunk.block.name === 'lookup' && chunk.block.arguments === '{"q":"p"}'));
+    assert.ok(piMessagesChunks.some((chunk) => chunk.type === 'usage' && chunk.usage.inputTokens === 20 && chunk.usage.outputTokens === 7 && chunk.usage.cacheReadTokens === 3 && chunk.usage.cacheWriteTokens === 1));
+    assert.ok(piMessagesChunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'tool-calls'));
+    const piMessagesReq = requests.find((item) => item.path === '/pi/messages');
+    assert.equal(piMessagesReq.headers.authorization, 'Bearer sk-test-piai');
+    assert.equal(piMessagesReq.body.model, 'mock-pi-messages');
+    assert.equal(piMessagesReq.body.options.maxTokens, 512);
+    assert.equal(piMessagesReq.body.options.reasoning, 'high');
+    assert.equal(piMessagesReq.body.options.sessionId, 'sess-pi-1');
+    assert.deepEqual(piMessagesReq.body.context.messages[0], { role: 'system', content: 'Be brief.', timestamp: piMessagesReq.body.context.messages[0].timestamp });
+    assert.deepEqual(piMessagesReq.body.context.messages[1], { role: 'user', content: [{ type: 'text', text: 'see' }, { type: 'image', data: PNG_B64, mimeType: 'image/png' }], timestamp: piMessagesReq.body.context.messages[1].timestamp });
+    assert.deepEqual(piMessagesReq.body.context.messages[2], { role: 'assistant', content: [{ type: 'text', text: 'calling' }, { type: 'toolCall', id: 'call_prev', name: 'lookup', arguments: { q: 'prev' } }], timestamp: piMessagesReq.body.context.messages[2].timestamp });
+    assert.deepEqual(piMessagesReq.body.context.messages[3], { role: 'toolResult', toolCallId: 'call_prev', toolName: 'lookup', content: [{ type: 'text', text: 'prev-result' }] });
+    assert.deepEqual(piMessagesReq.body.context.tools, [{ name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }]);
+
+    const googleInteractionsLines = await callStream({
+      provider: 'piai-demo', model: 'mock-google-interactions', system: 'Be brief.', maxTokens: 768, reasoningEffort: 'high',
+      messages: [
+        { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'see' }, imageBlock] },
+        { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'piai-demo', model: 'mock-google-interactions' }, content: [{ type: 'text', text: 'calling' }, { type: 'tool-call', id: 'call_prev', name: 'lookup', arguments: '{"q":"prev"}' }] },
+        { id: 't1', role: 'tool', source: { kind: 'tool', callId: 'call_prev' }, toolCallId: 'call_prev', content: [{ type: 'text', text: 'prev-result' }] },
+      ],
+      tools: [{ name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }],
+    });
+    const googleInteractionsChunks = googleInteractionsLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
+    assert.ok(googleInteractionsChunks.some((chunk) => chunk.type === 'reasoning-delta' && chunk.text === 'gthink '), JSON.stringify(googleInteractionsLines));
+    assert.equal(googleInteractionsChunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.text).join(''), 'Google interactions');
+    assert.equal(googleInteractionsChunks.filter((chunk) => chunk.type === 'tool-call-delta').map((chunk) => chunk.argumentsDelta).join(''), '{"q":"g"}');
+    assert.ok(googleInteractionsChunks.some((chunk) => chunk.type === 'block-end' && chunk.block.type === 'tool-call' && chunk.block.id === 'gcall_1' && chunk.block.name === 'lookup' && chunk.block.arguments === '{"q":"g"}'));
+    assert.ok(googleInteractionsChunks.some((chunk) => chunk.type === 'usage' && chunk.usage.inputTokens === 26 && chunk.usage.outputTokens === 10 && chunk.usage.cacheReadTokens === 4 && chunk.usage.totalTokens === 42));
+    assert.ok(googleInteractionsChunks.some((chunk) => chunk.type === 'finish' && chunk.reason.kind === 'tool-calls'));
+    const googleInteractionsReq = requests.find((item) => item.path === '/google/interactions:createPerUserQuota');
+    assert.equal(googleInteractionsReq.headers.authorization, 'Bearer sk-test-piai');
+    assert.equal(googleInteractionsReq.body.model, 'mock-google-interactions');
+    assert.equal(googleInteractionsReq.body.store, false);
+    assert.equal(googleInteractionsReq.body.stream, true);
+    assert.equal(googleInteractionsReq.body.system_instruction, 'Be brief.');
+    assert.deepEqual(googleInteractionsReq.body.generation_config, { thinking_level: 'high', thinking_summaries: 'auto', max_output_tokens: 768 });
+    assert.deepEqual(googleInteractionsReq.body.tools, [{ type: 'function', name: 'lookup', description: 'Lookup a thing', parameters: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }]);
+    assert.deepEqual(googleInteractionsReq.body.input, [
+      { type: 'user_input', content: [{ type: 'text', text: 'see' }, { type: 'image', mime_type: 'image/png', data: PNG_B64 }] },
+      { type: 'model_output', content: [{ type: 'text', text: 'calling' }] },
+      { type: 'thought', signature: 'skip_thought_signature_validator' },
+      { type: 'function_call', id: 'call_prev', name: 'lookup', arguments: { q: 'prev' } },
+      { type: 'function_result', call_id: 'call_prev', name: 'lookup', result: 'prev-result' },
+    ]);
 
     const vertexLines = await callStream({ provider: 'piai-demo', model: 'mock-vertex', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }] });
     const vertexChunks = vertexLines.filter((line) => line.type === 'chunk').map((line) => line.chunk);
