@@ -35,7 +35,6 @@ internal object NativeFeatures {
 private class NativeFeaturePlugin<T : Any>(
     private val type: Class<T>,
     private val instance: T,
-    override val manifest: PluginManifest,
 ) : EtaPlugin {
     override fun enable(context: PluginContext) {
         context.provide(type, instance)
@@ -51,7 +50,7 @@ internal object CoreSkillsPlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSkillsFeature::class.java, NativeSkillsFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSkillsFeature::class.java, NativeSkillsFeature())
 }
 
 internal object CoreMemoryPlugin {
@@ -63,7 +62,7 @@ internal object CoreMemoryPlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeMemoryFeature::class.java, NativeMemoryFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeMemoryFeature::class.java, NativeMemoryFeature())
 }
 
 internal object CoreKnowledgePlugin {
@@ -75,7 +74,7 @@ internal object CoreKnowledgePlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeKnowledgeFeature::class.java, NativeKnowledgeFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeKnowledgeFeature::class.java, NativeKnowledgeFeature())
 }
 
 internal object CoreWebPlugin {
@@ -87,7 +86,7 @@ internal object CoreWebPlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeWebFeature::class.java, NativeWebFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeWebFeature::class.java, NativeWebFeature())
 }
 
 internal object CoreSubagentPlugin {
@@ -99,7 +98,7 @@ internal object CoreSubagentPlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSubagentFeature::class.java, NativeSubagentFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSubagentFeature::class.java, NativeSubagentFeature())
 }
 
 internal object CoreSchedulerPlugin {
@@ -111,7 +110,7 @@ internal object CoreSchedulerPlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSchedulerFeature::class.java, NativeSchedulerFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSchedulerFeature::class.java, NativeSchedulerFeature())
 }
 
 internal object CoreMcpPlugin {
@@ -123,5 +122,5 @@ internal object CoreMcpPlugin {
         defaultEnabled = true,
         capabilities = setOf(PluginCapability.SERVICES),
     )
-    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeMcpFeature::class.java, NativeMcpFeature(), manifest)
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeMcpFeature::class.java, NativeMcpFeature())
 }

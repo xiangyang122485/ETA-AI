@@ -123,7 +123,7 @@ internal object BuiltinPlugins {
     )
 
     val defaultComposition = PluginCompositionSpec(
-        base = listOf(
+        base = (listOf(
             CoreReflectionPlugin.manifest,
             CoreCompactionPlugin.manifest,
             CorePromptPlugin.manifest,
