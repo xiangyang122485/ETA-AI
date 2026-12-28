@@ -66,6 +66,10 @@ class EtaSidecarHostBridgeTest {
 
         override fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = id == "mcp-1"
 
+        override fun callMcpTool(id: String, toolName: String, args: JSONObject): JSONObject? = if (id == "mcp-1") {
+            JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text").put("text", toolName + ":" + args.optString("text")))).put("isError", false)
+        } else null
+
         override fun renameChatSession(sessionId: String, title: String): JSONObject? = if (sessionId == "eta-chat:conv-1") JSONObject()
             .put("id", sessionId)
             .put("title", title)
@@ -382,6 +386,17 @@ class EtaSidecarHostBridgeTest {
         )
         assertTrue(refresh.toString(), refresh.getBoolean("ok"))
         assertEquals("echo", refresh.getJSONObject("result").getJSONArray("tools").getJSONObject(0).getString("name"))
+
+        val call = JSONObject(
+            dispatcher.handle(
+                "mcp.servers.callTool",
+                JSONObject().put("id", "mcp-1").put("tool", "echo").put("args", JSONObject().put("text", "hi")),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(call.toString(), call.getBoolean("ok"))
+        assertEquals("echo:hi", call.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text"))
 
         val toggle = JSONObject(
             dispatcher.handle(

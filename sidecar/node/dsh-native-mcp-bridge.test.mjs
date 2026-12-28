@@ -61,7 +61,11 @@ export function apply(ctx) {
       } catch (error) { duplicate = error.code || error.message; }
       const probe = await ctx.mcpManager.probe('native-mcp');
       const refreshed = ctx.mcpManager.get('native-mcp');
+      const nativeTool = ctx.tools.get('mcp__native-mcp__echo');
+      const called = nativeTool ? await nativeTool.execute({ text: 'hi' }, {}) : null;
       return {
+        nativeTool: nativeTool ? nativeTool.name : null,
+        called,
         keys: Object.keys(config),
         entry: config['native-mcp'],
         list: list.map((item) => ({ name: item.name, configured: item.configured, state: item.status && item.status.state })),
@@ -108,8 +112,16 @@ test('DSH mcpManager reads native Eta MCP servers and probes through host bridge
           ok: true,
           result: {
             id: 'mcp-1', name: 'native-mcp', toolCount: 2,
-            tools: [{ name: 'echo', description: 'echo input' }, { name: 'sum', description: 'add numbers' }],
+            tools: [
+              { name: 'echo', description: 'echo input', parameters: { type: 'object', properties: { text: { type: 'string' } } } },
+              { name: 'sum', description: 'add numbers', parameters: { type: 'object', properties: {} } },
+            ],
           },
+        };
+      } else if (request.method === 'mcp.servers.callTool') {
+        envelope = {
+          ok: true,
+          result: { content: [{ type: 'text', text: 'echo:' + String((request.params && request.params.args && request.params.args.text) || '') }], isError: false },
         };
       } else {
         envelope = { ok: false, error: { code: 'HOST_METHOD_UNKNOWN', message: request.method } };
@@ -146,6 +158,13 @@ test('DSH mcpManager reads native Eta MCP servers and probes through host bridge
     assert.equal(out.duplicate, 'MCP_SERVER_DUPLICATE');
     assert.deepEqual(out.probe, { ok: true, serverInfo: { name: 'native-mcp' }, tools: ['echo', 'sum'] });
     assert.equal(out.afterState, 'closed');
+    assert.equal(out.nativeTool, 'mcp__native-mcp__echo');
+    assert.equal(out.called.content[0].text, 'echo:hi');
+    const callToolCalls = calls.filter((call) => call.method === 'mcp.servers.callTool');
+    assert.equal(callToolCalls.length, 1);
+    assert.equal(callToolCalls[0].params.id, 'mcp-1');
+    assert.equal(callToolCalls[0].params.tool, 'echo');
+    assert.deepEqual(callToolCalls[0].params.args, { text: 'hi' });
     const refreshCalls = calls.filter((call) => call.method === 'mcp.servers.refresh');
     assert.equal(refreshCalls.length, 1);
     assert.equal(refreshCalls[0].params.id, 'mcp-1');

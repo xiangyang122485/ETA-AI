@@ -3304,6 +3304,7 @@ function createDshMcpManagerService(toolsFacade, trackDisposer, meta) {
   const records = new Map();
   const watchers = new Set();
   const configWatchers = new Set();
+  const nativeToolDisposers = new Map();
   let disposed = false;
   const notify = () => {
     for (const wake of Array.from(watchers)) { try { wake(); } catch {} }
@@ -3374,6 +3375,41 @@ function createDshMcpManagerService(toolsFacade, trackDisposer, meta) {
       newly.push({ publicName, dispose: toolsFacade.register(definition) });
     }
     for (const item of newly) record.disposers.push(item.dispose);
+  };
+  const clearNativeTools = (key) => {
+    const disposers = nativeToolDisposers.get(key);
+    if (disposers) for (const dispose of disposers.splice(0)) { try { dispose(); } catch {} }
+    nativeToolDisposers.delete(key);
+  };
+  const syncNativeTools = (record, tools) => {
+    clearNativeTools(record.key);
+    const disposers = [];
+    for (const tool of Array.isArray(tools) ? tools.slice(0, 64) : []) {
+      if (!tool || typeof tool.name !== 'string' || !tool.name) continue;
+      const publicName = mcpPublicToolName(record.key, tool.name);
+      const definition = {
+        name: publicName,
+        description: typeof tool.description === 'string' ? tool.description : '',
+        parameters: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} },
+        output: { render: mcpRenderToolResult },
+        async execute(args) {
+          const result = await callHostBridge('mcp.servers.callTool', {
+            id: record.id,
+            tool: tool.name,
+            args: args && typeof args === 'object' && !Array.isArray(args) ? args : {},
+          }, meta, 120000);
+          if (result && result.isError === true) {
+            const error = new Error(mcpResultText(result) || ('MCP tool failed: ' + tool.name));
+            error.name = 'McpToolError';
+            error.code = 'MCP_TOOL_ERROR';
+            throw error;
+          }
+          return result || { content: [] };
+        },
+      };
+      disposers.push(toolsFacade.register(definition));
+    }
+    nativeToolDisposers.set(record.key, disposers);
   };
   const connectRecord = async (record, signal) => {
     if (disposed || record.retired) throw new Error('MCP manager is disposed');
@@ -3520,10 +3556,11 @@ function createDshMcpManagerService(toolsFacade, trackDisposer, meta) {
       if (current && current.status && current.status.state === 'disabled') {
         map.set(native.key, { ...current, status: { state: 'disabled' } });
       } else {
-        map.set(native.key, { ...current, status: { state: 'closed', result: { closeConfirmed: true } } });
+        map.set(native.key, { ...current, tools: Array.isArray(result && result.tools) ? result.tools : (current.tools || []), status: { state: 'closed', result: { closeConfirmed: true } } });
       }
       notify();
     }
+    if (result && Array.isArray(result.tools)) syncNativeTools(native, result.tools);
     return result && typeof result === 'object' ? result : {};
   };
   manager.config = {
@@ -3541,8 +3578,10 @@ function createDshMcpManagerService(toolsFacade, trackDisposer, meta) {
   trackDisposer(() => {
     disposed = true;
     for (const name of Array.from(records.keys())) disposeRecord(name);
+    for (const key of Array.from(nativeToolDisposers.keys())) clearNativeTools(key);
     for (const wake of Array.from(watchers)) { try { wake(); } catch {} }
     watchers.clear();
+    configWatchers.clear();
   });
   return manager;
 }

@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.askuser.AgentAskUserCenter
 import io.github.mangi.eta.agent.askuser.AgentAskUserOption
 import io.github.mangi.eta.agent.askuser.AgentAskUserQuestion
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
+import io.github.mangi.eta.agent.mcp.McpClientFactory
 import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.subagent.SubagentProfile
@@ -15,6 +16,7 @@ import io.github.mangi.eta.agent.subagent.SubagentSessionStore
 import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
@@ -55,6 +57,8 @@ internal interface EtaSidecarHostCatalog {
     fun refreshMcpServer(id: String): JSONObject? = null
     /** 开关 Eta 原生 MCP 服务器；只改 enabled，不触碰凭据。 */
     fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = false
+    /** 通过 Eta 原生 MCP 客户端调用一个工具；每次按需连接、用完即关，不在侧车维护连接。 */
+    fun callMcpTool(id: String, toolName: String, args: JSONObject): JSONObject? = null
     /** 重命名 Eta 主聊天会话；只改标题与更新时间，不触碰置顶与项目归属。 */
     fun renameChatSession(sessionId: String, title: String): JSONObject? = null
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
@@ -236,7 +240,14 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         }
         val tools = JSONArray()
         refreshed.tools.take(MAX_MCP_PROBE_TOOLS).forEach { tool ->
-            tools.put(JSONObject().put("name", tool.name).put("description", tool.description.take(400)))
+            val parameters = runCatching { JSONObject(tool.inputSchemaJson) }.getOrNull()
+                ?: JSONObject().put("type", "object").put("properties", JSONObject())
+            tools.put(
+                JSONObject()
+                    .put("name", tool.name)
+                    .put("description", tool.description.take(400))
+                    .put("parameters", parameters),
+            )
         }
         return JSONObject()
             .put("id", refreshed.id)
@@ -250,6 +261,33 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         val server = McpServerRepository.serverById(id) ?: return@runBlocking false
         McpServerRepository.update(server.copy(enabled = enabled))
         true
+    }
+
+    override fun callMcpTool(id: String, toolName: String, args: JSONObject): JSONObject? {
+        val server = runBlocking { McpServerRepository.serverById(id) } ?: return null
+        val tool = server.tools.firstOrNull { it.name == toolName }
+            ?: throw EtaSidecarHostBridgeException("MCP_TOOL_NOT_FOUND", "MCP tool $toolName is not in the ${server.name} catalog")
+        val client = McpClientFactory.open(
+            server = server,
+            bearerToken = McpServerRepository.connectToken(server),
+            environment = McpServerRepository.environment(id),
+            customHeaders = if (server.isStdio) emptyMap() else McpServerRepository.headers(id),
+            tokenRefresher = if (server.authorizationType == McpAuthorizationType.OAUTH2) {
+                { rejected -> McpServerRepository.freshOAuthToken(id, rejected) }
+            } else {
+                null
+            },
+            urlKeyValue = if (!server.isStdio && server.authorizationType == McpAuthorizationType.URL_KEY) {
+                McpServerRepository.urlKey(id)
+            } else {
+                null
+            },
+        )
+        try {
+            return JSONObject(client.callTool(tool, args).toString())
+        } finally {
+            runCatching { client.close() }
+        }
     }
 
     private fun mcpServerJson(server: McpServerSetting, key: String): JSONObject {
@@ -918,6 +956,14 @@ internal class EtaSidecarHostBridgeDispatcher(
                 requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
                 val id = requireParam(params, "id").take(120)
                 catalog.refreshMcpServer(id)
+                    ?: throw EtaSidecarHostBridgeException("MCP_SERVER_NOT_FOUND", "MCP server is not available")
+            }
+            "mcp.servers.callTool" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                val tool = requireParam(params, "tool").take(120)
+                val args = params.optJSONObject("args") ?: JSONObject()
+                catalog.callMcpTool(id, tool, args)
                     ?: throw EtaSidecarHostBridgeException("MCP_SERVER_NOT_FOUND", "MCP server is not available")
             }
             "host.snapshot" -> buildSnapshot()
