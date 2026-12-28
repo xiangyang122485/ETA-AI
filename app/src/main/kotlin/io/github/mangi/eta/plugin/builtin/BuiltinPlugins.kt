@@ -100,6 +100,7 @@ internal object BuiltinPlugins {
         CoreReflectionPlugin.manifest,
         CoreCompactionPlugin.manifest,
         CorePromptPlugin.manifest,
+        CoreSystemPromptPlugin.manifest,
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
         CoreMultimodalProvidersPlugin.manifest,
@@ -120,6 +121,7 @@ internal object BuiltinPlugins {
         CoreSubagentPlugin.manifest,
         CoreSchedulerPlugin.manifest,
         CoreMcpPlugin.manifest,
+        CoreSystemPromptPlugin.manifest,
     )
 
     val defaultComposition = PluginCompositionSpec(
@@ -130,7 +132,9 @@ internal object BuiltinPlugins {
             CoreAndroidExecutionEnvironment.manifest,
             CoreLinuxExecutionEnvironment.manifest,
             CoreMultimodalProvidersPlugin.manifest,
-        ) + nativeFeaturePlugins).map { manifest ->
+        ) + nativeFeaturePlugins + listOf(
+            CoreSystemPromptPlugin.manifest,
+            )).map { manifest ->
             PluginCompositionEntry(PluginCompositionId(manifest.id), manifest.id, manifest)
         },
     )
@@ -177,6 +181,7 @@ internal object BuiltinPlugins {
         CoreReflectionPlugin.manifest.id to "运行失败后的反思注入策略；关闭后回落到内核默认行为。",
         CoreCompactionPlugin.manifest.id to "上下文压缩的工具账本与摘要预算；关闭后使用默认预算。",
         CorePromptPlugin.manifest.id to "核心提示词策略；关闭后使用内核默认提示词。",
+        CoreSystemPromptPlugin.manifest.id to "系统提示词装配与注入；关闭后模型请求不再带系统提示词。",
         CoreAndroidExecutionEnvironment.ID to "Android 原生终端、Shell 与 MCP 进程执行环境。",
         CoreLinuxExecutionEnvironment.ID to "Linux 用户态终端、Shell 与 MCP 进程执行环境。",
         CoreMultimodalProvidersPlugin.ID to "生图、生视频、生音频等原生多模态服务商通道。",
@@ -252,6 +257,7 @@ internal object BuiltinPlugins {
                 CoreReflectionPlugin.manifest.id -> CoreReflectionPlugin
                 CoreCompactionPlugin.manifest.id -> CoreCompactionPlugin
                 CorePromptPlugin.manifest.id -> CorePromptPlugin
+                CoreSystemPromptPlugin.manifest.id -> CoreSystemPromptPlugin.plugin()
                 CoreAndroidExecutionEnvironment.manifest.id -> CoreAndroidExecutionEnvironment(applicationContext)
                 CoreLinuxExecutionEnvironment.manifest.id -> CoreLinuxExecutionEnvironment(applicationContext)
                 CoreMultimodalProvidersPlugin.ID -> CoreMultimodalProvidersPlugin(applicationContext)
@@ -272,6 +278,7 @@ internal object BuiltinPlugins {
         CoreReflectionPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreCompactionPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CorePromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
+        CoreSystemPromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAndroidExecutionEnvironment.ID to setOf(
             io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,
             io.github.mangi.eta.plugin.PluginCapability.TERMINAL,

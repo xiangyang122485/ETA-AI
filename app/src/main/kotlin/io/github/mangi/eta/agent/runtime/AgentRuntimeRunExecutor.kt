@@ -67,6 +67,7 @@ import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.agent.mcp.McpToolExecutor
 import io.github.mangi.eta.agent.mcp.RoutingToolExecutor
 import io.github.mangi.eta.kernel.EtaMiddlewareDeniedException
+import io.github.mangi.eta.plugin.builtin.NativeFeatures
 import io.github.mangi.eta.kernel.EtaMiddlewareOutcome
 import io.github.mangi.eta.kernel.EtaMiddlewarePayloads
 import io.github.mangi.eta.kernel.EtaMiddlewareResult
@@ -75,7 +76,6 @@ import io.github.mangi.eta.plugin.AgentLifecycleEvent
 import io.github.mangi.eta.plugin.AgentLifecycleEventType
 import io.github.mangi.eta.plugin.AgentToolContribution
 import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.builtin.NativeFeatures
 import io.github.mangi.eta.plugin.builtin.NativeMcpFeature
 import io.github.mangi.eta.plugin.builtin.NativeMemoryFeature
 import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature

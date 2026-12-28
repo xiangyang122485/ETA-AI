@@ -22,6 +22,7 @@ internal class NativeSubagentFeature
 internal class NativeSchedulerFeature
 internal class NativeMcpFeature
 internal class NativeMultimodalFeature
+internal class NativeSystemPromptFeature
 
 internal object NativeFeatures {
     @Suppress("UNCHECKED_CAST")
@@ -124,3 +125,16 @@ internal object CoreMcpPlugin {
     )
     fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeMcpFeature::class.java, NativeMcpFeature())
 }
+
+internal object CoreSystemPromptPlugin {
+    val manifest = PluginManifest(
+        id = "core.system_prompt",
+        name = "系统提示词",
+        version = "1.0.0",
+        runtime = PluginRuntime.BUILTIN,
+        defaultEnabled = true,
+        capabilities = setOf(PluginCapability.SERVICES),
+    )
+    fun plugin(): EtaPlugin = NativeFeaturePlugin(NativeSystemPromptFeature::class.java, NativeSystemPromptFeature())
+}
+

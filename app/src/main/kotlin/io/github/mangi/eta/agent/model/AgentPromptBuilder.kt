@@ -13,6 +13,8 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.DiagnosticFileLog
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.PluginHost
+import io.github.mangi.eta.plugin.builtin.NativeFeatures
+import io.github.mangi.eta.plugin.builtin.NativeSystemPromptFeature
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
@@ -124,6 +126,8 @@ internal object AgentPromptBuilder {
         pluginHost: PluginHost? = EtaKernel.pluginHost(),
     ): JSONArray {
         val messages = JSONArray()
+        // 系统提示词本身是内置插件能力；关闭 core.system_prompt 后整个系统提示段不再注入。
+        if (!NativeFeatures.isEnabled(NativeSystemPromptFeature::class.java)) return messages
         // 开发者选项只覆盖普通会话的身份与规则段；角色扮演仍由人物卡决定。
         val coreRulesOverride = if (roleplayContext == null) Prefs.devCoreRulesOverride() else null
         val roleplay = roleplayContext != null

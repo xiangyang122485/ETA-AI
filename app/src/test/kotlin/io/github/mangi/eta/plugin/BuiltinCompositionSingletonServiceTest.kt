@@ -61,6 +61,7 @@ class BuiltinCompositionSingletonServiceTest {
         assertTrue(catalog.any { it.implementationId == "core.skills" && it.enabled })
         assertTrue(catalog.any { it.implementationId == "core.memory" && it.enabled })
         assertTrue(catalog.any { it.implementationId == "core.mcp" && it.enabled })
+        assertTrue(catalog.any { it.implementationId == "core.system_prompt" && it.enabled })
         val target = catalog.first { it.implementationId == "core.compaction" }
         val disabled = BuiltinPlugins.withEnabled(defaults, target.instanceId, false)
         val afterDisable = BuiltinPlugins.catalog(disabled).first { it.instanceId == target.instanceId }
