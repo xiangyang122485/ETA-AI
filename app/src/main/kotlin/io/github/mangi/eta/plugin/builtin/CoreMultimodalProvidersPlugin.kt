@@ -47,6 +47,7 @@ internal class CoreMultimodalProvidersPlugin(
     private val appContext: Context,
 ) : EtaPlugin {
     override fun enable(context: PluginContext) {
+        context.provide(NativeMultimodalFeature::class.java, NativeMultimodalFeature())
         ImageGenBackend.entries.forEach { backend ->
             context.contribute(
                 ExtensionPoints.MULTIMODAL_PROVIDERS,

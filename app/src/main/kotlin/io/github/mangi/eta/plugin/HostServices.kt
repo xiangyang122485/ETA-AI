@@ -18,6 +18,8 @@ import io.github.mangi.eta.kernel.EtaSidecarDescriptor
 import io.github.mangi.eta.kernel.EtaSidecarException
 import io.github.mangi.eta.kernel.EtaSidecarHealth
 import io.github.mangi.eta.kernel.EtaSidecarManager
+import io.github.mangi.eta.plugin.builtin.NativeFeatures
+import io.github.mangi.eta.plugin.builtin.NativeSkillsFeature
 import java.io.File
 
 internal class AndroidHostInfoService(context: Context) : EtaHostInfoService {
@@ -38,6 +40,7 @@ internal class AndroidSkillCatalog(context: Context) : EtaSkillCatalog {
     private val appContext = context.applicationContext
 
     override fun list(): List<EtaSkillSummary> = runCatching {
+        if (!NativeFeatures.isEnabled(NativeSkillsFeature::class.java)) return@runCatching emptyList()
         SkillRuntime.createIndexService(appContext).listInstalledSkills().map { entry ->
             EtaSkillSummary(
                 id = entry.id,
@@ -48,6 +51,7 @@ internal class AndroidSkillCatalog(context: Context) : EtaSkillCatalog {
     }.getOrDefault(emptyList())
 
     override fun read(id: String): EtaSkillContent? = runCatching {
+        if (!NativeFeatures.isEnabled(NativeSkillsFeature::class.java)) return@runCatching null
         val entry = SkillRuntime.createIndexService(appContext).findInstalledSkill(id) ?: return@runCatching null
         val loaded = SkillRuntime.createLoader(appContext).load(entry, "host:plugin") ?: return@runCatching null
         EtaSkillContent(

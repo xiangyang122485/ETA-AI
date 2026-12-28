@@ -103,7 +103,24 @@ internal object BuiltinPlugins {
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
         CoreMultimodalProvidersPlugin.manifest,
+        CoreSkillsPlugin.manifest,
+        CoreMemoryPlugin.manifest,
+        CoreKnowledgePlugin.manifest,
+        CoreWebPlugin.manifest,
+        CoreSubagentPlugin.manifest,
+        CoreSchedulerPlugin.manifest,
+        CoreMcpPlugin.manifest,
     ).associateBy { it.id }
+
+    private val nativeFeaturePlugins = listOf(
+        CoreSkillsPlugin.manifest,
+        CoreMemoryPlugin.manifest,
+        CoreKnowledgePlugin.manifest,
+        CoreWebPlugin.manifest,
+        CoreSubagentPlugin.manifest,
+        CoreSchedulerPlugin.manifest,
+        CoreMcpPlugin.manifest,
+    )
 
     val defaultComposition = PluginCompositionSpec(
         base = listOf(
@@ -113,7 +130,7 @@ internal object BuiltinPlugins {
             CoreAndroidExecutionEnvironment.manifest,
             CoreLinuxExecutionEnvironment.manifest,
             CoreMultimodalProvidersPlugin.manifest,
-        ).map { manifest ->
+        ) + nativeFeaturePlugins).map { manifest ->
             PluginCompositionEntry(PluginCompositionId(manifest.id), manifest.id, manifest)
         },
     )
@@ -163,6 +180,13 @@ internal object BuiltinPlugins {
         CoreAndroidExecutionEnvironment.ID to "Android 原生终端、Shell 与 MCP 进程执行环境。",
         CoreLinuxExecutionEnvironment.ID to "Linux 用户态终端、Shell 与 MCP 进程执行环境。",
         CoreMultimodalProvidersPlugin.ID to "生图、生视频、生音频等原生多模态服务商通道。",
+        CoreSkillsPlugin.manifest.id to "系统技能目录与技能工具；关闭后模型不再读取或安装技能。",
+        CoreMemoryPlugin.manifest.id to "长期记忆读写与记忆上下文注入；关闭后不注入也不再提供记忆工具。",
+        CoreKnowledgePlugin.manifest.id to "知识库检索、收录、删除工具；关闭后不再提供知识库工具。",
+        CoreWebPlugin.manifest.id to "联网搜索与网页抓取工具；关闭后模型无法主动联网检索。",
+        CoreSubagentPlugin.manifest.id to "子代理委派与子代理档案工具；关闭后模型只能单代理运行。",
+        CoreSchedulerPlugin.manifest.id to "定时任务管理工具与到期执行器；关闭后不再触发计划任务。",
+        CoreMcpPlugin.manifest.id to "MCP 工具注入与外部 MCP 工具运行时；关闭后主代理不加载 MCP 工具。",
     )
 
     fun catalog(composition: PluginCompositionSpec): List<CatalogItem> {
@@ -231,6 +255,13 @@ internal object BuiltinPlugins {
                 CoreAndroidExecutionEnvironment.manifest.id -> CoreAndroidExecutionEnvironment(applicationContext)
                 CoreLinuxExecutionEnvironment.manifest.id -> CoreLinuxExecutionEnvironment(applicationContext)
                 CoreMultimodalProvidersPlugin.ID -> CoreMultimodalProvidersPlugin(applicationContext)
+                CoreSkillsPlugin.manifest.id -> CoreSkillsPlugin.plugin()
+                CoreMemoryPlugin.manifest.id -> CoreMemoryPlugin.plugin()
+                CoreKnowledgePlugin.manifest.id -> CoreKnowledgePlugin.plugin()
+                CoreWebPlugin.manifest.id -> CoreWebPlugin.plugin()
+                CoreSubagentPlugin.manifest.id -> CoreSubagentPlugin.plugin()
+                CoreSchedulerPlugin.manifest.id -> CoreSchedulerPlugin.plugin()
+                CoreMcpPlugin.manifest.id -> CoreMcpPlugin.plugin()
                 else -> error("validated builtin implementation is missing")
             }
             host.register(entry, plugin)
@@ -258,5 +289,5 @@ internal object BuiltinPlugins {
             io.github.mangi.eta.plugin.PluginCapability.MULTIMODAL_GENERATION,
             io.github.mangi.eta.plugin.PluginCapability.NETWORK,
         ),
-    )
+    ) + nativeFeaturePlugins.associate { it.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES) }
 }

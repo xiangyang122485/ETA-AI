@@ -75,6 +75,12 @@ import io.github.mangi.eta.plugin.AgentLifecycleEvent
 import io.github.mangi.eta.plugin.AgentLifecycleEventType
 import io.github.mangi.eta.plugin.AgentToolContribution
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.builtin.NativeFeatures
+import io.github.mangi.eta.plugin.builtin.NativeMcpFeature
+import io.github.mangi.eta.plugin.builtin.NativeMemoryFeature
+import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature
+import io.github.mangi.eta.plugin.builtin.NativeSubagentFeature
+import io.github.mangi.eta.plugin.builtin.NativeMultimodalFeature
 import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginException
 import io.github.mangi.eta.plugin.PluginToolRisk
@@ -356,7 +362,7 @@ internal class AgentRuntimeRunExecutor(
                     .toMap(),
             )
             timing.mark("skills")
-            val memoryEnabled = runBlocking { AgentMemoryRepository.isEnabled() }
+            val memoryEnabled = NativeFeatures.isEnabled(NativeMemoryFeature::class.java) && runBlocking { AgentMemoryRepository.isEnabled() }
             val uiPayload = request.handoff
                 ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
                 ?.let { AgentUiHandoffPayload.from(it.payload) }
@@ -438,7 +444,7 @@ internal class AgentRuntimeRunExecutor(
             }
             timing.mark("root")
             val pendingSkillConflict = PendingSkillConflictCapabilityParser.parse(request.history)
-            val mcpSnapshot = if (scheduledRunContext?.capabilities?.mcpTools == false) {
+            val mcpSnapshot = if (!NativeFeatures.isEnabled(NativeMcpFeature::class.java) || scheduledRunContext?.capabilities?.mcpTools == false) {
                 McpRunSnapshot.EMPTY
             } else {
                 runBlocking {
@@ -767,15 +773,16 @@ internal class AgentRuntimeRunExecutor(
                 context = appContext,
                 activeRunContext = scheduledRunContext,
             )
-            val imageGenEnabled = runBlocking {
+            val multimodalEnabled = NativeFeatures.isEnabled(NativeMultimodalFeature::class.java)
+            val imageGenEnabled = multimodalEnabled && runBlocking {
                 runCatching { ImageGenSettingsRepository.settings().enabled }.getOrDefault(false)
             } && Prefs.isToolEnabled(ImageGenToolCatalog.TOOL_NAME) &&
                 request.operation == AgentRuntimeWire.OP_CHAT
-            val videoGenEnabled = runBlocking {
+            val videoGenEnabled = multimodalEnabled && runBlocking {
                 runCatching { VideoGenSettingsRepository.settings().enabled }.getOrDefault(false)
             } && Prefs.isToolEnabled(VideoGenToolCatalog.TOOL_NAME) &&
                 request.operation == AgentRuntimeWire.OP_CHAT
-            val audioGenEnabled = runBlocking {
+            val audioGenEnabled = multimodalEnabled && runBlocking {
                 runCatching { AudioGenSettingsRepository.settings().enabled }.getOrDefault(false)
             } && Prefs.isToolEnabled(AudioGenToolCatalog.TOOL_NAME) &&
                 request.operation == AgentRuntimeWire.OP_CHAT
@@ -1871,13 +1878,14 @@ internal class AgentRuntimeRunExecutor(
             includeVideoGenTool: Boolean = false,
             includeAudioGenTool: Boolean = false,
         ): JSONArray = JSONArray(mcpTools.toString()).also { tools ->
-            if (subagentAllowed) AgentSubagentToolCatalog.appendSchemas(tools)
+            if (subagentAllowed && NativeFeatures.isEnabled(NativeSubagentFeature::class.java)) AgentSubagentToolCatalog.appendSchemas(tools)
             if (includeHistoryTool) tools.put(AgentConversationToolCatalog.schema())
-            if (includeScheduledManageTool) ScheduledTaskToolCatalog.appendManageTool(tools)
-            if (includeScheduledSelfRunTools) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
-            if (includeImageGenTool) ImageGenToolCatalog.appendTo(tools)
-            if (includeVideoGenTool) VideoGenToolCatalog.appendTo(tools)
-            if (includeAudioGenTool) AudioGenToolCatalog.appendTo(tools)
+            if (includeScheduledManageTool && NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) ScheduledTaskToolCatalog.appendManageTool(tools)
+            if (includeScheduledSelfRunTools && NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) ScheduledTaskToolCatalog.appendSelfRunTools(tools)
+            val multimodalEnabled = NativeFeatures.isEnabled(NativeMultimodalFeature::class.java)
+            if (includeImageGenTool && multimodalEnabled) ImageGenToolCatalog.appendTo(tools)
+            if (includeVideoGenTool && multimodalEnabled) VideoGenToolCatalog.appendTo(tools)
+            if (includeAudioGenTool && multimodalEnabled) AudioGenToolCatalog.appendTo(tools)
             if (includeCharacterMemoryTools) {
                 val temp = JSONArray().also(CharacterMemoryTools::appendSchemas)
                 for (index in 0 until temp.length()) {

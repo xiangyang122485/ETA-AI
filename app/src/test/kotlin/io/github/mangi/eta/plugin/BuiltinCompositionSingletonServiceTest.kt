@@ -58,6 +58,9 @@ class BuiltinCompositionSingletonServiceTest {
     @Test fun `builtin catalog lists native plugins and toggles them through patch layers`() {
         val catalog = BuiltinPlugins.catalog(defaults)
         assertTrue(catalog.any { it.implementationId == "core.execution.android" && it.enabled })
+        assertTrue(catalog.any { it.implementationId == "core.skills" && it.enabled })
+        assertTrue(catalog.any { it.implementationId == "core.memory" && it.enabled })
+        assertTrue(catalog.any { it.implementationId == "core.mcp" && it.enabled })
         val target = catalog.first { it.implementationId == "core.compaction" }
         val disabled = BuiltinPlugins.withEnabled(defaults, target.instanceId, false)
         val afterDisable = BuiltinPlugins.catalog(disabled).first { it.instanceId == target.instanceId }

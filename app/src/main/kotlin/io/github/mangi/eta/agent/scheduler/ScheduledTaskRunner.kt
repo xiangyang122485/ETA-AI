@@ -27,6 +27,8 @@ import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.builtin.NativeFeatures
+import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature
 import io.github.mangi.eta.ui.MainActivity
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -122,6 +124,7 @@ internal object ScheduledTaskRunner {
 
     /** 系统闹钟触发入口：扫描全部到期任务并按漏跑/安静时段策略调度，再立刻同步下一次闹钟。 */
     suspend fun onAlarmFired(context: Context) {
+        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return
         val appContext = context.applicationContext
         val nowMs = System.currentTimeMillis()
         val dueTasks = ScheduledTaskRepository.dueTasks(nowMs, appContext)
@@ -181,6 +184,7 @@ internal object ScheduledTaskRunner {
 
     /** 立即试跑（不修改原计划排期，也不受安静时段限制）。 */
     suspend fun triggerManualRun(context: Context, taskId: String): ManualTriggerResult {
+        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return ManualTriggerResult.NotFound
         val appContext = context.applicationContext
         val task = ScheduledTaskRepository.getTask(taskId, appContext)
             ?: return ManualTriggerResult.NotFound
@@ -207,6 +211,7 @@ internal object ScheduledTaskRunner {
         runtime: ScheduledTaskRuntime? = null,
         isBindingActive: (() -> Boolean)? = null,
     ): ManualTriggerResult {
+        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return ManualTriggerResult.NotFound
         if (!isCurrent()) return ManualTriggerResult.NotFound
         val task = ScheduledTaskRepository.getPluginTask(taskId, ownerId, context)
             ?.takeIf { it.pluginActivationGeneration == generation }
@@ -277,6 +282,7 @@ internal object ScheduledTaskRunner {
         isPluginBindingActive: ((String, Long) -> Boolean)? = null,
         runtime: ScheduledTaskRuntime? = null,
     ) {
+        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return
         val appContext = context.applicationContext
         val nowMs = System.currentTimeMillis()
         fun isBindingActive(task: ScheduledTask): Boolean {

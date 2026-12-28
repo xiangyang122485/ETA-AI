@@ -19,6 +19,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.tool.device.SystemStateControls
 import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
+import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
+import io.github.mangi.eta.plugin.builtin.NativeFeatures
+import io.github.mangi.eta.plugin.builtin.NativeKnowledgeFeature
+import io.github.mangi.eta.plugin.builtin.NativeMemoryFeature
+import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature
+import io.github.mangi.eta.plugin.builtin.NativeSkillsFeature
+import io.github.mangi.eta.plugin.builtin.NativeSubagentFeature
+import io.github.mangi.eta.plugin.builtin.NativeWebFeature
 
 /** 每轮冻结的运行条件；不包含用户开关，也不触发授权请求。 */
 internal data class AgentToolCapabilities(
@@ -74,6 +83,16 @@ internal data class AgentToolCapabilities(
                 ?: codes.firstOrNull { it == "ROOT_REQUIRED" }
                 ?: codes.firstOrNull()
         }
+        val feature = when {
+            name.startsWith("skills_") -> NativeSkillsFeature::class.java
+            name.startsWith("memory_") || name.startsWith("character_memory_") -> NativeMemoryFeature::class.java
+            name.startsWith("knowledge_") -> NativeKnowledgeFeature::class.java
+            name == "web_search" || name == "fetch_url" -> NativeWebFeature::class.java
+            name in AgentSubagentToolCatalog.names -> NativeSubagentFeature::class.java
+            name in ScheduledTaskToolCatalog.manageNames || name in ScheduledTaskToolCatalog.selfRunNames -> NativeSchedulerFeature::class.java
+            else -> null
+        }
+        if (feature != null && !NativeFeatures.isEnabled(feature)) return "FEATURE_DISABLED"
         if (name in setOf("get_flashlight", "set_flashlight") && !flashlightAvailable) return "DEVICE_UNSUPPORTED"
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
         // 搬回主屏这两条（正规名 + 上游的 present_to_user）只在虚拟屏真的开着时才给模型：
