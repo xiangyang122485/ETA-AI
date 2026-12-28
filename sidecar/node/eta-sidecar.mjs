@@ -2926,6 +2926,132 @@ function createDshGoLooseRemote(credentials) {
   return remote;
 }
 
+function createDshGoWebServer() {
+  const exact = new Map();
+  const prefixes = new Map();
+  const upgrades = new Map();
+  const indexTaps = [];
+  let fallback = null;
+  let listeningPort = 0;
+  const localPeer = { id: 'local', name: 'Eta', role: 'owner', authenticated: true };
+  const canonicalPath = (value) => { const trimmed = String(value).replace(/\/+$/, ''); return trimmed === '' ? '/' : trimmed; };
+  const isPath = (value) => typeof value === 'string' && value.startsWith('/');
+  const matchRoute = (rawPathname) => {
+    const pathname = canonicalPath(rawPathname);
+    const direct = exact.get(rawPathname) || (rawPathname !== pathname ? exact.get(pathname) : undefined);
+    if (direct) return direct;
+    let best = null;
+    let bestLength = -1;
+    for (const [prefix, route] of prefixes) {
+      if (prefix === '/') { if (bestLength < 0) { best = route; bestLength = 0; } continue; }
+      if ((pathname === prefix || pathname.startsWith(prefix + '/')) && prefix.length > bestLength) { best = route; bestLength = prefix.length; }
+    }
+    return best;
+  };
+  const writeFailure = (res, error) => {
+    if (res.writableEnded) return;
+    try {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: { code: 'PLUGIN_ROUTE_FAILED', message: String(error && error.message ? error.message : error) } }));
+      } else {
+        res.end();
+      }
+    } catch {}
+  };
+  const invokeHandler = (handler, req, res) => {
+    try {
+      const result = handler(req, res, localPeer);
+      if (result && typeof result.then === 'function') result.catch((error) => writeFailure(res, error));
+    } catch (error) { writeFailure(res, error); }
+  };
+  const serveResource = async (resource, req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    let body;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      body = Buffer.concat(chunks);
+    }
+    const request = new Request(url.href, { method: req.method, headers: req.headers, body });
+    const response = await resource(request, localPeer);
+    const headers = {};
+    response.headers.forEach((value, key) => { headers[key] = value; });
+    const setCookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
+    if (setCookies.length) headers['set-cookie'] = setCookies;
+    res.writeHead(response.status, headers);
+    if (req.method === 'HEAD' || response.body === null) { res.end(); return; }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    res.end(buffer);
+  };
+  const dispatchRoute = (route, req, res) => {
+    if (route.resource) serveResource(route.resource, req, res).catch((error) => writeFailure(res, error));
+    else invokeHandler(route.handler, req, res);
+  };
+  return {
+    get port() { return listeningPort || undefined; },
+    get host() { return '127.0.0.1'; },
+    get protocol() { return 'http:'; },
+    getOrigin() { if (!listeningPort) throw new Error('webserver: origin read before the listener bound a port'); return `http://127.0.0.1:${listeningPort}`; },
+    register(route) {
+      if (!route || (route.kind !== 'exact' && route.kind !== 'prefix') || !isPath(route.path)) throw new Error('webserver: register requires kind exact|prefix and an absolute pathname');
+      if (typeof route.handler !== 'function' && typeof route.resource !== 'function') throw new Error('webserver: route requires handler or resource');
+      const table = route.kind === 'exact' ? exact : prefixes;
+      const key = route.kind === 'exact' ? route.path : canonicalPath(route.path);
+      if (table.has(key)) throw new Error(`webserver: duplicate ${route.kind} route "${route.path}"`);
+      table.set(key, route);
+      let disposed = false;
+      return () => { if (disposed) return; disposed = true; if (table.get(key) === route) table.delete(key); };
+    },
+    registerUpgrade(route) {
+      if (!route || !isPath(route.path) || typeof route.handler !== 'function') throw new Error('webserver: registerUpgrade requires an absolute pathname and handler');
+      const key = route.path;
+      if (upgrades.has(key)) throw new Error(`webserver: duplicate upgrade route "${route.path}"`);
+      upgrades.set(key, route);
+      let disposed = false;
+      return () => { if (disposed) return; disposed = true; if (upgrades.get(key) === route) upgrades.delete(key); };
+    },
+    registerFallback(entry) {
+      const value = typeof entry === 'function' ? { handler: entry } : entry;
+      if (!value || (typeof value.handler !== 'function' && typeof value.resource !== 'function')) throw new Error('webserver: fallback requires handler or resource');
+      fallback = value;
+      let disposed = false;
+      return () => { if (disposed) return; disposed = true; if (fallback === value) fallback = null; };
+    },
+    tapIndex(transform) {
+      if (typeof transform !== 'function') return () => {};
+      indexTaps.push(transform);
+      return () => { const index = indexTaps.indexOf(transform); if (index >= 0) indexTaps.splice(index, 1); };
+    },
+    async readResource(request, _peer) {
+      const route = matchRoute(new URL(request.url).pathname);
+      if (!route || typeof route.resource !== 'function') return new Response('not found', { status: 404 });
+      return await route.resource(request, localPeer);
+    },
+    handle(req, res) {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      if (url.pathname === '/rpc' || url.pathname === '/llm/stream' || url.pathname === '/health') return false;
+      const route = matchRoute(url.pathname);
+      if (route) { dispatchRoute(route, req, res); return true; }
+      if (fallback) { dispatchRoute(fallback, req, res); return true; }
+      return false;
+    },
+    handleUpgrade(req, socket, head) {
+      const pathname = (req.url || '/').split('?')[0];
+      const route = upgrades.get(pathname);
+      if (!route) return false;
+      try {
+        const result = route.handler(req, socket, head, localPeer);
+        if (result && typeof result.then === 'function') result.catch(() => { try { socket.destroy(); } catch {} });
+      } catch { try { socket.destroy(); } catch {} }
+      return true;
+    },
+    setListeningPort(value) { listeningPort = Number(value) || 0; },
+    _routes() { return { exact: Array.from(exact.keys()), prefixes: Array.from(prefixes.keys()), upgrades: Array.from(upgrades.keys()) }; },
+  };
+}
+const dshGoWebServer = createDshGoWebServer();
+
 function createDshGoUiShims(meta) {
   const noop = () => () => {};
   const slots = {
@@ -2940,11 +3066,7 @@ function createDshGoUiShims(meta) {
     get() { return undefined; },
     list() { return []; },
   };
-  const webServer = new Proxy({
-    route() { return noop(); }, get() { return noop(); }, post() { return noop(); }, put() { return noop(); },
-    delete() { return noop(); }, use() { return noop(); }, register() { return noop(); }, on() { return noop(); },
-    router() { return { get() {}, post() {}, put() {}, delete() {}, use() {} }; },
-  }, { get(target, prop) { if (prop in target) return target[prop]; if (prop === 'then') return undefined; return noop(); } });
+  const webServer = dshGoWebServer;
   const connection = new Proxy({
     authentication: { required: false, token: 'eta-sidecar' },
     user: { id: 'local', name: 'Eta' },
@@ -10144,6 +10266,7 @@ async function dshGoHook(params = {}) {
 
 const server = http.createServer((req, res) => {
   const pathname = (req.url || '').split('?')[0];
+  if (dshGoWebServer.handle(req, res)) return;
   if (req.method === 'GET' && pathname === '/health') {
     send(res, 200, {
       ok: true,
@@ -10335,6 +10458,11 @@ process.once('exit', shutdownSidecarPty);
 for (const signalName of ['SIGTERM', 'SIGINT']) {
   process.once(signalName, () => { shutdownSidecarPty(); process.exit(0); });
 }
+server.on('upgrade', (req, socket, head) => {
+  if (!dshGoWebServer.handleUpgrade(req, socket, head)) { try { socket.destroy(); } catch {} }
+});
 server.listen(port, '127.0.0.1', () => {
+  const actualPort = server.address() && typeof server.address() === 'object' ? server.address().port : port;
+  dshGoWebServer.setListeningPort(actualPort);
   console.log(`[eta-sidecar] listening on http://127.0.0.1:${port} (protocol 1)`);
 });
