@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.askuser.AgentAskUserCenter
 import io.github.mangi.eta.agent.askuser.AgentAskUserOption
 import io.github.mangi.eta.agent.askuser.AgentAskUserQuestion
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
+import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
@@ -14,9 +15,11 @@ import io.github.mangi.eta.agent.subagent.SubagentSessionStore
 import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.agent.web.WebHttpTransport
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.model.McpServerSetting
+import io.github.mangi.eta.data.repository.McpServerRepository
+import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
-import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
 import io.github.mangi.eta.kernel.EtaSkillCatalog
 import java.io.BufferedInputStream
 import java.io.Closeable
@@ -46,6 +49,12 @@ internal interface EtaSidecarHostCatalog {
     fun listAgents(): List<JSONObject>
     fun readAgent(id: String): JSONObject?
     fun listSessions(): List<JSONObject>
+    /** Eta 主内核已配置的 MCP 服务器（脱敏后的 DSH 形状）；侧车不另存一份配置。 */
+    fun listMcpServers(): List<JSONObject> = emptyList()
+    /** 用 Eta 原生 MCP 运行时刷新/探测一个服务器；失败抛错。 */
+    fun refreshMcpServer(id: String): JSONObject? = null
+    /** 开关 Eta 原生 MCP 服务器；只改 enabled，不触碰凭据。 */
+    fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = false
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
     fun searchWeb(params: JSONObject): JSONObject? = null
     fun fetchWeb(params: JSONObject): JSONObject? = null
@@ -183,6 +192,110 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         }
     }.getOrDefault(emptyList())
 
+    override fun listMcpServers(): List<JSONObject> = runCatching {
+        val servers = runBlocking { McpServerRepository.servers() }
+        val seen = HashMap<String, Int>()
+        servers.take(MAX_MCP_SERVERS).map { server ->
+            val base = server.name.trim().ifEmpty { "mcp-${server.id.take(8)}" }
+            val occurrence = seen.merge(base, 1, Int::plus) ?: 1
+            val key = if (occurrence == 1) base else "${base.take(28)}-${server.id.take(8)}"
+            mcpServerJson(server, key)
+        }
+    }.getOrDefault(emptyList())
+
+    override fun refreshMcpServer(id: String): JSONObject? {
+        val refreshed = runCatching { runBlocking { McpServerManager.refresh(id) } }.getOrElse { failure ->
+            throw EtaSidecarHostBridgeException("MCP_REFRESH_FAILED", failure.message?.take(240) ?: "MCP server refresh failed")
+        }
+        val tools = JSONArray()
+        refreshed.tools.take(MAX_MCP_PROBE_TOOLS).forEach { tool ->
+            tools.put(JSONObject().put("name", tool.name).put("description", tool.description.take(400)))
+        }
+        return JSONObject()
+            .put("id", refreshed.id)
+            .put("name", refreshed.name)
+            .put("tools", tools)
+            .put("toolCount", refreshed.tools.size)
+            .put("connectedAt", refreshed.lastRefreshedAt ?: System.currentTimeMillis())
+    }
+
+    override fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = runBlocking {
+        val server = McpServerRepository.serverById(id) ?: return@runBlocking false
+        McpServerRepository.update(server.copy(enabled = enabled))
+        true
+    }
+
+    private fun mcpServerJson(server: McpServerSetting, key: String): JSONObject {
+        val entry = JSONObject()
+            .put("transport", if (server.isStdio) "stdio" else "streamable-http")
+            .put("enabled", server.enabled)
+            .put("toolLoading", "eager")
+            .put("startupTimeoutMs", 30000)
+        if (server.isStdio) {
+            val parts = splitCommand(server.command)
+            entry.put("command", parts.firstOrNull() ?: "")
+            entry.put("args", JSONArray(parts.drop(1)))
+            entry.put("cwd", "")
+            entry.put("env", JSONObject())
+        } else {
+            entry.put("url", sanitizeMcpUrl(server.url))
+            val headers = JSONObject()
+            server.customHeaderNames.take(16).forEach { name -> if (name.isNotBlank()) headers.put(name, "***") }
+            entry.put("headers", headers)
+        }
+        val status = when {
+            !server.enabled -> JSONObject().put("state", "disabled")
+            !server.lastSyncError.isNullOrBlank() -> JSONObject()
+                .put("state", "failed")
+                .put("reason", "load")
+                .put("lastError", server.lastSyncError!!.take(400))
+            else -> JSONObject()
+                .put("state", "closed")
+                .put("result", JSONObject().put("closeConfirmed", true))
+        }
+        return JSONObject()
+            .put("key", key)
+            .put("id", server.id)
+            .put("name", server.name)
+            .put("entry", entry)
+            .put("status", status)
+            .put("toolCount", server.activeTools.size)
+            .put("native", true)
+    }
+
+    private fun splitCommand(command: String): List<String> {
+        val text = command.trim()
+        if (text.isEmpty()) return emptyList()
+        val parts = ArrayList<String>()
+        val current = StringBuilder()
+        var quote: Char? = null
+        var escaped = false
+        for (ch in text) {
+            when {
+                escaped -> { current.append(ch); escaped = false }
+                ch == '\\' && quote != '\'' -> escaped = true
+                quote != null && ch == quote -> quote = null
+                quote == null && (ch == '\'' || ch == '"') -> quote = ch
+                quote == null && ch.isWhitespace() -> {
+                    if (current.isNotEmpty()) { parts.add(current.toString()); current.clear() }
+                }
+                else -> current.append(ch)
+            }
+        }
+        if (current.isNotEmpty()) parts.add(current.toString())
+        return parts
+    }
+
+    private fun sanitizeMcpUrl(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        return runCatching {
+            val uri = java.net.URI(text)
+            if (uri.scheme == null || uri.host == null) return@runCatching text.substringBefore('?').substringBefore('#')
+            java.net.URI(uri.scheme, null, uri.host, uri.port, uri.path.orEmpty(), null, null).toString()
+        }.getOrElse { text.substringBefore('?').substringBefore('#') }
+    }
+
     override fun requestApproval(params: JSONObject, pluginId: String): JSONObject? {
         val outcome = AgentApprovalCenter.requestExternal(
             runId = "sidecar:$pluginId",
@@ -313,6 +426,8 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         const val MAX_CHAT_SESSIONS = 16
         const val MAX_CHAT_MESSAGES = 24
         const val MAX_CHAT_MESSAGE_CHARS = 480
+        const val MAX_MCP_SERVERS = 64
+        const val MAX_MCP_PROBE_TOOLS = 128
     }
 }
 
@@ -758,6 +873,19 @@ internal class EtaSidecarHostBridgeDispatcher(
                 catalog.readAgent(id) ?: throw EtaSidecarHostBridgeException("AGENT_NOT_FOUND", "agent $id is not defined")
             }
             "sessions.list" -> JSONArray(catalog.listSessions())
+            "mcp.servers.list" -> JSONArray(catalog.listMcpServers())
+            "mcp.servers.setEnabled" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                val enabled = params.optBoolean("enabled", true)
+                JSONObject().put("updated", catalog.setMcpServerEnabled(id, enabled))
+            }
+            "mcp.servers.refresh" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val id = requireParam(params, "id").take(120)
+                catalog.refreshMcpServer(id)
+                    ?: throw EtaSidecarHostBridgeException("MCP_SERVER_NOT_FOUND", "MCP server is not available")
+            }
             "host.snapshot" -> buildSnapshot()
             "skills.register" -> {
                 val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
@@ -871,11 +999,14 @@ internal class EtaSidecarHostBridgeDispatcher(
         }
         val sessions = JSONArray()
         catalog.listSessions().take(MAX_SNAPSHOT_SESSIONS).forEach { sessions.put(it) }
+        val mcpServers = JSONArray()
+        catalog.listMcpServers().take(MAX_SNAPSHOT_MCP_SERVERS).forEach { mcpServers.put(it) }
         return JSONObject()
             .put("host", catalog.hostInfo())
             .put("skills", skills)
             .put("agents", agents)
             .put("sessions", sessions)
+            .put("mcpServers", mcpServers)
     }
 
     private fun requireAuthorized(ownerId: String?, pluginId: String?, capability: String): Pair<String, String> {
@@ -904,6 +1035,7 @@ internal class EtaSidecarHostBridgeDispatcher(
         private const val MAX_SNAPSHOT_AGENTS = 32
         private const val MAX_SNAPSHOT_AGENT_PROMPT = 4_000
         private const val MAX_SNAPSHOT_SESSIONS = 64
+        private const val MAX_SNAPSHOT_MCP_SERVERS = 64
         private val METHOD_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9._-]{0,63}$")
 
         private fun failureJson(code: String, message: String): JSONObject = JSONObject()

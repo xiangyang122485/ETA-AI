@@ -47,6 +47,25 @@ class EtaSidecarHostBridgeTest {
             JSONObject().put("id", "sub-1").put("agentId", "explore").put("running", true),
         )
 
+        override fun listMcpServers(): List<JSONObject> = listOf(
+            JSONObject()
+                .put("key", "native-mcp")
+                .put("id", "mcp-1")
+                .put("name", "native-mcp")
+                .put("entry", JSONObject().put("transport", "streamable-http").put("url", "https://example.com/mcp").put("enabled", true))
+                .put("status", JSONObject().put("state", "closed").put("result", JSONObject().put("closeConfirmed", true)))
+                .put("native", true),
+        )
+
+        override fun refreshMcpServer(id: String): JSONObject? = if (id == "mcp-1") JSONObject()
+            .put("id", id)
+            .put("name", "native-mcp")
+            .put("tools", JSONArray().put(JSONObject().put("name", "echo")))
+            .put("toolCount", 1)
+        else null
+
+        override fun setMcpServerEnabled(id: String, enabled: Boolean): Boolean = id == "mcp-1"
+
         override fun searchWeb(params: JSONObject): JSONObject = JSONObject()
             .put("ok", true)
             .put("query", params.optString("query"))
@@ -94,6 +113,8 @@ class EtaSidecarHostBridgeTest {
         assertEquals("# 内置技能正文", result.getJSONArray("skills").getJSONObject(0).getString("body"))
         assertEquals("你是探查代理", result.getJSONArray("agents").getJSONObject(0).getString("prompt"))
         assertEquals("sub-1", result.getJSONArray("sessions").getJSONObject(0).getString("id"))
+        assertEquals("native-mcp", result.getJSONArray("mcpServers").getJSONObject(0).getString("key"))
+        assertEquals("https://example.com/mcp", result.getJSONArray("mcpServers").getJSONObject(0).getJSONObject("entry").getString("url"))
 
         val registerSkill = JSONObject(
             dispatcher.handle(
@@ -342,6 +363,33 @@ class EtaSidecarHostBridgeTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun `native MCP management is exposed through host routes without sidecar storage`() {
+        val list = JSONObject(dispatcher.handle("mcp.servers.list", JSONObject(), null, null))
+        assertTrue(list.toString(), list.getBoolean("ok"))
+        assertEquals("mcp-1", list.getJSONArray("result").getJSONObject(0).getString("id"))
+
+        val refresh = JSONObject(
+            dispatcher.handle("mcp.servers.refresh", JSONObject().put("id", "mcp-1"), "demo.plugin", "owner.demo"),
+        )
+        assertTrue(refresh.toString(), refresh.getBoolean("ok"))
+        assertEquals("echo", refresh.getJSONObject("result").getJSONArray("tools").getJSONObject(0).getString("name"))
+
+        val toggle = JSONObject(
+            dispatcher.handle(
+                "mcp.servers.setEnabled",
+                JSONObject().put("id", "mcp-1").put("enabled", false),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(toggle.getJSONObject("result").getBoolean("updated"))
+
+        val denied = JSONObject(dispatcher.handle("mcp.servers.refresh", JSONObject().put("id", "mcp-1"), null, null))
+        assertFalse(denied.getBoolean("ok"))
+        assertEquals("HOST_CALL_FORBIDDEN", denied.getJSONObject("error").getString("code"))
     }
 
     @Test

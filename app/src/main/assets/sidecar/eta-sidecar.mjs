@@ -1819,6 +1819,7 @@ function createHostStore() {
     hostSkills: new Map(),
     hostAgents: new Map(),
     hostSessions: new Map(),
+    hostMcpServers: new Map(),
     jobs: null,
     subprocess: null,
     counter: 0,
@@ -1871,6 +1872,7 @@ function resetHostStore() {
   pluginHostStore.hostSkills.clear();
   pluginHostStore.hostAgents.clear();
   pluginHostStore.hostSessions.clear();
+  pluginHostStore.hostMcpServers.clear();
   if (pluginHostStore.jobs) pluginHostStore.jobs.clear();
   pluginHostStore.counter = 0;
 }
@@ -3298,17 +3300,45 @@ function mcpRenderToolResult(_args, value) {
   if (blocks.length === 0) blocks.push({ type: 'text', text: mcpResultText(value) });
   return blocks;
 }
-function createDshMcpManagerService(toolsFacade, trackDisposer) {
+function createDshMcpManagerService(toolsFacade, trackDisposer, meta) {
   const records = new Map();
   const watchers = new Set();
+  const configWatchers = new Set();
   let disposed = false;
-  const notify = () => { for (const wake of Array.from(watchers)) { try { wake(); } catch {} } };
-  const snapshotList = () => Array.from(records.values()).map((record) => ({
-    name: record.name,
+  const notify = () => {
+    for (const wake of Array.from(watchers)) { try { wake(); } catch {} }
+    for (const listener of Array.from(configWatchers)) { try { listener(); } catch {} }
+  };
+  const nativeRecords = () => {
+    const map = pluginHostStore && pluginHostStore.hostMcpServers;
+    if (!map || typeof map.values !== 'function') return [];
+    return Array.from(map.values()).map((record) => JSON.parse(JSON.stringify(record)));
+  };
+  const nativeView = (record) => ({
+    name: record.key,
     configured: true,
-    status: { ...record.status },
+    status: record.status && typeof record.status === 'object' ? { ...record.status } : { state: 'closed', result: { closeConfirmed: true } },
     authorization: null,
-  }));
+  });
+  const snapshotList = () => {
+    const native = nativeRecords().filter((record) => record && typeof record.key === 'string' && record.key && !records.has(record.key)).map(nativeView);
+    const local = Array.from(records.values()).map((record) => ({
+      name: record.name,
+      configured: true,
+      status: { ...record.status },
+      authorization: null,
+    }));
+    return [...native, ...local];
+  };
+  const configServersNow = () => {
+    const out = {};
+    for (const record of nativeRecords()) {
+      if (!record || typeof record.key !== 'string' || !record.key) continue;
+      out[record.key] = record.entry && typeof record.entry === 'object' ? JSON.parse(JSON.stringify(record.entry)) : { transport: 'streamable-http', enabled: false };
+    }
+    for (const record of records.values()) out[record.name] = JSON.parse(JSON.stringify(record.entry));
+    return out;
+  };
   const setStatus = (record, status) => { record.status = status; notify(); };
   const clearTools = (record) => {
     for (const dispose of record.disposers.splice(0)) { try { dispose(); } catch {} }
@@ -3397,7 +3427,13 @@ function createDshMcpManagerService(toolsFacade, trackDisposer) {
   };
   const manager = {
     list() { return snapshotList(); },
-    get(name) { const record = records.get(String(name || '')); return record ? { name: record.name, configured: true, status: { ...record.status }, authorization: null } : undefined; },
+    get(name) {
+      const key = String(name || '');
+      const record = records.get(key);
+      if (record) return { name: record.name, configured: true, status: { ...record.status }, authorization: null };
+      const native = nativeRecords().find((item) => item && item.key === key);
+      return native ? nativeView(native) : undefined;
+    },
     servers() { return snapshotList(); },
     async whenSettled(signal) {
       const pending = [];
@@ -3409,7 +3445,7 @@ function createDshMcpManagerService(toolsFacade, trackDisposer) {
       if (disposed) throw codedError('MCP_MANAGER_DISPOSED', 'mcp-manager: the manager is disposed');
       const serverName = String(name || '');
       if (!/^[A-Za-z0-9_-]{1,32}$/.test(serverName)) throw codedError('MCP_SERVER_NAME_INVALID', 'MCP server name must match [A-Za-z0-9_-]{1,32}: ' + serverName);
-      if (records.has(serverName)) throw codedError('MCP_SERVER_DUPLICATE', 'mcp-manager: server "' + serverName + '" is already configured or registered');
+      if (records.has(serverName) || nativeRecords().some((record) => record && record.key === serverName)) throw codedError('MCP_SERVER_DUPLICATE', 'mcp-manager: server "' + serverName + '" is already configured or registered');
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw codedError('MCP_SERVER_ENTRY_INVALID', 'MCP server entry must be an object');
       const copy = JSON.parse(JSON.stringify(entry));
       copy.enabled = true;
@@ -3423,17 +3459,33 @@ function createDshMcpManagerService(toolsFacade, trackDisposer) {
       return () => { if (removed) return; removed = true; disposeRecord(serverName); };
     },
     async restart(name) {
-      const record = records.get(String(name || ''));
-      if (!record) throw codedError('MCP_SERVER_NOT_FOUND', 'unknown MCP server: ' + String(name || ''));
-      record.connectPromise = null;
-      record.generation++;
-      clearTools(record);
-      closeClient(record);
-      await startConnect(record);
+      const key = String(name || '');
+      const record = records.get(key);
+      if (record) {
+        record.connectPromise = null;
+        record.generation++;
+        clearTools(record);
+        closeClient(record);
+        await startConnect(record);
+        return;
+      }
+      const native = nativeRecords().find((item) => item && item.key === key);
+      if (!native) throw codedError('MCP_SERVER_NOT_FOUND', 'unknown MCP server: ' + key);
+      await refreshNativeMcp(native);
     },
     async probe(name, options = {}) {
-      const record = records.get(String(name || ''));
-      if (!record) return { ok: false, error: { message: 'unknown MCP server: ' + String(name || '') } };
+      const key = String(name || '');
+      const record = records.get(key);
+      if (!record) {
+        const native = nativeRecords().find((item) => item && item.key === key);
+        if (!native) return { ok: false, error: { message: 'unknown MCP server: ' + key } };
+        try {
+          const refreshed = await refreshNativeMcp(native);
+          return { ok: true, serverInfo: { name: native.name || native.key }, tools: (refreshed.tools || []).map((tool) => tool && tool.name).filter(Boolean) };
+        } catch (error) {
+          return { ok: false, error: { message: String(error && error.message ? error.message : error).slice(0, 800) } };
+        }
+      }
       if (record.status && record.status.state === 'connected' && record.client) return { ok: true, serverInfo: record.serverInfo || {}, tools: record.tools.map((tool) => tool && tool.name).filter(Boolean) };
       try {
         if (record.connectPromise) await record.connectPromise;
@@ -3459,7 +3511,33 @@ function createDshMcpManagerService(toolsFacade, trackDisposer) {
       }
     },
   };
-  manager.config = { servers: { get() { return {}; } } };
+  const refreshNativeMcp = async (native) => {
+    if (!hostCallbackUrl()) throw codedError('HOST_CALL_UNAVAILABLE', 'Eta host binding is not connected');
+    const result = await callHostBridge('mcp.servers.refresh', { id: native.id }, meta, 120000);
+    const map = pluginHostStore && pluginHostStore.hostMcpServers;
+    if (map && map.get(native.key)) {
+      const current = map.get(native.key);
+      if (current && current.status && current.status.state === 'disabled') {
+        map.set(native.key, { ...current, status: { state: 'disabled' } });
+      } else {
+        map.set(native.key, { ...current, status: { state: 'closed', result: { closeConfirmed: true } } });
+      }
+      notify();
+    }
+    return result && typeof result === 'object' ? result : {};
+  };
+  manager.config = {
+    servers: {
+      get() { return configServersNow(); },
+      subscribe(listener) {
+        if (typeof listener !== 'function') return () => {};
+        configWatchers.add(listener);
+        return () => configWatchers.delete(listener);
+      },
+      watch(listener) { return this.subscribe(listener); },
+      onChange(listener) { return this.subscribe(listener); },
+    },
+  };
   trackDisposer(() => {
     disposed = true;
     for (const name of Array.from(records.keys())) disposeRecord(name);
@@ -7160,7 +7238,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     };
   })();
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: createDshMcpManagerService(toolsFacade, track), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: createDshMcpManagerService(toolsFacade, track, meta), pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -7233,6 +7311,7 @@ async function hydrateHostCatalog() {
     store.hostSkills.clear();
     store.hostAgents.clear();
     store.hostSessions.clear();
+    store.hostMcpServers.clear();
     const skills = snapshot && Array.isArray(snapshot.skills) ? snapshot.skills.slice(0, 64) : [];
     for (const skill of skills) {
       if (!skill || typeof skill !== 'object') continue;
@@ -7253,6 +7332,13 @@ async function hydrateHostCatalog() {
       const id = typeof session.id === 'string' && session.id.trim() ? session.id.trim().slice(0, 120) : '';
       if (!id) continue;
       store.hostSessions.set(id, JSON.parse(JSON.stringify(session)));
+    }
+    const mcpServers = snapshot && Array.isArray(snapshot.mcpServers) ? snapshot.mcpServers.slice(0, 64) : [];
+    for (const server of mcpServers) {
+      if (!server || typeof server !== 'object') continue;
+      const key = typeof server.key === 'string' && server.key.trim() ? server.key.trim().slice(0, 120) : '';
+      if (!key) continue;
+      store.hostMcpServers.set(key, JSON.parse(JSON.stringify(server)));
     }
   } catch (error) {
     console.warn(`[eta-sidecar] 宿主目录同步失败 (${error && error.code ? error.code : 'HOST_CALL_FAILED'}): ${String(error && error.message ? error.message : error).slice(0, 160)}`);
