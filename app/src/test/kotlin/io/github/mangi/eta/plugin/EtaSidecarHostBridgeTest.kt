@@ -58,6 +58,19 @@ class EtaSidecarHostBridgeTest {
             .put("http_status", 200)
             .put("text", "host fetched")
             .put("truncated", false)
+
+        override fun requestApproval(params: JSONObject, pluginId: String): JSONObject = JSONObject()
+            .put("outcome", "allowed-once")
+            .put("toolName", params.optString("toolName"))
+            .put("pluginId", pluginId)
+
+        override fun cancelApproval(id: String): Boolean = id == "ap-cancel"
+
+        override fun requestUserInteraction(params: JSONObject, pluginId: String): JSONObject = JSONObject()
+            .put("status", "answered")
+            .put("answers", JSONArray().put(JSONObject().put("id", "q1").put("selected", JSONArray().put("A"))))
+
+        override fun cancelUserInteraction(id: String): Boolean = id == "uq-cancel"
     }
 
     private val dispatcher = EtaSidecarHostBridgeDispatcher(
@@ -329,6 +342,41 @@ class EtaSidecarHostBridgeTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun `approval and user interaction bridge require authorization and forward to host`() {
+        val approval = JSONObject(
+            dispatcher.handle(
+                "approval.request",
+                JSONObject().put("id", "ap-1").put("toolName", "write_file").put("reason", "需要确认"),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(approval.toString(), approval.getBoolean("ok"))
+        assertEquals("allowed-once", approval.getJSONObject("result").getString("outcome"))
+
+        val ask = JSONObject(
+            dispatcher.handle(
+                "userInteraction.ask",
+                JSONObject().put("id", "uq-1").put("questions", JSONArray().put(JSONObject().put("id", "q1").put("question", "选择"))),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(ask.toString(), ask.getBoolean("ok"))
+        assertEquals("answered", ask.getJSONObject("result").getString("status"))
+        assertEquals("A", ask.getJSONObject("result").getJSONArray("answers").getJSONObject(0).getJSONArray("selected").getString(0))
+
+        val denied = JSONObject(dispatcher.handle("approval.request", JSONObject().put("id", "ap-1"), null, null))
+        assertFalse(denied.getBoolean("ok"))
+        assertEquals("HOST_CALL_FORBIDDEN", denied.getJSONObject("error").getString("code"))
+
+        val cancels = JSONObject(dispatcher.handle("approval.cancel", JSONObject().put("id", "ap-cancel"), "demo.plugin", "owner.demo"))
+        assertTrue(cancels.getJSONObject("result").getBoolean("cancelled"))
+        val questionCancel = JSONObject(dispatcher.handle("userInteraction.cancel", JSONObject().put("id", "uq-cancel"), "demo.plugin", "owner.demo"))
+        assertTrue(questionCancel.getJSONObject("result").getBoolean("cancelled"))
     }
 
     @Test

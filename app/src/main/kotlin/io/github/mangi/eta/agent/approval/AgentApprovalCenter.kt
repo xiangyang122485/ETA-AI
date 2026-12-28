@@ -559,6 +559,40 @@ internal object AgentApprovalCenter {
         }
     }
 
+    /**
+     * 侧车插件（DSH `ctx.approval`）经宿主桥接发起的审批：复用聊天里的同一张审批卡，
+     * 等待结果按四态闭集返回。超时/取消由侧车 AbortSignal 或宿主回答驱动。
+     */
+    fun requestExternal(
+        runId: String,
+        toolName: String,
+        detail: String,
+        requestId: String? = null,
+        isCancelled: () -> Boolean = { false },
+    ): AgentApprovalOutcome {
+        val normalizedId = requestId?.trim()?.takeIf { it.matches(EXTERNAL_ID_PATTERN) }
+        val uniqueId = normalizedId?.takeIf { candidate -> lock.withLock { _pending.value.none { it.id == candidate } } }
+            ?: UUID.randomUUID().toString()
+        val request = AgentApprovalRequest(
+            id = uniqueId,
+            runId = runId.take(120),
+            toolName = toolName.trim().take(120).ifEmpty { "plugin-action" },
+            category = AgentApprovalCategory.EXTERNAL_ACTION,
+            detail = detail.trim().take(MAX_EXTERNAL_DETAIL_CHARS).ifEmpty { "插件请求执行需要确认的操作。" },
+            createdAt = System.currentTimeMillis(),
+        )
+        AndroidAgentLogger.info("External approval requested: id=${request.id}, tool=${request.toolName}, run=${request.runId}")
+        return await(request, isCancelled)
+    }
+
+    /** 侧车客户端超时/断开时撤回自己的审批，避免 UI 上残留无人领取的卡。 */
+    fun cancelExternal(id: String): Boolean = lock.withLock {
+        if (_pending.value.none { it.id == id } || id in decisions) return false
+        decisions[id] = AgentApprovalOutcome.CANCELLED
+        answered.signalAll()
+        true
+    }
+
     /** 用户点了"允许/拒绝"。同一 id 只认第一次答复。 */
     fun answer(id: String, allow: Boolean) {
         AndroidAgentLogger.info("Agent approval answered: id=$id, allow=$allow")
@@ -611,4 +645,6 @@ internal object AgentApprovalCenter {
 
     private const val MAX_MODEL_ACTION_CHARS = 200
     private const val MAX_ASSISTANCE_DETAIL_CHARS = 400
+    private const val MAX_EXTERNAL_DETAIL_CHARS = 4000
+    private val EXTERNAL_ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{3,79}$")
 }

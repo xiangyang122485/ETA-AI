@@ -4456,11 +4456,72 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     setHost() { return Promise.resolve(); },
   };
   const userInteractionService = {
-    ask() {
-      const error = new Error('user interaction is unavailable: no Eta host binding is connected for this plugin');
-      error.name = 'UserInteractionError';
-      error.code = 'ASK_UNAVAILABLE';
-      return Promise.reject(error);
+    async ask(request = {}) {
+      const makeQuestionError = (message, code, legacyName) => {
+        const error = new Error(message);
+        error.name = legacyName ? 'UserInteractionError' : 'UserQuestionError';
+        error.code = code;
+        return error;
+      };
+      if (!hostCallbackUrl()) {
+        throw makeQuestionError('user interaction is unavailable: no Eta host binding is connected for this plugin', 'ASK_UNAVAILABLE', true);
+      }
+      const signal = request && request.signal;
+      if (signal && signal.aborted) throw makeQuestionError('user question aborted', 'ASK_ABORTED');
+      const rawQuestions = Array.isArray(request && request.questions) ? request.questions : [];
+      const questions = rawQuestions.slice(0, 8).map((item, index) => {
+        const source = item && typeof item === 'object' ? item : {};
+        const options = Array.isArray(source.options) ? source.options.slice(0, 8).map((option) => {
+          if (typeof option === 'string') return { label: option.slice(0, 120) };
+          const opt = option && typeof option === 'object' ? option : {};
+          return {
+            label: String(opt.label || '').slice(0, 120),
+            ...(typeof opt.description === 'string' && opt.description ? { description: opt.description.slice(0, 400) } : {}),
+          };
+        }).filter((option) => option.label) : [];
+        return {
+          id: String(source.id || ('q' + (index + 1))).slice(0, 80),
+          question: String(source.question || '').slice(0, 1200),
+          ...(typeof source.detail === 'string' && source.detail ? { detail: source.detail.slice(0, 4000) } : {}),
+          ...(typeof source.header === 'string' && source.header ? { header: source.header.slice(0, 120) } : {}),
+          ...(options.length ? { options } : {}),
+          ...(source.multiSelect ? { multiSelect: true } : {}),
+        };
+      }).filter((item) => item.question);
+      if (questions.length === 0) throw makeQuestionError('ask_user_question requires at least one question', 'EMPTY_QUESTIONS');
+      const requestId = 'uq-' + crypto.randomBytes(8).toString('hex');
+      let abortResolve;
+      const aborted = new Promise((resolve) => { abortResolve = resolve; });
+      const onAbort = () => {
+        abortResolve({ __aborted: true });
+        callHostBridge('userInteraction.cancel', { id: requestId }, meta, 8000).catch(() => {});
+      };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      try {
+        const bridgeCall = callHostBridge('userInteraction.ask', { id: requestId, questions }, meta, 600000);
+        const raw = await Promise.race([bridgeCall, aborted]);
+        if (raw && raw.__aborted) throw makeQuestionError('user question aborted', 'ASK_ABORTED');
+        if (raw && raw.cancelled) throw makeQuestionError('user question cancelled', 'ASK_ABORTED');
+        if (raw && raw.status === 'timeout') throw makeQuestionError('user question timed out before the user answered', 'ASK_TIMED_OUT');
+        if (raw && raw.status === 'dismissed') return { answers: [] };
+        const answers = Array.isArray(raw && raw.answers) ? raw.answers.slice(0, 8).map((item) => ({
+          id: String(item && item.id !== undefined ? item.id : 'q1').slice(0, 80),
+          selected: Array.isArray(item && item.selected) ? item.selected.slice(0, 8).map((label) => String(label).slice(0, 120)) : [],
+          ...(typeof (item && item.custom) === 'string' && item.custom ? { custom: item.custom.slice(0, 1000) } : {}),
+        })) : [];
+        return { answers };
+      } catch (error) {
+        if (error && error.code === 'HOST_CALL_TIMEOUT') {
+          callHostBridge('userInteraction.cancel', { id: requestId }, meta, 8000).catch(() => {});
+          throw makeQuestionError('user question timed out', 'ASK_TIMED_OUT');
+        }
+        if (error && error.code === 'ASK_UNAVAILABLE') throw error;
+        if (error && (error.code === 'ASK_ABORTED' || error.code === 'ASK_TIMED_OUT' || error.code === 'EMPTY_QUESTIONS')) throw error;
+        if (error && error.code === 'HOST_METHOD_UNKNOWN') throw makeQuestionError('user interaction is unavailable', 'ASK_UNAVAILABLE');
+        throw makeQuestionError('user interaction failed: ' + String(error && error.message ? error.message : error).slice(0, 160), (error && error.code) || 'PROVIDER_ERROR');
+      } finally {
+        if (signal) signal.removeEventListener('abort', onAbort);
+      }
     },
     cancel() {},
   };
@@ -4482,8 +4543,54 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     error.code = code || 'FS_ERROR';
     return error;
   };
+  const isPathInsideRoot = (targetPath, rootPath) => {
+    const rel = path.relative(rootPath, targetPath);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const canonicalForContainment = async (targetPath) => {
+    let current = path.resolve(String(targetPath || ''));
+    const tail = [];
+    for (;;) {
+      try {
+        const real = await fs.promises.realpath(current);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch (error) {
+        if (!error || (error.code !== 'ENOENT' && error.code !== 'ENOTDIR')) throw error;
+        const parent = path.dirname(current);
+        if (parent === current) return path.resolve(String(targetPath || ''));
+        tail.push(path.basename(current));
+        current = parent;
+      }
+    }
+  };
+  const effectiveFsSandboxPolicy = (policy) => {
+    if (policy && typeof policy === 'object' && typeof policy.mode === 'string' && policy.mode) return policy;
+    if (typeof sandboxPolicyService !== 'undefined') return sandboxPolicyService.resolve({});
+    return { mode: permissionState.defaultPreset === 'danger-full-access' ? 'danger-full-access' : 'workspace-write', workspaceRoot: path.resolve(process.cwd()) };
+  };
+  const assertFsWritable = async (target, policy) => {
+    const effective = effectiveFsSandboxPolicy(policy);
+    const mode = effective.mode;
+    if (mode === 'danger-full-access') return effective;
+    const display = target && target.displayPath ? target.displayPath : (target && target.path ? target.path : 'file');
+    if (mode === 'read-only') {
+      throw makeFsError(`[sandbox: file access denied under read-only mode] cannot write "${display}": file access denied under read-only mode`, 'FS_SANDBOX_DENIED');
+    }
+    const roots = [effective.workspaceRoot, ...(Array.isArray(effective.additionalWritableRoots) ? effective.additionalWritableRoots : []), os.tmpdir()]
+      .filter((root) => typeof root === 'string' && path.isAbsolute(root) && !root.includes('\0'));
+    if (roots.length === 0) {
+      throw makeFsError(`[sandbox: file access denied under workspace-write mode] cannot write "${display}": no writable workspace root`, 'FS_SANDBOX_DENIED');
+    }
+    const targetPath = target && target.path ? target.path : (typeof target === 'string' ? target : '');
+    const realTarget = await canonicalForContainment(targetPath);
+    for (const root of roots) {
+      const realRoot = await canonicalForContainment(root);
+      if (isPathInsideRoot(realTarget, realRoot)) return effective;
+    }
+    throw makeFsError(`[sandbox: file access denied under workspace-write mode] cannot write "${display}": file access denied under workspace-write mode`, 'FS_SANDBOX_DENIED');
+  };
   const fsService = {
-    sandboxMode: undefined,
+    get sandboxMode() { return permissionState.defaultPreset === 'danger-full-access' ? 'danger-full-access' : 'workspace-write'; },
     async resolve(inputPath, options) {
       const opts = options || {};
       const cwd = typeof opts.cwd === 'string' && opts.cwd ? opts.cwd : process.cwd();
@@ -4571,7 +4678,8 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       const stream = fs.createReadStream(target.path, { encoding: 'utf8', signal });
       for await (const chunk of stream) yield chunk;
     },
-    async writeText(target, content, intent, signal) {
+    async writeText(target, content, intent, signal, sandboxPolicy) {
+      await assertFsWritable(target, sandboxPolicy);
       let before = null;
       let currentVersion = null;
       try {
@@ -4598,7 +4706,8 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
         throw makeFsError(String(error && error.message ? error.message : error), 'FS_IO_ERROR');
       }
     },
-    async editText(target, edit, expected, signal) {
+    async editText(target, edit, expected, signal, sandboxPolicy) {
+      await assertFsWritable(target, sandboxPolicy);
       let before;
       try { before = await fs.promises.readFile(target.path, { encoding: 'utf8', signal }); }
       catch (error) {
@@ -6575,23 +6684,61 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       if (signal && signal.aborted) return 'cancelled';
       const session = req && ((req.agent && req.agent.session) || req.session);
       if (permissionState.effectiveApproval(session, permissionState.approvalDefaultPolicy) === 'never') return 'rejected';
-      const answer = Promise.resolve()
+      const runFallback = () => Promise.resolve()
         .then(() => pluginEventBus.waterfall(meta.id, 'approval/request', [req, () => Promise.resolve('unavailable')]))
         .then(normalizeApprovalOutcome, () => 'unavailable');
-      if (!signal) return answer;
-      return await new Promise((resolve) => {
-        let settled = false;
-        const finish = (value) => {
-          if (settled) return;
-          settled = true;
-          try { signal.removeEventListener('abort', onAbort); } catch {}
-          resolve(value);
+      const withAbort = (promise) => {
+        if (!signal) return promise;
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            try { signal.removeEventListener('abort', onAbort); } catch {}
+            resolve(value);
+          };
+          const onAbort = () => finish('cancelled');
+          try { signal.addEventListener('abort', onAbort, { once: true }); } catch {}
+          promise.then(finish);
+          if (signal.aborted) finish('cancelled');
+        });
+      };
+      if (hostCallbackUrl()) {
+        const requestId = 'ap-' + crypto.randomBytes(8).toString('hex');
+        const reason = String(req && (req.reason || (req.displayReason && req.displayReason.en) || '') || '').slice(0, 4000);
+        const toolName = String(req && (req.toolName || (req.tool && req.tool.name) || 'plugin-action') || 'plugin-action').slice(0, 160);
+        const callId = req && req.callId !== undefined ? String(req.callId).slice(0, 120) : undefined;
+        let abortResolve;
+        const aborted = new Promise((resolve) => { abortResolve = resolve; });
+        const onAbort = () => {
+          abortResolve({ __aborted: true });
+          callHostBridge('approval.cancel', { id: requestId }, meta, 8000).catch(() => {});
         };
-        const onAbort = () => finish('cancelled');
-        try { signal.addEventListener('abort', onAbort, { once: true }); } catch {}
-        answer.then(finish);
-        if (signal.aborted) finish('cancelled');
-      });
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        try {
+          const bridgeCall = callHostBridge('approval.request', {
+            id: requestId,
+            toolName,
+            reason,
+            ...(callId ? { callId } : {}),
+            ...(session && session.id ? { sessionId: String(session.id).slice(0, 120) } : {}),
+          }, meta, 600000);
+          const raw = await Promise.race([bridgeCall, aborted]);
+          if (raw && raw.__aborted) return 'cancelled';
+          const outcome = raw && normalizeApprovalOutcome(raw.outcome);
+          if (outcome && outcome !== 'unavailable') return outcome;
+        } catch (error) {
+          const code = error && error.code ? error.code : '';
+          if (code === 'HOST_CALL_TIMEOUT') {
+            callHostBridge('approval.cancel', { id: requestId }, meta, 8000).catch(() => {});
+            return 'unavailable';
+          }
+          // Host bridge unavailable/forbidden/unknown method: let plugin-level answerers try.
+        } finally {
+          if (signal) signal.removeEventListener('abort', onAbort);
+        }
+      }
+      return await withAbort(runFallback());
     },
     async ask(req = {}) { return await approvalService.request(req); },
     async decide(req = {}) { return await approvalService.request(req); },
@@ -6789,6 +6936,11 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       const raw = typeof workdir === 'string' && workdir ? workdir : process.cwd();
       return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
     };
+    const currentPolicy = (request) => {
+      if (request && request.sandboxPolicy && typeof request.sandboxPolicy === 'object') return request.sandboxPolicy;
+      if (typeof sandboxPolicyService !== 'undefined') return sandboxPolicyService.resolve({});
+      return { mode: permissionState.defaultPreset === 'danger-full-access' ? 'danger-full-access' : 'workspace-write', workspaceRoot: path.resolve(process.cwd()) };
+    };
     const resolve = (request) => {
       const req = request || {};
       if (typeof req.command !== 'string' || !req.command.trim()) throw codedError('SHELL_COMMAND_INVALID', 'command is required');
@@ -6804,7 +6956,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
         ...(req.stdin !== undefined ? { stdin: String(req.stdin) } : {}),
         ...(req.env && typeof req.env === 'object' ? { env: Object.assign({}, req.env) } : {}),
         ...(req.dshEnv && typeof req.dshEnv === 'object' ? { dshEnv: Object.assign({}, req.dshEnv) } : {}),
-        sandboxPolicy: req.sandboxPolicy,
+        sandboxPolicy: currentPolicy(req),
       };
     };
     const execute = async (rawSpec) => {
@@ -6836,6 +6988,27 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       };
       const outText = () => Buffer.concat(outChunks).toString('utf8');
       const errText = () => Buffer.concat(errChunks).toString('utf8');
+      const policy = spec.sandboxPolicy && typeof spec.sandboxPolicy === 'object' ? spec.sandboxPolicy : null;
+      const sandboxMode = policy && validSandboxMode(policy.mode) ? policy.mode : undefined;
+      const sandboxInfo = sandboxMode ? { mode: sandboxMode, denied: false, enforcement: 'partial' } : undefined;
+      let sandboxDenial = '';
+      if (sandboxMode === 'read-only') {
+        sandboxDenial = '[sandbox: file access denied under read-only mode] shell commands are disabled in read-only mode';
+      } else if (sandboxMode === 'workspace-write') {
+        try {
+          const roots = [policy.workspaceRoot, ...(Array.isArray(policy.additionalWritableRoots) ? policy.additionalWritableRoots : []), os.tmpdir()]
+            .filter((root) => typeof root === 'string' && path.isAbsolute(root) && !root.includes('\0'));
+          const realWorkdir = await canonicalForContainment(spec.workdir);
+          let contained = false;
+          for (const root of roots) {
+            const realRoot = await canonicalForContainment(root);
+            if (isPathInsideRoot(realWorkdir, realRoot)) { contained = true; break; }
+          }
+          if (!contained) sandboxDenial = `[sandbox: file access denied under workspace-write mode] workdir "${spec.workdir}" is outside the writable workspace`;
+        } catch (error) {
+          sandboxDenial = `[sandbox: file access denied under workspace-write mode] cannot verify workdir: ${String(error && error.message ? error.message : error).slice(0, 120)}`;
+        }
+      }
       let child = null;
       let status = 'running';
       let exitCode = null;
@@ -6876,9 +7049,22 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
           timeoutMs: spec.timeoutMs,
           stdout: { text: outText(), truncated: outTruncated },
           stderr: { text: errText(), truncated: errTruncated },
+          ...(sandboxInfo ? { sandbox: { ...sandboxInfo, denied: sandboxInfo.denied || Boolean(sandboxDenial) } } : {}),
         });
         resolveDone();
       };
+      if (sandboxDenial) {
+        spawnError = codedError('SHELL_SANDBOX_DENIED', sandboxDenial);
+        status = 'killed';
+        appendChunk(errChunks, Buffer.from(sandboxDenial + '\n'), errCap, () => { errTruncated = true; });
+        queueMicrotask(finish);
+        return {
+          get status() { return status; }, get exitCode() { return exitCode; }, get signal() { return signalName; },
+          sandbox: { ...sandboxInfo, denied: true }, done, readOutput() { return { delta: sandboxDenial + '\n', lossy: false }; },
+          observed: { stdout: { readFrom(offset = 0) { return { text: outText().slice(Math.max(0, Number(offset) || 0)), lossy: false }; } }, stderr: { readFrom(offset = 0) { return { text: errText().slice(Math.max(0, Number(offset) || 0)), lossy: false }; } } },
+          kill() { return false; }, result() { return resultPromise; },
+        };
+      }
       try {
         child = spawn('bash', ['-c', spec.command], { cwd: spec.workdir, env, stdio: ['pipe', 'pipe', 'pipe'] });
       } catch (error) {
@@ -6888,7 +7074,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
         queueMicrotask(finish);
         const handleFromError = {
           get status() { return status; }, get exitCode() { return exitCode; }, get signal() { return signalName; },
-          sandbox: undefined, done, readOutput() { return { delta: '', lossy: false }; },
+          sandbox: sandboxInfo, done, readOutput() { return { delta: '', lossy: false }; },
           observed: { stdout: { readFrom(offset = 0) { const text = outText(); return { text: text.slice(Math.max(0, Number(offset) || 0)), lossy: outTruncated }; } }, stderr: { readFrom(offset = 0) { const text = errText(); return { text: text.slice(Math.max(0, Number(offset) || 0)), lossy: errTruncated }; } } },
           kill() { return false; }, result() { return resultPromise; },
         };
@@ -6923,7 +7109,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
         get status() { return status; },
         get exitCode() { return exitCode; },
         get signal() { return signalName; },
-        sandbox: undefined,
+        sandbox: sandboxInfo,
         done,
         readOutput() {
           const currentOut = outText();
@@ -6947,7 +7133,7 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
       return handle;
     };
     return {
-      sandboxMode: undefined,
+      get sandboxMode() { return permissionState.defaultPreset === 'danger-full-access' ? 'danger-full-access' : 'workspace-write'; },
       program: Object.freeze({ dialect: 'bash', executable: 'bash' }),
       resolve,
       execute,
@@ -7009,7 +7195,7 @@ async function callHostBridge(method, params, originMeta, timeoutMs) {
   }
   const payload = params === undefined ? {} : params;
   const controller = new AbortController();
-  const bridgeTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(120000, timeoutMs) : 8000;
+  const bridgeTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(600000, timeoutMs) : 8000;
   const timer = setTimeout(() => controller.abort(), bridgeTimeout);
   try {
     const response = await fetch(endpoint, {

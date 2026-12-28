@@ -1,6 +1,11 @@
 package io.github.mangi.eta.plugin
 
 import android.content.Context
+import io.github.mangi.eta.agent.approval.AgentApprovalCenter
+import io.github.mangi.eta.agent.approval.AgentApprovalOutcome
+import io.github.mangi.eta.agent.askuser.AgentAskUserCenter
+import io.github.mangi.eta.agent.askuser.AgentAskUserOption
+import io.github.mangi.eta.agent.askuser.AgentAskUserQuestion
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.subagent.SubagentProfile
@@ -8,6 +13,7 @@ import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.agent.subagent.SubagentSessionStore
 import io.github.mangi.eta.agent.web.AgentWebTools
 import io.github.mangi.eta.agent.web.WebHttpTransport
+import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
 import io.github.mangi.eta.data.repository.WebToolsSettingsRepository
@@ -43,6 +49,12 @@ internal interface EtaSidecarHostCatalog {
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
     fun searchWeb(params: JSONObject): JSONObject? = null
     fun fetchWeb(params: JSONObject): JSONObject? = null
+    /** 宿主原生审批弹窗；null 表示当前宿主不可用。 */
+    fun requestApproval(params: JSONObject, pluginId: String): JSONObject? = null
+    fun cancelApproval(id: String): Boolean = false
+    /** 宿主原生提问弹窗；null 表示当前宿主不可用。 */
+    fun requestUserInteraction(params: JSONObject, pluginId: String): JSONObject? = null
+    fun cancelUserInteraction(id: String): Boolean = false
 }
 
 internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatalog {
@@ -113,17 +125,147 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
             .put("source", "eta")
     }.getOrNull()
 
-    override fun listSessions(): List<JSONObject> = runCatching {
-        SubagentSessionStore.activeSummaries().take(MAX_CATALOG_ITEMS).map { session ->
-            JSONObject()
-                .put("id", session.subagentId)
-                .put("agentId", session.agentId ?: JSONObject.NULL)
-                .put("sessionScopeKey", session.sessionScopeKey)
-                .put("parentRunId", session.parentRunId)
-                .put("running", session.running)
-                .put("source", "eta-subagent")
+    override fun listSessions(): List<JSONObject> {
+        val subagents = runCatching {
+            SubagentSessionStore.activeSummaries().take(MAX_CATALOG_ITEMS).map { session ->
+                JSONObject()
+                    .put("id", session.subagentId)
+                    .put("agentId", session.agentId ?: JSONObject.NULL)
+                    .put("sessionScopeKey", session.sessionScopeKey)
+                    .put("parentRunId", session.parentRunId)
+                    .put("running", session.running)
+                    .put("source", "eta-subagent")
+            }
+        }.getOrDefault(emptyList())
+        val chats = mainChatSessions().take((MAX_CATALOG_ITEMS - subagents.size).coerceAtLeast(0))
+        return subagents + chats
+    }
+
+    /**
+     * 把 Eta 主聊天的最近会话镜像给侧车（只读）。每个会话附带有限的 user/assistant 事件，
+     * 让 DSH 插件的 sessions / sessionQuery / sessionData 能读到真实历史，而不是只看到空目录。
+     */
+    private fun mainChatSessions(): List<JSONObject> = runCatching {
+        val dao = EtaDatabase.get(app).conversationDao()
+        runBlocking {
+            val rows = dao.conversationMetadataPage(MAX_CHAT_SESSIONS, 0)
+            rows.map { meta ->
+                val messages = runCatching { dao.legacyMessageRowsPage(meta.id, MAX_CHAT_MESSAGES, 0) }.getOrDefault(emptyList())
+                val events = JSONArray()
+                for (message in messages) {
+                    val text = message.content.trim().take(MAX_CHAT_MESSAGE_CHARS)
+                    if (text.isEmpty()) continue
+                    val type = when (message.type) {
+                        "user" -> "user/message"
+                        "assistant" -> "assistant/message"
+                        else -> "message"
+                    }
+                    events.put(
+                        JSONObject()
+                            .put("type", type)
+                            .put("seq", events.length() + 1)
+                            .put("time", meta.updatedAt)
+                            .put("data", JSONObject().put("content", text).put("text", text).put("messageType", message.type)),
+                    )
+                }
+                JSONObject()
+                    .put("id", "eta-chat:${meta.id}")
+                    .put("title", meta.title.take(200))
+                    .put("source", "eta-chat")
+                    .put("createdAt", meta.createdAt)
+                    .put("updatedAt", meta.updatedAt)
+                    .put("meta", JSONObject()
+                        .put("cwd", app.filesDir.absolutePath)
+                        .put("createdAt", meta.createdAt)
+                        .put("origin", "eta-chat"))
+                    .put("events", events)
+            }
         }
     }.getOrDefault(emptyList())
+
+    override fun requestApproval(params: JSONObject, pluginId: String): JSONObject? {
+        val outcome = AgentApprovalCenter.requestExternal(
+            runId = "sidecar:$pluginId",
+            toolName = params.optString("toolName", "plugin-action"),
+            detail = buildApprovalDetail(params),
+            requestId = params.optString("id").takeIf { it.isNotBlank() },
+        )
+        val normalized = when (outcome) {
+            AgentApprovalOutcome.ALLOW -> "allowed-once"
+            AgentApprovalOutcome.DENY -> "rejected"
+            AgentApprovalOutcome.CANCELLED -> "cancelled"
+            AgentApprovalOutcome.NOT_ANSWERED -> "unavailable"
+        }
+        return JSONObject().put("outcome", normalized)
+    }
+
+    private fun buildApprovalDetail(params: JSONObject): String = buildString {
+        val reason = params.optString("reason").trim()
+        if (reason.isNotEmpty()) append(reason) else append("插件请求执行需要确认的操作。")
+    }
+
+    override fun cancelApproval(id: String): Boolean = AgentApprovalCenter.cancelExternal(id)
+
+    override fun requestUserInteraction(params: JSONObject, pluginId: String): JSONObject? {
+        val requestId = params.optString("id").takeIf { it.isNotBlank() }
+        val rawQuestions = params.optJSONArray("questions") ?: JSONArray()
+        val ids = ArrayList<String>()
+        val questions = ArrayList<AgentAskUserQuestion>()
+        for (index in 0 until minOf(rawQuestions.length(), 8)) {
+            val item = rawQuestions.optJSONObject(index) ?: continue
+            val id = item.optString("id").trim().ifEmpty { "q${index + 1}" }.take(80)
+            val question = item.optString("question").trim()
+            if (question.isEmpty()) continue
+            val detail = item.optString("detail").trim()
+            val header = item.optString("header").trim()
+            val text = buildString {
+                if (header.isNotEmpty()) append("[").append(header).append("]\n")
+                append(question)
+                if (detail.isNotEmpty()) append("\n\n").append(detail)
+            }.take(1600)
+            val rawOptions = item.optJSONArray("options") ?: JSONArray()
+            val options = ArrayList<AgentAskUserOption>()
+            for (optionIndex in 0 until minOf(rawOptions.length(), 8)) {
+                val option = rawOptions.opt(optionIndex)
+                val label = when (option) {
+                    is JSONObject -> option.optString("label")
+                    is String -> option
+                    else -> ""
+                }.trim().take(80)
+                if (label.isEmpty()) continue
+                val description = (option as? JSONObject)?.optString("description").orEmpty().trim().take(200)
+                if (options.none { it.label == label }) options.add(AgentAskUserOption(label, description))
+            }
+            ids.add(id)
+            questions.add(
+                AgentAskUserQuestion(
+                    question = text,
+                    options = options.take(4),
+                    multiSelect = item.optBoolean("multiSelect", false),
+                ),
+            )
+        }
+        if (questions.isEmpty()) {
+            throw EtaSidecarHostBridgeException("INVALID_ARGUMENT", "questions must not be empty")
+        }
+        val result = AgentAskUserCenter.askExternal(
+            runId = "sidecar:$pluginId",
+            questions = questions,
+            requestId = requestId,
+        )
+        val response = JSONObject().put("status", result.status)
+        val answers = JSONArray()
+        for (item in result.responses) {
+            val originalId = ids.getOrNull(item.questionIndex) ?: "q${item.questionIndex + 1}"
+            val answer = JSONObject().put("id", originalId).put("selected", JSONArray(item.selected))
+            if (item.otherText.isNotBlank()) answer.put("custom", item.otherText)
+            answers.put(answer)
+        }
+        response.put("answers", answers)
+        return response
+    }
+
+    override fun cancelUserInteraction(id: String): Boolean = AgentAskUserCenter.cancelExternal(id)
 
     override fun searchWeb(params: JSONObject): JSONObject? = callHostWeb("web_search") {
         val query = params.optString("query").trim()
@@ -168,6 +310,9 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
 
     private companion object {
         const val MAX_CATALOG_ITEMS = 128
+        const val MAX_CHAT_SESSIONS = 16
+        const val MAX_CHAT_MESSAGES = 24
+        const val MAX_CHAT_MESSAGE_CHARS = 480
     }
 }
 
@@ -647,6 +792,24 @@ internal class EtaSidecarHostBridgeDispatcher(
                 val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
                 val id = requireParam(params, "id").take(120)
                 JSONObject().put("removed", EtaSidecarHostRegistry.unregisterAgent(owner.first, owner.second, id))
+            }
+            "approval.request" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                catalog.requestApproval(params, owner.second)
+                    ?: throw EtaSidecarHostBridgeException("APPROVAL_UNAVAILABLE", "host approval UI is unavailable")
+            }
+            "approval.cancel" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                JSONObject().put("cancelled", catalog.cancelApproval(requireParam(params, "id").take(80)))
+            }
+            "userInteraction.ask" -> {
+                val owner = requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                catalog.requestUserInteraction(params, owner.second)
+                    ?: throw EtaSidecarHostBridgeException("USER_INTERACTION_UNAVAILABLE", "host question UI is unavailable")
+            }
+            "userInteraction.cancel" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                JSONObject().put("cancelled", catalog.cancelUserInteraction(requireParam(params, "id").take(80)))
             }
             "web.search" -> {
                 requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)

@@ -37,6 +37,12 @@ internal data class AgentAskUserResponse(
     val otherText: String,
 )
 
+/** 侧车插件提问的宿主结果；status 为 answered / dismissed / timeout / cancelled。 */
+internal data class AgentAskUserExternalResult(
+    val status: String,
+    val responses: List<AgentAskUserResponse> = emptyList(),
+)
+
 /**
  * 阻塞式提问的等待点。
  *
@@ -54,6 +60,8 @@ internal object AgentAskUserCenter {
     private const val MIN_OPTIONS = 2
     private const val MAX_OPTIONS = 4
     internal const val MAX_QUESTIONS = 3
+    private const val MAX_EXTERNAL_QUESTION_CHARS = 1600
+    private val EXTERNAL_ID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{3,79}$")
 
     private val lock = ReentrantLock()
     private val answered = lock.newCondition()
@@ -151,6 +159,51 @@ internal object AgentAskUserCenter {
         )
     }
 
+    /**
+     * 侧车插件（DSH `ctx.userQuestions` / `userInteraction`）发起的提问：复用同一张提问卡，
+     * 允许 0~4 个选项和自由文本，结果按 DSH answer item 语义返回（未作答的题会被标记 skipped）。
+     */
+    fun askExternal(
+        runId: String,
+        questions: List<AgentAskUserQuestion>,
+        requestId: String? = null,
+        isCancelled: () -> Boolean = { false },
+    ): AgentAskUserExternalResult {
+        require(questions.isNotEmpty()) { "questions must not be empty" }
+        val normalized = questions.take(MAX_QUESTIONS).map { question ->
+            AgentAskUserQuestion(
+                question = question.question.trim().take(MAX_EXTERNAL_QUESTION_CHARS),
+                options = question.options
+                    .filter { it.label.isNotBlank() }
+                    .distinctBy { it.label }
+                    .take(MAX_OPTIONS)
+                    .map { it.copy(label = it.label.take(MAX_OPTION_LABEL_CHARS), description = it.description.take(MAX_OPTION_DESCRIPTION_CHARS)) },
+                multiSelect = question.multiSelect,
+            )
+        }.filter { it.question.isNotEmpty() }
+        require(normalized.isNotEmpty()) { "questions must not be empty" }
+        val normalizedId = requestId?.trim()?.takeIf { it.matches(EXTERNAL_ID_PATTERN) }
+        val uniqueId = normalizedId?.takeIf { candidate -> lock.withLock { _pending.value.none { it.id == candidate } } }
+            ?: UUID.randomUUID().toString()
+        val request = AgentAskUserRequest(
+            id = uniqueId,
+            runId = runId.take(120),
+            questions = normalized,
+            createdAt = System.currentTimeMillis(),
+        )
+        AndroidAgentLogger.info("External ask_user requested: id=${request.id}, run=${request.runId}, questions=${request.questions.size}")
+        val decision = await(request, isCancelled)
+        if (decision == null) {
+            return AgentAskUserExternalResult(if (isCancelled()) "cancelled" else "timeout")
+        }
+        if (decision.cancelled) return AgentAskUserExternalResult("cancelled")
+        if (decision.dismissed) return AgentAskUserExternalResult("dismissed")
+        return AgentAskUserExternalResult("answered", decision.responses.orEmpty())
+    }
+
+    /** 侧车客户端超时/断开时撤回自己的提问。 */
+    fun cancelExternal(id: String): Boolean = resolve(id, Decision(responses = null, dismissed = false, cancelled = true))
+
     /** 用户按下卡片右上角的关闭：整张卡收起，算作没有作答。 */
     fun dismiss(id: String): Boolean = resolve(id, Decision(responses = null, dismissed = true))
 
@@ -227,6 +280,7 @@ internal object AgentAskUserCenter {
     private class Decision(
         val responses: List<AgentAskUserResponse>?,
         val dismissed: Boolean,
+        val cancelled: Boolean = false,
     )
 
     private fun parse(argumentsJson: String): List<AgentAskUserQuestion>? {

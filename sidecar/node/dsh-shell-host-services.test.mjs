@@ -120,7 +120,7 @@ export function apply(ctx) {
     assert.equal(result.ok, true, JSON.stringify(result));
     const out = result.result;
     assert.deepEqual(out.program, { dialect: 'bash', executable: 'bash' });
-    assert.equal(out.sandboxMode, null);
+    assert.equal(out.sandboxMode, 'workspace-write');
     assert.equal(out.resolved.command, 'printf shell-ok');
     assert.equal(out.resolved.timeoutMs, 5000);
     assert.equal(out.resolved.onExpiry, 'kill');
