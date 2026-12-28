@@ -75,6 +75,9 @@ class EtaSidecarHostBridgeTest {
 
         override fun removeMcpServer(id: String): Boolean = id == "mcp-1"
 
+        override fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>): JSONObject? =
+            JSONObject().put("exitCode", 0).put("stdout", "linux:" + command).put("stderr", "").put("timedOut", false)
+
         override fun renameChatSession(sessionId: String, title: String): JSONObject? = if (sessionId == "eta-chat:conv-1") JSONObject()
             .put("id", sessionId)
             .put("title", title)
@@ -423,6 +426,17 @@ class EtaSidecarHostBridgeTest {
             ),
         )
         assertTrue(remove.toString(), remove.getBoolean("ok"))
+
+        val shell = JSONObject(
+            dispatcher.handle(
+                "shell.execute",
+                JSONObject().put("command", "echo ok").put("timeoutMs", 5000).put("env", JSONObject().put("FOO", "bar")),
+                "demo.plugin",
+                "owner.demo",
+            ),
+        )
+        assertTrue(shell.toString(), shell.getBoolean("ok"))
+        assertEquals("linux:echo ok", shell.getJSONObject("result").getString("stdout"))
 
         val toggle = JSONObject(
             dispatcher.handle(

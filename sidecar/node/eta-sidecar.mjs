@@ -7434,6 +7434,37 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
           sandboxDenial = `[sandbox: file access denied under workspace-write mode] cannot verify workdir: ${String(error && error.message ? error.message : error).slice(0, 120)}`;
         }
       }
+      if (!sandboxDenial && hostCallbackUrl()) {
+        const hostEnv = {};
+        for (const source of [spec.env, spec.dshEnv]) {
+          if (!source || typeof source !== 'object') continue;
+          for (const [key, value] of Object.entries(source)) if (value !== undefined) hostEnv[key] = String(value);
+        }
+        try {
+          const hostResult = await callHostBridge('shell.execute', { command: spec.command, timeoutMs: spec.timeoutMs, env: hostEnv }, meta, spec.timeoutMs + 15000);
+          if (hostResult && typeof hostResult === 'object' && ('exitCode' in hostResult || 'stdout' in hostResult)) {
+            const rawOut = Buffer.from(String(hostResult.stdout || ''), 'utf8');
+            const outTrunc = rawOut.length > outCap;
+            const rawErr = Buffer.from(String(hostResult.stderr || ''), 'utf8');
+            const errTrunc = rawErr.length > errCap;
+            return {
+              exitCode: typeof hostResult.exitCode === 'number' ? hostResult.exitCode : null,
+              signal: null,
+              timedOut: !!hostResult.timedOut,
+              aborted: false,
+              timeoutMs: spec.timeoutMs,
+              stdout: { text: rawOut.subarray(0, outCap).toString('utf8'), truncated: outTrunc },
+              stderr: { text: rawErr.subarray(0, errCap).toString('utf8'), truncated: errTrunc },
+              ...(sandboxMode ? { sandbox: { mode: sandboxMode, denied: false, enforcement: 'rootfs' } } : {}),
+            };
+          }
+        } catch (error) {
+          if (error && error.code === 'HOST_CALL_TIMEOUT') {
+            return { exitCode: null, signal: null, timedOut: true, aborted: false, timeoutMs: spec.timeoutMs, stdout: { text: '', truncated: false }, stderr: { text: '[sandbox] Linux shell timed out', truncated: false }, ...(sandboxMode ? { sandbox: { mode: sandboxMode, denied: false, enforcement: 'rootfs' } } : {}) };
+          }
+          // Host method unavailable or Linux environment not installed: fall through to local Android shell (partial).
+        }
+      }
       let child = null;
       let status = 'running';
       let exitCode = null;

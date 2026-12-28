@@ -8,6 +8,9 @@ import io.github.mangi.eta.agent.askuser.AgentAskUserOption
 import io.github.mangi.eta.agent.askuser.AgentAskUserQuestion
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.mcp.McpClientFactory
+import io.github.mangi.eta.agent.mcp.McpGuestProcessStarter
+import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
+import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.subagent.SubagentProfile
@@ -65,6 +68,8 @@ internal interface EtaSidecarHostCatalog {
     fun saveMcpServer(payload: JSONObject): JSONObject? = null
     /** 删除 Eta 原生 MCP 服务器并清理其凭据。 */
     fun removeMcpServer(id: String): Boolean = false
+    /** 直接在 Eta 现有 Linux rootfs 环境里执行命令（不另套沙箱）；环境未就绪返回 null。 */
+    fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>): JSONObject? = null
     /** 重命名 Eta 主聊天会话；只改标题与更新时间，不触碰置顶与项目归属。 */
     fun renameChatSession(sessionId: String, title: String): JSONObject? = null
     /** 宿主真实网页能力；null 表示当前宿主不提供该服务，侧车将回退到自身实现。 */
@@ -422,6 +427,49 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
         val existing = runBlocking { McpServerRepository.serverById(id) } ?: return false
         runBlocking { McpServerRepository.delete(existing.id) }
         return true
+    }
+
+    override fun executeLinuxShell(command: String, timeoutMs: Long, environment: Map<String, String>): JSONObject? {
+        val distribution = runBlocking { LinuxEnvironmentSettingsRepository.current(app) }
+        val rootfs = LinuxEnvironmentPaths.rootfsDir(app, distribution).absolutePath
+        if (!LinuxEnvironmentPaths.rootfsReady(rootfs)) return null
+        val process = McpGuestProcessStarter(app).start(listOf("/bin/sh", "-lc", command), environment)
+        val stdout = java.io.ByteArrayOutputStream()
+        val reader = Thread {
+            runCatching {
+                process.fromChild.use { input ->
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (total < 131072) {
+                            val keep = minOf(read, 131072 - total)
+                            stdout.write(buffer, 0, keep)
+                            total += keep
+                        }
+                    }
+                }
+            }
+        }
+        reader.isDaemon = true
+        reader.start()
+        val exitCode = try {
+            process.waitForExit(timeoutMs)
+        } catch (failure: Throwable) {
+            runCatching { process.destroy() }
+            throw failure
+        }
+        val timedOut = exitCode == null
+        if (timedOut) runCatching { process.destroy() }
+        runCatching { process.toChild.close() }
+        runCatching { reader.join(1500) }
+        val stderr = runCatching { process.stderrTail() }.getOrDefault("")
+        return JSONObject()
+            .put("exitCode", if (exitCode == null) JSONObject.NULL else exitCode)
+            .put("stdout", stdout.toString("UTF-8"))
+            .put("stderr", stderr)
+            .put("timedOut", timedOut)
     }
 
     private fun mcpServerJson(server: McpServerSetting, key: String): JSONObject {
@@ -1113,6 +1161,24 @@ internal class EtaSidecarHostBridgeDispatcher(
                     if (failure is EtaSidecarHostBridgeException) throw failure
                     throw EtaSidecarHostBridgeException("MCP_SERVER_INVALID", failure.message ?: "MCP server could not be removed")
                 }
+            }
+            "shell.execute" -> {
+                requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
+                val command = requireParam(params, "command").take(16000)
+                val timeoutMs = params.optLong("timeoutMs", 120000L).coerceIn(1000L, 600000L)
+                val inputEnv = params.optJSONObject("env")
+                val environment = linkedMapOf<String, String>()
+                if (inputEnv != null) {
+                    for (key in inputEnv.keys()) {
+                        if (environment.size >= 64) break
+                        val name = key.trim()
+                        if (!name.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,63}"))) continue
+                        val value = inputEnv.optString(key).take(4000)
+                        if (value.isNotEmpty()) environment[name] = value
+                    }
+                }
+                catalog.executeLinuxShell(command, timeoutMs, environment)
+                    ?: throw EtaSidecarHostBridgeException("EXECUTION_ENVIRONMENT_UNAVAILABLE", "Linux environment is not installed")
             }
             "host.snapshot" -> buildSnapshot()
             "skills.register" -> {
