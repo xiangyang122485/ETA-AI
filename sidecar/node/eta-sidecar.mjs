@@ -5564,7 +5564,7 @@ function createHostServiceAdapters(meta, store, trackDisposer) {
     return { workspaceId: id, defaultEnvironmentId: 'env:' + id, path: row.path, title: row.title || path.basename(row.path || '') || row.path, sessionIds: [...(row.sessionIds || (row.getSessionHeaders ? row.getSessionHeaders().map((header) => header.id) : []))], createdAt: stamp(row.createdAt), updatedAt: stamp(row.updatedAt) };
   };
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; } }, storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: { config: { baseUrl: dataDir + path.sep }, get() { return undefined; }, list() { return []; }, register() { return () => {}; }, load() { return Promise.resolve(undefined); } }, shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials), 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: { config: { policy: 'ask' }, get policy() { return 'ask'; }, overrideOf() { return undefined; }, async request() { return { decision: 'deny' }; }, async ask() { return 'denied'; }, async decide() { return 'deny'; }, register() { return () => {}; }, on() { return () => {}; } }, permissionPresets: { list() { return []; }, get() { return undefined; }, current() { return 'default'; }, resolve() { return { preset: 'default', sandbox: 'workspace-write', approval: 'ask' }; }, set() { return false; }, register() { return () => {}; }, subscribe() { return () => {}; } }, sandboxPolicy: { get() { return 'workspace-write'; }, resolve() { return { mode: 'workspace-write', network: false }; }, list() { return ['read-only', 'workspace-write', 'full-access']; }, register() { return () => {}; } }, configForms: { register() { return () => {}; }, get() { return undefined; }, list() { return []; }, schema() { return null; } }, cmdlineArgs: { args: [], get() { return undefined; }, has() { return false; }, all() { return {}; } }, workspaces: { list() { return []; }, get() { return undefined; }, current() { return undefined; }, register() { return () => {}; } }, mcpManager: { list() { return []; }, get() { return undefined; }, register() { return () => {}; }, servers() { return []; } }, pluginManager: createPluginManagerService(), storage: { get() { return undefined; }, set() {}, delete() { return false; }, list() { return []; }, clear() {} }, sessionPersistence: { root: path.join(dataDir, 'sessions'), name: 'eta-sidecar', load() { return undefined; }, save() {}, delete() { return false; }, list() { return []; } }, settingsSchema: { get() { return undefined; }, list() { return []; }, register() { return () => {}; } }, resources: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, read() { return undefined; } }, modules: { get() { return undefined; }, list() { return []; }, register() { return () => {}; }, resolve() { return undefined; } }, loader: { config: { baseUrl: dataDir + path.sep }, get() { return undefined; }, list() { return []; }, register() { return () => {}; }, load() { return Promise.resolve(undefined); } }, shell: { exec() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, run() { return Promise.resolve({ stdout: '', stderr: '', code: 1 }); }, spawn() { throw codedError('DSH_SHELL_UNAVAILABLE', 'shell service is not available in Eta sidecar'); } }, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -9124,9 +9124,146 @@ function scanPluginGraph(root) {
   return { candidates, manifestFailures, serviceProviders };
 }
 
+let pluginManagerDisabledIds = null;
+const pluginManagerCatalog = new Map();
+const pluginManagerStatePath = () => path.join(dataDir, 'dshgo-plugin-manager.json');
+function pluginManagerDisabledSet() {
+  if (pluginManagerDisabledIds) return pluginManagerDisabledIds;
+  const result = new Set();
+  try {
+    const raw = JSON.parse(fs.readFileSync(pluginManagerStatePath(), 'utf8'));
+    if (Array.isArray(raw)) for (const item of raw) if (typeof item === 'string' && item) result.add(item);
+  } catch {}
+  pluginManagerDisabledIds = result;
+  return result;
+}
+function persistPluginManagerDisabled() {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(pluginManagerStatePath(), JSON.stringify(Array.from(pluginManagerDisabledSet()).sort()));
+  } catch {}
+}
+function pluginManagerPackageName(meta) {
+  if (!meta) return '';
+  if (meta.dshPackage && meta.dshPackage.name) return meta.dshPackage.name;
+  if (meta.packageName) return meta.packageName;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(meta.dir || '', 'package.json'), 'utf8'));
+    if (pkg && typeof pkg.name === 'string' && pkg.name.trim()) return pkg.name.trim();
+  } catch {}
+  return meta.name || meta.id || '';
+}
+function writeVirtualDshProfile(candidates) {
+  const dshHome = process.env.DSH_HOME || path.join(dataDir, 'dsh-home');
+  const profileDir = path.join(dshHome, 'profiles', 'web');
+  try {
+    fs.mkdirSync(profileDir, { recursive: true });
+    const names = [];
+    const dependencies = {};
+    for (const candidate of candidates) {
+      const meta = candidate && candidate.meta ? candidate.meta : candidate;
+      if (!meta || !meta.id) continue;
+      const name = pluginManagerPackageName(meta);
+      if (!name || names.includes(name)) continue;
+      names.push(name);
+      dependencies[name] = typeof meta.version === 'string' && meta.version ? meta.version : '*';
+    }
+    const profilePath = path.join(profileDir, 'package.json');
+    const next = { name: 'eta-dsh-virtual-profile', private: true, type: 'module', dsh: { profile: { bundles: names } }, dependencies };
+    let previous = '';
+    try { previous = fs.readFileSync(profilePath, 'utf8'); } catch {}
+    const nextText = JSON.stringify(next, null, 2) + '\n';
+    if (previous !== nextText) fs.writeFileSync(profilePath, nextText);
+  } catch (error) {
+    console.warn('[eta-sidecar] virtual DSH profile write failed: ' + String(error && error.message ? error.message : error).slice(0, 120));
+  }
+}
+function createPluginManagerService() {
+  const resolveEntry = (target) => {
+    const raw = String(target === undefined || target === null ? '' : target).trim();
+    if (!raw) return null;
+    for (const meta of pluginManagerCatalog.values()) {
+      if (meta.id === raw || meta.name === raw || pluginManagerPackageName(meta) === raw || path.basename(meta.dir || '') === raw) return meta;
+    }
+    return null;
+  };
+  const entryOf = (meta) => {
+    const enabled = !pluginManagerDisabledSet().has(meta.id);
+    const state = pluginStates.find((item) => item.id === meta.id);
+    const moduleName = pluginManagerPackageName(meta);
+    const dependencies = [];
+    for (const runtime of pluginRuntimes.values()) {
+      if (runtime && runtime.meta && runtime.meta.id === meta.id) for (const dep of runtime.dependencies || []) dependencies.push(String(dep));
+    }
+    return {
+      id: meta.id,
+      entryId: meta.id,
+      name: meta.name || meta.id,
+      moduleName,
+      packageName: moduleName,
+      bundle: moduleName,
+      target: moduleName,
+      version: meta.version || '0.0.0',
+      description: meta.description || '',
+      enabled,
+      state: enabled ? ((state && state.state) || 'failed') : 'disabled',
+      error: enabled && state ? (state.error || null) : null,
+      provides: Array.isArray(meta.provides) ? meta.provides.slice() : [],
+      requires: Array.isArray(meta.requires) ? meta.requires.slice() : [],
+      dependencies,
+      dir: meta.dir || null,
+    };
+  };
+  const listEntries = () => Array.from(pluginManagerCatalog.values()).map(entryOf);
+  const setEnabled = async (target, enabled) => {
+    const meta = resolveEntry(target);
+    if (!meta) return { error: { code: 'PLUGIN_NOT_FOUND', diagnostic: 'plugin not found: ' + String(target || '') } };
+    const want = enabled !== false && enabled !== 'false';
+    const disabled = pluginManagerDisabledSet();
+    if (want) disabled.delete(meta.id); else disabled.add(meta.id);
+    persistPluginManagerDisabled();
+    try {
+      await enqueueReload(async () => { await rebuildPluginGraph(pluginsDir); });
+      return { ok: true, application: 'reloaded', id: meta.id, enabled: want, plugin: entryOf(meta) };
+    } catch (error) {
+      return { error: { code: (error && error.code) || 'PLUGIN_TOGGLE_FAILED', diagnostic: String(error && error.message ? error.message : error) } };
+    }
+  };
+  return {
+    list: listEntries,
+    listPlugins: listEntries,
+    listBundles: listEntries,
+    get(target) { const meta = resolveEntry(target); return meta ? entryOf(meta) : undefined; },
+    inspect(target) { const meta = resolveEntry(target); return meta ? entryOf(meta) : undefined; },
+    readBundleDetail(target) { const meta = resolveEntry(target); return meta ? entryOf(meta) : null; },
+    setPluginEnabled(target, enabled) { return setEnabled(target, enabled); },
+    setBundleEnabled(target, enabled) { return setEnabled(target, enabled); },
+    register() { return () => {}; },
+    registerBundle() { return () => {}; },
+    registries() { return []; },
+    listRegistries() { return []; },
+    listVersions() { return []; },
+    listVersionExemptions() { return []; },
+    async setVersionExemption() { return { ok: true }; },
+    async waitForInstall() { return null; },
+    async cancelInstall() { return { ok: true, cancelled: false }; },
+    async installBundle() { return { error: { code: 'PLUGIN_INSTALL_UNSUPPORTED', diagnostic: 'use the Eta plugin installer to add plugins' } }; },
+    async removeBundle() { return { error: { code: 'PLUGIN_REMOVE_UNSUPPORTED', diagnostic: 'use the Eta plugin manager to remove plugins' } }; },
+    async updateBundle() { return { error: { code: 'PLUGIN_UPDATE_UNSUPPORTED', diagnostic: 'use the Eta plugin installer to update plugins' } }; },
+  };
+}
+
 async function rebuildPluginGraph(root) {
-  const { candidates, manifestFailures, serviceProviders } = scanPluginGraph(root);
-  const candidateIds = new Set(candidates.map((candidate) => candidate.meta.id));
+  const { candidates, manifestFailures } = scanPluginGraph(root);
+  pluginManagerCatalog.clear();
+  for (const candidate of candidates) pluginManagerCatalog.set(candidate.meta.id, candidate.meta);
+  const disabled = pluginManagerDisabledSet();
+  const enabledCandidates = candidates.filter((candidate) => !disabled.has(candidate.meta.id));
+  const serviceProviders = new Map();
+  for (const candidate of enabledCandidates) {
+    for (const service of candidate.meta.provides) if (!serviceProviders.has(service)) serviceProviders.set(service, candidate.meta.id);
+  }
+  const candidateIds = new Set(enabledCandidates.map((candidate) => candidate.meta.id));
   for (const pluginId of Array.from(pluginRuntimes.keys())) {
     if (!candidateIds.has(pluginId)) await disposeRuntime(pluginId);
   }
@@ -9134,7 +9271,7 @@ async function rebuildPluginGraph(root) {
   for (const runtime of pluginRuntimes.values()) {
     runtime.provided.forEach((value, service) => loadedServices.set(service, value));
   }
-  const pending = candidates.filter((candidate) => !pluginRuntimes.has(candidate.meta.id));
+  const pending = enabledCandidates.filter((candidate) => !pluginRuntimes.has(candidate.meta.id));
   const loadFailures = new Map();
   const failedIds = new Set(manifestFailures.map((state) => state.id));
   let progressed = true;
@@ -9173,7 +9310,7 @@ async function rebuildPluginGraph(root) {
   }
 
   pluginStates.length = 0;
-  for (const candidate of candidates) {
+  for (const candidate of enabledCandidates) {
     const runtime = pluginRuntimes.get(candidate.meta.id);
     if (runtime) pluginStates.push(stateFromRuntime(candidate.meta, runtime));
   }
@@ -9195,6 +9332,7 @@ async function rebuildPluginGraph(root) {
     pluginStates.push(failedState(candidate.meta, code));
   }
   pluginStates.sort((left, right) => left.id.localeCompare(right.id));
+  writeVirtualDshProfile(candidates);
 }
 
 async function loadPlugins(root, { reset = true } = {}) {
