@@ -36,6 +36,8 @@ internal fun AgentHomeScreen(
     selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor? = null,
     workflowDescriptors: List<AgentWorkflowDescriptor> = emptyList(),
     selectedWorkflowId: String? = null,
+    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
+    onSelectAgentPreset: (String) -> Unit = {},
     isLoadingConversation: Boolean = false,
     conversationLoadFailed: Boolean = false,
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
@@ -95,6 +97,8 @@ internal fun AgentHomeScreen(
                     workflowDescriptors = workflowDescriptors,
                     selectedWorkflowId = selectedWorkflowId,
                     onSelectWorkflow = { onAction(AgentHomeAction.WorkflowSelected(it)) },
+                    agentPreset = agentPreset,
+                    onSelectAgentPreset = onSelectAgentPreset,
                     onSubmit = { text -> onAction(AgentHomeAction.SubmitMessage(text, draftWasCleared = true)) },
                     onDshGoInsertText = { text -> onAction(AgentHomeAction.InsertDraftText(text)) },
                     onInterruptAndSubmit = { text ->

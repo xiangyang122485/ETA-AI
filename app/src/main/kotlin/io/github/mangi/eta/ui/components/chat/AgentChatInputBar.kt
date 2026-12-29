@@ -257,6 +257,8 @@ internal fun AgentChatInputBar(
     workflowDescriptors: List<io.github.mangi.eta.plugin.AgentWorkflowDescriptor> = emptyList(),
     selectedWorkflowId: String? = null,
     onSelectWorkflow: (String?) -> Unit = {},
+    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
+    onSelectAgentPreset: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit = onSubmit,
     onSteerQueuedMessage: (String) -> Unit = {},
@@ -397,8 +399,37 @@ internal fun AgentChatInputBar(
     ) {
         var contextMenuExpanded by remember { mutableStateOf(false) }
         var workflowMenuExpanded by remember { mutableStateOf(false) }
+        var presetMenuExpanded by remember { mutableStateOf(false) }
         val contextMenuAnchor = rememberGlassPopupAnchor()
         val workflowMenuAnchor = rememberGlassPopupAnchor()
+        val presetMenuAnchor = rememberGlassPopupAnchor()
+        Box(
+            modifier = Modifier
+                .padding(bottom = 6.dp)
+                .clickable { presetMenuExpanded = true }
+                .glassPopupAnchor(anchor = presetMenuAnchor, cornerRadius = 12.dp),
+        ) {
+            TopLayer {
+                GlassTransformPopup(
+                    show = presetMenuExpanded,
+                    onDismissRequest = { presetMenuExpanded = false },
+                    anchor = presetMenuAnchor,
+                    backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
+                    sizing = GlassPopupSizing(maxWidth = 360.dp, safeMargin = 64.dp),
+                    anchorContent = { Text("Agent 预设 · ${agentPreset.name}") },
+                ) {
+                    io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
+                        GlassPopupItem(
+                            text = if (preset.id == agentPreset.id) "✓ ${preset.name}" else preset.name,
+                            onClick = {
+                                presetMenuExpanded = false
+                                onSelectAgentPreset(preset.id)
+                            },
+                        )
+                    }
+                }
+            }
+        }
         if (workflowDescriptors.isNotEmpty() || selectedWorkflowId != null) {
             Box(
                 modifier = Modifier.padding(bottom = 6.dp).clickable { workflowMenuExpanded = true }

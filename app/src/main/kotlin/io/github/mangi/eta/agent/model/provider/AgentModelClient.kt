@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
+
 import io.github.mangi.eta.agent.evolution.EvolutionLesson
 import io.github.mangi.eta.agent.mcp.McpServerUsageNote
 import io.github.mangi.eta.R
@@ -682,6 +684,8 @@ internal object AgentModelClient {
         val autoCompactionEnabled: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
         val subagentTools: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
         val authMode: String = ProviderAuthModes.API_KEY,
+        /** 会话绑定的 Agent 预设 id（标准/创造/聊天）；提示词与工具能力由 AgentPresetCatalog 统一解释。 */
+        val agentPresetId: String = AgentPresetCatalog.DEFAULT_ID,
     ) {
         val usesHostedWebSearch: Boolean
             get() = hostedWebSearchEnabled && when (providerType) {

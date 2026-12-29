@@ -144,6 +144,7 @@ internal object AgentConversationStore {
                                     workflowStatesJson = if (id in stored) dao.workflowStatesJson(id) ?: "{}" else "{}",
                                     workflowId = state.workflowId,
                                     projectId = state.projectId,
+                                    agentPresetId = state.agentPresetId,
                                 )
                                 phase = "write_metadata"
                                 dao.insertConversations(listOf(row))
@@ -250,6 +251,7 @@ internal object AgentConversationStore {
                 input = "", isStreaming = false, thinkingEnabled = effort.enablesReasoning,
                 reasoningEffort = effort, modelId = conversation.modelId, roleId = conversation.roleId,
                 workflowId = conversation.workflowId,
+                agentPresetId = conversation.agentPresetId,
                 isConversationLoaded = false,
                 conversationCharacterId = character?.id,
                 conversationCharacterName = character?.name, conversationCharacterAvatarPath = character?.avatarPath,
@@ -317,6 +319,7 @@ internal object AgentConversationStore {
                 modelId = conversation.modelId,
                 roleId = conversation.roleId,
                 workflowId = conversation.workflowId,
+                agentPresetId = conversation.agentPresetId,
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
             )

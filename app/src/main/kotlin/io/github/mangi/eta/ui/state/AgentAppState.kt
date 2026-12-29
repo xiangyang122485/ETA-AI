@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
+import io.github.mangi.eta.agent.model.AgentPresetProfile
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 import io.github.mangi.eta.agent.model.AgentWorkflowBinding
 
@@ -220,6 +222,18 @@ internal class AgentAppState(
         updateCurrentConversation(homeState.copy(workflowId = workflowSelection.selectedWorkflowId))
         if (selectedConversationId != null) persistConversations()
     }
+
+    /** 切换当前会话的 Agent 预设；已有会话立即持久化，草稿会话在首次落盘时随会话保存。 */
+    fun selectAgentPreset(presetId: String) {
+        if (!homeState.isConversationLoaded || homeState.isStreaming) return
+        val resolved = AgentPresetCatalog.find(presetId).id
+        if (homeState.agentPresetId == resolved) return
+        updateCurrentConversation(homeState.copy(agentPresetId = resolved))
+        if (selectedConversationId != null) persistConversations()
+    }
+
+    val currentAgentPreset: AgentPresetProfile
+        get() = AgentPresetCatalog.find(homeState.agentPresetId)
 
     fun selectContextSource(descriptor: ContextSourceDescriptor?) {
         contextSourceSelection.select(descriptor, activeContextSources)
@@ -2792,19 +2806,28 @@ internal class AgentAppState(
             }
             // 会话角色只能收窄能力档：角色禁用的档位即使在设置里打开也不生效。
             val roleProfile = state.roleId?.let(SubagentProfileCatalog::get)
+            val presetProfile = AgentPresetCatalog.find(state.agentPresetId)
             fun capabilityEnabled(key: String, prefKey: String): Boolean =
                 roleProfile?.allowsCapability(key) != false && agentBooleanForUi(prefKey)
+            // Agent 预设可以显式关闭能力；显式开启仍需角色允许，但不受全局设置禁用影响。
+            fun presetCapability(key: String, prefKey: String, override: Boolean?): Boolean = when {
+                override == false -> false
+                roleProfile?.allowsCapability(key) == false -> false
+                override == true -> true
+                else -> agentBooleanForUi(prefKey)
+            }
             // 绑定角色后，名字提示改用角色名，避免系统同时声明「你叫 Eta」和「你叫某角色」。
             val roleIdentityName = roleProfile?.takeUnless { it.builtin }?.displayName
             val config = RuntimeConfigRepository.runtimeConfigFor(runModelId)?.copy(
-                terminalTools = capabilityEnabled("terminal", Prefs.Keys.AGENT_TERMINAL_TOOLS),
-                browserTools = capabilityEnabled("browser", Prefs.Keys.AGENT_BROWSER_TOOLS),
-                deviceDirectTools = capabilityEnabled("device", Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
+                terminalTools = presetCapability("terminal", Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
+                browserTools = presetCapability("browser", Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
+                deviceDirectTools = presetCapability("device", Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),
                 deviceSensitiveReadTools =
-                    capabilityEnabled("sensitiveRead", Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS),
+                    presetCapability("sensitiveRead", Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS, presetProfile.deviceSensitiveReadTools),
                 deviceSensitiveActionTools =
-                    capabilityEnabled("sensitiveAction", Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS),
-                subagentTools = capabilityEnabled("subagent", Prefs.Keys.AGENT_SUBAGENT_ENABLED),
+                    presetCapability("sensitiveAction", Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS, presetProfile.deviceSensitiveActionTools),
+                subagentTools = presetCapability("subagent", Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools),
+                agentPresetId = presetProfile.id,
                 thinkingEnabled = runReasoningEffort.enablesReasoning,
                 reasoningEffort = runReasoningEffort,
                 assistantName = roleIdentityName ?: Prefs.assistantName(),
@@ -3335,6 +3358,7 @@ internal class AgentAppState(
             pendingFileReferences = draft.pendingFileReferences,
             modelId = draft.modelId,
             roleId = draft.roleId,
+            agentPresetId = draft.agentPresetId,
         )
         conversationPaneState = conversationPaneState.copy(selectedConversationId = null)
     }

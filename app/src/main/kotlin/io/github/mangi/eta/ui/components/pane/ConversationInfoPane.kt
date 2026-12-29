@@ -54,6 +54,8 @@ internal fun ConversationInfoPane(
     title: String?,
     sessionId: String? = null,
     model: AgentModelOptionUi?,
+    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile? = null,
+    onSelectAgentPreset: (String) -> Unit = {},
     messages: List<AgentChatMessageUi>,
     isStreaming: Boolean,
     surfaceRevision: Long,
@@ -118,6 +120,7 @@ internal fun ConversationInfoPane(
         ) {
             if (selectedTab == 0) {
                 Text(title?.takeIf(String::isNotBlank) ?: stringResource(R.string.action_new_conversation), style = MiuixTheme.textStyles.title2)
+                AgentPresetInfoCard(agentPreset, onSelectAgentPreset)
                 InfoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -152,7 +155,17 @@ internal fun ConversationInfoPane(
                 if (!sessionId.isNullOrBlank()) {
                     DshGoSessionActionsSection(ownerId = "dshgo-chat-ui", sessionId = sessionId)
                 }
+                // 插件 uiPages 同时渲染到信息页与拓展页：信息面板和插件面板都可被插件自定义。
+                pages.forEach { page ->
+                    InfoCard {
+                        Text(page.title, style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(bottom = 8.dp))
+                        page.resolvedSections().forEach { section ->
+                            ExtensionSection(section, onRunFeature)
+                        }
+                    }
+                }
             } else {
+                AgentPresetInfoCard(agentPreset, onSelectAgentPreset)
                 if (pages.isEmpty() && features.isEmpty() && workflows.isEmpty() && contextSources.isEmpty()) {
                     Text(stringResource(R.string.conversation_extensions_empty), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
@@ -196,6 +209,33 @@ internal fun ConversationInfoPane(
                         if (feature.description.isNotBlank()) Text(feature.description, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         Text(stringResource(R.string.conversation_extension_run), color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable { onRunFeature(feature.id) }.padding(top = 8.dp))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentPresetInfoCard(
+    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile?,
+    onSelectAgentPreset: (String) -> Unit,
+) {
+    val current = agentPreset ?: io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null)
+    InfoCard {
+        Text("Agent 预设", style = MiuixTheme.textStyles.title3)
+        io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .clickable { onSelectAgentPreset(preset.id) }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (preset.id == current.id) "✓ " else "",
+                    color = MiuixTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(preset.name, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
+                    Text(preset.description, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
                 }
             }
         }

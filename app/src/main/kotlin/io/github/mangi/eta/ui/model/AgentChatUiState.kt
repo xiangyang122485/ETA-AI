@@ -37,6 +37,8 @@ internal data class AgentChatUiState(
     val roleId: String? = null,
     /** Selected owner/workflow instance key; null means automatic aggregation across all active workflows. */
     val workflowId: String? = null,
+    /** 会话级 Agent 预设 id（标准/创造/聊天），会话内保持稳定。 */
+    val agentPresetId: String = "standard",
     /** 未打开的会话仅保留侧栏预览，不能把占位状态写回消息和上下文。 */
     val isConversationLoaded: Boolean = true,
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */

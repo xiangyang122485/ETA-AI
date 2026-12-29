@@ -85,6 +85,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val roleId: String?,
         val workflowId: String?,
         val projectId: String?,
+        val agentPresetId: String,
         val messages: List<AgentChatMessageUi>,
         val history: List<AgentModelClient.ConversationMessage>,
         val journal: List<AgentModelClient.ConversationMessage>,
@@ -100,7 +101,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         ) : this(
             title, updatedAt, isPinned, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
-            state.modelId, state.roleId, state.workflowId, projectId, state.messages,
+            state.modelId, state.roleId, state.workflowId, projectId, state.agentPresetId, state.messages,
             AgentConversationCodec.trimHistory(state.history),
             AgentConversationCodec.trimJournal(state.journal.ifEmpty { state.history }),
             state.isConversationLoaded, state.messageStartIndex,
@@ -111,6 +112,6 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
                 reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
                 roleplayMessages == other.roleplayMessages && modelId == other.modelId && roleId == other.roleId &&
-                workflowId == other.workflowId && projectId == other.projectId
+                workflowId == other.workflowId && projectId == other.projectId && agentPresetId == other.agentPresetId
     }
 }

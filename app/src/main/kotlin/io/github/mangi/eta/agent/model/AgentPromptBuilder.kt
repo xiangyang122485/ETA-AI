@@ -302,6 +302,10 @@ internal object AgentPromptBuilder {
         buildMcpInstructionsSystemMessage(mcpInstructions)?.let(messages::put)
         buildUserInstructionsSystemMessage(config)?.let { messages.put(systemMessage(it)) }
         // 进化结果不再写进任何提示层：教训与自附加规则由用户建议页处理，只有采纳后才会以技能形式存在。
+        // 会话 Agent 预设（标准/创造/聊天）的行为说明：只追加文本，工具与权限仍由宿主解释。
+        AgentPresetCatalog.find(config.agentPresetId).promptGuidance.takeIf { it.isNotBlank() }?.let {
+            messages.put(systemMessage(it))
+        }
         // 提示词预设的风格指令单独成段追加在末尾，不改既有前缀字节；为空（默认预设）时不注入。
         if (presetAppendInstructions.isNotBlank()) messages.put(systemMessage(presetAppendInstructions))
         if (extraSystemContext.isNotBlank()) {
