@@ -2304,7 +2304,7 @@ internal object EtapPackageLoader {
                 val descriptor = agentControlJson.getJSONObject(index)
                 requireKeys(
                     descriptor,
-                    setOf("id", "title", "description", "order", "promptGuidance", "disableReasoning", "disableSubagent"),
+                    setOf("id", "title", "description", "order", "promptGuidance", "disableReasoning", "disableSubagent", "compactInstructions", "goalMode"),
                     setOf("id", "title", "description"),
                 )
                 val id = descriptor.getString("id")
@@ -2314,6 +2314,8 @@ internal object EtapPackageLoader {
                 val promptGuidance = descriptor.optString("promptGuidance", "")
                 val disableReasoning = descriptor.optBoolean("disableReasoning", false)
                 val disableSubagent = descriptor.optBoolean("disableSubagent", false)
+                val compactInstructions = descriptor.optBoolean("compactInstructions", false)
+                val goalMode = descriptor.optBoolean("goalMode", false)
                 require(PAYLOAD_ID.matches(id) && agentControlIds.add(id)) { "ETAP_AGENT_CONTROL_ID_INVALID" }
                 require(title.isNotBlank() && title.length <= 64) { "ETAP_AGENT_CONTROL_TITLE_INVALID" }
                 require(description.isNotBlank() && description.length <= 512) { "ETAP_AGENT_CONTROL_DESCRIPTION_INVALID" }
@@ -2327,6 +2329,8 @@ internal object EtapPackageLoader {
                     promptGuidance = promptGuidance,
                     disableReasoning = disableReasoning,
                     disableSubagent = disableSubagent,
+                    compactInstructions = compactInstructions,
+                    goalMode = goalMode,
                 )
             }
             require((PluginCapability.AGENT_CONTROLS in manifest.capabilities) == agentControls.isNotEmpty()) {

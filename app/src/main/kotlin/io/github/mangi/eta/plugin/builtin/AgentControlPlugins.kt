@@ -30,10 +30,10 @@ internal object CoreAgentControlsPlugin : EtaPlugin {
             AgentControlContribution(
                 id = "plan_mode",
                 title = "计划模式",
-                description = "开启后，对话将不会修改文件，而是先向用户确认一个计划，批准后才开始实施。",
+                description = "任务自动拆解为分步计划并逐步执行：根据进展自动更新计划状态，直到全部步骤完成。",
                 order = 1,
-                promptGuidance = "当前会话处于「计划模式」：先充分只读调查并明确目标、约束与风险，再向用户给出可执行的计划并等待确认；" +
-                    "在用户明确批准前，不得写入或删除文件、执行修改型终端命令、启动会改变设备或服务状态的操作。",
+                promptGuidance = "当前会话处于「计划模式」：收到任务后立即用 task_plan 拆解为可执行的有序分步计划（每步可验证），" +
+                    "不要等待用户批准，直接按计划逐步执行；每完成一步立即用 task_plan 更新状态，遇到阻塞记录 blocked 并调整后续步骤，全部完成后核对结果并收尾。",
             ),
         )
         context.contribute(
@@ -41,10 +41,12 @@ internal object CoreAgentControlsPlugin : EtaPlugin {
             AgentControlContribution(
                 id = "goal_mode",
                 title = "目标模式",
-                description = "将开启后的下一条消息作为当前聊天的任务目标，持续围绕目标推进并验证完成。",
+                description = "当前输入会成为会话目标，显示在输入框上方；Agent 会持续工作直到目标真正完成，期间仍可正常对话。",
                 order = 2,
-                promptGuidance = "当前会话处于「目标模式」：把开启目标模式后的第一条用户消息视为当前会话任务目标；" +
-                    "后续每轮都围绕该目标推进，避免偏离目标，并在收尾前核对目标是否真正完成。",
+                promptGuidance = "当前会话处于「目标模式」：会话目标会明确列在用户指令中。每轮围绕目标持续推进并验证结果；" +
+                    "用户仍可随时插入新要求或纠正方向，但不要偏离目标。只有目标经实际验证真正完成时，才在最终回复末尾单独输出 <!--GOAL_DONE-->；" +
+                    "若本轮尚未完成，说明当前进展与下一步，不要输出该标记。",
+                goalMode = true,
             ),
         )
         context.contribute(
@@ -52,12 +54,13 @@ internal object CoreAgentControlsPlugin : EtaPlugin {
             AgentControlContribution(
                 id = "token_saver",
                 title = "省 Token 模式",
-                description = "极致节省 Token：关闭思考与子代理，压缩提示与回复，只保留必要调查和工具调用。",
+                description = "精简指令集：把同一套系统规则压缩到约一半，同时关闭思考与子代理，以最少 Token 完成任务。",
                 order = 3,
-                promptGuidance = "当前会话处于「省 Token 模式」：极致压缩上下文与输出。回答尽量简短直接，不复述用户问题，不重复已知信息；" +
+                promptGuidance = "当前会话处于「省 Token 模式」：系统规则已压缩为精简指令集但仍须完整遵守。回答简短直接，不复述问题，不重复已知信息；" +
                     "优先使用已有上下文和最小必要工具调用，避免长篇推理与冗余解释。",
                 disableReasoning = true,
                 disableSubagent = true,
+                compactInstructions = true,
             ),
         )
     }

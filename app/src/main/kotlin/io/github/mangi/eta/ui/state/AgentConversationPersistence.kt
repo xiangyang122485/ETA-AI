@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.ui.model.ComposerReferenceUi
+
 import android.content.Context
 import androidx.room.withTransaction
 import io.github.mangi.eta.agent.model.AgentConversationCodec
@@ -87,6 +89,8 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val projectId: String?,
         val agentPresetId: String,
         val enabledAgentControlIds: Set<String>,
+        val goal: String,
+        val composerReferences: List<ComposerReferenceUi>,
         val messages: List<AgentChatMessageUi>,
         val history: List<AgentModelClient.ConversationMessage>,
         val journal: List<AgentModelClient.ConversationMessage>,
@@ -103,7 +107,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
             title, updatedAt, isPinned, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
             state.modelId, state.roleId, state.workflowId, projectId, state.agentPresetId,
-            state.enabledAgentControlIds, state.messages,
+            state.enabledAgentControlIds, state.goal, state.composerReferences, state.messages,
             AgentConversationCodec.trimHistory(state.history),
             AgentConversationCodec.trimJournal(state.journal.ifEmpty { state.history }),
             state.isConversationLoaded, state.messageStartIndex,
@@ -115,6 +119,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
                 roleplayMessages == other.roleplayMessages && modelId == other.modelId && roleId == other.roleId &&
                 workflowId == other.workflowId && projectId == other.projectId && agentPresetId == other.agentPresetId &&
-                enabledAgentControlIds == other.enabledAgentControlIds
+                enabledAgentControlIds == other.enabledAgentControlIds &&
+                goal == other.goal && composerReferences == other.composerReferences
     }
 }

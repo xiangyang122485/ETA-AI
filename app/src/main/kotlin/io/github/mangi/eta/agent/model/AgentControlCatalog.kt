@@ -14,6 +14,8 @@ data class AgentControlProfile(
     val promptGuidance: String = "",
     val disableReasoning: Boolean = false,
     val disableSubagent: Boolean = false,
+    val compactInstructions: Boolean = false,
+    val goalMode: Boolean = false,
 )
 
 object AgentControlCatalog {
@@ -30,6 +32,8 @@ object AgentControlCatalog {
                     promptGuidance = control.promptGuidance,
                     disableReasoning = control.disableReasoning,
                     disableSubagent = control.disableSubagent,
+                    compactInstructions = control.compactInstructions,
+                    goalMode = control.goalMode,
                 )
             }
             .sortedWith(compareBy<AgentControlProfile> { it.order }.thenBy { it.id })

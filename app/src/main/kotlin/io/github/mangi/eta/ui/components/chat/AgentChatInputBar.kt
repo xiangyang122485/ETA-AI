@@ -268,6 +268,8 @@ internal fun AgentChatInputBar(
     onSelectAgentPreset: (String) -> Unit = {},
     enabledAgentControlIds: Set<String> = emptySet(),
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    selectedComposerReferenceIds: Set<String> = emptySet(),
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     /** 仅新会话/空会话展示输入框上方的预设胶囊；选定或开始对话后收起，不再占位。 */
     showAgentPresetChip: Boolean = true,
     onSubmit: (String) -> Unit,
@@ -769,6 +771,8 @@ internal fun AgentChatInputBar(
                                 onSelectAgentPreset = onSelectAgentPreset,
                                 enabledAgentControlIds = enabledAgentControlIds,
                                 onToggleAgentControl = onToggleAgentControl,
+                                selectedComposerReferenceIds = selectedComposerReferenceIds,
+                                onToggleComposerReference = onToggleComposerReference,
                                 onInsertText = insertTextAtCursor,
                             )
 

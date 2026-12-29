@@ -107,6 +107,8 @@ internal object AgentConversationStore {
             if (content.isConversationLoaded) {
                 AgentPresetStore.set(appContext, id, content.agentPresetId)
                 AgentControlStore.set(appContext, id, content.enabledAgentControlIds)
+                AgentSessionExtrasStore.setGoal(appContext, id, content.goal)
+                AgentSessionExtrasStore.setReferences(appContext, id, content.composerReferences)
             }
         }
         saveMutex.withLock {
@@ -258,6 +260,8 @@ internal object AgentConversationStore {
                 workflowId = conversation.workflowId,
                 agentPresetId = AgentPresetStore.get(context, conversation.id),
                 enabledAgentControlIds = AgentControlStore.get(context, conversation.id),
+                goal = AgentSessionExtrasStore.getGoal(context, conversation.id),
+                composerReferences = AgentSessionExtrasStore.getReferences(context, conversation.id),
                 isConversationLoaded = false,
                 conversationCharacterId = character?.id,
                 conversationCharacterName = character?.name, conversationCharacterAvatarPath = character?.avatarPath,
@@ -327,6 +331,8 @@ internal object AgentConversationStore {
                 workflowId = conversation.workflowId,
                 agentPresetId = AgentPresetStore.get(context, conversationId),
                 enabledAgentControlIds = AgentControlStore.get(context, conversationId),
+                goal = AgentSessionExtrasStore.getGoal(context, conversationId),
+                composerReferences = AgentSessionExtrasStore.getReferences(context, conversationId),
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
             )

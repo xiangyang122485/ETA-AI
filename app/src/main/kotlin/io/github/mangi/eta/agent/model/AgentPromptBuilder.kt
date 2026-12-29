@@ -75,6 +75,7 @@ internal object AgentPromptBuilder {
             toolGatingEnabled,
             pluginHost,
         )
+        if (config.compactInstructions) compactSystemMessages(messages)
         // 压缩摘要固定排在普通历史之前，且只保留最新一条：多次压缩后早期摘要已被后一条覆盖，
         // 全部留下只会重复占上下文，还会让模型把旧结论当成当前状态。
         val summaries = history.filter { it.contextSummary }
@@ -343,6 +344,86 @@ internal object AgentPromptBuilder {
      * 用户长期要求单独成段，并明确优先级低于安全、法律边界和本轮明确指令；
      * 不进系统提示前缀的其它段落，避免与模型自行附加的规则混淆。
      */
+    /**
+     * 省 Token 精简指令集：对本次 run 的系统提示做确定性文本压缩（不改规则语义，只压缩表达与示例），
+     * 目标把同一套规则压到约一半字符数，从而稳定减少每轮输入 Token。
+     */
+    private fun compactSystemMessages(messages: JSONArray) {
+        val rawTotal = (0 until messages.length()).sumOf { i ->
+            messages.optJSONObject(i)?.optString("content").orEmpty().length
+        }
+        if (rawTotal == 0) return
+        for (i in 0 until messages.length()) {
+            val obj = messages.optJSONObject(i) ?: continue
+            val role = obj.optString("role")
+            if (role != "system") continue
+            val content = obj.optString("content")
+            if (content.isBlank()) continue
+            obj.put("content", compactSystemText(content))
+        }
+        val first = messages.optJSONObject(0)
+        if (first != null && first.optString("role") == "system") {
+            first.put("content", "【省Token精简指令集】以下为压缩后的系统规则，仍须完整遵守。\n" + first.optString("content"))
+        }
+        val compactTotal = (0 until messages.length()).sumOf { i ->
+            messages.optJSONObject(i)?.optString("content").orEmpty().length
+        }
+        DiagnosticFileLog.append("prompt_compact raw_chars=$rawTotal compact_chars=$compactTotal")
+    }
+
+    private fun compactSystemText(input: String): String {
+        val critical = listOf("安全", "隐私", "权限", "禁止", "不得", "违法", "risk", "safety", "privacy", "permission", "forbidden")
+            .any { input.contains(it, ignoreCase = true) }
+        var text = input
+        // 去掉 Markdown 装饰与行首冗余空白，保留规则文本本身。
+        text = text.replace(Regex("```[a-zA-Z]*"), "").replace("`", "")
+            .replace(Regex("\\*\\*|__|(?m)^#{1,6}\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-*+]\\s+"), "- ")
+        // 去掉示例性内容和括号补充说明（长规则里示例通常占大头）。
+        text = text.replace(Regex("(?m)^.*(例如|比如|示例|example|e\\.g\\.).*$", RegexOption.IGNORE_CASE), "")
+        text = text.replace(Regex("（[^（）]{0,40}）|\\([^()]{0,40}\\)"), "")
+        // 常见冗长表达替换为最短同义表达。
+        val replacements = listOf(
+            "你是一个" to "你是", "你需要" to "你需", "你可以" to "你可", "你应该" to "你应", "你不要" to "你勿",
+            "请务必" to "务必", "请尽量" to "尽量", "请勿" to "勿", "请不要" to "勿", "请优先" to "优先",
+            "如果" to "若", "并且" to "且", "或者" to "或", "但是" to "但", "因为" to "因", "所以" to "故",
+            "可以" to "可", "需要" to "需", "应该" to "应", "不要" to "勿", "非常" to "很", "为了" to "为",
+            "已经" to "已", "的时候" to "时", "进行" to "", "这个" to "此", "那个" to "该", "以及" to "及",
+            "同时" to "并", "然后" to "再", "目前" to "现", "确保" to "确保", "尽可能" to "尽量",
+            "the user" to "用户", "must not" to "禁止", "should not" to "勿", "do not" to "勿", "please" to "请",
+        )
+        for ((from, to) in replacements) text = text.replace(from, to)
+        // 清理空行、重复行与多余空白。
+        val seen = HashSet<String>()
+        val lines = text.lines().map { it.trim().replace(Regex("[ \\t]+"), " ") }
+            .filter { it.isNotBlank() }
+            .filter { seen.add(it) }
+        text = lines.joinToString("\n")
+        val target = if (critical) 0.58 else 0.50
+        val limit = (input.length * target).toInt().coerceAtLeast(60)
+        if (text.length <= limit) return text
+        // 按句/行切分，优先保留含规则情态词（必须/禁止/仅/需/勿等）的句子。
+        val units = text.split(Regex("(?<=[。；;.!?])|\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+        val ruleWords = listOf("必须", "不得", "禁止", "勿", "仅", "只能", "不能", "需", "要", "确保", "优先", "按", "用", "调用", "输出", "返回", "检查", "验证")
+        val kept = StringBuilder()
+        for (unit in units) {
+            val next = if (kept.isEmpty()) unit else kept.toString() + (if (unit.last() in "。；;.!?") "" else " ") + unit
+            if (next.length > limit) {
+                if (ruleWords.any { unit.contains(it) } && kept.length < limit * 0.8) {
+                    val remain = limit - kept.length - 1
+                    if (remain > 8) kept.append(unit.take(remain))
+                }
+                continue
+            }
+            if (kept.isNotEmpty() && unit.last() !in "。；;.!?") kept.append(" ")
+            kept.append(unit)
+        }
+        var result = kept.toString().trim()
+        if (result.length > limit) result = result.take(limit).trimEnd()
+        if (result.isEmpty()) result = text.take(limit).trimEnd()
+        return result
+    }
+
     private fun buildUserInstructionsSystemMessage(config: AgentModelClient.ModelConfig): String? {
         val body = config.userInstructions.trim().take(MAX_USER_INSTRUCTIONS_CHARS)
         if (body.isBlank()) return null

@@ -3759,11 +3759,11 @@
     <string name="memory_plugin_none">Off (use local archive)</string>
   <string name="attachment_section_modes">Modes</string>
   <string name="attachment_skills_plugins">Skills &amp; plugins</string>
-  <string name="attachment_skills_plugins_summary">Toggle skills and plugins</string>
+  <string name="attachment_skills_plugins_summary">Tap to quick-reference; toggle skills and external plugins</string>
   <string name="attachment_tab_skills">Skills %1$d</string>
   <string name="attachment_tab_plugins">Plugins %1$d/%2$d</string>
   <string name="attachment_skills_empty">No skills installed</string>
-  <string name="attachment_plugins_empty">No plugins available</string>
+  <string name="attachment_plugins_empty">No external plugins</string>
   <string name="attachment_skill_plugin_provided">Plugin</string>
   <string name="attachment_skill_toggle_failed">Failed to toggle skill</string>
   <string name="attachment_plugin_toggle_failed">Failed to toggle plugin: %1$s</string>
@@ -3774,4 +3774,18 @@
   <string name="attachment_app_extract_empty">No matching apps</string>
   <string name="attachment_app_extract_added">Added to input</string>
   <string name="attachment_loading">Loading…</string>
+  <string name="attachment_app_extract_summary">Extract info from an installed app</string>
+  <string name="attachment_app_extract_menu_more">More app list actions</string>
+  <string name="attachment_app_extract_menu_top">Back to top</string>
+  <string name="attachment_app_extract_menu_refresh">Refresh list</string>
+  <string name="attachment_app_extract_menu_show_system">Show system apps</string>
+  <string name="attachment_app_extract_menu_hide_system">Hide system apps</string>
+  <string name="attachment_app_extract_system_on_hint">System apps are shown; tap the menu to hide them.</string>
+  <string name="agent_goal_auto_continue_limit">Goal auto-continued %1$d times; send another message to keep going.</string>
+  <string name="attachment_goal_banner_label">Current goal</string>
+  <string name="attachment_goal_banner_close">Close goal</string>
+  <string name="attachment_reference_skill_chip">Skill: %1$s</string>
+  <string name="attachment_reference_plugin_chip">Plugin: %1$s</string>
+  <string name="attachment_reference_remove">Remove reference</string>
+  <string name="attachment_goal_banner_placeholder">Goal mode is on. Your next input becomes the current goal, and the Agent keeps working until it is done.</string>
 </resources>

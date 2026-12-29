@@ -686,6 +686,8 @@ internal object AgentModelClient {
         val authMode: String = ProviderAuthModes.API_KEY,
         /** 会话绑定的 Agent 预设 id（标准/创造/聊天）；提示词与工具能力由 AgentPresetCatalog 统一解释。 */
         val agentPresetId: String = AgentPresetCatalog.DEFAULT_ID,
+        /** 省 Token 精简指令集：把同一套系统规则压缩到约一半。 */
+        val compactInstructions: Boolean = false,
     ) {
         val usesHostedWebSearch: Boolean
             get() = hostedWebSearchEnabled && when (providerType) {

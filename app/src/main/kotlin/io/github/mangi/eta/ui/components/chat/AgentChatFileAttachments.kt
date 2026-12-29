@@ -3,20 +3,30 @@ package io.github.mangi.eta.ui.components.chat
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -31,11 +41,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -57,6 +70,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -64,8 +78,6 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,6 +107,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -120,12 +133,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
@@ -139,6 +156,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Add
 import top.yukonga.miuix.kmp.icon.glass.Contacts
+import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -147,6 +165,7 @@ import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.EtaSwitch
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -239,7 +258,6 @@ private enum class PlusMenuPage {
     Main,
     AgentModes,
     SkillsPlugins,
-    AppExtract,
 }
 
 private data class AgentControlUi(
@@ -277,11 +295,14 @@ internal fun AgentAttachmentPickerButton(
     onSelectAgentPreset: (String) -> Unit = {},
     enabledAgentControlIds: Set<String> = emptySet(),
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    selectedComposerReferenceIds: Set<String> = emptySet(),
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     onInsertText: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var showPopup by remember { mutableStateOf(false) }
+    var showAppSheet by remember { mutableStateOf(false) }
     var menuPage by remember { mutableStateOf(PlusMenuPage.Main) }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
@@ -289,7 +310,7 @@ internal fun AgentAttachmentPickerButton(
     val popupAnchor = rememberGlassPopupAnchor()
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    // 只允许点外部/聊天区（onDismissRequest）收起；面板内选择与切换都不关闭，支持连续操作。
+    // 只允许点外部/聊天区收起；面板内选择与切换不关闭，支持连续操作。
     val closePopup = { showPopup = false }
     val backToMain = { menuPage = PlusMenuPage.Main }
 
@@ -409,8 +430,8 @@ internal fun AgentAttachmentPickerButton(
                 backdrop = overlayBackdrop,
                 gap = popupLayout.gap,
                 sizing = GlassPopupSizing(
-                    minWidth = 264.dp,
-                    maxWidth = 300.dp,
+                    minWidth = 276.dp,
+                    maxWidth = 304.dp,
                     maxHeight = popupLayout.maxHeight,
                 ),
                 onMeasured = { measuredPopupHeightPx = it.height },
@@ -429,19 +450,20 @@ internal fun AgentAttachmentPickerButton(
                     agentPresets = agentPresets,
                     controls = controls,
                     enabledControlIds = enabledAgentControlIds,
+                    selectedReferenceIds = selectedComposerReferenceIds,
                     pluginInputItems = pluginInputItems,
                     pluginContextItems = pluginContextItems,
                     pluginExtensionItems = pluginExtensionItems,
                     onBack = backToMain,
                     onOpenAgentModes = { menuPage = PlusMenuPage.AgentModes },
                     onOpenSkillsPlugins = { menuPage = PlusMenuPage.SkillsPlugins },
-                    onOpenAppExtract = { menuPage = PlusMenuPage.AppExtract },
+                    onOpenAppExtract = {
+                        closePopup()
+                        showAppSheet = true
+                    },
                     onSelectAgentPreset = { id -> onSelectAgentPreset(id) },
                     onToggleControl = { id, enabled -> onToggleAgentControl(id, enabled) },
-                    onInsertApp = { item ->
-                        onInsertText("[应用] ${item.label} (${item.packageName}) ")
-                        Toast.makeText(context, context.getString(R.string.attachment_app_extract_added), Toast.LENGTH_SHORT).show()
-                    },
+                    onToggleComposerReference = onToggleComposerReference,
                     onPickImages = {
                         closePopup()
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -470,6 +492,22 @@ internal fun AgentAttachmentPickerButton(
                 )
             }
         }
+        GlassBottomSheet(
+            show = showAppSheet,
+            backdrop = overlayBackdrop,
+            progressiveBlur = false,
+            title = stringResource(R.string.attachment_app_extract),
+            onDismissRequest = { showAppSheet = false },
+            insideMargin = DpSize(0.dp, 0.dp),
+        ) { _ ->
+            AppExtractSheetContent(
+                onInsertApp = { item ->
+                    onInsertText("[应用] ${item.label} (${item.packageName}) ")
+                    Toast.makeText(context, context.getString(R.string.attachment_app_extract_added), Toast.LENGTH_SHORT).show()
+                    showAppSheet = false
+                },
+            )
+        }
     }
 }
 
@@ -486,6 +524,7 @@ private fun PlusMenuContent(
     agentPresets: List<AgentPresetProfile>,
     controls: List<AgentControlUi>,
     enabledControlIds: Set<String>,
+    selectedReferenceIds: Set<String>,
     pluginInputItems: List<ComposerMenuContribution>,
     pluginContextItems: List<ComposerMenuContribution>,
     pluginExtensionItems: List<ComposerMenuContribution>,
@@ -495,7 +534,7 @@ private fun PlusMenuContent(
     onOpenAppExtract: () -> Unit,
     onSelectAgentPreset: (String) -> Unit,
     onToggleControl: (String, Boolean) -> Unit,
-    onInsertApp: (AppExtractItem) -> Unit,
+    onToggleComposerReference: (String, String, String) -> Unit,
     onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
@@ -504,41 +543,45 @@ private fun PlusMenuContent(
     onRunPluginItem: (ComposerMenuContribution) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    when (page) {
-        PlusMenuPage.Main -> PlusMenuMainPage(
-            agentPreset = agentPreset,
-            pluginInputItems = pluginInputItems,
-            pluginContextItems = pluginContextItems,
-            pluginExtensionItems = pluginExtensionItems,
-            onOpenAgentModes = onOpenAgentModes,
-            onOpenSkillsPlugins = onOpenSkillsPlugins,
-            onOpenAppExtract = onOpenAppExtract,
-            onPickImages = onPickImages,
-            onPickFiles = onPickFiles,
-            onPickFolder = onPickFolder,
-            onOpenCamera = onOpenCamera,
-            onInviteRole = onInviteRole,
-            onRunPluginItem = onRunPluginItem,
-            modifier = modifier,
-        )
-        PlusMenuPage.AgentModes -> AgentModesPage(
-            selectedPresetId = agentPreset.id,
-            presets = agentPresets,
-            controls = controls,
-            onSelectPreset = onSelectAgentPreset,
-            onToggleControl = onToggleControl,
-            onBack = onBack,
-            modifier = modifier,
-        )
-        PlusMenuPage.SkillsPlugins -> SkillsPluginsPage(
-            onBack = onBack,
-            modifier = modifier,
-        )
-        PlusMenuPage.AppExtract -> AppExtractPage(
-            onInsertApp = onInsertApp,
-            onBack = onBack,
-            modifier = modifier,
-        )
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            (fadeIn(tween(150)) + scaleIn(initialScale = 0.98f, animationSpec = tween(170))) togetherWith
+                (fadeOut(tween(90)) + scaleOut(targetScale = 0.99f, animationSpec = tween(90)))
+        },
+        label = "plusMenuPage",
+        modifier = modifier,
+    ) { currentPage ->
+        when (currentPage) {
+            PlusMenuPage.Main -> PlusMenuMainPage(
+                agentPreset = agentPreset,
+                pluginInputItems = pluginInputItems,
+                pluginContextItems = pluginContextItems,
+                pluginExtensionItems = pluginExtensionItems,
+                onOpenAgentModes = onOpenAgentModes,
+                onOpenSkillsPlugins = onOpenSkillsPlugins,
+                onOpenAppExtract = onOpenAppExtract,
+                onPickImages = onPickImages,
+                onPickFiles = onPickFiles,
+                onPickFolder = onPickFolder,
+                onOpenCamera = onOpenCamera,
+                onInviteRole = onInviteRole,
+                onRunPluginItem = onRunPluginItem,
+            )
+            PlusMenuPage.AgentModes -> AgentModesPage(
+                selectedPresetId = agentPreset.id,
+                presets = agentPresets,
+                controls = controls,
+                onSelectPreset = onSelectAgentPreset,
+                onToggleControl = onToggleControl,
+                onBack = onBack,
+            )
+            PlusMenuPage.SkillsPlugins -> SkillsPluginsPage(
+                selectedReferenceIds = selectedReferenceIds,
+                onToggleReference = onToggleComposerReference,
+                onBack = onBack,
+            )
+        }
     }
 }
 
@@ -564,11 +607,11 @@ private fun PlusMenuMainPage(
             .fillMaxWidth()
             .heightIn(max = 360.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
+            .padding(horizontal = 5.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         PlusMenuSectionLabel(stringResource(R.string.attachment_section_input))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             PlusMenuTile(
                 icon = Icons.Rounded.PhotoLibrary,
                 label = stringResource(R.string.attachment_image),
@@ -587,22 +630,19 @@ private fun PlusMenuMainPage(
                 onClick = onPickFolder,
                 modifier = Modifier.weight(1f),
             )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             PlusMenuTile(
                 icon = Icons.Rounded.PhotoCamera,
                 label = stringResource(R.string.attachment_camera),
                 onClick = onOpenCamera,
                 modifier = Modifier.weight(1f),
             )
-            PlusMenuTile(
-                icon = Icons.Rounded.Apps,
-                label = stringResource(R.string.attachment_app_extract),
-                onClick = onOpenAppExtract,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.weight(1f))
         }
+        PlusMenuRow(
+            icon = Icons.Rounded.Apps,
+            title = stringResource(R.string.attachment_app_extract),
+            summary = stringResource(R.string.attachment_app_extract_summary),
+            onClick = onOpenAppExtract,
+        )
         pluginInputItems.forEach { item ->
             PlusMenuRow(
                 icon = composerMenuIcon(item.icon),
@@ -659,9 +699,9 @@ private fun PlusMenuMainPage(
 private fun PlusMenuSectionLabel(text: String) {
     Text(
         text = text,
-        style = MiuixTheme.textStyles.footnote1,
+        style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp, lineHeight = 14.sp),
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier.padding(start = 4.dp, top = 3.dp, bottom = 2.dp),
+        modifier = Modifier.padding(start = 5.dp, top = 2.dp, bottom = 1.dp),
     )
 }
 
@@ -670,18 +710,18 @@ private fun PlusMenuDivider() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 3.dp, horizontal = 4.dp)
             .height(0.5.dp)
-            .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)),
+            .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.16f)),
     )
 }
 
 @Composable
 private fun PlusMenuBackHeader(title: String, onBack: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         IconButton(onClick = onBack, minWidth = 28.dp, minHeight = 28.dp) {
             Icon(
@@ -694,7 +734,7 @@ private fun PlusMenuBackHeader(title: String, onBack: () -> Unit) {
         Text(
             text = title,
             style = MiuixTheme.textStyles.body1,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = MiuixTheme.colorScheme.onSurface,
         )
     }
@@ -708,25 +748,36 @@ private fun PlusMenuTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val fill by animateColorAsState(
+        targetValue = if (pressed) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.055f),
+        animationSpec = tween(120),
+        label = "plusMenuTileFill",
+    )
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.onSurface.copy(alpha = 0.06f))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 5.dp, horizontal = 4.dp),
+            .squircleSurface(color = fill, cornerRadius = 12.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(vertical = 7.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = colors.onSurface.copy(alpha = 0.82f),
+            modifier = Modifier.size(19.dp),
+            tint = if (pressed) colors.primary else colors.onSurface.copy(alpha = 0.84f),
         )
         Text(
             text = label,
-            style = MiuixTheme.textStyles.footnote1,
-            color = colors.onSurface,
+            style = MiuixTheme.textStyles.footnote1.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
+            color = if (pressed) colors.primary else colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -738,44 +789,61 @@ private fun PlusMenuRow(
     icon: ImageVector,
     title: String,
     summary: String? = null,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val fill by animateColorAsState(
+        targetValue = when {
+            pressed -> colors.primary.copy(alpha = 0.14f)
+            selected -> colors.primary.copy(alpha = 0.09f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(120),
+        label = "plusMenuRowFill",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .squircleSurface(color = fill, cornerRadius = 11.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 7.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.primary.copy(alpha = 0.10f)),
+                .size(25.dp)
+                .squircleSurface(color = colors.primary.copy(alpha = 0.12f), cornerRadius = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(14.dp),
                 tint = colors.primary,
             )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
             Text(
                 text = title,
-                style = MiuixTheme.textStyles.body1,
-                color = colors.onSurface,
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                color = if (selected) colors.primary else colors.onSurface,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!summary.isNullOrBlank()) {
                 Text(
                     text = summary,
-                    style = MiuixTheme.textStyles.footnote1,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
                     color = colors.onSurfaceVariantSummary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -783,10 +851,10 @@ private fun PlusMenuRow(
             }
         }
         Icon(
-            imageVector = Icons.Rounded.ChevronRight,
+            imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.ChevronRight,
             contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = colors.onSurfaceVariantSummary,
+            modifier = Modifier.size(15.dp),
+            tint = if (selected) colors.primary else colors.onSurfaceVariantSummary,
         )
     }
 }
@@ -805,9 +873,9 @@ private fun AgentModesPage(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 380.dp)
+            .heightIn(max = 400.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         PlusMenuBackHeader(stringResource(R.string.attachment_agent_mode), onBack)
@@ -817,10 +885,12 @@ private fun AgentModesPage(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
+                    .squircleSurface(
+                        color = if (selected) colors.primary.copy(alpha = 0.10f) else Color.Transparent,
+                        cornerRadius = 11.dp,
+                    )
                     .clickable(role = Role.Button) { onSelectPreset(preset.id) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 Row(
@@ -830,7 +900,7 @@ private fun AgentModesPage(
                 ) {
                     Text(
                         text = preset.name,
-                        style = MiuixTheme.textStyles.body1,
+                        style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp, lineHeight = 18.sp),
                         color = if (selected) colors.primary else colors.onSurface,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                         modifier = Modifier.weight(1f),
@@ -846,7 +916,7 @@ private fun AgentModesPage(
                 }
                 Text(
                     text = preset.description,
-                    style = MiuixTheme.textStyles.footnote1,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp, lineHeight = 14.sp),
                     color = colors.onSurfaceVariantSummary,
                 )
             }
@@ -873,26 +943,50 @@ private fun AgentControlToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .squircleSurface(
+                color = if (selected) colors.primary.copy(alpha = 0.08f) else Color.Transparent,
+                cornerRadius = 11.dp,
+            )
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = title,
-                style = MiuixTheme.textStyles.body1,
-                color = if (enabled) colors.onSurface else colors.onSurfaceVariantSummary,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                    color = if (!enabled) colors.onSurfaceVariantSummary else if (selected) colors.primary else colors.onSurface,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
             Text(
                 text = description,
-                style = MiuixTheme.textStyles.footnote1,
+                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
                 color = colors.onSurfaceVariantSummary,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -902,6 +996,8 @@ private fun AgentControlToggleRow(
 
 @Composable
 private fun SkillsPluginsPage(
+    selectedReferenceIds: Set<String>,
+    onToggleReference: (String, String, String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -931,7 +1027,9 @@ private fun SkillsPluginsPage(
                 .map { entry ->
                     SkillPanelItem(entry.id, entry.name, entry.description.ifBlank { entry.id }, entry.source, true, true)
                 }
+            // 插件页只展示外部 / 用户插件，内置插件（如 core.agent_controls）不在此界面出现。
             val summaries = runCatching { host?.pluginSummaries().orEmpty() }.getOrElse { emptyList() }
+                .filter { it.external }
             (localEntries + pluginEntries).sortedWith(compareBy<SkillPanelItem> { it.pluginProvided }.thenBy { it.name.lowercase() }) to summaries
         }
         skills = loaded.first
@@ -943,9 +1041,9 @@ private fun SkillsPluginsPage(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 380.dp)
+            .heightIn(max = 400.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         PlusMenuBackHeader(stringResource(R.string.attachment_skills_plugins), onBack)
@@ -958,7 +1056,7 @@ private fun SkillsPluginsPage(
             onSelect = { tab = it },
             backdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop(),
             surfaceAlpha = 0f,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp),
         )
         if (tab == 0) {
             if (!loading && skills.isEmpty()) {
@@ -972,6 +1070,8 @@ private fun SkillsPluginsPage(
             skills.forEach { item ->
                 SkillToggleRow(
                     item = item,
+                    selected = item.id in selectedReferenceIds,
+                    onSelect = { onToggleReference("skill", item.id, item.name) },
                     onToggle = { enabled ->
                         skills = skills.map { if (it.id == item.id) it.copy(enabled = enabled) else it }
                         scope.launch {
@@ -1001,6 +1101,8 @@ private fun SkillsPluginsPage(
                     description = plugin.id + if (plugin.version.isNotBlank()) " · v${plugin.version}" else "",
                     checked = plugin.enabled,
                     enabled = host != null,
+                    selected = plugin.id in selectedReferenceIds,
+                    onClick = { onToggleReference("plugin", plugin.id, plugin.name) },
                     onCheckedChange = { enabled ->
                         val activeHost = host ?: return@AgentControlToggleRow
                         plugins = plugins.map { if (it.id == plugin.id) it.copy(enabled = enabled) else it }
@@ -1019,7 +1121,9 @@ private fun SkillsPluginsPage(
                                 ).show()
                                 refreshToken += 1
                             } else {
-                                plugins = runCatching { withContext(Dispatchers.IO) { activeHost.pluginSummaries() } }.getOrElse { plugins }
+                                plugins = runCatching {
+                                    withContext(Dispatchers.IO) { activeHost.pluginSummaries() }
+                                }.getOrElse { plugins }.filter { it.external }
                             }
                         }
                     },
@@ -1030,26 +1134,51 @@ private fun SkillsPluginsPage(
 }
 
 @Composable
-private fun SkillToggleRow(item: SkillPanelItem, onToggle: (Boolean) -> Unit) {
+private fun SkillToggleRow(
+    item: SkillPanelItem,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
     val colors = MiuixTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .squircleSurface(
+                color = if (selected) colors.primary.copy(alpha = 0.08f) else Color.Transparent,
+                cornerRadius = 11.dp,
+            )
+            .clickable(role = Role.Button, onClick = onSelect)
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = item.name,
-                style = MiuixTheme.textStyles.body1,
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = item.name,
+                    style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                    color = if (selected) colors.primary else colors.onSurface,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
             Text(
                 text = item.description,
-                style = MiuixTheme.textStyles.footnote1,
+                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
                 color = colors.onSurfaceVariantSummary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1068,25 +1197,151 @@ private fun SkillToggleRow(item: SkillPanelItem, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun AppExtractPage(
+private fun AppExtractSheetContent(
     onInsertApp: (AppExtractItem) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val queryState = remember { TextFieldState() }
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<AppExtractItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        apps = withContext(Dispatchers.IO) {
-            runCatching {
-                val pm = context.packageManager
+    var showSystemApps by remember { mutableStateOf(false) }
+    var refreshToken by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val sheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.70f
+
+    LaunchedEffect(showSystemApps, refreshToken) {
+        loading = true
+        apps = withContext(Dispatchers.IO) { loadExtractApps(context, showSystemApps) }
+        loading = false
+    }
+    val filtered = remember(apps, query) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) apps else apps.filter {
+            it.label.contains(keyword, ignoreCase = true) || it.packageName.contains(keyword, ignoreCase = true)
+        }
+    }
+    LaunchedEffect(query, showSystemApps) {
+        if (filtered.isNotEmpty()) listState.scrollToItem(0)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(sheetHeight)
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            InputField(
+                query = query,
+                onQueryChange = { query = it },
+                onSearch = {},
+                expanded = false,
+                onExpandedChange = {},
+                label = stringResource(R.string.attachment_app_extract_search),
+                color = glassOverlayFieldBackgroundColor(),
+                modifier = Modifier.weight(1f),
+            )
+            OverlayIconDropdownMenu(
+                entry = DropdownEntry(
+                    items = listOf(
+                        DropdownItem(
+                            text = stringResource(R.string.attachment_app_extract_menu_top),
+                            enabled = filtered.isNotEmpty() && (
+                                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                            ),
+                            onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                        ),
+                        DropdownItem(
+                            text = stringResource(R.string.attachment_app_extract_menu_refresh),
+                            enabled = !loading,
+                            onClick = { refreshToken += 1 },
+                        ),
+                        DropdownItem(
+                            text = stringResource(
+                                if (showSystemApps) R.string.attachment_app_extract_menu_hide_system
+                                else R.string.attachment_app_extract_menu_show_system
+                            ),
+                            enabled = !loading,
+                            onClick = { showSystemApps = !showSystemApps },
+                        ),
+                    ),
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.attachment_app_extract_menu_more),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        Text(
+            text = stringResource(
+                if (showSystemApps) R.string.attachment_app_extract_system_on_hint
+                else R.string.attachment_app_extract_hint
+            ),
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 18.dp).padding(bottom = 6.dp),
+        )
+        when {
+            loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.attachment_loading),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            filtered.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.attachment_app_extract_empty),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            else -> LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
+                itemsIndexed(filtered, key = { _, app -> app.packageName }) { _, app ->
+                    AppExtractSheetRow(app = app, onClick = { onInsertApp(app) })
+                }
+            }
+        }
+    }
+}
+
+private suspend fun loadExtractApps(context: Context, showSystemApps: Boolean): List<AppExtractItem> =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val pm = context.packageManager
+            if (showSystemApps) {
+                pm.getInstalledApplications(0)
+                    .map { info ->
+                        val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()
+                            ?.takeIf { it.isNotBlank() } ?: info.packageName
+                        val icon = runCatching { info.loadIcon(pm).toBitmap(64, 64).asImageBitmap() }.getOrNull()
+                        AppExtractItem(label, info.packageName, icon)
+                    }
+                    .distinctBy { it.packageName }
+                    .sortedBy { it.label.lowercase() }
+            } else {
                 val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 @Suppress("DEPRECATION")
                 val activities = pm.queryIntentActivities(intent, 0)
                 val unique = LinkedHashMap<String, AppExtractItem>()
                 activities.forEach { resolve ->
                     val info = resolve.activityInfo?.applicationInfo ?: return@forEach
+                    if ((info.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@forEach
                     val pkg = info.packageName
                     if (pkg !in unique) {
                         val label = runCatching { resolve.loadLabel(pm).toString().trim() }.getOrNull()
@@ -1098,133 +1353,78 @@ private fun AppExtractPage(
                     }
                 }
                 unique.values.sortedBy { it.label.lowercase() }
-            }.getOrElse { emptyList() }
-        }
-        loading = false
+            }
+        }.getOrElse { emptyList() }
     }
-    val query = queryState.text.toString().trim()
-    val filtered = if (query.isEmpty()) apps else apps.filter {
-        it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
-    }
-    Column(
-        modifier = modifier
+
+@Composable
+private fun AppExtractSheetRow(app: AppExtractItem, onClick: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val fill by animateColorAsState(
+        targetValue = if (pressed) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = tween(120),
+        label = "appExtractRowFill",
+    )
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 380.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-    ) {
-        PlusMenuBackHeader(stringResource(R.string.attachment_app_extract), onBack)
-        Text(
-            text = stringResource(R.string.attachment_app_extract_hint),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            .padding(horizontal = 10.dp)
+            .squircleSurface(color = fill, cornerRadius = 13.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
             )
-            Box(modifier = Modifier.weight(1f)) {
-                if (queryState.text.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.attachment_app_extract_search),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-                BasicTextField(
-                    state = queryState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MiuixTheme.textStyles.footnote1.copy(color = MiuixTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (app.icon != null) {
+            Image(
+                bitmap = app.icon,
+                contentDescription = null,
+                modifier = Modifier.size(34.dp),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .squircleSurface(color = colors.primary.copy(alpha = 0.12f), cornerRadius = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Apps,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = colors.primary,
                 )
             }
         }
-        when {
-            loading -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.attachment_loading),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            filtered.isEmpty() -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.attachment_app_extract_empty),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            else -> filtered.forEach { app ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { onInsertApp(app) }
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (app.icon != null) {
-                        Image(
-                            bitmap = app.icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MiuixTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
-                        Text(
-                            text = app.label,
-                            style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = app.packageName,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MiuixTheme.colorScheme.primary,
-                    )
-                }
-            }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = app.label,
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp, lineHeight = 19.sp),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = app.packageName,
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            modifier = Modifier.size(19.dp),
+            tint = colors.primary,
+        )
     }
 }
 

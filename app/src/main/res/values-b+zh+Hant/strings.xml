@@ -3702,11 +3702,11 @@
     <string name="memory_plugin_none">關閉（使用本地檔案記憶）</string>
   <string name="attachment_section_modes">模式</string>
   <string name="attachment_skills_plugins">Skill 與外掛</string>
-  <string name="attachment_skills_plugins_summary">選擇 Skill 與啟停外掛</string>
+  <string name="attachment_skills_plugins_summary">點擊快速引用，可啟停 Skill 與外部外掛</string>
   <string name="attachment_tab_skills">Skill %1$d</string>
   <string name="attachment_tab_plugins">外掛 %1$d/%2$d</string>
   <string name="attachment_skills_empty">暫無已安裝的 Skill</string>
-  <string name="attachment_plugins_empty">暫無外掛</string>
+  <string name="attachment_plugins_empty">暫無外部外掛</string>
   <string name="attachment_skill_plugin_provided">外掛提供</string>
   <string name="attachment_skill_toggle_failed">Skill 切換失敗</string>
   <string name="attachment_plugin_toggle_failed">外掛切換失敗：%1$s</string>
@@ -3717,4 +3717,18 @@
   <string name="attachment_app_extract_empty">沒有符合的應用</string>
   <string name="attachment_app_extract_added">已加入輸入框</string>
   <string name="attachment_loading">載入中…</string>
+  <string name="attachment_app_extract_summary">從已安裝應用快速插入</string>
+  <string name="attachment_app_extract_menu_more">更多應用列表操作</string>
+  <string name="attachment_app_extract_menu_top">回到頂部</string>
+  <string name="attachment_app_extract_menu_refresh">重新整理列表</string>
+  <string name="attachment_app_extract_menu_show_system">顯示系統應用</string>
+  <string name="attachment_app_extract_menu_hide_system">隱藏系統應用</string>
+  <string name="attachment_app_extract_system_on_hint">目前顯示系統應用，可在選單中隱藏。</string>
+  <string name="agent_goal_auto_continue_limit">目標已自動推進 %1$d 輪，可繼續傳送訊息推進</string>
+  <string name="attachment_goal_banner_label">目前目標</string>
+  <string name="attachment_goal_banner_close">關閉目標</string>
+  <string name="attachment_reference_skill_chip">Skill：%1$s</string>
+  <string name="attachment_reference_plugin_chip">外掛：%1$s</string>
+  <string name="attachment_reference_remove">移除引用</string>
+  <string name="attachment_goal_banner_placeholder">目標模式已開啟：下一條輸入將成為目前目標，Agent 會持續工作直到完成。</string>
 </resources>

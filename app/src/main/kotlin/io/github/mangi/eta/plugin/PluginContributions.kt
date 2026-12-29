@@ -1027,6 +1027,10 @@ data class AgentControlContribution(
     val promptGuidance: String = "",
     val disableReasoning: Boolean = false,
     val disableSubagent: Boolean = false,
+    /** 省 Token 精简指令集：宿主把本次 run 的系统规则压缩到约一半。 */
+    val compactInstructions: Boolean = false,
+    /** 目标模式：宿主把输入内容登记为会话目标并自动续跑直至完成。 */
+    val goalMode: Boolean = false,
 ) {
     init {
         require(ID_PATTERN.matches(id)) { "invalid agent control id: $id" }

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components.chat
 
+import io.github.mangi.eta.agent.model.AgentControlCatalog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -32,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,7 +47,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Terminal
@@ -110,6 +117,7 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
+import io.github.mangi.eta.ui.model.ComposerReferenceUi
 import io.github.mangi.eta.ui.model.ConversationHistoryLoadState
 import io.github.mangi.eta.ui.model.MessageEditUiState
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
@@ -134,6 +142,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -203,6 +212,11 @@ internal fun AgentChatBody(
     onSelectAgentPreset: (String) -> Unit = {},
     enabledAgentControlIds: Set<String> = emptySet(),
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    goal: String = "",
+    onClearGoal: () -> Unit = {},
+    composerReferences: List<ComposerReferenceUi> = emptyList(),
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
+    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit = onSubmit,
     onSteerQueuedMessage: (String) -> Unit = {},
@@ -404,6 +418,11 @@ internal fun AgentChatBody(
                 agentPreset = agentPreset,
                 enabledAgentControlIds = enabledAgentControlIds,
                 onToggleAgentControl = onToggleAgentControl,
+                goal = goal,
+                onClearGoal = onClearGoal,
+                composerReferences = composerReferences,
+                onToggleComposerReference = onToggleComposerReference,
+                onRemoveComposerReference = onRemoveComposerReference,
                 onSelectAgentPreset = { presetId ->
                     composerPresetPicked = true
                     onSelectAgentPreset(presetId)
@@ -509,6 +528,11 @@ private fun AgentChatScaffold(
     onSelectAgentPreset: (String) -> Unit,
     enabledAgentControlIds: Set<String> = emptySet(),
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    goal: String = "",
+    onClearGoal: () -> Unit = {},
+    composerReferences: List<ComposerReferenceUi> = emptyList(),
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
+    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
     showAgentPresetChip: Boolean,
     onStop: () -> Unit,
     onAttachImage: (String) -> Unit,
@@ -636,6 +660,11 @@ private fun AgentChatScaffold(
                 onSelectAgentPreset = onSelectAgentPreset,
                 enabledAgentControlIds = enabledAgentControlIds,
                 onToggleAgentControl = onToggleAgentControl,
+                goal = goal,
+                onClearGoal = onClearGoal,
+                composerReferences = composerReferences,
+                onToggleComposerReference = onToggleComposerReference,
+                onRemoveComposerReference = onRemoveComposerReference,
                 showAgentPresetChip = showAgentPresetChip,
                 onSubmit = onSubmit,
                 onInterruptAndSubmit = onInterruptAndSubmit,
@@ -1440,6 +1469,11 @@ private fun AgentChatBottomBar(
     onSelectAgentPreset: (String) -> Unit,
     enabledAgentControlIds: Set<String> = emptySet(),
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    goal: String = "",
+    onClearGoal: () -> Unit = {},
+    composerReferences: List<ComposerReferenceUi> = emptyList(),
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
+    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
     showAgentPresetChip: Boolean,
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit,
@@ -1551,6 +1585,20 @@ private fun AgentChatBottomBar(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
+            val goalModeActive = remember(enabledAgentControlIds) {
+                AgentControlCatalog.active(enabledAgentControlIds).any { it.goalMode }
+            }
+            GoalModeBanner(
+                goal = goal,
+                goalModeActive = goalModeActive,
+                onClear = onClearGoal,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ComposerReferenceChips(
+                refs = composerReferences,
+                onRemove = onRemoveComposerReference,
+                modifier = Modifier.fillMaxWidth(),
+            )
             DshGoSessionOpenedEffect(ownerId = "dshgo-chat-ui", conversationId = conversationId)
             DshGoMicroCaptionRow(
                 ownerId = "dshgo-chat-ui",
@@ -1600,6 +1648,8 @@ private fun AgentChatBottomBar(
                 onSelectAgentPreset = onSelectAgentPreset,
                 enabledAgentControlIds = enabledAgentControlIds,
                 onToggleAgentControl = onToggleAgentControl,
+                selectedComposerReferenceIds = composerReferences.map { it.id }.toSet(),
+                onToggleComposerReference = onToggleComposerReference,
                 showAgentPresetChip = showAgentPresetChip,
                 onSubmit = onSubmit,
                 onInterruptAndSubmit = onInterruptAndSubmit,
@@ -2071,3 +2121,124 @@ private data class SuggestionItem(
     val icon: ImageVector,
     val prompt: String,
 )
+
+
+@Composable
+private fun GoalModeBanner(
+    goal: String,
+    goalModeActive: Boolean,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!goalModeActive && goal.isBlank()) return
+    val colors = MiuixTheme.colorScheme
+    Box(
+        modifier = modifier.padding(bottom = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .squircleSurface(color = colors.primary.copy(alpha = 0.10f), cornerRadius = 15.dp)
+                .padding(start = 12.dp, end = 40.dp, top = 8.dp, bottom = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Flag,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = colors.primary,
+                )
+                Text(
+                    text = stringResource(R.string.attachment_goal_banner_label),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Text(
+                text = goal.ifBlank { stringResource(R.string.attachment_goal_banner_placeholder) },
+                style = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                color = colors.primary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(
+            onClick = onClear,
+            minWidth = 28.dp,
+            minHeight = 28.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 4.dp, end = 4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.attachment_goal_banner_close),
+                modifier = Modifier.size(16.dp),
+                tint = colors.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComposerReferenceChips(
+    refs: List<ComposerReferenceUi>,
+    onRemove: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (refs.isEmpty()) return
+    val colors = MiuixTheme.colorScheme
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        refs.forEach { ref ->
+            Row(
+                modifier = Modifier
+                    .squircleSurface(color = colors.primary.copy(alpha = 0.10f), cornerRadius = 15.dp)
+                    .padding(start = 9.dp, end = 3.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    imageVector = if (ref.kind == "skill") Icons.Rounded.AutoAwesome else Icons.Rounded.Extension,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = colors.primary,
+                )
+                Text(
+                    text = stringResource(
+                        if (ref.kind == "skill") R.string.attachment_reference_skill_chip
+                        else R.string.attachment_reference_plugin_chip,
+                        ref.name,
+                    ),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(
+                    onClick = { onRemove(ref.kind, ref.id) },
+                    minWidth = 22.dp,
+                    minHeight = 22.dp,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.attachment_reference_remove),
+                        modifier = Modifier.size(13.dp),
+                        tint = colors.primary,
+                    )
+                }
+            }
+        }
+    }
+}
