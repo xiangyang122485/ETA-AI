@@ -165,7 +165,7 @@ internal fun ConversationInfoPane(
                     }
                 }
             } else {
-                AgentPresetInfoCard(agentPreset, onSelectAgentPreset)
+                // Agent 预设只在「信息」页展示与切换，拓展页专注插件贡献内容。
                 if (pages.isEmpty() && features.isEmpty() && workflows.isEmpty() && contextSources.isEmpty()) {
                     Text(stringResource(R.string.conversation_extensions_empty), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
@@ -223,6 +223,11 @@ private fun AgentPresetInfoCard(
     val current = agentPreset ?: io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null)
     InfoCard {
         Text("Agent 预设", style = MiuixTheme.textStyles.title3)
+        Text(
+            "切换会真实改变本会话后续消息的工具权限与模式提示。",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
         io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
             Row(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))

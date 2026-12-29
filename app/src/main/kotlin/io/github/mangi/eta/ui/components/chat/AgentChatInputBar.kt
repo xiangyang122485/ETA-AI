@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -53,7 +54,9 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
@@ -69,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -96,6 +100,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
+import io.github.mangi.eta.agent.model.AgentPresetProfile
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.config.AgentApprovalMode
 import io.github.mangi.eta.config.Prefs
@@ -119,6 +125,7 @@ import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -399,40 +406,8 @@ internal fun AgentChatInputBar(
     ) {
         var contextMenuExpanded by remember { mutableStateOf(false) }
         var workflowMenuExpanded by remember { mutableStateOf(false) }
-        var presetMenuExpanded by remember { mutableStateOf(false) }
         val contextMenuAnchor = rememberGlassPopupAnchor()
         val workflowMenuAnchor = rememberGlassPopupAnchor()
-        val presetMenuAnchor = rememberGlassPopupAnchor()
-        Box(
-            modifier = Modifier
-                .padding(bottom = 6.dp)
-                .clickable { presetMenuExpanded = true }
-                .glassPopupAnchor(anchor = presetMenuAnchor, cornerRadius = 12.dp),
-        ) {
-            Text("Agent 预设 · ${agentPreset.name}")
-            if (presetMenuExpanded) {
-                TopLayer {
-                    GlassTransformPopup(
-                        show = true,
-                        onDismissRequest = { presetMenuExpanded = false },
-                        anchor = presetMenuAnchor,
-                        backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
-                        sizing = GlassPopupSizing(maxWidth = 360.dp, safeMargin = 64.dp),
-                        anchorContent = { Text("Agent 预设 · ${agentPreset.name}") },
-                    ) {
-                        io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
-                            GlassPopupItem(
-                                text = if (preset.id == agentPreset.id) "✓ ${preset.name}" else preset.name,
-                                onClick = {
-                                    presetMenuExpanded = false
-                                    onSelectAgentPreset(preset.id)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
         if (workflowDescriptors.isNotEmpty() || selectedWorkflowId != null) {
             Box(
                 modifier = Modifier.padding(bottom = 6.dp).clickable { workflowMenuExpanded = true }
@@ -645,6 +620,15 @@ internal fun AgentChatInputBar(
         )
         val inputShape = remember { GlassShape(24.dp) }
         var inputContainerTopPx by remember { mutableFloatStateOf(0f) }
+        if (!isEditingMessage) {
+            AgentPresetChip(
+                preset = agentPreset,
+                enabled = !isStreaming,
+                glassBackdrop = glassBackdrop,
+                onSelect = onSelectAgentPreset,
+                modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -988,6 +972,125 @@ private fun ContextMentionPanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 输入框内的 Agent 预设胶囊：常驻在聊天框顶部，随手可见可切换。
+ * 点击后沿用 Miuix GlassTransformPopup 的锚点形变弹层，选中或点外部收起。
+ */
+@Composable
+private fun AgentPresetChip(
+    preset: AgentPresetProfile,
+    enabled: Boolean,
+    glassBackdrop: Backdrop?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showPopup by remember { mutableStateOf(false) }
+    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
+    val popupAnchor = rememberGlassPopupAnchor()
+    val interactionSource = remember { MutableInteractionSource() }
+    LaunchedEffect(enabled) { if (!enabled) showPopup = false }
+    // 面板从输入框上方胶囊向上展开：底边对齐胶囊底边，只占用原胶囊一格高度（同状态胶囊的 Miuix 锚点形变）。
+    val density = LocalDensity.current
+    val presetAnchorHeight = 30.dp
+    val presetAnchorHeightPx = with(density) { presetAnchorHeight.toPx() }
+    val effectiveHeightPx = if (measuredPopupHeightPx > 0f) measuredPopupHeightPx else with(density) { 156.dp.toPx() }
+    val aboveGap = with(density) { -((effectiveHeightPx - presetAnchorHeightPx) / density.density).dp }
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val contentColor = colors.primary
+    val bgColor = colors.primary.copy(alpha = if (isDark) 0.20f else 0.12f)
+    val borderColor = colors.primary.copy(alpha = if (isDark) 0.34f else 0.24f)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (showPopup) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+        label = "agentPresetChevron",
+    )
+    val accessibilityLabel = "Agent 预设：${preset.name}"
+    val chipContent: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(14.5.dp),
+                tint = contentColor,
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = preset.name,
+                style = MiuixTheme.textStyles.footnote1.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp).rotate(chevronRotation),
+                tint = contentColor,
+            )
+        }
+    }
+    Box(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 15.dp)
+                .glassPopupAnchorContent(popupAnchor)
+                .heightIn(min = 30.dp)
+                .clip(CircleShape)
+                .background(bgColor, CircleShape)
+                .border(0.5.dp, borderColor, CircleShape)
+                .glassPress(interactionSource, enabled = enabled)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = { showPopup = true },
+                )
+                .semantics { contentDescription = accessibilityLabel }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+        ) {
+            chipContent()
+        }
+        val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
+        if (overlayBackdrop != null) {
+            TopLayer {
+                GlassTransformPopup(
+                    show = showPopup && enabled,
+                    onDismissRequest = { showPopup = false },
+                    anchor = popupAnchor,
+                    backdrop = overlayBackdrop,
+                    gap = aboveGap,
+                    sizing = GlassPopupSizing(
+                        minWidth = 240.dp,
+                        maxWidth = 320.dp,
+                        maxHeight = 320.dp,
+                    ),
+                    onMeasured = { measuredPopupHeightPx = it.height },
+                    anchorContent = { chipContent() },
+                ) {
+                    AgentPresetCatalog.builtins.forEach { item ->
+                        GlassPopupItem(
+                            text = item.name,
+                            selected = item.id == preset.id,
+                            onClick = {
+                                showPopup = false
+                                onSelect(item.id)
+                            },
+                        )
+                    }
+                }
             }
         }
     }
