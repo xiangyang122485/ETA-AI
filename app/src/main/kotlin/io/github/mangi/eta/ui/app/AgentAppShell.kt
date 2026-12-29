@@ -234,6 +234,11 @@ internal fun AgentAppShell(
                         model = homeModelPickerState?.selectedModel,
                         agentPreset = homeAgentPreset,
                         onSelectAgentPreset = onHomeAgentPresetSelected,
+                        onRenameConversation = { conversationId ->
+                            conversationPaneState?.conversations
+                                ?.firstOrNull { it.id == conversationId }
+                                ?.let(onConversationRename)
+                        },
                         messages = homeMessages,
                         isStreaming = isHomeStreaming,
                         surfaceRevision = homePluginSurfaceRevision,

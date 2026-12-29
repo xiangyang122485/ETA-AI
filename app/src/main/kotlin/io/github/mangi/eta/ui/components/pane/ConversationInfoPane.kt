@@ -6,6 +6,8 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import kotlinx.coroutines.delay
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
@@ -52,6 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.RowScope
+import top.yukonga.miuix.kmp.basic.Icon
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
@@ -77,6 +87,7 @@ internal fun ConversationInfoPane(
     model: AgentModelOptionUi?,
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile? = null,
     onSelectAgentPreset: (String) -> Unit = {},
+    onRenameConversation: (String) -> Unit = {},
     messages: List<AgentChatMessageUi>,
     isStreaming: Boolean,
     surfaceRevision: Long,
@@ -98,41 +109,18 @@ internal fun ConversationInfoPane(
             .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
             .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)),
     ) {
-        Row(
+        Box(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                    .selectableGroup()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf(stringResource(R.string.conversation_info_tab), stringResource(R.string.conversation_extensions_tab))
-                    .forEachIndexed { index, label ->
-                        val selected = selectedTab == index
-                        Box(
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) MiuixTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.Tab,
-                                    onClick = { selectedTab = index },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                style = MiuixTheme.textStyles.body1,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-            }
+            GlassSegmentedTabRow(
+                tabs = listOf(stringResource(R.string.conversation_info_tab), stringResource(R.string.conversation_extensions_tab)),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                backdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop(),
+                surfaceAlpha = 0f,
+                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
+            )
         }
         Column(
             modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
@@ -140,7 +128,33 @@ internal fun ConversationInfoPane(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (selectedTab == 0) {
-                Text(title?.takeIf(String::isNotBlank) ?: stringResource(R.string.action_new_conversation), style = MiuixTheme.textStyles.title2)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title?.takeIf(String::isNotBlank) ?: stringResource(R.string.action_new_conversation),
+                        style = MiuixTheme.textStyles.title2,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!sessionId.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Button) { onRenameConversation(sessionId) }
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.conversation_rename_title),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
                 AgentPresetInfoCard(agentPreset, onSelectAgentPreset)
                 InfoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -301,16 +315,55 @@ private fun AgentPresetInfoCard(
             anchor = anchor,
             sizing = GlassPopupSizing(),
         ) {
-            presets.forEach { preset ->
-                GlassPopupItem(
-                    text = preset.name,
-                    summary = preset.description,
-                    selected = preset.id == current.id,
-                    onClick = {
-                        expanded = false
-                        onSelectAgentPreset(preset.id)
-                    },
-                )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                presets.forEach { preset ->
+                    val selected = preset.id == current.id
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                else Color.Transparent,
+                            )
+                            .clickable(role = Role.Button) {
+                                expanded = false
+                                onSelectAgentPreset(preset.id)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = preset.name,
+                                style = MiuixTheme.textStyles.body1,
+                                color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = preset.description,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
             }
         }
     }
