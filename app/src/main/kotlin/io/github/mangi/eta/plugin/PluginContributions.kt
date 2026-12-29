@@ -81,6 +81,12 @@ object ExtensionPoints {
         setOf(PluginCapability.MCP, PluginCapability.NETWORK),
     )
 
+    /** Agent 模式页的控制开关：宿主渲染开关，启用时向运行提示与能力策略注入控制项声明。 */
+    val AGENT_CONTROLS = ExtensionPoint<AgentControlContribution>(
+        "agent.controls",
+        setOf(PluginCapability.AGENT_CONTROLS),
+    )
+
     /** 界面页：声明式 spec，由宿主渲染；插件拿不到 Compose 树。 */
     val UI_PAGES = ExtensionPoint<UiPageContribution>("ui.pages", setOf(PluginCapability.UI))
 
@@ -1006,6 +1012,32 @@ data class SettingsEntryContribution(
     init {
         require(id.isNotBlank()) { "settings entry page id is blank" }
         require(title.isNotBlank()) { "settings entry title is blank" }
+    }
+}
+
+/**
+ * Agent 模式页的插件控制项：开关状态按会话持久化。启用后 [promptGuidance] 会追加到本轮系统提示，
+ * [disableReasoning]/[disableSubagent] 用于实现省 Token 等可验证的宿主策略，不在宿主写死具体控制名。
+ */
+data class AgentControlContribution(
+    val id: String,
+    val title: String,
+    val description: String,
+    val order: Int = 100,
+    val promptGuidance: String = "",
+    val disableReasoning: Boolean = false,
+    val disableSubagent: Boolean = false,
+) {
+    init {
+        require(ID_PATTERN.matches(id)) { "invalid agent control id: $id" }
+        require(title.isNotBlank() && title.length <= 64) { "invalid agent control title: $id" }
+        require(description.isNotBlank() && description.length <= 512) { "invalid agent control description: $id" }
+        require(order in 0..10000) { "invalid agent control order: $id" }
+        require(promptGuidance.length <= 16_000) { "agent control guidance is too long: $id" }
+    }
+
+    private companion object {
+        val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     }
 }
 

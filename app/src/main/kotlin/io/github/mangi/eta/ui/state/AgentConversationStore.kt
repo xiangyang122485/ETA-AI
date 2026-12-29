@@ -104,7 +104,10 @@ internal object AgentConversationStore {
     ) {
         val appContext = context.applicationContext
         current.forEach { (id, content) ->
-            if (content.isConversationLoaded) AgentPresetStore.set(appContext, id, content.agentPresetId)
+            if (content.isConversationLoaded) {
+                AgentPresetStore.set(appContext, id, content.agentPresetId)
+                AgentControlStore.set(appContext, id, content.enabledAgentControlIds)
+            }
         }
         saveMutex.withLock {
             withContext(Dispatchers.IO) {
@@ -254,6 +257,7 @@ internal object AgentConversationStore {
                 reasoningEffort = effort, modelId = conversation.modelId, roleId = conversation.roleId,
                 workflowId = conversation.workflowId,
                 agentPresetId = AgentPresetStore.get(context, conversation.id),
+                enabledAgentControlIds = AgentControlStore.get(context, conversation.id),
                 isConversationLoaded = false,
                 conversationCharacterId = character?.id,
                 conversationCharacterName = character?.name, conversationCharacterAvatarPath = character?.avatarPath,
@@ -322,6 +326,7 @@ internal object AgentConversationStore {
                 roleId = conversation.roleId,
                 workflowId = conversation.workflowId,
                 agentPresetId = AgentPresetStore.get(context, conversationId),
+                enabledAgentControlIds = AgentControlStore.get(context, conversationId),
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
             )

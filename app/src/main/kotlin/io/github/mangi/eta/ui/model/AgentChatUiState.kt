@@ -39,6 +39,8 @@ internal data class AgentChatUiState(
     val workflowId: String? = null,
     /** 会话级 Agent 预设 id（标准/创造/聊天），会话内保持稳定。 */
     val agentPresetId: String = "standard",
+    /** 会话级启用的插件 Agent 控制项 id（计划/目标/省 Token 等），由 agent.controls 扩展点声明。 */
+    val enabledAgentControlIds: Set<String> = emptySet(),
     /** 未打开的会话仅保留侧栏预览，不能把占位状态写回消息和上下文。 */
     val isConversationLoaded: Boolean = true,
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */

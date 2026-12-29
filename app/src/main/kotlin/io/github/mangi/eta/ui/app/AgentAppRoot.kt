@@ -770,6 +770,8 @@ fun AgentAppRoot(
                                 selectedWorkflowId = agentState.selectedWorkflowId,
                                 agentPreset = agentState.currentAgentPreset,
                                 onSelectAgentPreset = agentState::selectAgentPreset,
+                                enabledAgentControlIds = agentState.homeState.enabledAgentControlIds,
+                                onToggleAgentControl = agentState::toggleAgentControl,
                                 isBranching = agentState.isBranchingCurrentConversation,
                                 conversationKey = agentState.conversationPaneState.selectedConversationId,
                                 topInset = shellPadding.calculateTopPadding(),

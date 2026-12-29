@@ -3346,6 +3346,7 @@
   <string name="plugins_capability_model">模型存取</string>
   <string name="plugins_capability_prompt_override">取代助手核心人格與行為提示</string>
   <string name="plugins_capability_agent_presets">外掛 Agent 預設</string>
+  <string name="plugins_capability_agent_controls">外掛 Agent 控制項</string>
   <string name="plugins_capability_network">網路存取</string>
     <string name="plugins_capability_image_generation">AI 生圖</string>
     <string name="plugins_capability_multimodal_generation">多模態生成（圖片、影片、音訊）</string>
@@ -3699,4 +3700,21 @@
   <string name="plugins_verified_publisher">發佈者已驗證</string>
     <string name="memory_plugin_title">外掛檔案記憶接管</string>
     <string name="memory_plugin_none">關閉（使用本地檔案記憶）</string>
+  <string name="attachment_section_modes">模式</string>
+  <string name="attachment_skills_plugins">Skill 與外掛</string>
+  <string name="attachment_skills_plugins_summary">選擇 Skill 與啟停外掛</string>
+  <string name="attachment_tab_skills">Skill %1$d</string>
+  <string name="attachment_tab_plugins">外掛 %1$d/%2$d</string>
+  <string name="attachment_skills_empty">暫無已安裝的 Skill</string>
+  <string name="attachment_plugins_empty">暫無外掛</string>
+  <string name="attachment_skill_plugin_provided">外掛提供</string>
+  <string name="attachment_skill_toggle_failed">Skill 切換失敗</string>
+  <string name="attachment_plugin_toggle_failed">外掛切換失敗：%1$s</string>
+  <string name="attachment_plugin_essential">核心</string>
+  <string name="attachment_app_extract">應用提取</string>
+  <string name="attachment_app_extract_hint">選擇一個已安裝應用，將其資訊快速插入目前輸入框。</string>
+  <string name="attachment_app_extract_search">搜尋應用名稱或套件名</string>
+  <string name="attachment_app_extract_empty">沒有符合的應用</string>
+  <string name="attachment_app_extract_added">已加入輸入框</string>
+  <string name="attachment_loading">載入中…</string>
 </resources>

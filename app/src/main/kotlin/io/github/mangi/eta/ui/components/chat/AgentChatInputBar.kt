@@ -266,6 +266,8 @@ internal fun AgentChatInputBar(
     onSelectWorkflow: (String?) -> Unit = {},
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
     onSelectAgentPreset: (String) -> Unit = {},
+    enabledAgentControlIds: Set<String> = emptySet(),
+    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
     /** 仅新会话/空会话展示输入框上方的预设胶囊；选定或开始对话后收起，不再占位。 */
     showAgentPresetChip: Boolean = true,
     onSubmit: (String) -> Unit,
@@ -295,6 +297,15 @@ internal fun AgentChatInputBar(
     val hapticFeedback = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
     val textFieldState = rememberTextFieldState(initialText = input)
+    val insertTextAtCursor: (String) -> Unit = { text ->
+        if (text.isNotEmpty()) {
+            textFieldState.edit {
+                val range = selection
+                replace(range.min, range.max, text)
+                selection = TextRange(range.min + text.length)
+            }
+        }
+    }
     val speechSettings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsStateWithLifecycle(initialValue = null)
     val recognitionEnabled = speechSettings?.recognitionEnabled == true
     val dictation = rememberSpeechInput(
@@ -756,6 +767,9 @@ internal fun AgentChatInputBar(
                                 onInviteRole = onInviteRole,
                                 agentPreset = agentPreset,
                                 onSelectAgentPreset = onSelectAgentPreset,
+                                enabledAgentControlIds = enabledAgentControlIds,
+                                onToggleAgentControl = onToggleAgentControl,
+                                onInsertText = insertTextAtCursor,
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))

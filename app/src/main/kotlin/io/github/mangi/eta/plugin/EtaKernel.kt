@@ -1138,6 +1138,12 @@ internal object EtaKernel {
     fun features(source: PluginHost? = host): List<FeatureContribution> =
         source?.activeExtensions(ExtensionPoints.FEATURES).orEmpty()
 
+    /** 当前启用插件贡献的 Agent 模式页控制项（计划/目标/省 Token 等）。 */
+    fun agentControlContributions(
+        source: PluginHost? = host,
+    ): List<Pair<String, AgentControlContribution>> =
+        source?.activeExtensionsWithOwner(ExtensionPoints.AGENT_CONTROLS).orEmpty()
+
     /** 当前启用插件贡献的输入框加号菜单项，按分区由宿主渲染。 */
     fun composerMenuContributions(
         source: PluginHost? = host,
@@ -1239,6 +1245,7 @@ internal object EtaKernel {
                 PluginCapability.PROMPT,
                 PluginCapability.PROMPT_OVERRIDE,
                 PluginCapability.AGENT_PRESETS,
+                PluginCapability.AGENT_CONTROLS,
                 PluginCapability.STORAGE,
                 PluginCapability.FILES,
                 PluginCapability.DEVICE,

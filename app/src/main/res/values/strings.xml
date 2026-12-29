@@ -3369,6 +3369,7 @@
   <string name="plugins_capability_model">Model access</string>
   <string name="plugins_capability_prompt_override">Replace core assistant persona</string>
   <string name="plugins_capability_agent_presets">Plugin Agent presets</string>
+  <string name="plugins_capability_agent_controls">Plugin Agent controls</string>
   <string name="plugins_capability_network">Network access</string>
     <string name="plugins_capability_image_generation">Image generation results</string>
     <string name="plugins_capability_multimodal_generation">Multimodal generation (image, video, audio)</string>
@@ -3756,4 +3757,21 @@
   <string name="plugins_quota_sidecar_plugins">Sidecar plugins</string>
     <string name="memory_plugin_title">Plugin archive memory</string>
     <string name="memory_plugin_none">Off (use local archive)</string>
+  <string name="attachment_section_modes">Modes</string>
+  <string name="attachment_skills_plugins">Skills &amp; plugins</string>
+  <string name="attachment_skills_plugins_summary">Toggle skills and plugins</string>
+  <string name="attachment_tab_skills">Skills %1$d</string>
+  <string name="attachment_tab_plugins">Plugins %1$d/%2$d</string>
+  <string name="attachment_skills_empty">No skills installed</string>
+  <string name="attachment_plugins_empty">No plugins available</string>
+  <string name="attachment_skill_plugin_provided">Plugin</string>
+  <string name="attachment_skill_toggle_failed">Failed to toggle skill</string>
+  <string name="attachment_plugin_toggle_failed">Failed to toggle plugin: %1$s</string>
+  <string name="attachment_plugin_essential">core</string>
+  <string name="attachment_app_extract">Extract app</string>
+  <string name="attachment_app_extract_hint">Pick an installed app to insert its info into the input box.</string>
+  <string name="attachment_app_extract_search">Search app name or package</string>
+  <string name="attachment_app_extract_empty">No matching apps</string>
+  <string name="attachment_app_extract_added">Added to input</string>
+  <string name="attachment_loading">Loading…</string>
 </resources>

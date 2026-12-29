@@ -397,6 +397,7 @@ class PluginHost internal constructor(
             PluginCapability.PROMPT,
             PluginCapability.PROMPT_OVERRIDE,
             PluginCapability.AGENT_PRESETS,
+            PluginCapability.AGENT_CONTROLS,
             PluginCapability.UI,
             PluginCapability.MCP,
             PluginCapability.MODEL,
@@ -508,7 +509,8 @@ class PluginHost internal constructor(
         }
         require((PluginCapability.PROMPT in manifest.capabilities) == packageDefinition.promptSegments.isNotEmpty() &&
             (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
-            (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty()
+            (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty() &&
+            (PluginCapability.AGENT_CONTROLS in manifest.capabilities) == packageDefinition.agentControls.isNotEmpty()
         ) {
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
@@ -2547,6 +2549,29 @@ class PluginHost internal constructor(
             )
         }
 
+    data class PluginSummary(
+        val id: String,
+        val name: String,
+        val version: String,
+        val enabled: Boolean,
+        val external: Boolean,
+        val essential: Boolean,
+    )
+
+    /** 输入区插件面板使用的轻量摘要：名称与启停状态，不暴露内部 manifest 对象。 */
+    @Synchronized
+    fun pluginSummaries(): List<PluginSummary> =
+        entries.values.map {
+            PluginSummary(
+                id = it.ownerId,
+                name = it.manifest.name.ifBlank { it.ownerId },
+                version = it.manifest.version,
+                enabled = it.state == PluginState.ENABLED,
+                external = it.external,
+                essential = it.manifest.essential,
+            )
+        }.sortedWith(compareBy<PluginSummary> { it.essential }.thenBy { !it.enabled }.thenBy { it.name.lowercase() })
+
     /** 外部插件当前声明的贡献数量与宿主硬上限；未加载或内置插件返回空列表。 */
     @Synchronized
     fun contributionQuotas(ownerId: String): List<ContributionQuota> {
@@ -2562,6 +2587,7 @@ class PluginHost internal constructor(
             ContributionQuota("prompt_segments", def.promptSegments.size, EtapPackageLoader.MAX_PROMPT_SEGMENTS),
             ContributionQuota("prompt_presets", def.promptPresets.size, EtapPackageLoader.MAX_PROMPT_SEGMENTS),
             ContributionQuota("agent_presets", def.agentPresets.size, EtapPackageLoader.MAX_AGENT_PRESETS),
+            ContributionQuota("agent_controls", def.agentControls.size, EtapPackageLoader.MAX_AGENT_CONTROLS),
             ContributionQuota("ui_pages", def.uiPages.size, EtapPackageLoader.MAX_UI_PAGES),
             ContributionQuota("features", def.features.size, EtapPackageLoader.MAX_FEATURES),
             ContributionQuota("composer_menu", def.composerMenu.size, EtapPackageLoader.MAX_COMPOSER_MENU),
@@ -3392,6 +3418,12 @@ class PluginHost internal constructor(
                     val ownerWorkflows = contributions[point]?.filter { it.first == ownerId }.orEmpty()
                     if (ownerWorkflows.any { (it.second as EtapAgentWorkflowContribution).id == workflow.id }) {
                         throw PluginException("AGENT_WORKFLOW_DUPLICATE", "agent workflow ${workflow.id} is already contributed by $ownerId")
+                    }
+                }
+                ExtensionPoints.AGENT_CONTROLS.id -> {
+                    val control = value as AgentControlContribution
+                    if (existing.any { (it as AgentControlContribution).id == control.id }) {
+                        throw PluginException("AGENT_CONTROL_DUPLICATE", "agent control ${control.id} is already contributed")
                     }
                 }
                 ExtensionPoints.AGENT_PRESETS.id -> {

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
@@ -146,6 +147,7 @@ internal object AgentRuntimeWire {
     private const val KEY_ASSISTANT_NAME = "assistant_name"
     private const val KEY_USER_APPELLATION = "user_appellation"
     private const val KEY_USER_INSTRUCTIONS = "user_instructions"
+    private const val KEY_AGENT_PRESET_ID = "agent_preset_id"
     private const val KEY_SUPPLEMENT_TEXT = "supplement_text"
     private const val KEY_ANTHROPIC_VERSION = "anthropic_version"
     private const val KEY_OPENAI_ENDPOINT_MODE = "openai_endpoint_mode"
@@ -400,6 +402,7 @@ internal object AgentRuntimeWire {
         AgentWireText.put(this, KEY_ASSISTANT_NAME, request.config.assistantName, payloadDirectory)
         AgentWireText.put(this, KEY_USER_APPELLATION, request.config.userAppellation, payloadDirectory)
         AgentWireText.put(this, KEY_USER_INSTRUCTIONS, request.config.userInstructions, payloadDirectory)
+        putString(KEY_AGENT_PRESET_ID, request.config.agentPresetId)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
         putString(KEY_OPENAI_ENDPOINT_MODE, request.config.openAiEndpointMode)
         putString(KEY_GEMINI_ENDPOINT_MODE, request.config.geminiEndpointMode)
@@ -575,6 +578,8 @@ internal object AgentRuntimeWire {
                 assistantName = if (readText) AgentWireText.read(bundle, KEY_ASSISTANT_NAME).orEmpty() else "",
                 userAppellation = if (readText) AgentWireText.read(bundle, KEY_USER_APPELLATION).orEmpty() else "",
                 userInstructions = if (readText) AgentWireText.read(bundle, KEY_USER_INSTRUCTIONS).orEmpty() else "",
+                agentPresetId = bundle.getString(KEY_AGENT_PRESET_ID).orEmpty()
+                    .ifBlank { AgentPresetCatalog.DEFAULT_ID },
                 anthropicVersion = bundle.getString(KEY_ANTHROPIC_VERSION).orEmpty()
                     .ifBlank { io.github.mangi.eta.data.model.AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
                 openAiEndpointMode = bundle.getString(KEY_OPENAI_ENDPOINT_MODE).orEmpty()

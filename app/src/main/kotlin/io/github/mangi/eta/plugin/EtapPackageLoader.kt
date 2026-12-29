@@ -176,6 +176,7 @@ internal data class LoadedEtapPackage(
     val promptSegments: List<PromptSegment> = emptyList(),
     val promptPresets: List<PromptPresetContribution> = emptyList(),
     val agentPresets: List<AgentPresetContribution> = emptyList(),
+    val agentControls: List<AgentControlContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
     val browserUi: List<BrowserUiContribution> = emptyList(),
     val themes: List<EtapThemeContribution> = emptyList(),
@@ -246,6 +247,7 @@ internal data class LoadedEtapPackage(
             promptSegments.forEach { segment -> context.contribute(ExtensionPoints.PROMPT_SEGMENTS, segment) }
             promptPresets.forEach { preset -> context.contribute(ExtensionPoints.PROMPT_PRESETS, preset) }
             agentPresets.forEach { preset -> context.contribute(ExtensionPoints.AGENT_PRESETS, preset) }
+            agentControls.forEach { control -> context.contribute(ExtensionPoints.AGENT_CONTROLS, control) }
             uiPages.forEach { page ->
                 context.contribute(ExtensionPoints.UI_PAGES, page.copy(spec = JSONObject(page.spec.toString())))
                 context.contribute(
@@ -587,6 +589,7 @@ internal object EtapPackageLoader {
     const val MAX_WEB_ROUTES = 16
     const val MAX_PROMPT_SEGMENTS = 16
     const val MAX_AGENT_PRESETS = 16
+    const val MAX_AGENT_CONTROLS = 12
     const val MAX_PROMPT_TEXT_LENGTH = 4_000
     const val MAX_UI_PAGES = 8
     const val MAX_FEATURES = 16
@@ -791,6 +794,7 @@ internal object EtapPackageLoader {
                 PluginCapability.PROMPT,
                 PluginCapability.PROMPT_OVERRIDE,
                 PluginCapability.AGENT_PRESETS,
+                PluginCapability.AGENT_CONTROLS,
                 PluginCapability.UI,
                 PluginCapability.MCP,
                 PluginCapability.MODEL,
@@ -2288,6 +2292,46 @@ internal object EtapPackageLoader {
             require((PluginCapability.AGENT_PRESETS in manifest.capabilities) == agentPresets.isNotEmpty()) {
                 "ETAP_AGENT_PRESET_CAPABILITY_MISMATCH"
             }
+            val agentControlJson = packageJson.optJSONArray("agentControls") ?: org.json.JSONArray()
+            require(!packageJson.has("agentControls") || packageJson.optJSONArray("agentControls") != null) {
+                "ETAP_AGENT_CONTROLS_PAYLOAD_INVALID"
+            }
+            require(agentControlJson.length() <= MAX_AGENT_CONTROLS &&
+                (PluginCapability.AGENT_CONTROLS in manifest.capabilities || agentControlJson.length() == 0)
+            ) { "ETAP_AGENT_CONTROL_COUNT_INVALID" }
+            val agentControlIds = mutableSetOf<String>()
+            val agentControls = (0 until agentControlJson.length()).map { index ->
+                val descriptor = agentControlJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf("id", "title", "description", "order", "promptGuidance", "disableReasoning", "disableSubagent"),
+                    setOf("id", "title", "description"),
+                )
+                val id = descriptor.getString("id")
+                val title = descriptor.getString("title")
+                val description = descriptor.getString("description")
+                val order = descriptor.optInt("order", 100)
+                val promptGuidance = descriptor.optString("promptGuidance", "")
+                val disableReasoning = descriptor.optBoolean("disableReasoning", false)
+                val disableSubagent = descriptor.optBoolean("disableSubagent", false)
+                require(PAYLOAD_ID.matches(id) && agentControlIds.add(id)) { "ETAP_AGENT_CONTROL_ID_INVALID" }
+                require(title.isNotBlank() && title.length <= 64) { "ETAP_AGENT_CONTROL_TITLE_INVALID" }
+                require(description.isNotBlank() && description.length <= 512) { "ETAP_AGENT_CONTROL_DESCRIPTION_INVALID" }
+                require(order in 0..10_000) { "ETAP_AGENT_CONTROL_ORDER_INVALID" }
+                require(promptGuidance.length <= MAX_PROMPT_TEXT_LENGTH) { "ETAP_AGENT_CONTROL_GUIDANCE_INVALID" }
+                AgentControlContribution(
+                    id = id,
+                    title = title,
+                    description = description,
+                    order = order,
+                    promptGuidance = promptGuidance,
+                    disableReasoning = disableReasoning,
+                    disableSubagent = disableSubagent,
+                )
+            }
+            require((PluginCapability.AGENT_CONTROLS in manifest.capabilities) == agentControls.isNotEmpty()) {
+                "ETAP_AGENT_CONTROL_CAPABILITY_MISMATCH"
+            }
             val promptIds = mutableSetOf<String>()
             val promptSegments = (0 until promptJson.length()).map { index ->
                 val descriptor = promptJson.getJSONObject(index)
@@ -2764,6 +2808,7 @@ internal object EtapPackageLoader {
                 promptSegments = promptSegments,
                 promptPresets = promptPresets,
                 agentPresets = agentPresets,
+                agentControls = agentControls,
                 uiPages = pages,
                 browserUi = browserUi,
                 chatSlots = chatSlots,
@@ -3105,6 +3150,7 @@ internal object EtapPackageLoader {
             PluginCapability.PROMPT,
             PluginCapability.PROMPT_OVERRIDE,
             PluginCapability.AGENT_PRESETS,
+            PluginCapability.AGENT_CONTROLS,
             PluginCapability.UI,
             PluginCapability.MCP,
             PluginCapability.MODEL,
@@ -3614,6 +3660,8 @@ internal object EtapPackageLoader {
                 packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty() &&
                 packageDefinition.agentPresets.size <= MAX_AGENT_PRESETS &&
+                (PluginCapability.AGENT_CONTROLS in manifest.capabilities) == packageDefinition.agentControls.isNotEmpty() &&
+                packageDefinition.agentControls.size <= MAX_AGENT_CONTROLS &&
                 (PluginCapability.UI in manifest.capabilities) ==
                 (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.composerMenu.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
                 packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS && packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&

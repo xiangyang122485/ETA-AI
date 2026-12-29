@@ -34,7 +34,7 @@ SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
     "sidecar", "sidecar_plugin",
     "tts", "execution_backend", "agent_tools", "agent_observer", "agent_workflow",
-    "agent_hooks", "skills", "prompt", "prompt_override", "agent_presets", "ui", "mcp", "model",
+    "agent_hooks", "skills", "prompt", "prompt_override", "agent_presets", "agent_controls", "ui", "mcp", "model",
     "network", "secrets", "context", "scheduler", "event", "background_events",
     "execution_environment", "terminal", "storage", "files", "device", "ui_automation", "image_generation", "multimodal_generation",
     "services", "runtime_families",
@@ -571,6 +571,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         ("prompt", ("promptSegments",)),
         ("prompt_override", ("promptPresets",)),
         ("agent_presets", ("agentPresets",)),
+        ("agent_controls", ("agentControls",)),
         ("model", ("providerAdapters",)),
         ("ui", ("uiPages", "features", "composerMenu", "browserUi", "chatSlots", "chatSuggestions", "themes", "startupAnimations")),
     )

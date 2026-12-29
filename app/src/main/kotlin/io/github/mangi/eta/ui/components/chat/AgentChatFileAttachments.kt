@@ -13,6 +13,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -77,6 +79,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -98,26 +102,35 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.content.FileProvider
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentControlCatalog
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.AgentPresetProfile
+import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.plugin.ComposerMenuContribution
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -131,6 +144,7 @@ import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.TopLayer
+import io.github.mangi.eta.ui.components.EtaSwitch
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
@@ -224,7 +238,31 @@ internal fun rememberInputBarPopupLayout(
 private enum class PlusMenuPage {
     Main,
     AgentModes,
+    SkillsPlugins,
+    AppExtract,
 }
+
+private data class AgentControlUi(
+    val id: String,
+    val title: String,
+    val description: String,
+    val checked: Boolean,
+)
+
+private data class SkillPanelItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    val source: String,
+    val enabled: Boolean,
+    val pluginProvided: Boolean,
+)
+
+private data class AppExtractItem(
+    val label: String,
+    val packageName: String,
+    val icon: ImageBitmap?,
+)
 
 @Composable
 internal fun AgentAttachmentPickerButton(
@@ -233,29 +271,27 @@ internal fun AgentAttachmentPickerButton(
     onAttachImage: (String) -> Unit,
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
-    onAttachFilePath: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onAttachFilePath: (String) -> Unit,
     onInviteRole: (() -> Unit)? = null,
     agentPreset: AgentPresetProfile = AgentPresetCatalog.find(null),
     onSelectAgentPreset: (String) -> Unit = {},
+    enabledAgentControlIds: Set<String> = emptySet(),
+    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    onInsertText: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var showPopup by remember { mutableStateOf(false) }
-    var showPathDialog by remember { mutableStateOf(false) }
     var menuPage by remember { mutableStateOf(PlusMenuPage.Main) }
-    val agentQueryState = remember { TextFieldState() }
-    val pathInputState = remember { TextFieldState() }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val popupAnchor = rememberGlassPopupAnchor()
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    val closePopup = {
-        showPopup = false
-        menuPage = PlusMenuPage.Main
-        agentQueryState.clearText()
-    }
+    // 只允许点外部/聊天区（onDismissRequest）收起；面板内选择与切换都不关闭，支持连续操作。
+    val closePopup = { showPopup = false }
+    val backToMain = { menuPage = PlusMenuPage.Main }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
@@ -275,11 +311,6 @@ internal fun AgentAttachmentPickerButton(
     ) { uris ->
         if (uris.isNotEmpty()) onAttachFiles(uris.map { it.toString() })
     }
-    val apkPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) onAttachFiles(listOf(uri.toString()))
-    }
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
@@ -295,20 +326,12 @@ internal fun AgentAttachmentPickerButton(
     val launchCameraCapture: () -> Unit = {
         val uri = createCameraCaptureUri(context)
         if (uri == null) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.attachment_camera_unavailable),
-                Toast.LENGTH_SHORT,
-            ).show()
+            Toast.makeText(context, context.getString(R.string.attachment_camera_unavailable), Toast.LENGTH_SHORT).show()
         } else {
             pendingCameraUri = uri
             runCatching { cameraLauncher.launch(uri) }.onFailure {
                 pendingCameraUri = null
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.attachment_camera_unavailable),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                Toast.makeText(context, context.getString(R.string.attachment_camera_unavailable), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -318,11 +341,7 @@ internal fun AgentAttachmentPickerButton(
         if (granted) {
             launchCameraCapture()
         } else {
-            Toast.makeText(
-                context,
-                context.getString(R.string.attachment_camera_permission_denied),
-                Toast.LENGTH_SHORT,
-            ).show()
+            Toast.makeText(context, context.getString(R.string.attachment_camera_permission_denied), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -334,6 +353,13 @@ internal fun AgentAttachmentPickerButton(
             .sortedWith(compareBy<ComposerMenuContribution> { it.order }.thenBy { it.id })
     }
     val agentPresets = remember(surfaceRevision) { AgentPresetCatalog.all() }
+    val controlProfiles = remember(surfaceRevision) { AgentControlCatalog.all() }
+    val controls = controlProfiles.map { c ->
+        AgentControlUi(c.id, c.title, c.description, c.id in enabledAgentControlIds)
+    }
+    val pluginInputItems = pluginMenuItems.filter { it.section == ComposerMenuContribution.Section.INPUT }
+    val pluginContextItems = pluginMenuItems.filter { it.section == ComposerMenuContribution.Section.CONTEXT }
+    val pluginExtensionItems = pluginMenuItems.filter { it.section == ComposerMenuContribution.Section.EXTENSIONS }
 
     fun runPluginMenuItem(item: ComposerMenuContribution) {
         closePopup()
@@ -353,16 +379,12 @@ internal fun AgentAttachmentPickerButton(
         IconButton(
             onClick = {
                 menuPage = PlusMenuPage.Main
-                agentQueryState.clearText()
                 showPopup = true
             },
             minWidth = 34.dp,
             minHeight = 34.dp,
             modifier = Modifier
-                .glassPopupAnchor(
-                    anchor = popupAnchor,
-                    cornerRadius = 17.dp,
-                )
+                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 17.dp)
                 .onGloballyPositioned {
                     val bounds = it.boundsInWindow()
                     buttonTopPx = bounds.top
@@ -387,8 +409,8 @@ internal fun AgentAttachmentPickerButton(
                 backdrop = overlayBackdrop,
                 gap = popupLayout.gap,
                 sizing = GlassPopupSizing(
-                    minWidth = 292.dp,
-                    maxWidth = 340.dp,
+                    minWidth = 264.dp,
+                    maxWidth = 300.dp,
                     maxHeight = popupLayout.maxHeight,
                 ),
                 onMeasured = { measuredPopupHeightPx = it.height },
@@ -401,111 +423,55 @@ internal fun AgentAttachmentPickerButton(
                     )
                 },
             ) {
-                if (menuPage == PlusMenuPage.AgentModes) {
-                    AgentModePickerPage(
-                        selectedPresetId = agentPreset.id,
-                        presets = agentPresets,
-                        queryState = agentQueryState,
-                        onBack = {
-                            menuPage = PlusMenuPage.Main
-                            agentQueryState.clearText()
-                        },
-                        onSelect = { presetId ->
+                PlusMenuContent(
+                    page = menuPage,
+                    agentPreset = agentPreset,
+                    agentPresets = agentPresets,
+                    controls = controls,
+                    enabledControlIds = enabledAgentControlIds,
+                    pluginInputItems = pluginInputItems,
+                    pluginContextItems = pluginContextItems,
+                    pluginExtensionItems = pluginExtensionItems,
+                    onBack = backToMain,
+                    onOpenAgentModes = { menuPage = PlusMenuPage.AgentModes },
+                    onOpenSkillsPlugins = { menuPage = PlusMenuPage.SkillsPlugins },
+                    onOpenAppExtract = { menuPage = PlusMenuPage.AppExtract },
+                    onSelectAgentPreset = { id -> onSelectAgentPreset(id) },
+                    onToggleControl = { id, enabled -> onToggleAgentControl(id, enabled) },
+                    onInsertApp = { item ->
+                        onInsertText("[应用] ${item.label} (${item.packageName}) ")
+                        Toast.makeText(context, context.getString(R.string.attachment_app_extract_added), Toast.LENGTH_SHORT).show()
+                    },
+                    onPickImages = {
+                        closePopup()
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onPickFiles = {
+                        closePopup()
+                        filePicker.launch(arrayOf("*/*"))
+                    },
+                    onPickFolder = {
+                        closePopup()
+                        folderPicker.launch(null)
+                    },
+                    onOpenCamera = {
+                        closePopup()
+                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (granted) launchCameraCapture() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    onInviteRole = onInviteRole?.let {
+                        {
                             closePopup()
-                            onSelectAgentPreset(presetId)
-                        },
-                    )
-                } else {
-                    PlusMenuContent(
-                        inputContributions = pluginMenuItems.filter { it.section == ComposerMenuContribution.Section.INPUT },
-                        contextContributions = pluginMenuItems.filter { it.section == ComposerMenuContribution.Section.CONTEXT },
-                        extensionContributions = pluginMenuItems.filter { it.section == ComposerMenuContribution.Section.EXTENSIONS },
-                        agentPresetName = agentPreset.name,
-                        onPickImage = {
-                            closePopup()
-                            photoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                            )
-                        },
-                        onPickFiles = {
-                            closePopup()
-                            filePicker.launch(arrayOf("*/*"))
-                        },
-                        onPickFolder = {
-                            closePopup()
-                            folderPicker.launch(null)
-                        },
-                        onTakePhoto = {
-                            closePopup()
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                                PackageManager.PERMISSION_GRANTED
-                            ) {
-                                launchCameraCapture()
-                            } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
-                        onPickApp = {
-                            closePopup()
-                            runCatching {
-                                apkPicker.launch(arrayOf("application/vnd.android.package-archive"))
-                            }.onFailure {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.attachment_picker_unavailable),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                        onEnterPath = {
-                            closePopup()
-                            pathInputState.clearText()
-                            showPathDialog = true
-                        },
-                        onOpenAgentModes = {
-                            agentQueryState.clearText()
-                            menuPage = PlusMenuPage.AgentModes
-                        },
-                        onRunPluginItem = { item -> runPluginMenuItem(item) },
-                        onInviteRole = onInviteRole?.let { invite ->
-                            {
-                                closePopup()
-                                invite()
-                            }
-                        },
-                    )
-                }
+                            it()
+                        }
+                    },
+                    onRunPluginItem = ::runPluginMenuItem,
+                    modifier = Modifier.onGloballyPositioned {
+                        measuredPopupHeightPx = it.size.height.toFloat()
+                    },
+                )
             }
-        }
-    }
-
-    GlassDialog(
-        show = showPathDialog,
-        backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
-        title = stringResource(R.string.ui_input_file_path_36d474),
-        summary = stringResource(R.string.ui_supports_files_and_folders_under_internal_storage_or_520786),
-        onDismissRequest = { showPathDialog = false },
-    ) {
-        Column {
-            GlassTextField(
-                state = pathInputState,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                label = stringResource(R.string.ui_absolute_path_9ac6fc),
-                useLabelAsPlaceholder = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            DialogActions(
-                confirmText = stringResource(R.string.attachment_add),
-                confirmEnabled = pathInputState.text.toString().trim().startsWith('/'),
-                onCancel = { showPathDialog = false },
-                onConfirm = {
-                    val path = pathInputState.text.toString().trim()
-                    showPathDialog = false
-                    onAttachFilePath(path)
-                },
-                modifier = Modifier.padding(top = 16.dp),
-            )
         }
     }
 }
@@ -518,274 +484,174 @@ private fun createCameraCaptureUri(context: Context): Uri? = runCatching {
 
 @Composable
 private fun PlusMenuContent(
-    inputContributions: List<ComposerMenuContribution>,
-    contextContributions: List<ComposerMenuContribution>,
-    extensionContributions: List<ComposerMenuContribution>,
-    agentPresetName: String,
-    onPickImage: () -> Unit,
+    page: PlusMenuPage,
+    agentPreset: AgentPresetProfile,
+    agentPresets: List<AgentPresetProfile>,
+    controls: List<AgentControlUi>,
+    enabledControlIds: Set<String>,
+    pluginInputItems: List<ComposerMenuContribution>,
+    pluginContextItems: List<ComposerMenuContribution>,
+    pluginExtensionItems: List<ComposerMenuContribution>,
+    onBack: () -> Unit,
+    onOpenAgentModes: () -> Unit,
+    onOpenSkillsPlugins: () -> Unit,
+    onOpenAppExtract: () -> Unit,
+    onSelectAgentPreset: (String) -> Unit,
+    onToggleControl: (String, Boolean) -> Unit,
+    onInsertApp: (AppExtractItem) -> Unit,
+    onPickImages: () -> Unit,
     onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickApp: () -> Unit,
-    onEnterPath: () -> Unit,
-    onOpenAgentModes: () -> Unit,
-    onRunPluginItem: (ComposerMenuContribution) -> Unit,
+    onOpenCamera: () -> Unit,
     onInviteRole: (() -> Unit)?,
+    onRunPluginItem: (ComposerMenuContribution) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 420.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        PlusMenuSectionLabel(stringResource(R.string.attachment_section_input))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PlusMenuTile(
-                label = stringResource(R.string.attachment_image),
-                icon = Icons.Rounded.PhotoLibrary,
-                onClick = onPickImage,
-                modifier = Modifier.weight(1f),
-            )
-            PlusMenuTile(
-                label = stringResource(R.string.attachment_file),
-                icon = Icons.Rounded.Description,
-                onClick = onPickFiles,
-                modifier = Modifier.weight(1f),
-            )
-            PlusMenuTile(
-                label = stringResource(R.string.attachment_folder),
-                icon = Icons.Rounded.FolderOpen,
-                onClick = onPickFolder,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PlusMenuTile(
-                label = stringResource(R.string.attachment_camera),
-                icon = Icons.Rounded.PhotoCamera,
-                onClick = onTakePhoto,
-                modifier = Modifier.weight(1f),
-            )
-            PlusMenuTile(
-                label = stringResource(R.string.attachment_app),
-                icon = Icons.Rounded.Apps,
-                onClick = onPickApp,
-                modifier = Modifier.weight(1f),
-            )
-            PlusMenuTile(
-                label = stringResource(R.string.attachment_enter_path),
-                icon = Icons.Rounded.Terminal,
-                onClick = onEnterPath,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        inputContributions.forEach { item ->
-            PlusMenuRow(
-                icon = composerMenuIcon(item.icon),
-                title = item.title,
-                summary = item.summary,
-                onClick = { onRunPluginItem(item) },
-            )
-        }
-
-        PlusMenuDivider()
-        PlusMenuSectionLabel(stringResource(R.string.attachment_section_context))
-        PlusMenuRow(
-            icon = Icons.Rounded.AutoAwesome,
-            title = stringResource(R.string.attachment_agent_mode),
-            summary = agentPresetName,
-            onClick = onOpenAgentModes,
+    when (page) {
+        PlusMenuPage.Main -> PlusMenuMainPage(
+            agentPreset = agentPreset,
+            pluginInputItems = pluginInputItems,
+            pluginContextItems = pluginContextItems,
+            pluginExtensionItems = pluginExtensionItems,
+            onOpenAgentModes = onOpenAgentModes,
+            onOpenSkillsPlugins = onOpenSkillsPlugins,
+            onOpenAppExtract = onOpenAppExtract,
+            onPickImages = onPickImages,
+            onPickFiles = onPickFiles,
+            onPickFolder = onPickFolder,
+            onOpenCamera = onOpenCamera,
+            onInviteRole = onInviteRole,
+            onRunPluginItem = onRunPluginItem,
+            modifier = modifier,
         )
-        contextContributions.forEach { item ->
-            PlusMenuRow(
-                icon = composerMenuIcon(item.icon),
-                title = item.title,
-                summary = item.summary,
-                onClick = { onRunPluginItem(item) },
-            )
-        }
-
-        if (extensionContributions.isNotEmpty() || onInviteRole != null) {
-            PlusMenuDivider()
-            PlusMenuSectionLabel(stringResource(R.string.attachment_section_extensions))
-            extensionContributions.forEach { item ->
-                PlusMenuRow(
-                    icon = composerMenuIcon(item.icon),
-                    title = item.title,
-                    summary = item.summary,
-                    onClick = { onRunPluginItem(item) },
-                )
-            }
-            if (onInviteRole != null) {
-                PlusMenuRow(
-                    icon = MiuixIcons.Glass.Contacts,
-                    title = stringResource(R.string.role_add_menu_invite),
-                    onClick = onInviteRole,
-                )
-            }
-        }
+        PlusMenuPage.AgentModes -> AgentModesPage(
+            selectedPresetId = agentPreset.id,
+            presets = agentPresets,
+            controls = controls,
+            onSelectPreset = onSelectAgentPreset,
+            onToggleControl = onToggleControl,
+            onBack = onBack,
+            modifier = modifier,
+        )
+        PlusMenuPage.SkillsPlugins -> SkillsPluginsPage(
+            onBack = onBack,
+            modifier = modifier,
+        )
+        PlusMenuPage.AppExtract -> AppExtractPage(
+            onInsertApp = onInsertApp,
+            onBack = onBack,
+            modifier = modifier,
+        )
     }
 }
 
 @Composable
-private fun AgentModePickerPage(
-    selectedPresetId: String,
-    presets: List<AgentPresetProfile>,
-    queryState: TextFieldState,
-    onBack: () -> Unit,
-    onSelect: (String) -> Unit,
+private fun PlusMenuMainPage(
+    agentPreset: AgentPresetProfile,
+    pluginInputItems: List<ComposerMenuContribution>,
+    pluginContextItems: List<ComposerMenuContribution>,
+    pluginExtensionItems: List<ComposerMenuContribution>,
+    onOpenAgentModes: () -> Unit,
+    onOpenSkillsPlugins: () -> Unit,
+    onOpenAppExtract: () -> Unit,
+    onPickImages: () -> Unit,
+    onPickFiles: () -> Unit,
+    onPickFolder: () -> Unit,
+    onOpenCamera: () -> Unit,
+    onInviteRole: (() -> Unit)?,
+    onRunPluginItem: (ComposerMenuContribution) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val colors = MiuixTheme.colorScheme
-    val query = queryState.text.toString()
-    val filtered = remember(presets, query) {
-        val needle = query.trim()
-        if (needle.isEmpty()) {
-            presets
-        } else {
-            presets.filter { preset ->
-                preset.name.contains(needle, ignoreCase = true) ||
-                    preset.description.contains(needle, ignoreCase = true) ||
-                    preset.id.contains(needle, ignoreCase = true)
-            }
-        }
-    }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 420.dp)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onBack,
-                minWidth = 32.dp,
-                minHeight = 32.dp,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.attachment_back),
-                    modifier = Modifier.size(20.dp),
-                    tint = colors.onSurface,
-                )
-            }
-            Text(
-                text = stringResource(R.string.attachment_agent_mode),
-                style = MiuixTheme.textStyles.body1,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
+        PlusMenuSectionLabel(stringResource(R.string.attachment_section_input))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            PlusMenuTile(
+                icon = Icons.Rounded.PhotoLibrary,
+                label = stringResource(R.string.attachment_image),
+                onClick = onPickImages,
+                modifier = Modifier.weight(1f),
+            )
+            PlusMenuTile(
+                icon = Icons.Rounded.Description,
+                label = stringResource(R.string.attachment_file),
+                onClick = onPickFiles,
+                modifier = Modifier.weight(1f),
+            )
+            PlusMenuTile(
+                icon = Icons.Rounded.FolderOpen,
+                label = stringResource(R.string.attachment_folder),
+                onClick = onPickFolder,
                 modifier = Modifier.weight(1f),
             )
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.onSurface.copy(alpha = 0.06f))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = colors.onSurfaceVariantSummary,
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            PlusMenuTile(
+                icon = Icons.Rounded.PhotoCamera,
+                label = stringResource(R.string.attachment_camera),
+                onClick = onOpenCamera,
+                modifier = Modifier.weight(1f),
             )
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.attachment_agent_mode_search),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = colors.onSurfaceVariantSummary,
-                    )
-                }
-                BasicTextField(
-                    state = queryState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MiuixTheme.textStyles.footnote1.copy(color = colors.onSurface),
-                    cursorBrush = SolidColor(colors.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (query.isNotEmpty()) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.ui_cancel_edit_c698df),
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable(role = Role.Button) { queryState.clearText() },
-                    tint = colors.onSurfaceVariantSummary,
-                )
-            }
+            PlusMenuTile(
+                icon = Icons.Rounded.Apps,
+                label = stringResource(R.string.attachment_app_extract),
+                onClick = onOpenAppExtract,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.weight(1f))
         }
-        if (filtered.isEmpty()) {
-            Text(
-                text = stringResource(R.string.attachment_agent_mode_empty),
-                style = MiuixTheme.textStyles.footnote1,
-                color = colors.onSurfaceVariantSummary,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 18.dp),
+        pluginInputItems.forEach { item ->
+            PlusMenuRow(
+                icon = composerMenuIcon(item.icon),
+                title = item.title,
+                summary = item.summary.takeIf { it.isNotBlank() },
+                onClick = { onRunPluginItem(item) },
             )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                filtered.forEach { preset ->
-                    val selected = preset.id == selectedPresetId
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
-                            .clickable(role = Role.Button) { onSelect(preset.id) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = preset.name,
-                                style = MiuixTheme.textStyles.body1,
-                                color = if (selected) colors.primary else colors.onSurface,
-                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        if (preset.description.isNotBlank()) {
-                            Text(
-                                text = preset.description,
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = colors.onSurfaceVariantSummary,
-                            )
-                        }
-                    }
-                }
+        }
+        PlusMenuDivider()
+        PlusMenuSectionLabel(stringResource(R.string.attachment_section_context))
+        PlusMenuRow(
+            icon = Icons.Rounded.Extension,
+            title = stringResource(R.string.attachment_skills_plugins),
+            summary = stringResource(R.string.attachment_skills_plugins_summary),
+            onClick = onOpenSkillsPlugins,
+        )
+        PlusMenuRow(
+            icon = Icons.Rounded.AutoAwesome,
+            title = stringResource(R.string.attachment_agent_mode),
+            summary = agentPreset.name,
+            onClick = onOpenAgentModes,
+        )
+        pluginContextItems.forEach { item ->
+            PlusMenuRow(
+                icon = composerMenuIcon(item.icon),
+                title = item.title,
+                summary = item.summary.takeIf { it.isNotBlank() },
+                onClick = { onRunPluginItem(item) },
+            )
+        }
+        if (pluginExtensionItems.isNotEmpty() || onInviteRole != null) {
+            PlusMenuDivider()
+            PlusMenuSectionLabel(stringResource(R.string.attachment_section_extensions))
+            pluginExtensionItems.forEach { item ->
+                PlusMenuRow(
+                    icon = composerMenuIcon(item.icon),
+                    title = item.title,
+                    summary = item.summary.takeIf { it.isNotBlank() },
+                    onClick = { onRunPluginItem(item) },
+                )
+            }
+            onInviteRole?.let { invite ->
+                PlusMenuRow(
+                    icon = Icons.Rounded.Add,
+                    title = stringResource(R.string.role_add_menu_invite),
+                    onClick = invite,
+                )
             }
         }
     }
@@ -795,9 +661,9 @@ private fun AgentModePickerPage(
 private fun PlusMenuSectionLabel(text: String) {
     Text(
         text = text,
-        style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.Medium),
+        style = MiuixTheme.textStyles.footnote1,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier.padding(start = 4.dp, top = 3.dp, bottom = 2.dp),
     )
 }
 
@@ -808,36 +674,60 @@ private fun PlusMenuDivider() {
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .height(0.5.dp)
-            .background(MiuixTheme.colorScheme.dividerLine),
+            .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.18f)),
     )
 }
 
 @Composable
+private fun PlusMenuBackHeader(title: String, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        IconButton(onClick = onBack, minWidth = 28.dp, minHeight = 28.dp) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.attachment_back),
+                modifier = Modifier.size(18.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.body1,
+            fontWeight = FontWeight.Medium,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
 private fun PlusMenuTile(
-    label: String,
     icon: ImageVector,
+    label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(colors.onSurface.copy(alpha = 0.06f))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .padding(vertical = 5.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(18.dp),
             tint = colors.onSurface.copy(alpha = 0.82f),
         )
         Text(
             text = label,
-            style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+            style = MiuixTheme.textStyles.footnote1,
             color = colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -856,27 +746,27 @@ private fun PlusMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 9.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.onSurface.copy(alpha = 0.06f)),
+                .size(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.primary.copy(alpha = 0.10f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = colors.onSurface.copy(alpha = 0.82f),
+                modifier = Modifier.size(15.dp),
+                tint = colors.primary,
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
             Text(
                 text = title,
                 style = MiuixTheme.textStyles.body1,
@@ -889,7 +779,7 @@ private fun PlusMenuRow(
                     text = summary,
                     style = MiuixTheme.textStyles.footnote1,
                     color = colors.onSurfaceVariantSummary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -897,9 +787,446 @@ private fun PlusMenuRow(
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(16.dp),
             tint = colors.onSurfaceVariantSummary,
         )
+    }
+}
+
+@Composable
+private fun AgentModesPage(
+    selectedPresetId: String,
+    presets: List<AgentPresetProfile>,
+    controls: List<AgentControlUi>,
+    onSelectPreset: (String) -> Unit,
+    onToggleControl: (String, Boolean) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 380.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        PlusMenuBackHeader(stringResource(R.string.attachment_agent_mode), onBack)
+        PlusMenuSectionLabel("Agent 预设")
+        presets.forEach { preset ->
+            val selected = preset.id == selectedPresetId
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
+                    .clickable(role = Role.Button) { onSelectPreset(preset.id) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = preset.name,
+                        style = MiuixTheme.textStyles.body1,
+                        color = if (selected) colors.primary else colors.onSurface,
+                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = preset.description,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceVariantSummary,
+                )
+            }
+        }
+        if (controls.isNotEmpty()) {
+            PlusMenuDivider()
+            PlusMenuSectionLabel(stringResource(R.string.attachment_section_modes))
+            controls.forEach { control ->
+                AgentControlToggleRow(
+                    title = control.title,
+                    description = control.description,
+                    checked = control.checked,
+                    onCheckedChange = { onToggleControl(control.id, it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentControlToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    val colors = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.body1,
+                color = if (enabled) colors.onSurface else colors.onSurfaceVariantSummary,
+            )
+            Text(
+                text = description,
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        EtaSwitch(checked = checked, onCheckedChange = if (enabled) onCheckedChange else null, enabled = enabled)
+    }
+}
+
+@Composable
+private fun SkillsPluginsPage(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val host = remember { EtaKernel.pluginHost() }
+    val surfaceRevision by (host?.surfaceRevision ?: flowOf(0L)).collectAsStateWithLifecycle(initialValue = 0L)
+    var tab by remember { mutableIntStateOf(0) }
+    var skills by remember { mutableStateOf<List<SkillPanelItem>>(emptyList()) }
+    var plugins by remember { mutableStateOf<List<PluginHost.PluginSummary>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var refreshToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(surfaceRevision, refreshToken) {
+        loading = true
+        val loaded = withContext(Dispatchers.IO) {
+            val localEntries = runCatching {
+                SkillRuntime.createIndexService(context).listSkillsForManagement(forceRefresh = true)
+            }.getOrElse { emptyList() }
+                .filter { it.installed && !it.source.startsWith("plugin:") }
+                .map { entry ->
+                    SkillPanelItem(entry.id, entry.name, entry.description.ifBlank { entry.id }, entry.source, entry.enabled, false)
+                }
+            val pluginEntries = runCatching { EtaKernel.skillEntries(host) }.getOrElse { emptyList() }
+                .filter { it.installed && it.enabled && it.source.startsWith("plugin:") }
+                .filterNot { entry -> localEntries.any { it.id == entry.id } }
+                .map { entry ->
+                    SkillPanelItem(entry.id, entry.name, entry.description.ifBlank { entry.id }, entry.source, true, true)
+                }
+            val summaries = runCatching { host?.pluginSummaries().orEmpty() }.getOrElse { emptyList() }
+            (localEntries + pluginEntries).sortedWith(compareBy<SkillPanelItem> { it.pluginProvided }.thenBy { it.name.lowercase() }) to summaries
+        }
+        skills = loaded.first
+        plugins = loaded.second
+        loading = false
+    }
+
+    val enabledPluginCount = plugins.count { it.enabled }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 380.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        PlusMenuBackHeader(stringResource(R.string.attachment_skills_plugins), onBack)
+        GlassSegmentedTabRow(
+            tabs = listOf(
+                stringResource(R.string.attachment_tab_skills, skills.size),
+                stringResource(R.string.attachment_tab_plugins, enabledPluginCount, plugins.size),
+            ),
+            selectedIndex = tab,
+            onSelect = { tab = it },
+            backdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop(),
+            surfaceAlpha = 0f,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        )
+        if (tab == 0) {
+            if (!loading && skills.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.attachment_skills_empty),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+            skills.forEach { item ->
+                SkillToggleRow(
+                    item = item,
+                    onToggle = { enabled ->
+                        skills = skills.map { if (it.id == item.id) it.copy(enabled = enabled) else it }
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { SkillRuntime.createIndexService(context).setSkillEnabled(item.id, enabled) }.isSuccess
+                            }
+                            if (!ok) {
+                                skills = skills.map { if (it.id == item.id) it.copy(enabled = !enabled) else it }
+                                Toast.makeText(context, context.getString(R.string.attachment_skill_toggle_failed), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                )
+            }
+        } else {
+            if (!loading && plugins.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.attachment_plugins_empty),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+            plugins.forEach { plugin ->
+                AgentControlToggleRow(
+                    title = plugin.name + if (plugin.essential) " · " + stringResource(R.string.attachment_plugin_essential) else "",
+                    description = plugin.id + if (plugin.version.isNotBlank()) " · v${plugin.version}" else "",
+                    checked = plugin.enabled,
+                    enabled = host != null,
+                    onCheckedChange = { enabled ->
+                        val activeHost = host ?: return@AgentControlToggleRow
+                        plugins = plugins.map { if (it.id == plugin.id) it.copy(enabled = enabled) else it }
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    if (enabled) activeHost.enable(plugin.id, manual = true)
+                                    else activeHost.disable(plugin.id)
+                                }
+                            }
+                            if (result.isFailure) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.attachment_plugin_toggle_failed, result.exceptionOrNull()?.message.orEmpty().take(80)),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                refreshToken += 1
+                            } else {
+                                plugins = runCatching { withContext(Dispatchers.IO) { activeHost.pluginSummaries() } }.getOrElse { plugins }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkillToggleRow(item: SkillPanelItem, onToggle: (Boolean) -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = item.name,
+                style = MiuixTheme.textStyles.body1,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = item.description,
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (item.pluginProvided) {
+            Text(
+                text = stringResource(R.string.attachment_skill_plugin_provided),
+                style = MiuixTheme.textStyles.footnote2,
+                color = colors.onSurfaceVariantSummary,
+            )
+        } else {
+            EtaSwitch(checked = item.enabled, onCheckedChange = onToggle)
+        }
+    }
+}
+
+@Composable
+private fun AppExtractPage(
+    onInsertApp: (AppExtractItem) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val queryState = remember { TextFieldState() }
+    var apps by remember { mutableStateOf<List<AppExtractItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            runCatching {
+                val pm = context.packageManager
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val activities = pm.queryIntentActivities(intent, 0)
+                val unique = LinkedHashMap<String, AppExtractItem>()
+                activities.forEach { resolve ->
+                    val info = resolve.activityInfo?.applicationInfo ?: return@forEach
+                    val pkg = info.packageName
+                    if (pkg !in unique) {
+                        val label = runCatching { resolve.loadLabel(pm).toString().trim() }.getOrNull()
+                            ?.takeIf { it.isNotBlank() } ?: pkg
+                        val icon = runCatching {
+                            resolve.loadIcon(pm).toBitmap(64, 64).asImageBitmap()
+                        }.getOrNull()
+                        unique[pkg] = AppExtractItem(label, pkg, icon)
+                    }
+                }
+                unique.values.sortedBy { it.label.lowercase() }
+            }.getOrElse { emptyList() }
+        }
+        loading = false
+    }
+    val query = queryState.text.toString().trim()
+    val filtered = if (query.isEmpty()) apps else apps.filter {
+        it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 380.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        PlusMenuBackHeader(stringResource(R.string.attachment_app_extract), onBack)
+        Text(
+            text = stringResource(R.string.attachment_app_extract_hint),
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (queryState.text.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.attachment_app_extract_search),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                BasicTextField(
+                    state = queryState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = MiuixTheme.textStyles.footnote1.copy(color = MiuixTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        when {
+            loading -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.attachment_loading),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            filtered.isEmpty() -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = stringResource(R.string.attachment_app_extract_empty),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            else -> filtered.forEach { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { onInsertApp(app) }
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (app.icon != null) {
+                        Image(
+                            bitmap = app.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MiuixTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.5.dp)) {
+                        Text(
+                            text = app.label,
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = app.packageName,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MiuixTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -102,6 +102,7 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     PluginCapability.PROMPT -> R.string.ui_system_prompt_word_193981
     PluginCapability.PROMPT_OVERRIDE -> R.string.plugins_capability_prompt_override
     PluginCapability.AGENT_PRESETS -> R.string.plugins_capability_agent_presets
+    PluginCapability.AGENT_CONTROLS -> R.string.plugins_capability_agent_controls
     PluginCapability.MCP -> R.string.route_mcp_servers
     PluginCapability.MODEL -> R.string.plugins_capability_model
     PluginCapability.NETWORK -> R.string.plugins_capability_network

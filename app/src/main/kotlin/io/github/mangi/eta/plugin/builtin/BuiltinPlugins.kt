@@ -101,6 +101,7 @@ internal object BuiltinPlugins {
         CoreCompactionPlugin.manifest,
         CorePromptPlugin.manifest,
         CoreAgentPresetsPlugin.manifest,
+        CoreAgentControlsPlugin.manifest,
         CoreSystemPromptPlugin.manifest,
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
@@ -130,6 +131,7 @@ internal object BuiltinPlugins {
         CoreCompactionPlugin.manifest,
         CorePromptPlugin.manifest,
         CoreAgentPresetsPlugin.manifest,
+        CoreAgentControlsPlugin.manifest,
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
         CoreMultimodalProvidersPlugin.manifest,
@@ -187,6 +189,7 @@ internal object BuiltinPlugins {
         CoreCompactionPlugin.manifest.id to "上下文压缩的工具账本与摘要预算；关闭后使用默认预算。",
         CorePromptPlugin.manifest.id to "核心提示词策略；关闭后使用内核默认提示词。",
         CoreAgentPresetsPlugin.ID to "内置 Agent 预设（标准/创造/聊天）；预设内容由插件扩展点声明。",
+        CoreAgentControlsPlugin.ID to "内置 Agent 控制项（计划模式/目标模式/省 Token 模式）；控制内容由插件扩展点声明。",
         CoreSystemPromptPlugin.manifest.id to "系统提示词装配与注入；关闭后模型请求不再带系统提示词。",
         CoreAndroidExecutionEnvironment.ID to "Android 原生终端、Shell 与 MCP 进程执行环境。",
         CoreLinuxExecutionEnvironment.ID to "Linux 用户态终端、Shell 与 MCP 进程执行环境。",
@@ -264,6 +267,7 @@ internal object BuiltinPlugins {
                 CoreCompactionPlugin.manifest.id -> CoreCompactionPlugin
                 CorePromptPlugin.manifest.id -> CorePromptPlugin
                 CoreAgentPresetsPlugin.ID -> CoreAgentPresetsPlugin
+                CoreAgentControlsPlugin.ID -> CoreAgentControlsPlugin
                 CoreSystemPromptPlugin.manifest.id -> CoreSystemPromptPlugin.plugin()
                 CoreAndroidExecutionEnvironment.manifest.id -> CoreAndroidExecutionEnvironment(applicationContext)
                 CoreLinuxExecutionEnvironment.manifest.id -> CoreLinuxExecutionEnvironment(applicationContext)
@@ -286,6 +290,7 @@ internal object BuiltinPlugins {
         CoreCompactionPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CorePromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAgentPresetsPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_PRESETS),
+        CoreAgentControlsPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
         CoreSystemPromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAndroidExecutionEnvironment.ID to setOf(
             io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,

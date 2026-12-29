@@ -3347,6 +3347,7 @@
   <string name="plugins_capability_model">模型访问</string>
   <string name="plugins_capability_prompt_override">替换助手核心人格与行为提示</string>
   <string name="plugins_capability_agent_presets">插件 Agent 预设</string>
+  <string name="plugins_capability_agent_controls">插件 Agent 控制项</string>
   <string name="plugins_capability_network">网络访问</string>
     <string name="plugins_capability_image_generation">AI 生图</string>
     <string name="plugins_capability_multimodal_generation">多模态生成（图片、视频、音频）</string>
@@ -3728,4 +3729,21 @@
   <string name="plugins_quota_sidecar_plugins">侧车插件</string>
     <string name="memory_plugin_title">插件档案记忆接管</string>
     <string name="memory_plugin_none">关闭（使用本地档案记忆）</string>
+  <string name="attachment_section_modes">模式</string>
+  <string name="attachment_skills_plugins">Skill 与插件</string>
+  <string name="attachment_skills_plugins_summary">选择 Skill 与启停插件</string>
+  <string name="attachment_tab_skills">Skill %1$d</string>
+  <string name="attachment_tab_plugins">插件 %1$d/%2$d</string>
+  <string name="attachment_skills_empty">暂无已安装的 Skill</string>
+  <string name="attachment_plugins_empty">暂无插件</string>
+  <string name="attachment_skill_plugin_provided">插件提供</string>
+  <string name="attachment_skill_toggle_failed">Skill 切换失败</string>
+  <string name="attachment_plugin_toggle_failed">插件切换失败：%1$s</string>
+  <string name="attachment_plugin_essential">核心</string>
+  <string name="attachment_app_extract">应用提取</string>
+  <string name="attachment_app_extract_hint">选择一个已安装应用，将其信息快速插入当前输入框。</string>
+  <string name="attachment_app_extract_search">搜索应用名称或包名</string>
+  <string name="attachment_app_extract_empty">没有匹配的应用</string>
+  <string name="attachment_app_extract_added">已添加到输入框</string>
+  <string name="attachment_loading">加载中…</string>
 </resources>

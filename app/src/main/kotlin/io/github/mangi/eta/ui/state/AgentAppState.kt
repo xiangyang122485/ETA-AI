@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.model.AgentControlCatalog
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.AgentPresetProfile
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
@@ -234,6 +235,16 @@ internal class AgentAppState(
 
     val currentAgentPreset: AgentPresetProfile
         get() = AgentPresetCatalog.find(homeState.agentPresetId)
+
+    /** 切换当前会话的插件 Agent 控制项（计划/目标/省 Token 等），按会话持久化。 */
+    fun toggleAgentControl(controlId: String, enabled: Boolean) {
+        if (!homeState.isConversationLoaded || homeState.isStreaming) return
+        val current = homeState.enabledAgentControlIds
+        val next = if (enabled) current + controlId else current - controlId
+        if (next == current) return
+        updateCurrentConversation(homeState.copy(enabledAgentControlIds = next))
+        if (selectedConversationId != null) persistConversations()
+    }
 
     fun selectContextSource(descriptor: ContextSourceDescriptor?) {
         contextSourceSelection.select(descriptor, activeContextSources)
@@ -2807,6 +2818,13 @@ internal class AgentAppState(
             // 会话角色只能收窄能力档：角色禁用的档位即使在设置里打开也不生效。
             val roleProfile = state.roleId?.let(SubagentProfileCatalog::get)
             val presetProfile = AgentPresetCatalog.find(state.agentPresetId)
+            val activeControls = AgentControlCatalog.active(state.enabledAgentControlIds)
+            val disableReasoning = activeControls.any { it.disableReasoning }
+            val disableSubagent = activeControls.any { it.disableSubagent }
+            val controlGuidance = activeControls
+                .mapNotNull { it.promptGuidance.takeIf(String::isNotBlank) }
+                .joinToString("\n\n")
+            val runEffort = if (disableReasoning) ReasoningEffort.OFF else runReasoningEffort
             fun capabilityEnabled(key: String, prefKey: String): Boolean =
                 roleProfile?.allowsCapability(key) != false && agentBooleanForUi(prefKey)
             // Agent 预设可以显式关闭能力；显式开启仍需角色允许，但不受全局设置禁用影响。
@@ -2826,13 +2844,16 @@ internal class AgentAppState(
                     presetCapability("sensitiveRead", Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS, presetProfile.deviceSensitiveReadTools),
                 deviceSensitiveActionTools =
                     presetCapability("sensitiveAction", Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS, presetProfile.deviceSensitiveActionTools),
-                subagentTools = presetCapability("subagent", Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools),
+                subagentTools = presetCapability("subagent", Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools) &&
+                    !disableSubagent,
                 agentPresetId = presetProfile.id,
-                thinkingEnabled = runReasoningEffort.enablesReasoning,
-                reasoningEffort = runReasoningEffort,
+                thinkingEnabled = runEffort.enablesReasoning,
+                reasoningEffort = runEffort,
                 assistantName = roleIdentityName ?: Prefs.assistantName(),
                 userAppellation = Prefs.userAppellation(),
-                userInstructions = Prefs.userInstructions(),
+                userInstructions = listOf(Prefs.userInstructions(), controlGuidance)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n"),
             )
             if (config == null) {
                 withContext(Dispatchers.Main) {
