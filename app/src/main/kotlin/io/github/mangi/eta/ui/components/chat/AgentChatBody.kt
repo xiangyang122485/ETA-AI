@@ -241,6 +241,8 @@ internal fun AgentChatBody(
     modifier: Modifier = Modifier,
 ) {
     val showFileChanges = Prefs.isEnabled(Prefs.Keys.AGENT_SHOW_FILE_CHANGES)
+    // 新会话的输入框预设胶囊：选过一次或开始对话后隐藏，之后可在右滑「信息」页切换。
+    var composerPresetPicked by remember(conversationId) { mutableStateOf(false) }
     val contextSummariesByArchive = remember(history) {
         history.asSequence()
             .filter { it.contextSummary && it.compactionArchiveId.isNotBlank() }
@@ -398,7 +400,11 @@ internal fun AgentChatBody(
                 selectedWorkflowId = selectedWorkflowId,
                 onSelectWorkflow = onSelectWorkflow,
                 agentPreset = agentPreset,
-                onSelectAgentPreset = onSelectAgentPreset,
+                onSelectAgentPreset = { presetId ->
+                    composerPresetPicked = true
+                    onSelectAgentPreset(presetId)
+                },
+                showAgentPresetChip = messages.isEmpty() && !composerPresetPicked,
                 onStop = onStop,
                 onAttachImage = onAttachImage,
                 onRemoveImage = onRemoveImage,
@@ -497,6 +503,7 @@ private fun AgentChatScaffold(
     onSelectWorkflow: (String?) -> Unit,
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile,
     onSelectAgentPreset: (String) -> Unit,
+    showAgentPresetChip: Boolean,
     onStop: () -> Unit,
     onAttachImage: (String) -> Unit,
     onRemoveImage: (String) -> Unit,
@@ -621,6 +628,7 @@ private fun AgentChatScaffold(
                 onSelectWorkflow = onSelectWorkflow,
                 agentPreset = agentPreset,
                 onSelectAgentPreset = onSelectAgentPreset,
+                showAgentPresetChip = showAgentPresetChip,
                 onSubmit = onSubmit,
                 onInterruptAndSubmit = onInterruptAndSubmit,
                 onSteerQueuedMessage = onSteerQueuedMessage,
@@ -1422,6 +1430,7 @@ private fun AgentChatBottomBar(
     onSelectWorkflow: (String?) -> Unit,
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile,
     onSelectAgentPreset: (String) -> Unit,
+    showAgentPresetChip: Boolean,
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit,
     onSteerQueuedMessage: (String) -> Unit,
@@ -1579,6 +1588,7 @@ private fun AgentChatBottomBar(
                 onSelectWorkflow = onSelectWorkflow,
                 agentPreset = agentPreset,
                 onSelectAgentPreset = onSelectAgentPreset,
+                showAgentPresetChip = showAgentPresetChip,
                 onSubmit = onSubmit,
                 onInterruptAndSubmit = onInterruptAndSubmit,
                 onSteerQueuedMessage = onSteerQueuedMessage,

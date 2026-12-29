@@ -1,5 +1,26 @@
 package io.github.mangi.eta.ui.components.pane
 
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
+import kotlinx.coroutines.delay
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.TopLayer
+import io.github.mangi.eta.ui.app.LocalTopLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -221,28 +242,90 @@ private fun AgentPresetInfoCard(
     onSelectAgentPreset: (String) -> Unit,
 ) {
     val current = agentPreset ?: io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null)
-    InfoCard {
-        Text("Agent 预设", style = MiuixTheme.textStyles.title3)
-        Text(
-            "切换会真实改变本会话后续消息的工具权限与模式提示。",
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        )
-        io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .clickable { onSelectAgentPreset(preset.id) }.padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (preset.id == current.id) "✓ " else "",
-                    color = MiuixTheme.colorScheme.primary,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(preset.name, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.body1)
-                    Text(preset.description, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
-                }
+    val presets = io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins
+    // 与 DSH Go 信息页一致：左侧标签、右侧当前模式，点击后由 Miuix 原生锚点形变下拉面板选择。
+    var expanded by remember { mutableStateOf(false) }
+    val present = remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(false) }
+    val anchor = rememberGlassPopupAnchor()
+    var rowBounds by remember { mutableStateOf(Rect.Zero) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            // 先以收起态组合一帧，再触发展开，保证形变从锚点开始。
+            withFrameNanos { }
+            shown = true
+        } else {
+            shown = false
+            if (present.value) {
+                delay(420L)
+                present.value = false
             }
+        }
+    }
+    InfoCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPopupAnchorRow(anchor)
+                .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+                .clickable(role = Role.DropdownList) {
+                    if (!expanded) present.value = true
+                    expanded = !expanded
+                }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Agent 预设",
+                style = MiuixTheme.textStyles.body1,
+                color = MiuixTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = current.name,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Row(modifier = Modifier.glassPopupAnchorValue(anchor)) {
+                DropdownArrowEndAction(actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions)
+            }
+        }
+    }
+    val popupBody: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
+        GlassDropdownPopup(
+            show = shown,
+            onDismissRequest = { expanded = false },
+            anchorBounds = rowBounds,
+            backdrop = currentGlassOverlayBackdrop(),
+            anchor = anchor,
+            sizing = GlassPopupSizing(),
+        ) {
+            presets.forEach { preset ->
+                GlassPopupItem(
+                    text = preset.name,
+                    summary = preset.description,
+                    selected = preset.id == current.id,
+                    onClick = {
+                        expanded = false
+                        onSelectAgentPreset(preset.id)
+                    },
+                )
+            }
+        }
+    }
+    if (LocalTopLayer.current != null) {
+        if (present.value) TopLayer(content = popupBody)
+    } else if (present.value) {
+        PopupLayout(
+            visible = present,
+            enableWindowDim = false,
+            enableBackHandler = false,
+            enterTransition = EnterTransition.None,
+            exitTransition = ExitTransition.None,
+            renderInRootScaffold = true,
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), content = popupBody)
         }
     }
 }

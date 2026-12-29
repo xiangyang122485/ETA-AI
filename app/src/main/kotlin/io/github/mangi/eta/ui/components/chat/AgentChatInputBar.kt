@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -72,7 +71,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -125,7 +123,6 @@ import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -266,6 +263,8 @@ internal fun AgentChatInputBar(
     onSelectWorkflow: (String?) -> Unit = {},
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
     onSelectAgentPreset: (String) -> Unit = {},
+    /** 仅新会话/空会话展示输入框上方的预设胶囊；选定或开始对话后收起，不再占位。 */
+    showAgentPresetChip: Boolean = true,
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit = onSubmit,
     onSteerQueuedMessage: (String) -> Unit = {},
@@ -620,7 +619,7 @@ internal fun AgentChatInputBar(
         )
         val inputShape = remember { GlassShape(24.dp) }
         var inputContainerTopPx by remember { mutableFloatStateOf(0f) }
-        if (!isEditingMessage) {
+        if (!isEditingMessage && showAgentPresetChip) {
             AgentPresetChip(
                 preset = agentPreset,
                 enabled = !isStreaming,
@@ -1005,11 +1004,6 @@ private fun AgentPresetChip(
     val contentColor = colors.primary
     val bgColor = colors.primary.copy(alpha = if (isDark) 0.20f else 0.12f)
     val borderColor = colors.primary.copy(alpha = if (isDark) 0.34f else 0.24f)
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (showPopup) 180f else 0f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-        label = "agentPresetChevron",
-    )
     val accessibilityLabel = "Agent 预设：${preset.name}"
     val chipContent: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1035,7 +1029,7 @@ private fun AgentPresetChip(
             Icon(
                 imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp).rotate(chevronRotation),
+                modifier = Modifier.size(16.dp),
                 tint = contentColor,
             )
         }
@@ -1045,7 +1039,6 @@ private fun AgentPresetChip(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 15.dp)
-                .glassPopupAnchorContent(popupAnchor)
                 .heightIn(min = 30.dp)
                 .clip(CircleShape)
                 .background(bgColor, CircleShape)
