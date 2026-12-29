@@ -15,6 +15,7 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderSetting
@@ -268,7 +269,7 @@ internal object RemoteModelFetcher {
             .get()
             .build()
         val body = executeJson(request, provider, controller, client, credentials)
-        return when {
+        val parsed = when {
             profile == ProviderConnectionProfile.OPENAI_CODEX -> parseCodexModels(body)
             profile == ProviderConnectionProfile.XAI_GROK -> parseGrokModels(body) { count ->
                 AndroidAgentLogger.info("Provider catalog skipped unsupported protocols: count=$count")
@@ -277,6 +278,7 @@ internal object RemoteModelFetcher {
                 OfficialModelCatalog.enrich(provider, parseKiloFreeModels(body))
             else -> OfficialModelCatalog.enrich(provider, parseOpenAiModels(body))
         }
+        return parsed.map { ModelMetadataCatalog.enrich(it) }
     }
 
     private fun fetchAnthropic(
@@ -370,7 +372,7 @@ internal object RemoteModelFetcher {
         val architecture = this["architecture"]?.jsonObjectOrNull()
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
         val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
-        return Model(
+        return ModelMetadataCatalog.enrich(Model(
             id = UUID.randomUUID().toString(),
             modelId = modelId,
             displayName = string("display_name", "displayName", "name")?.trim().takeUnless { it.isNullOrBlank() }
@@ -410,7 +412,7 @@ internal object RemoteModelFetcher {
                 ?: supportedParameters.supportsAny("structured_outputs", "response_format"),
             supportsTemperature = boolean("supports_temperature", "supportsTemperature")
                 ?: supportedParameters.supportsAny("temperature"),
-        )
+        ))
     }
 
     private fun JsonObject.toAnthropicModel(): Model? {
@@ -434,7 +436,7 @@ internal object RemoteModelFetcher {
             contextWindow = positiveInt("max_input_tokens") ?: base.contextWindow,
             maxOutputTokens = positiveInt("max_tokens") ?: base.maxOutputTokens,
             attachment = capabilities?.capabilitySupported("image_input") ?: base.attachment,
-            reasoning = reasoningSupported.takeIf { capabilities != null } ?: base.reasoning,
+            reasoning = if (capabilities != null) reasoningSupported else base.reasoning,
             reasoningCapabilities = if (reasoningSupported) {
                 ModelReasoningCapabilities(
                     supportedEfforts = supportedEfforts,
@@ -444,6 +446,8 @@ internal object RemoteModelFetcher {
                     defaultEnabled = true,
                     canDisable = thinkingSupported,
                 )
+            } else if (capabilities != null) {
+                null
             } else {
                 base.reasoningCapabilities
             },

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -37,7 +38,10 @@ internal object GeminiModelCapabilities {
         false -> ModelReasoningCapabilities()
         true -> model.reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()
         null -> if (model.reasoning == false) ModelReasoningCapabilities() else {
-            model.reasoningCapabilities ?: requestReasoningCapabilities(model.modelId)
+            model.reasoningCapabilities
+                ?: ModelMetadataCatalog.reasoningCapabilities(model.modelId)
+                ?: if (model.effectiveReasoning == true) ModelMetadataCatalog.defaultReasoningCapabilities()
+                else requestReasoningCapabilities(model.modelId)
         }
     }
 
@@ -66,11 +70,10 @@ internal object GeminiModelCapabilities {
                 defaultEnabled = true,
                 canDisable = true,
             )
-            model.effectiveReasoning == true -> ModelReasoningCapabilities(
-                defaultEnabled = true,
-                mandatory = true,
-            )
-            else -> null
+            else -> ModelMetadataCatalog.reasoningCapabilities(model.modelId)
+                ?: if (model.effectiveReasoning == true) {
+                    ModelMetadataCatalog.defaultReasoningCapabilities()
+                } else null
         }
     }
 
@@ -86,7 +89,9 @@ internal object GeminiModelCapabilities {
 
     // 未知模型只使用服务端默认值；不据此推断支持思考或必须思考。
     fun requestReasoningCapabilities(modelId: String): ModelReasoningCapabilities =
-        reasoningCapabilities(modelId) ?: ModelReasoningCapabilities()
+        reasoningCapabilities(modelId)
+            ?: ModelMetadataCatalog.reasoningCapabilities(modelId)
+            ?: ModelReasoningCapabilities()
 
     fun supportsHostedSearch(modelId: String): Boolean = knownModels[normalize(modelId)]?.hostedSearch == true
 

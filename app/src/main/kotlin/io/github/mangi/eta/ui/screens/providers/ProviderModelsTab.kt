@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,7 @@ import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.agent.model.provider.CustomBodyFilter
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
@@ -875,6 +877,7 @@ private fun ModelEditDialog(
     onDelete: (() -> Unit)?,
 ) {
     val providerProtocol = provider.effectiveProtocol()
+    val defaultDisplayName = stringResource(R.string.page_custom_model_25be0f)
     val allowProtocolOverride = provider.supportsModelProtocolOverride()
     var protocolOverrideWire by remember(model.id, isNew) {
         mutableStateOf(model.effectiveApiProtocolOverride?.wireId)
@@ -888,7 +891,7 @@ private fun ModelEditDialog(
         vertexGemini -> GeminiModelCapabilities.resolveVertexReasoning(model)
         nativeGemini -> GeminiModelCapabilities.resolveReasoning(model)
         generateContentGemini -> GeminiModelCapabilities.resolveGenerateContentReasoning(model)
-        else -> model.effectiveReasoningCapabilities
+        else -> RuntimeConfigRepository.reasoningCapabilities(provider, model)
     }
     val displayNameState = remember(model.id, isNew) { TextFieldState(model.displayName) }
     val modelIdState = remember(model.id, isNew) { TextFieldState(model.modelId) }
@@ -902,7 +905,13 @@ private fun ModelEditDialog(
     }
     val contextWindowOverrideTextState = remember(model.id, isNew) {
         // 早先拉取、未写入窗口的模型也带着远端标注，打开编辑时直接预填。
-        TextFieldState((model.contextWindowOverride ?: model.contextWindow)?.toString().orEmpty())
+        TextFieldState(
+            (model.contextWindowOverride
+                ?: model.contextWindow
+                ?: ModelMetadataCatalog.resolve(model.modelId)?.contextWindow)
+                ?.toString()
+                .orEmpty()
+        )
     }
     val maxOutputTokensState = remember(model.id, isNew) {
         TextFieldState(model.effectiveMaxOutputTokens?.toString().orEmpty())
@@ -928,7 +937,7 @@ private fun ModelEditDialog(
     var reasoningEnabled by remember(model.id, isNew) {
         mutableStateOf(
             if (nativeGemini) model.reasoningOverride ?: initialCapabilities?.supportedEfforts.orEmpty().isNotEmpty()
-            else model.supportsReasoning
+            else initialCapabilities != null
         )
     }
     var selectedReasoningEfforts by remember(model.id, isNew) {
@@ -939,6 +948,117 @@ private fun ModelEditDialog(
                 .orEmpty() + ReasoningEffort.DEFAULT
         )
     }
+
+    val currentModelId = modelIdState.text.toString().trim()
+    val detectedMetadata = remember(currentModelId) { ModelMetadataCatalog.resolve(currentModelId) }
+    var autoDisplayName by remember(model.id, isNew) { mutableStateOf<String?>(null) }
+    var autoFillInitialized by remember(model.id, isNew) { mutableStateOf(false) }
+    var autoContextText by remember(model.id, isNew) {
+        mutableStateOf(
+            if (!isNew && model.contextWindowOverride == null) {
+                (model.contextWindow
+                    ?: ModelMetadataCatalog.resolve(model.modelId)?.contextWindow)
+                    ?.toString()
+            } else {
+                null
+            }
+        )
+    }
+    var autoMaxOutputText by remember(model.id, isNew) {
+        mutableStateOf(
+            if (!isNew && model.maxOutputTokensOverride == null) {
+                model.effectiveMaxOutputTokens?.toString()
+            } else {
+                null
+            }
+        )
+    }
+
+    fun detectedReasoningCapabilities(): ModelReasoningCapabilities? {
+        val id = modelIdState.text.toString().trim()
+        if (id.isBlank()) return null
+        val idChanged = isNew || id != model.modelId
+        val probe = model.copy(
+            modelId = id,
+            apiProtocolOverride = if (allowProtocolOverride) {
+                protocolOverride?.wireId ?: model.apiProtocolOverride
+            } else {
+                model.apiProtocolOverride
+            },
+            reasoning = if (idChanged) null else model.reasoning,
+            reasoningCapabilities = if (idChanged) null else model.reasoningCapabilities,
+            reasoningOverride = null,
+            reasoningCapabilitiesOverride = null,
+        )
+        return RuntimeConfigRepository.reasoningCapabilities(provider, probe)
+    }
+
+    LaunchedEffect(currentModelId, effectiveModelProtocol) {
+        if (!autoFillInitialized) {
+            autoFillInitialized = true
+            if (!isNew) return@LaunchedEffect
+        }
+        val matchesOriginalModel = !isNew && currentModelId == model.modelId
+
+        val suggestedName = if (matchesOriginalModel) {
+            model.displayName.takeIf { it.isNotBlank() && it != model.modelId }
+        } else {
+            detectedMetadata?.displayName?.takeIf { it.isNotBlank() }
+        }
+        if (suggestedName != null) {
+            val currentDisplayName = displayNameState.text.toString()
+            if (currentDisplayName.isBlank() || currentDisplayName == defaultDisplayName ||
+                currentDisplayName == autoDisplayName
+            ) {
+                if (currentDisplayName != suggestedName) {
+                    displayNameState.setTextAndPlaceCursorAtEnd(suggestedName)
+                }
+                autoDisplayName = suggestedName
+            }
+        }
+
+        val suggestedContext = if (matchesOriginalModel) {
+            (model.contextWindowOverride
+                ?: model.contextWindow
+                ?: detectedMetadata?.contextWindow)
+                ?.toString()
+                .orEmpty()
+        } else {
+            detectedMetadata?.contextWindow?.toString().orEmpty()
+        }
+        if (contextWindowOverrideTextState.text.toString().isBlank() ||
+            contextWindowOverrideTextState.text.toString() == autoContextText
+        ) {
+            if (contextWindowOverrideTextState.text.toString() != suggestedContext) {
+                contextWindowOverrideTextState.setTextAndPlaceCursorAtEnd(suggestedContext)
+            }
+            autoContextText = suggestedContext
+        }
+
+        val suggestedMaxOutput = if (matchesOriginalModel) {
+            model.effectiveMaxOutputTokens?.toString().orEmpty()
+        } else {
+            detectedMetadata?.maxOutputTokens?.toString().orEmpty()
+        }
+        if (maxOutputTokensState.text.toString().isBlank() ||
+            maxOutputTokensState.text.toString() == autoMaxOutputText
+        ) {
+            if (maxOutputTokensState.text.toString() != suggestedMaxOutput) {
+                maxOutputTokensState.setTextAndPlaceCursorAtEnd(suggestedMaxOutput)
+            }
+            autoMaxOutputText = suggestedMaxOutput
+        }
+
+        if (!reasoningOverrideActive) {
+            val capabilities = detectedReasoningCapabilities()
+            reasoningEnabled = capabilities != null
+            selectedReasoningEfforts = capabilities
+                ?.selectableEfforts
+                ?.toSet()
+                .orEmpty() + ReasoningEffort.DEFAULT
+        }
+    }
+
     val reasoningFieldText = reasoningFieldState.text.toString().trim().lowercase()
     val reasoningFieldError = reasoningFieldText.isNotEmpty() &&
         reasoningFieldText !in Model.KNOWN_REASONING_FIELDS
@@ -973,63 +1093,87 @@ private fun ModelEditDialog(
 
     fun resetAutomaticReasoning() {
         reasoningOverrideActive = false
-        val clearedModel = model.copy(
-            modelId = modelIdState.text.toString(),
-            reasoningOverride = null,
-            reasoningCapabilitiesOverride = null,
-        )
-        val automaticCapabilities = when {
-            nativeGemini -> GeminiModelCapabilities.resolveReasoning(clearedModel)
-            generateContentGemini -> GeminiModelCapabilities.resolveGenerateContentReasoning(clearedModel)
-            else -> model.reasoningCapabilities
-        }
-        reasoningEnabled = if (nativeGemini) automaticCapabilities?.supportedEfforts.orEmpty().isNotEmpty()
-            else model.reasoning == true
+        val automaticCapabilities = detectedReasoningCapabilities()
+        reasoningEnabled = automaticCapabilities != null
         selectedReasoningEfforts = automaticCapabilities
             ?.selectableEfforts
             ?.toSet()
             .orEmpty() + ReasoningEffort.DEFAULT
     }
 
-    fun updated(): Model = model.copy(
-        displayName = displayNameState.text.toString().trim(),
-        modelId = modelIdState.text.toString().trim(),
-        freeTier = when {
-            markedFree -> true
-            modelIdState.text.toString().trim().isFreeModelId() -> false
-            else -> null
-        },
-        apiProtocolOverride = if (allowProtocolOverride) protocolOverride?.wireId else model.apiProtocolOverride,
-        baseUrlOverride = if (allowProtocolOverride) {
-            rawBaseUrlOverride.takeIf(String::isNotEmpty)
+    fun updated(): Model {
+        val savingModelId = modelIdState.text.toString().trim()
+        val unchangedExisting = !isNew && savingModelId == model.modelId
+        val resolvedMetadata = ModelMetadataCatalog.resolve(savingModelId)
+        val contextText = contextWindowOverrideTextState.text.toString().trim()
+        val contextInputValue = contextText.takeIf(String::isNotEmpty)?.toInt()
+        val baselineContext = if (unchangedExisting) {
+            model.contextWindowOverride ?: model.contextWindow ?: resolvedMetadata?.contextWindow
         } else {
-            model.baseUrlOverride
-        },
-        contextWindowOverride = contextWindowOverrideTextState.text.toString().trim()
-            .takeIf(String::isNotEmpty)
-            ?.toInt(),
-        maxOutputTokensOverride = maxOutputValue?.takeUnless { it == model.maxOutputTokens },
-        reasoningField = reasoningFieldState.text.toString().trim().lowercase()
-            .takeIf { it in Model.KNOWN_REASONING_FIELDS },
-        reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive },
-        reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
-            val canDisable = !nativeGemini && ReasoningEffort.OFF in selectedReasoningEfforts
-            (model.effectiveReasoningCapabilities ?: ModelReasoningCapabilities()).copy(
-                supportedEfforts = availableEfforts.filter { effort ->
-                    effort != ReasoningEffort.OFF && effort in selectedReasoningEfforts
-                },
-                defaultEffort = model.effectiveReasoningCapabilities
-                    ?.defaultEffort
-                    ?.takeIf { it in selectedReasoningEfforts },
-                defaultEnabled = true,
-                mandatory = !canDisable,
-                canDisable = canDisable,
-            )
+            resolvedMetadata?.contextWindow
+        }
+        val contextOverrideToSave = when {
+            contextInputValue == null -> null
+            unchangedExisting && model.contextWindowOverride != null -> contextInputValue
+            else -> contextInputValue.takeIf { it != baselineContext }
+        }
+        val baselineMaxOutput = if (unchangedExisting) {
+            model.maxOutputTokensOverride ?: model.maxOutputTokens ?: resolvedMetadata?.maxOutputTokens
         } else {
-            null
-        },
-        customBody = (customBodyParsed as? CustomBodyFilter.ParseResult.Valid)?.entries ?: model.customBody,
-    )
+            resolvedMetadata?.maxOutputTokens
+        }
+        val maxOutputOverrideToSave = when {
+            maxOutputValue == null -> null
+            unchangedExisting && model.maxOutputTokensOverride != null -> maxOutputValue
+            else -> maxOutputValue.takeIf { it != baselineMaxOutput }
+        }
+        val automaticCapabilities = detectedReasoningCapabilities()
+        val baselineCapabilities = automaticCapabilities ?: ModelMetadataCatalog.defaultReasoningCapabilities()
+        return model.copy(
+            displayName = displayNameState.text.toString().trim(),
+            modelId = savingModelId,
+            freeTier = when {
+                markedFree -> true
+                savingModelId.isFreeModelId() -> false
+                else -> null
+            },
+            apiProtocolOverride = if (allowProtocolOverride) protocolOverride?.wireId else model.apiProtocolOverride,
+            baseUrlOverride = if (allowProtocolOverride) {
+                rawBaseUrlOverride.takeIf(String::isNotEmpty)
+            } else {
+                model.baseUrlOverride
+            },
+            contextWindowOverride = contextOverrideToSave,
+            maxOutputTokensOverride = maxOutputOverrideToSave,
+            reasoningField = reasoningFieldState.text.toString().trim().lowercase()
+                .takeIf { it in Model.KNOWN_REASONING_FIELDS },
+            reasoningOverride = reasoningEnabled.takeIf { reasoningOverrideActive },
+            reasoningCapabilitiesOverride = if (reasoningOverrideActive && reasoningEnabled) {
+                val canDisable = !nativeGemini && ReasoningEffort.OFF in selectedReasoningEfforts
+                baselineCapabilities.copy(
+                    supportedEfforts = availableEfforts.filter { effort ->
+                        effort != ReasoningEffort.OFF && effort in selectedReasoningEfforts
+                    },
+                    defaultEffort = baselineCapabilities.defaultEffort
+                        ?.takeIf { it in selectedReasoningEfforts },
+                    defaultEnabled = true,
+                    mandatory = !canDisable,
+                    canDisable = canDisable,
+                )
+            } else {
+                null
+            },
+            customBody = (customBodyParsed as? CustomBodyFilter.ParseResult.Valid)?.entries ?: model.customBody,
+        )
+    }
+
+    fun ensureReasoningEffortsSelected() {
+        if (selectedReasoningEfforts.none { it != ReasoningEffort.DEFAULT && it != ReasoningEffort.OFF }) {
+            val capabilities = detectedReasoningCapabilities()
+                ?: ModelMetadataCatalog.defaultReasoningCapabilities()
+            selectedReasoningEfforts = capabilities.selectableEfforts.toSet() + ReasoningEffort.DEFAULT
+        }
+    }
 
     val dialogTitle = stringResource(if (isNew) R.string.page_add_model_532a64 else R.string.page_edit_model_29e31e)
     val confirmText = stringResource(if (isSaving) R.string.page_saving_d70d42 else R.string.page_save_fadf24)
@@ -1054,7 +1198,7 @@ private fun ModelEditDialog(
     } else if (reasoningOverrideActive) {
         stringResource(R.string.page_covered_model_automatic_capabilities_3fa7d4)
     } else {
-        stringResource(if (model.reasoning == true) R.string.provider_auto_reasoning_detected
+        stringResource(if (detectedReasoningCapabilities() != null) R.string.provider_auto_reasoning_detected
             else R.string.provider_auto_reasoning_unknown)
     }
     val effortHelp = stringResource(
@@ -1315,6 +1459,7 @@ private fun ModelEditDialog(
                         .clickable(enabled = !isSaving) {
                             reasoningOverrideActive = true
                             reasoningEnabled = !reasoningEnabled
+                            if (reasoningEnabled) ensureReasoningEffortsSelected()
                         }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1338,6 +1483,7 @@ private fun ModelEditDialog(
                         onCheckedChange = { enabled ->
                             reasoningOverrideActive = true
                             reasoningEnabled = enabled
+                            if (enabled) ensureReasoningEffortsSelected()
                         },
                         enabled = !isSaving,
                     )

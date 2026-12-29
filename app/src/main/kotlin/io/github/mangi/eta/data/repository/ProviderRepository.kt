@@ -13,6 +13,7 @@ import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
@@ -215,10 +216,36 @@ internal object ProviderRepository {
                         fillOpenAiContextWindows(requireNotNull(providerById(provider.id)))
                     }
                 }
+                if (appliedRevision < 7) {
+                    backfillGlobalModelMetadata()
+                }
                 SettingsDataStore.setOfficialModelCatalogRevision(OfficialModelCatalog.CURRENT_REVISION)
             }
         }
         repairSelection()
+    }
+
+    /**
+     * 全局模型元数据数据库迁移：
+     * - 清掉旧版目录/远端同步自动写进 contextWindowOverride 的值，让用户覆盖与供应商返回值重新分层；
+     * - 给历史模型补全缺失的上下文、识图、思考档位、工具调用等能力。
+     */
+    private suspend fun backfillGlobalModelMetadata() {
+        allProviders().forEach { provider ->
+            val updated = provider.models.map { stored ->
+                val clearedAutoWindow = if (
+                    stored.source != ModelSource.MANUAL &&
+                    stored.contextWindowOverride != null &&
+                    stored.contextWindowOverride == stored.contextWindow
+                ) {
+                    stored.copy(contextWindowOverride = null)
+                } else {
+                    stored
+                }
+                ModelMetadataCatalog.enrich(clearedAutoWindow)
+            }
+            if (updated != provider.models) replaceModels(provider.id, updated)
+        }
     }
 
     private suspend fun refreshOpenAiPresets(provider: ProviderSetting, revision: Int) {

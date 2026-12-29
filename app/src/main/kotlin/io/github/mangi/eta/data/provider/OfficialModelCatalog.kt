@@ -2,6 +2,7 @@ package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.GeminiProviderSetting
@@ -11,7 +12,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 
 internal object OfficialModelCatalog {
-    internal const val CURRENT_REVISION = 6
+    internal const val CURRENT_REVISION = 7
 
     // 旧安装只补入本次新增的模型，避免恢复用户主动删除的旧预设。
     private val additionsByRevision = mapOf(
@@ -66,7 +67,7 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_050_000,
             ),
-        ).map { it.copy(contextWindowOverride = it.contextWindow) },
+        ),
         ProviderSourceTypes.GEMINI to listOf(
             officialModel(
                 id = "builtin-gemini-4-neon",
@@ -133,7 +134,7 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_048_576,
             ),
-        ).map { it.copy(contextWindowOverride = it.contextWindow) },
+        ),
         ProviderSourceTypes.ANTHROPIC to listOf(
             officialModel(
                 id = "builtin-anthropic-claude-fable-5-1",
@@ -556,7 +557,7 @@ internal object OfficialModelCatalog {
                 supportsTemperature = true,
                 contextWindow = 256_000,
             ),
-        ).map { it.copy(contextWindowOverride = it.contextWindow) },
+        ),
         // Pollinations 公共免费池：免 Key，模型表由 /openai/models 自动刷新。
         ProviderSourceTypes.POLLINATIONS to listOf(
             officialModel(
@@ -587,6 +588,7 @@ internal object OfficialModelCatalog {
                 } else models
             }
             .map { it.withCatalogReasoningCapabilities(catalogIdFor(provider)) }
+            .map { ModelMetadataCatalog.enrich(it) }
             .withStableSortOrder()
 
     fun modelIdsForProvider(provider: ProviderSetting): Set<String> =
@@ -606,34 +608,38 @@ internal object OfficialModelCatalog {
         enrich(catalogId = catalogIdFor(provider), models = models)
 
     internal fun enrich(catalogId: String?, models: List<Model>): List<Model> {
-        if (catalogId == null) return models
-        val officialById = modelsByCatalogId[catalogId]
+        val officialById = catalogId
+            ?.let { modelsByCatalogId[it] }
             ?.associateBy { it.modelId.lowercase() }
             .orEmpty()
-        if (officialById.isEmpty()) return models
         return models.map { model ->
-            val official = officialById[model.modelId.lowercase()] ?: return@map model
-            model.copy(
-                displayName = model.displayName
-                    .takeUnless { it.isBlank() || it == model.modelId }
-                    ?: official.displayName,
-                ownedBy = model.ownedBy ?: official.ownedBy,
-                contextWindow = model.contextWindow ?: official.contextWindow,
-                maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
-                inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
-                outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
-                attachment = model.attachment ?: official.attachment,
-                toolCall = model.toolCall ?: official.toolCall,
-                reasoning = model.reasoning ?: official.reasoning,
-                reasoningCapabilities = if (model.reasoning == false) {
-                    null
-                } else {
-                    model.reasoningCapabilities
-                        ?: official.withCatalogReasoningCapabilities(catalogId).reasoningCapabilities
-                },
-                structuredOutput = model.structuredOutput ?: official.structuredOutput,
-                supportsTemperature = model.supportsTemperature ?: official.supportsTemperature,
-            )
+            val official = officialById[model.modelId.lowercase()]
+            val merged = if (official == null) {
+                model
+            } else {
+                model.copy(
+                    displayName = model.displayName
+                        .takeUnless { it.isBlank() || it == model.modelId }
+                        ?: official.displayName,
+                    ownedBy = model.ownedBy ?: official.ownedBy,
+                    contextWindow = model.contextWindow ?: official.contextWindow,
+                    maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
+                    inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
+                    outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
+                    attachment = model.attachment ?: official.attachment,
+                    toolCall = model.toolCall ?: official.toolCall,
+                    reasoning = model.reasoning ?: official.reasoning,
+                    reasoningCapabilities = if (model.reasoning == false) {
+                        null
+                    } else {
+                        model.reasoningCapabilities
+                            ?: official.withCatalogReasoningCapabilities(catalogId).reasoningCapabilities
+                    },
+                    structuredOutput = model.structuredOutput ?: official.structuredOutput,
+                    supportsTemperature = model.supportsTemperature ?: official.supportsTemperature,
+                )
+            }
+            ModelMetadataCatalog.enrich(merged)
         }
     }
 
