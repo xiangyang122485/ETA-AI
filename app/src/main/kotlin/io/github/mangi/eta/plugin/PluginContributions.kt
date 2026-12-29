@@ -615,6 +615,8 @@ data class PromptPresetContribution(
     val priority: Int = 100,
     val roleplayOnly: Boolean = false,
     val realTasksOnly: Boolean = false,
+    /** true 时该预设作为完整系统提示词使用，不再拼接 Eta 原生系统提示、环境说明或硬边界。 */
+    val replaceSystemPrompt: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "prompt preset id is blank" }

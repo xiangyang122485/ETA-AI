@@ -847,6 +847,7 @@ class EtapPackageLoaderTest {
             .put("id", "factory-persona")
             .put("text", "A precise industrial design assistant.")
             .put("priority", 10)
+            .put("replaceSystemPrompt", true)
         val loaded = EtapPackageLoader.load(
             archive(
                 manifestCapabilities = listOf(PluginCapability.PROMPT_OVERRIDE),
@@ -870,6 +871,8 @@ class EtapPackageLoaderTest {
             io.github.mangi.eta.agent.model.AgentPluginPolicyAccess
                 .promptPreset(roleplay = false, source = host)?.preset?.text,
         )
+        assertTrue(io.github.mangi.eta.agent.model.AgentPluginPolicyAccess
+            .promptPreset(roleplay = false, source = host)?.preset?.replaceSystemPrompt == true)
         host.disable("test.plugin")
         assertEquals(null, io.github.mangi.eta.agent.model.AgentPluginPolicyAccess.promptPreset(false, host))
     }

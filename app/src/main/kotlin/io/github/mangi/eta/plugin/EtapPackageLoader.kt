@@ -2215,7 +2215,7 @@ internal object EtapPackageLoader {
                 val descriptor = promptPresetJson.getJSONObject(index)
                 requireKeys(
                     descriptor,
-                    setOf("id", "text", "priority", "roleplayOnly", "realTasksOnly"),
+                    setOf("id", "text", "priority", "roleplayOnly", "realTasksOnly", "replaceSystemPrompt"),
                     setOf("id", "text"),
                 )
                 val id = descriptor.getString("id")
@@ -2225,9 +2225,10 @@ internal object EtapPackageLoader {
                 val roleplayOnly = descriptor.optBoolean("roleplayOnly", false)
                 val realTasksOnly = descriptor.optBoolean("realTasksOnly", false)
                 require(!(roleplayOnly && realTasksOnly)) { "ETAP_PROMPT_PRESET_MODE_INVALID" }
+                val replaceSystemPrompt = descriptor.optBoolean("replaceSystemPrompt", false)
                 val priority = descriptor.optInt("priority", 100)
                 require(priority in 0..10_000) { "ETAP_PROMPT_PRESET_PRIORITY_INVALID" }
-                PromptPresetContribution(id, text, priority, roleplayOnly, realTasksOnly)
+                PromptPresetContribution(id, text, priority, roleplayOnly, realTasksOnly, replaceSystemPrompt)
             }
             require((PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == promptPresets.isNotEmpty()) {
                 "ETAP_PROMPT_PRESET_CAPABILITY_MISMATCH"

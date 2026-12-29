@@ -180,7 +180,8 @@ internal object AgentPluginPolicyAccess {
                     PromptPresetBinding(ownerId, generation, preset, host)
                 }
                 .filter(PromptPresetBinding::isCurrent)
-                .sortedWith(compareBy<PromptPresetBinding> { it.preset.priority }.thenBy { it.ownerId }.thenBy { it.preset.id })
+                .sortedWith(compareByDescending<PromptPresetBinding> { it.preset.replaceSystemPrompt }
+                    .thenBy { it.preset.priority }.thenBy { it.ownerId }.thenBy { it.preset.id })
                 .firstOrNull()
         }
     }
