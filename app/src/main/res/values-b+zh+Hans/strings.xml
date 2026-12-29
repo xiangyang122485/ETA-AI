@@ -3762,7 +3762,8 @@
   <string name="attachment_goal_banner_placeholder">目标模式已开启：下一条输入将成为当前目标，Agent 会持续工作直至完成。</string>
   <string name="attachment_app_extract_sheet_title">选择已安装应用</string>
   <string name="attachment_app_extract_subtitle">共 %1$d 个，点选后点确定上传其 APK</string>
-  <string name="attachment_app_extract_system_tag">系统</string>
+  <string name="attachment_app_extract_tab_user">用户应用</string>
+  <string name="attachment_app_extract_tab_system">系统应用</string>
   <string name="attachment_app_extract_confirm">确定</string>
   <string name="attachment_app_extract_cancel">取消</string>
   <string name="attachment_app_extract_extracting">提取中…</string>

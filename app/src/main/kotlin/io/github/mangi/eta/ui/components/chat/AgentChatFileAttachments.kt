@@ -289,6 +289,11 @@ private data class AppExtractItem(
     val isSystemApp: Boolean = false,
 )
 
+private data class AppExtractCatalog(
+    val userApps: List<AppExtractItem>,
+    val systemApps: List<AppExtractItem>,
+)
+
 @Composable
 internal fun AgentAttachmentPickerButton(
     glassBackdrop: Backdrop?,
@@ -1242,9 +1247,9 @@ private fun AppExtractSheetContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var apps by remember { mutableStateOf<List<AppExtractItem>>(emptyList()) }
+    var catalog by remember { mutableStateOf(AppExtractCatalog(emptyList(), emptyList())) }
     var loading by remember { mutableStateOf(true) }
-    var showSystemApps by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) }
     var refreshToken by remember { mutableIntStateOf(0) }
     var selectedPackage by remember { mutableStateOf<String?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -1253,24 +1258,29 @@ private fun AppExtractSheetContent(
     val density = LocalDensity.current
     val sheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.74f
 
-    LaunchedEffect(showSystemApps, refreshToken) {
+    LaunchedEffect(refreshToken) {
         loading = true
-        val loaded = withContext(Dispatchers.IO) { loadExtractApps(context, showSystemApps) }
-        apps = loaded
-        selectedPackage = selectedPackage?.takeIf { pkg -> loaded.any { it.packageName == pkg } }
+        val loaded = withContext(Dispatchers.IO) { loadExtractCatalog(context) }
+        catalog = loaded
+        val allPackages = (loaded.userApps + loaded.systemApps).mapTo(HashSet()) { it.packageName }
+        selectedPackage = selectedPackage?.takeIf { pkg -> pkg in allPackages }
         loading = false
     }
+    val apps = if (selectedTab == 0) catalog.userApps else catalog.systemApps
     val filtered = remember(apps, query) {
         val keyword = query.trim()
         if (keyword.isEmpty()) apps else apps.filter {
             it.label.contains(keyword, ignoreCase = true) || it.packageName.contains(keyword, ignoreCase = true)
         }
     }
-    LaunchedEffect(query, showSystemApps) {
+    LaunchedEffect(query, selectedTab) {
         if (filtered.isNotEmpty()) listState.scrollToItem(0)
     }
-    val selectedApp = remember(apps, selectedPackage) {
-        apps.firstOrNull { it.packageName == selectedPackage }
+    val selectedApp = remember(catalog, selectedPackage) {
+        selectedPackage?.let { pkg ->
+            catalog.userApps.firstOrNull { it.packageName == pkg }
+                ?: catalog.systemApps.firstOrNull { it.packageName == pkg }
+        }
     }
     val canGoTop = filtered.isNotEmpty() &&
         (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
@@ -1295,6 +1305,25 @@ private fun AppExtractSheetContent(
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp)
                         .padding(bottom = 12.dp),
+                )
+                GlassSegmentedTabRow(
+                    tabs = listOf(
+                        stringResource(R.string.attachment_app_extract_tab_user),
+                        stringResource(R.string.attachment_app_extract_tab_system),
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelect = { index ->
+                        if (index != selectedTab) {
+                            selectedTab = index
+                            selectedPackage = null
+                        }
+                    },
+                    backdrop = menuBackdrop,
+                    surfaceAlpha = 0f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 8.dp),
                 )
                 Box(
                     modifier = Modifier
@@ -1433,15 +1462,6 @@ private fun AppExtractSheetContent(
                                 refreshToken += 1
                             },
                         )
-                        AppExtractMenuItem(
-                            text = stringResource(R.string.attachment_app_extract_menu_show_system),
-                            enabled = !loading && !extracting,
-                            checked = showSystemApps,
-                            onClick = {
-                                showMoreMenu = false
-                                showSystemApps = !showSystemApps
-                            },
-                        )
                     }
                 }
             }
@@ -1577,7 +1597,23 @@ private fun extractInstalledApk(context: Context, item: AppExtractItem): String 
     return target.absolutePath
 }
 
-private suspend fun loadExtractApps(context: Context, showSystemApps: Boolean): List<AppExtractItem> =
+private fun appSourceLooksSystem(info: ApplicationInfo): Boolean {
+    val dir = info.sourceDir.orEmpty()
+    return dir.startsWith("/system/") ||
+        dir.startsWith("/system_ext/") ||
+        dir.startsWith("/product/") ||
+        dir.startsWith("/vendor/") ||
+        dir.startsWith("/odm/") ||
+        dir.startsWith("/apex/")
+}
+
+private fun isSystemAppInfo(info: ApplicationInfo): Boolean {
+    val flags = info.flags
+    if (flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) return true
+    return appSourceLooksSystem(info)
+}
+
+private suspend fun loadExtractCatalog(context: Context): AppExtractCatalog =
     withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -1595,32 +1631,38 @@ private suspend fun loadExtractApps(context: Context, showSystemApps: Boolean): 
             launcherByPackage.putIfAbsent(pkg, resolve)
         }
 
-        val installedInfos = if (showSystemApps) {
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getInstalledApplications(0)
-                }
-            }.getOrNull().orEmpty()
-        } else {
-            emptyList()
-        }
-
         val allInfos = LinkedHashMap<String, ApplicationInfo>()
-        installedInfos.forEach { info -> allInfos[info.packageName] = info }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+        }.getOrNull().orEmpty().forEach { info -> allInfos[info.packageName] = info }
+
+        // 某些系统应用没有启动入口，甚至不会出现在应用列表接口里；再用已安装包列表补一层。
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+        }.getOrNull().orEmpty().forEach { pkgInfo ->
+            val info = pkgInfo.applicationInfo ?: return@forEach
+            allInfos.putIfAbsent(info.packageName, info)
+        }
         launcherByPackage.forEach { (pkg, resolve) ->
             val info = resolve.activityInfo?.applicationInfo ?: return@forEach
             allInfos.putIfAbsent(pkg, info)
         }
 
-        allInfos.mapNotNull { (pkg, info) ->
+        val userApps = ArrayList<AppExtractItem>()
+        val systemApps = ArrayList<AppExtractItem>()
+        allInfos.forEach { (pkg, info) ->
             val resolve = launcherByPackage[pkg]
-            val isSystem = info.flags and (
-                ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-                ) != 0
-            if (!showSystemApps && (isSystem || resolve == null)) return@mapNotNull null
+            val isSystem = isSystemAppInfo(info)
             val label = runCatching { resolve?.loadLabel(pm)?.toString()?.trim() }.getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -1631,14 +1673,13 @@ private suspend fun loadExtractApps(context: Context, showSystemApps: Boolean): 
             val size = if (source.isFile && source.canRead()) source.length() else 0L
             val icon = runCatching { resolve?.loadIcon(pm)?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull()
                 ?: runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-            AppExtractItem(label, pkg, version, size, icon, isSystemApp = isSystem)
-        }.sortedWith(
-            if (showSystemApps) {
-                compareByDescending<AppExtractItem> { it.isSystemApp }
-                    .thenBy { it.label.lowercase() }
-            } else {
-                compareBy { it.label.lowercase() }
-            },
+            val item = AppExtractItem(label, pkg, version, size, icon, isSystemApp = isSystem)
+            if (isSystem) systemApps += item else userApps += item
+        }
+        val order = compareBy<AppExtractItem> { it.label.lowercase() }
+        AppExtractCatalog(
+            userApps = userApps.sortedWith(order),
+            systemApps = systemApps.sortedWith(order),
         )
     }
 
@@ -1661,11 +1702,7 @@ private fun AppExtractSheetRow(
         animationSpec = tween(120),
         label = "appExtractRowFill",
     )
-    val systemTag = stringResource(R.string.attachment_app_extract_system_tag)
     val subtitle = buildString {
-        if (app.isSystemApp) {
-            append(systemTag).append(" · ")
-        }
         append(app.packageName)
         if (app.versionName.isNotBlank()) append(" · v").append(app.versionName)
         if (app.sizeBytes > 0L) {
