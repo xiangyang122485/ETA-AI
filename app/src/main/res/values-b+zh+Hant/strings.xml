@@ -1633,6 +1633,13 @@
     <string name="agent_approval_settings_summary">代理使用命令、檔案與網路能力前的確認方式：每次詢問、僅在偵測到風險時詢問，或不再詢問</string>
     <string name="agent_approval_settings_title">存取審批</string>
     <string name="agent_approval_shield">存取審批：%1$s</string>
+    <string name="agent_approval_popup_title">存取審批</string>
+    <string name="agent_approval_chip_auto">自動</string>
+    <string name="agent_approval_chip_ask">詢問</string>
+    <string name="agent_approval_chip_full">全開</string>
+    <string name="agent_approval_mode_auto_desc">只攔截高風險操作，日常讀寫檔案、瀏覽和介面操作直接執行。</string>
+    <string name="agent_approval_mode_ask_desc">執行命令、讀寫檔案和使用裝置能力前都會先詢問。</string>
+    <string name="agent_approval_mode_full_desc">不再詢問，所有操作直接執行，請謹慎使用。</string>
     <string name="agent_approval_tool_label">工具：%1$s</string>
     <string name="agent_approval_user_assistance_dialog_summary">登入、密碼、驗證碼這類私密操作需要您本人完成。在您點「我已完成協助」之前，代理不會讀取頁面、螢幕或剪貼簿。</string>
     <string name="agent_approval_user_assistance_dialog_title">需要您本人完成一步</string>

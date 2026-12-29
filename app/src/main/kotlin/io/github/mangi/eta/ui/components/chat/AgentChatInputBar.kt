@@ -1622,8 +1622,8 @@ private fun UltraParticleBurst(
 }
 
 /**
- * 审批档位入口。盾徽按档配色（他 2026-10-26 23:40 指定）：自动审批=绿，每次询问=蓝，完全访问=红。
- * 红不是"坏了"，是"没人拦你"——颜色只用来让人一眼认出现在是哪一档。
+ * 审批档位入口：与「思考强度」同款的紧凑胶囊，图标按档配色（自动=绿、询问=蓝、完全访问=红），
+ * 旁边带两字中文状态，解决单独一个盾牌图标看不出当前档位、位置也不够自然的问题。
  */
 @Composable
 private fun AgentApprovalShield(
@@ -1646,13 +1646,23 @@ private fun AgentApprovalShield(
         targetPrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val contentColor by animateColorAsState(
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val accent by animateColorAsState(
         targetValue = mode.shieldTint(),
         animationSpec = tween(durationMillis = 160),
-        label = "approval_content",
+        label = "approval_accent",
     )
-    // 与「思考强度」、附件弹窗共用同一套输入栏对齐：键盘抬起时提前判方向并反推 gap，
-    // 避免按无 IME 的窗口底边误判成向下展开、压回输入框。
+    val bgColor by animateColorAsState(
+        targetValue = accent.copy(alpha = if (isDark) 0.18f else 0.10f),
+        animationSpec = tween(durationMillis = 160),
+        label = "approval_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = accent.copy(alpha = if (isDark) 0.32f else 0.24f),
+        animationSpec = tween(durationMillis = 160),
+        label = "approval_border",
+    )
     val popupLayout = rememberInputBarPopupLayout(
         inputContainerTopPx = inputContainerTopPx,
         inputContainerBottomPx = inputContainerBottomPx,
@@ -1663,12 +1673,43 @@ private fun AgentApprovalShield(
     val popupAnchor = rememberGlassPopupAnchor()
     val interactionSource = remember { MutableInteractionSource() }
     val shieldLabel = stringResource(R.string.agent_approval_shield, mode.label())
+    val shortLabel = stringResource(mode.shortLabelRes())
+    val labelColor = colors.onSurface.copy(alpha = 0.92f)
+    val chipContent: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.Shield,
+                contentDescription = null,
+                modifier = Modifier.size(14.5.dp),
+                tint = accent,
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = shortLabel,
+                style = MiuixTheme.textStyles.footnote1.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = labelColor,
+                maxLines = 1,
+            )
+        }
+    }
     Box(modifier = modifier) {
-        // 不用 IconButton：它有 40dp 的按下面，而锚点只覆盖其中 24dp 的图标，
-        // 弹层打开时图标被隐藏、按下面却留着，原地就会剩一个空圆。
-        Box(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(ChatInputActionSize)
+                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 15.dp)
+                .onGloballyPositioned {
+                    val bounds = it.boundsInWindow()
+                    anchorTopPx = bounds.top
+                    anchorBottomPx = bounds.bottom
+                }
+                .heightIn(min = 30.dp)
+                .clip(CircleShape)
+                .background(bgColor, CircleShape)
+                .border(0.5.dp, borderColor, CircleShape)
                 .glassPress(interactionSource, enabled = true)
                 .clickable(
                     interactionSource = interactionSource,
@@ -1676,27 +1717,10 @@ private fun AgentApprovalShield(
                     role = Role.Button,
                     onClick = { showPopup = true },
                 )
-                .semantics { contentDescription = shieldLabel },
-            contentAlignment = Alignment.Center,
+                .semantics { contentDescription = shieldLabel }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
         ) {
-            // 变形起点和图标同尺寸、同位置，收起时不再向右漂。
-            Box(
-                modifier = Modifier
-                    .size(ChatInputActionIconSize)
-                    .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 12.dp)
-                    .onGloballyPositioned {
-                        val bounds = it.boundsInWindow()
-                        anchorTopPx = bounds.top
-                        anchorBottomPx = bounds.bottom
-                    },
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    modifier = Modifier.size(ChatInputActionIconSize),
-                    tint = contentColor,
-                )
-            }
+            chipContent()
         }
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
         TopLayer {
@@ -1706,26 +1730,118 @@ private fun AgentApprovalShield(
                 anchor = popupAnchor,
                 backdrop = overlayBackdrop,
                 gap = popupLayout.gap,
-                sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
+                horizontalAlignment = Alignment.Start,
+                sizing = GlassPopupSizing(
+                    minWidth = 272.dp,
+                    maxWidth = 300.dp,
+                    maxHeight = popupLayout.maxHeight,
+                ),
                 onMeasured = { measuredPopupHeightPx = it.height },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 anchorContent = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .clip(CircleShape)
+                            .background(bgColor, CircleShape)
+                            .border(0.5.dp, borderColor, CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        chipContent()
+                    }
+                },
+            ) {
+                AgentApprovalPopupContent(
+                    mode = mode,
+                    onSelect = { option ->
+                        showPopup = false
+                        if (writeApprovalMode(prefs, option)) mode = option
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 审批弹层：沿用思考强度弹层的标题 + 内嵌圆角卡片语言，每档写清边界，避免只看到三个词。 */
+@Composable
+private fun AgentApprovalPopupContent(
+    mode: AgentApprovalMode,
+    onSelect: (AgentApprovalMode) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.agent_approval_popup_title),
+            style = MiuixTheme.textStyles.title4.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainerHigh)
+                .padding(6.dp),
+        ) {
+            AgentApprovalMode.entries.forEach { option ->
+                val selected = option == mode
+                val accent = option.shieldTint()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) accent.copy(alpha = 0.11f) else Color.Transparent)
+                        .clickable(
+                            role = Role.RadioButton,
+                            onClick = { onSelect(option) },
+                        )
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
-                        modifier = Modifier.size(ChatInputActionIconSize),
-                        tint = contentColor,
+                        modifier = Modifier.size(17.dp),
+                        tint = accent,
                     )
-                },
-            ) {
-                AgentApprovalMode.entries.forEach { option ->
-                    GlassPopupItem(
-                        text = option.label(),
-                        selected = option == mode,
-                        onClick = {
-                            showPopup = false
-                            if (writeApprovalMode(prefs, option)) mode = option
-                        },
-                    )
+                    Spacer(modifier = Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = option.label(),
+                            style = MiuixTheme.textStyles.body1.copy(
+                                fontSize = 14.5.sp,
+                                lineHeight = 19.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = colors.onSurface,
+                        )
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = stringResource(option.descriptionRes()),
+                            style = MiuixTheme.textStyles.footnote1.copy(
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                            ),
+                            color = colors.onSurfaceVariantSummary,
+                        )
+                    }
+                    if (selected) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                            tint = accent,
+                        )
+                    }
                 }
             }
         }
@@ -1748,6 +1864,18 @@ private fun AgentApprovalMode.label(): String = stringResource(
         AgentApprovalMode.FULL_ACCESS -> R.string.agent_approval_mode_full
     },
 )
+
+private fun AgentApprovalMode.shortLabelRes(): Int = when (this) {
+    AgentApprovalMode.ASK_EVERY -> R.string.agent_approval_chip_ask
+    AgentApprovalMode.AUTO -> R.string.agent_approval_chip_auto
+    AgentApprovalMode.FULL_ACCESS -> R.string.agent_approval_chip_full
+}
+
+private fun AgentApprovalMode.descriptionRes(): Int = when (this) {
+    AgentApprovalMode.ASK_EVERY -> R.string.agent_approval_mode_ask_desc
+    AgentApprovalMode.AUTO -> R.string.agent_approval_mode_auto_desc
+    AgentApprovalMode.FULL_ACCESS -> R.string.agent_approval_mode_full_desc
+}
 
 /** 同步提交，写成功才改 UI：档位只由 App 自己消费，写坏了会让"要不要问"和实际行为不一致。 */
 private fun writeApprovalMode(prefs: SharedPreferences?, mode: AgentApprovalMode): Boolean =

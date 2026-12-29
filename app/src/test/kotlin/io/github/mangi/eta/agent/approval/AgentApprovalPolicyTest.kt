@@ -133,8 +133,15 @@ class AgentApprovalPolicyTest {
             "ls -la", "df -h", "dumpsys display | head -3", "cat /proc/self/status",
             // 他 2026-10-27：往网上抓东西（含 curl/wget）在自动档放开。
             "curl -s https://example.com", "curl -o /sdcard/x http://example.com", "wget https://example.com/a",
+            // 与自动档放行写文件、放行屏幕操作一致：工作区文件操作用 shell 做也不再误拦。
+            "mkdir -p /sdcard/a/b", "touch /sdcard/a.txt", "rmdir /sdcard/empty",
+            "echo hi > /sdcard/a.txt", "sed -i 's/a/b/' /sdcard/a.txt",
+            "chmod +x /sdcard/scripts/run.sh", "am start -n com.example/.MainActivity",
+            "input tap 500 900", "input keyevent 3",
+            // 只在命令位判定：参数、注释文案里的危险词不算命令。
+            "git commit -m \"fix kill switch\"", "ls | grep kill", "echo rm -rf /",
         ).forEach { command ->
-            assertFalse("只读与取回内容不该打断用户：$command", AgentApprovalPolicy.isRiskyCommand(command))
+            assertFalse("日常操作和参数文案不该打断用户：$command", AgentApprovalPolicy.isRiskyCommand(command))
         }
         listOf(
             "rm -rf /sdcard/tmp",
@@ -143,7 +150,11 @@ class AgentApprovalPolicyTest {
             "pm clear com.tencent.mm",
             "content insert --uri content://sms",
             "kill -9 1234",
-            "echo hi > /sdcard/a.txt",
+            "chmod 644 /system/build.prop",
+            "sh -c 'rm -rf /sdcard/tmp'",
+            "bash -lc \"settings put secure x y\"",
+            "ls && rm -rf /sdcard/tmp",
+            "$(rm -rf /sdcard/tmp)",
         ).forEach { command ->
             assertTrue("有副作用的命令应该问：$command", AgentApprovalPolicy.isRiskyCommand(command))
         }

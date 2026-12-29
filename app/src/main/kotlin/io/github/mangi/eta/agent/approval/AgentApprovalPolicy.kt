@@ -221,11 +221,22 @@ internal object AgentApprovalPolicy {
         }
     }
 
-    /** 自动审批的风险线：会改东西、会动进程与系统设置、会往屏幕注入事件、会跨屏搬任务的命令。 */
+    /**
+     * 自动审批的风险线：会删除/挪动文件、改系统设置、动进程或提权的命令。
+     *
+     * 只在「命令位」上判断：管道、`&&`/`;`、命令替换后的第一段命令名才算数，
+     * 普通参数、引号里的文案（例如 `git commit -m "fix kill switch"`）不会误触发。
+     * 与自动档放行写文件、放行屏幕操作的口径对齐：`mkdir`/`touch`/`sed -i`/重定向写文件、
+     * `am start`、`input tap/keyevent` 不再打断；跨屏命令仍由 [isCrossDisplayMove] 单独拦截。
+     */
     fun isRiskyCommand(command: String): Boolean {
         val text = command.trim()
         if (text.isEmpty()) return false
-        return RISKY_COMMAND.patterns.any { it.containsMatchIn(text) }
+        val outsideQuotes = stripQuotedContent(text)
+        if (RISKY_COMMAND.crossDisplay.containsMatchIn(outsideQuotes) ||
+            RISKY_COMMAND.moveStack.containsMatchIn(outsideQuotes)
+        ) return true
+        return shellSegments(text).any { segmentIsRisky(it, depth = 0) }
     }
 
     /** 把虚拟屏上的任务搬回主屏、或往别的屏注入事件——这正是需要用户点头的那一类。 */
@@ -240,6 +251,155 @@ internal object AgentApprovalPolicy {
     fun movesToMainScreen(command: String): Boolean =
         RISKY_COMMAND.mainScreenLanding.containsMatchIn(command.trim())
 
+    private fun segmentIsRisky(tokens: List<String>, depth: Int): Boolean {
+        if (tokens.isEmpty()) return false
+        if (depth > 4) return true
+        var index = 0
+        // 跳过 VAR=value、sudo/time/env 这类前置词，真正执行的命令在后面。
+        while (index < tokens.size) {
+            val token = tokens[index]
+            if (ENV_ASSIGNMENT.matches(token) || token in COMMAND_PREFIXES) {
+                index++
+                continue
+            }
+            break
+        }
+        if (index >= tokens.size) return false
+        val command = tokens[index].substringAfterLast('/').lowercase()
+        val args = tokens.drop(index + 1)
+        if (command in SHELL_COMMANDS) {
+            val scriptIndex = args.indexOfFirst { it.startsWith("-") && it.contains('c') }
+                .takeIf { it >= 0 }
+                ?.let { it + 1 }
+            val script = scriptIndex?.let(args::getOrNull)
+            if (script.isNullOrBlank()) return false
+            return isRiskyCommandNested(script, depth + 1)
+        }
+        if (command in ALWAYS_RISKY_COMMANDS) return true
+        if (command in GUARDED_PATH_COMMANDS) {
+            return args.any { isProtectedAbsolutePath(it) }
+        }
+        val subcommand = args.firstOrNull { !it.startsWith("-") }?.lowercase().orEmpty()
+        return when (command) {
+            "am" -> subcommand in RISKY_AM_SUBCOMMANDS
+            "pm" -> subcommand in RISKY_PM_SUBCOMMANDS
+            "settings" -> subcommand in setOf("put", "delete", "reset")
+            "content" -> subcommand in setOf("insert", "delete", "update")
+            "setprop" -> true
+            else -> false
+        }
+    }
+
+    private fun isRiskyCommandNested(command: String, depth: Int): Boolean {
+        val text = command.trim()
+        if (text.isEmpty()) return false
+        val outsideQuotes = stripQuotedContent(text)
+        if (RISKY_COMMAND.crossDisplay.containsMatchIn(outsideQuotes) ||
+            RISKY_COMMAND.moveStack.containsMatchIn(outsideQuotes)
+        ) return true
+        return shellSegments(text).any { segmentIsRisky(it, depth) }
+    }
+
+    /** 去掉单双引号里的正文，只留命令骨架做跨屏参数匹配，避免把说明文字当成命令。 */
+    private fun stripQuotedContent(text: String): String {
+        val out = StringBuilder(text.length)
+        var quote: Char? = null
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != null) {
+                if (c == '\\' && quote == '"' && i + 1 < text.length) {
+                    i += 2
+                    out.append(' ')
+                    continue
+                }
+                if (c == quote) quote = null
+                out.append(' ')
+            } else {
+                when (c) {
+                    '\'', '"' -> {
+                        quote = c
+                        out.append(' ')
+                    }
+                    else -> out.append(c)
+                }
+            }
+            i++
+        }
+        return out.toString()
+    }
+
+    /** 轻量 shell 分段：保留引号内的整段文本（交给递归命令检查），按管道/连接符/子 shell 拆段。 */
+    private fun shellSegments(command: String): List<List<String>> {
+        val segments = mutableListOf<List<String>>()
+        var tokens = mutableListOf<String>()
+        val token = StringBuilder()
+        var inToken = false
+        var quote: Char? = null
+        fun flushToken() {
+            if (inToken) {
+                tokens.add(token.toString())
+                token.clear()
+                inToken = false
+            }
+        }
+        fun flushSegment() {
+            flushToken()
+            if (tokens.isNotEmpty()) {
+                segments.add(tokens)
+                tokens = mutableListOf()
+            }
+        }
+        var i = 0
+        while (i < command.length) {
+            val c = command[i]
+            if (quote != null) {
+                when {
+                    c == '\\' && quote == '"' && i + 1 < command.length -> {
+                        token.append(command[i + 1])
+                        i++
+                        inToken = true
+                    }
+                    c == quote -> quote = null
+                    else -> token.append(c)
+                }
+                inToken = true
+            } else {
+                when (c) {
+                    '\'', '"' -> {
+                        quote = c
+                        inToken = true
+                    }
+                    '\\' -> {
+                        if (i + 1 < command.length) {
+                            token.append(command[i + 1])
+                            i++
+                            inToken = true
+                        }
+                    }
+                    ';', '\n', '|', '&', '(', ')', '`' -> flushSegment()
+                    ' ', '\t', '\r' -> flushToken()
+                    else -> {
+                        token.append(c)
+                        inToken = true
+                    }
+                }
+            }
+            i++
+        }
+        flushSegment()
+        return segments
+    }
+
+    private fun isProtectedAbsolutePath(raw: String): Boolean {
+        val path = raw.substringBefore('=').trim()
+        if (!path.startsWith("/")) return false
+        if (path.startsWith("/data/local/tmp") || path.startsWith("/data/user/") || path.startsWith("/data/data/")) {
+            return false
+        }
+        return PROTECTED_ROOTS.any { root -> path == root || path.startsWith("$root/") }
+    }
+
     private object RISKY_COMMAND {
         val crossDisplay = Regex("""(--display\s+\d+|input\s+-d\s+\d+|displayid\s*[=:]\s*\d+)""", RegexOption.IGNORE_CASE)
 
@@ -250,28 +410,23 @@ internal object AgentApprovalPolicy {
             """(\bam\s+display\s+move-stack\s+\S+\s+0(\s|$)|--display\s+0(\s|$)|-d\s+0(\s|$))""",
             RegexOption.IGNORE_CASE,
         )
-
-        val patterns: List<Regex> = listOf(
-            crossDisplay,
-            moveStack,
-            // 删改文件与权限
-            Regex("""(^|[;&|(\s])(rm|mv|dd|mkfs[a-z0-9]*|chmod|chown|chattr|shred|truncate|ln)(\s|$)""", RegexOption.IGNORE_CASE),
-            Regex("""(^|[;&|(\s])(mkdir|rmdir|touch)(\s|$)""", RegexOption.IGNORE_CASE),
-            Regex("""(sed\s+-[a-z]*i|>>?\s*[\ "/])""", RegexOption.IGNORE_CASE),
-            // 进程与应用生命周期：强停会连带摘掉无障碍，必须问
-            Regex("""(^|[;&|(\s])(kill|pkill|killall|monkey|reboot|svc)(\s|$)""", RegexOption.IGNORE_CASE),
-            Regex("""\bam\s+(force-stop|kill|start|broadcast|send)\b""", RegexOption.IGNORE_CASE),
-            Regex("""\bpm\s+(disable|enable|uninstall|clear|install|grant|kill)\b""", RegexOption.IGNORE_CASE),
-            // 系统设置与共享数据写入
-            Regex("""\bsettings\s+put\b""", RegexOption.IGNORE_CASE),
-            Regex("""\bcontent\s+(insert|delete|update)\b""", RegexOption.IGNORE_CASE),
-            Regex("""\bsetprop\s+\S+\s+\S""", RegexOption.IGNORE_CASE),
-            // 事件注入：可以打到用户正在看的那块屏
-            Regex("""\binput\s+(keyevent|text|swipe|tap|motionevent)\b""", RegexOption.IGNORE_CASE),
-            // 装包、挂载、以 root 执行
-            Regex("""(^|[;&|(\s])(su|mount|umount)(\s|$)""", RegexOption.IGNORE_CASE),
-        )
     }
+
+    private val ENV_ASSIGNMENT = Regex("^[A-Za-z_][A-Za-z0-9_]*=.*")
+    private val COMMAND_PREFIXES = setOf("sudo", "env", "nohup", "time", "nice", "command", "exec", "stdbuf")
+    private val SHELL_COMMANDS = setOf("sh", "bash", "ash", "zsh", "dash", "mksh")
+    private val ALWAYS_RISKY_COMMANDS = setOf(
+        "rm", "mv", "dd", "mkfs", "chattr", "shred", "truncate",
+        "kill", "pkill", "killall", "monkey", "reboot", "svc",
+        "su", "mount", "umount",
+    )
+    /** 权限/链接操作只看落点：工作目录或 /sdcard 里 chmod +x、ln -s 属于正常开发动作。 */
+    private val GUARDED_PATH_COMMANDS = setOf("chmod", "chown", "ln")
+    private val PROTECTED_ROOTS = listOf(
+        "/system", "/vendor", "/product", "/system_ext", "/odm", "/etc", "/proc", "/sys", "/dev", "/root", "/data",
+    )
+    private val RISKY_AM_SUBCOMMANDS = setOf("force-stop", "kill", "broadcast", "send")
+    private val RISKY_PM_SUBCOMMANDS = setOf("disable", "enable", "uninstall", "clear", "install", "grant", "kill")
 
     private val COMMAND_TOOLS = AgentTerminalToolCatalog.names + setOf(
         "run_command",

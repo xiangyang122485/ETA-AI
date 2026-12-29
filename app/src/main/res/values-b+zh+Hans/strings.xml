@@ -1736,6 +1736,13 @@
     <string name="agent_approval_settings_summary">代理使用命令、文件与网络能力前的确认方式：每次询问、仅在检测到风险时询问，或不再询问</string>
     <string name="agent_approval_settings_title">访问审批</string>
     <string name="agent_approval_shield">访问审批：%1$s</string>
+    <string name="agent_approval_popup_title">访问审批</string>
+    <string name="agent_approval_chip_auto">自动</string>
+    <string name="agent_approval_chip_ask">询问</string>
+    <string name="agent_approval_chip_full">全开</string>
+    <string name="agent_approval_mode_auto_desc">只拦截高风险操作，日常读写文件、浏览和界面操作直接执行。</string>
+    <string name="agent_approval_mode_ask_desc">执行命令、读写文件和使用设备能力前都会先询问。</string>
+    <string name="agent_approval_mode_full_desc">不再询问，所有操作直接执行，请谨慎使用。</string>
     <string name="agent_approval_tool_label">工具：%1$s</string>
     <string name="agent_approval_user_assistance_dialog_summary">登录、密码、验证码这类私密操作需要你本人完成。在你点「我已完成协助」之前，代理不会读取页面、屏幕或剪贴板。</string>
     <string name="agent_approval_user_assistance_dialog_title">需要你本人完成一步</string>

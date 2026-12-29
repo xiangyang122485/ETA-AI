@@ -1755,6 +1755,13 @@
     <string name="agent_approval_settings_summary">How the agent confirms before using command, file and network capabilities: ask every time, ask only when a risk is detected, or stop asking.</string>
     <string name="agent_approval_settings_title">Access approval</string>
     <string name="agent_approval_shield">Access approval: %1$s</string>
+  <string name="agent_approval_popup_title">Access approval</string>
+  <string name="agent_approval_chip_auto">Auto</string>
+  <string name="agent_approval_chip_ask">Ask</string>
+  <string name="agent_approval_chip_full">Open</string>
+  <string name="agent_approval_mode_auto_desc">Only blocks risky actions; everyday file writes, browsing and screen actions run directly.</string>
+  <string name="agent_approval_mode_ask_desc">Asks before commands, file changes and access to device capabilities.</string>
+  <string name="agent_approval_mode_full_desc">Never asks and runs every action directly. Use with care.</string>
     <string name="agent_approval_tool_label">Tool: %1$s</string>
     <string name="agent_approval_user_assistance_dialog_summary">Log-in, passwords and verification codes must be handled by you in person. Until you tap "I have finished", the agent will not read the page, screen or clipboard.</string>
     <string name="agent_approval_user_assistance_dialog_title">The agent needs your help</string>
