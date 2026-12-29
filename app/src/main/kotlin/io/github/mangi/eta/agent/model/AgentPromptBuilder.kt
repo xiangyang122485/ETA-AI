@@ -134,7 +134,7 @@ internal object AgentPromptBuilder {
         }?.takeIf { coreRulesOverride == null }
         val activePromptPreset = promptPreset?.takeIf(AgentPluginPolicyAccess.PromptPresetBinding::isCurrent)
         val replaceSystemPrompt = activePromptPreset?.preset?.replaceSystemPrompt == true
-        // core.system_prompt 只控制可替换的核心规则段；硬边界、环境说明、工具说明与上下文由宿主保留。
+        // core.system_prompt 只控制可替换的核心规则段；当外置 replaceSystemPrompt=true 时，整段系统提示词文本由插件接管（工具声明与权限仍由宿主掌握）。
         if (!replaceSystemPrompt && roleplayContext == null && coreRulesOverride == null && promptPreset == null && config.systemPrompt.isNotBlank()) {
             messages.put(systemMessage(config.systemPrompt))
         }
@@ -201,9 +201,10 @@ internal object AgentPromptBuilder {
         )
         val baseBody = applyCoreRulesOverride(systemBody, coreRulesOverride, privilegedAvailable)
         if (replaceSystemPrompt && activePromptPreset != null) {
-            // 外置插件的完整核心提示词替换：只开放核心规则段，不替换环境/工具说明与宿主硬边界。
+            // 对齐 DSH 的 complete 段：插件正文成为唯一的系统提示词段落（规则、环境、工具用法、上下文与记忆/技能等文本全部由插件接管），
+            // 但 API 的 tools 声明、工具执行、权限审批与安全拦截仍由 Eta 宿主独占，不随提示词交出。
             messages.put(systemMessage(activePromptPreset.preset.text))
-            messages.put(systemMessage(hardBoundary))
+            return messages
         } else if (NativeFeatures.isEnabled(NativeSystemPromptFeature::class.java)) {
             if (pluginHost == null) {
                 messages.put(systemMessage("$baseBody\n\n$hardBoundary"))
