@@ -49,6 +49,8 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- 国产 ROM（vivo/OPPO 等）把“读取已安装应用列表”作为运行时权限；不声明会只返回桌面可见应用。 -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 2026-11-22 与官方 3.4.4 的清单逐个对比过：官方声明的权限这里全都有，下面是官方没有、
          但本机工具在没有 ADB 特权通道时需要靠应用身份兜底的普通/危险权限。

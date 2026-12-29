@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -120,6 +121,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.content.FileProvider
 import io.github.mangi.eta.R
@@ -293,6 +295,24 @@ private data class AppExtractCatalog(
     val userApps: List<AppExtractItem>,
     val systemApps: List<AppExtractItem>,
 )
+
+private const val GET_INSTALLED_APPS_PERMISSION = "com.android.permission.GET_INSTALLED_APPS"
+
+private fun installedAppsRuntimePermissionEnabled(context: Context): Boolean {
+    // vivo / OPPO / 荣耀等按 T/TAF 108-2022 使用该 Settings 开关。
+    val runtimeToggle = runCatching {
+        Settings.Secure.getInt(context.contentResolver, "oem_installed_apps_runtime_permission_enable", 0) > 0
+    }.getOrDefault(false)
+    if (runtimeToggle) return true
+    // MIUI / HyperOS 不写这个开关，以自身权限提供方包名判断是否支持动态申请。
+    val permissionInfo = runCatching {
+        context.packageManager.getPermissionInfo(GET_INSTALLED_APPS_PERMISSION, 0)
+    }.getOrNull()
+    return permissionInfo?.packageName == "com.lbe.security.miui"
+}
+
+private fun hasInstalledAppsPermission(context: Context): Boolean =
+    context.checkSelfPermission(GET_INSTALLED_APPS_PERMISSION) == PackageManager.PERMISSION_GRANTED
 
 @Composable
 internal fun AgentAttachmentPickerButton(
@@ -1253,6 +1273,33 @@ private fun AppExtractSheetContent(
     var refreshToken by remember { mutableIntStateOf(0) }
     var selectedPackage by remember { mutableStateOf<String?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    val permissionRequired = remember(context) { installedAppsRuntimePermissionEnabled(context) }
+    var installedAppsGranted by remember(context) {
+        mutableStateOf(!permissionRequired || hasInstalledAppsPermission(context))
+    }
+    var permissionDenied by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        installedAppsGranted = granted
+        permissionDenied = !granted
+        refreshToken += 1
+    }
+
+    LaunchedEffect(permissionRequired) {
+        if (permissionRequired && !hasInstalledAppsPermission(context)) {
+            permissionLauncher.launch(GET_INSTALLED_APPS_PERMISSION)
+        }
+    }
+    LifecycleResumeEffect(Unit) {
+        val grantedNow = !permissionRequired || hasInstalledAppsPermission(context)
+        if (grantedNow && !installedAppsGranted) {
+            installedAppsGranted = true
+            permissionDenied = false
+            refreshToken += 1
+        }
+        onPauseOrDispose { }
+    }
     val moreAnchor = rememberGlassPopupAnchor()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -1325,6 +1372,48 @@ private fun AppExtractSheetContent(
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 8.dp),
                 )
+                if (permissionRequired && !installedAppsGranted) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.attachment_app_extract_permission_hint),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(
+                                if (permissionDenied) R.string.attachment_app_extract_permission_settings
+                                else R.string.attachment_app_extract_permission_grant,
+                            ),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clickable {
+                                    if (permissionDenied) {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.parse("package:${context.packageName}"),
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    } else {
+                                        permissionLauncher.launch(GET_INSTALLED_APPS_PERMISSION)
+                                    }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

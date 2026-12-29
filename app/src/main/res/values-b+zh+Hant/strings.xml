@@ -3735,6 +3735,9 @@
   <string name="attachment_app_extract_subtitle">共 %1$d 個，點選後點確定上傳其 APK</string>
   <string name="attachment_app_extract_tab_user">用戶應用</string>
   <string name="attachment_app_extract_tab_system">系統應用</string>
+  <string name="attachment_app_extract_permission_hint">需要允許「讀取已安裝應用程式列表」，才能顯示全部系統應用</string>
+  <string name="attachment_app_extract_permission_grant">允許讀取</string>
+  <string name="attachment_app_extract_permission_settings">去設定</string>
   <string name="attachment_app_extract_confirm">確定</string>
   <string name="attachment_app_extract_cancel">取消</string>
   <string name="attachment_app_extract_extracting">提取中…</string>

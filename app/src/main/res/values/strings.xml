@@ -3792,6 +3792,9 @@
   <string name="attachment_app_extract_subtitle">%1$d apps · select one, then confirm to extract its APK</string>
   <string name="attachment_app_extract_tab_user">User apps</string>
   <string name="attachment_app_extract_tab_system">System apps</string>
+  <string name="attachment_app_extract_permission_hint">Allow installed-app list access to show all system apps</string>
+  <string name="attachment_app_extract_permission_grant">Allow</string>
+  <string name="attachment_app_extract_permission_settings">Settings</string>
   <string name="attachment_app_extract_confirm">Confirm</string>
   <string name="attachment_app_extract_cancel">Cancel</string>
   <string name="attachment_app_extract_extracting">Extracting…</string>
