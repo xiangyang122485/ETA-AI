@@ -3332,6 +3332,7 @@
   <string name="plugins_capability_agent_hooks">Agent 生命週期鉤子與工具審查</string>
   <string name="plugins_capability_model">模型存取</string>
   <string name="plugins_capability_prompt_override">取代助手核心人格與行為提示</string>
+  <string name="plugins_capability_agent_presets">外掛 Agent 預設</string>
   <string name="plugins_capability_network">網路存取</string>
     <string name="plugins_capability_image_generation">AI 生圖</string>
     <string name="plugins_capability_multimodal_generation">多模態生成（圖片、影片、音訊）</string>

@@ -396,6 +396,7 @@ class PluginHost internal constructor(
             PluginCapability.SKILLS,
             PluginCapability.PROMPT,
             PluginCapability.PROMPT_OVERRIDE,
+            PluginCapability.AGENT_PRESETS,
             PluginCapability.UI,
             PluginCapability.MCP,
             PluginCapability.MODEL,
@@ -506,7 +507,8 @@ class PluginHost internal constructor(
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
         require((PluginCapability.PROMPT in manifest.capabilities) == packageDefinition.promptSegments.isNotEmpty() &&
-            (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty()
+            (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
+            (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty()
         ) {
             "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
         }
@@ -2559,6 +2561,7 @@ class PluginHost internal constructor(
             ContributionQuota("web_routes", def.webRoutes.size, EtapPackageLoader.MAX_WEB_ROUTES),
             ContributionQuota("prompt_segments", def.promptSegments.size, EtapPackageLoader.MAX_PROMPT_SEGMENTS),
             ContributionQuota("prompt_presets", def.promptPresets.size, EtapPackageLoader.MAX_PROMPT_SEGMENTS),
+            ContributionQuota("agent_presets", def.agentPresets.size, EtapPackageLoader.MAX_AGENT_PRESETS),
             ContributionQuota("ui_pages", def.uiPages.size, EtapPackageLoader.MAX_UI_PAGES),
             ContributionQuota("features", def.features.size, EtapPackageLoader.MAX_FEATURES),
             ContributionQuota("chat_slots", def.chatSlots.size, EtapPackageLoader.MAX_CHAT_SLOTS),
@@ -3382,6 +3385,13 @@ class PluginHost internal constructor(
                     val ownerWorkflows = contributions[point]?.filter { it.first == ownerId }.orEmpty()
                     if (ownerWorkflows.any { (it.second as EtapAgentWorkflowContribution).id == workflow.id }) {
                         throw PluginException("AGENT_WORKFLOW_DUPLICATE", "agent workflow ${workflow.id} is already contributed by $ownerId")
+                    }
+                }
+                ExtensionPoints.AGENT_PRESETS.id -> {
+                    val preset = value as AgentPresetContribution
+                    val ownerPresets = contributions[point]?.filter { it.first == ownerId }.orEmpty()
+                    if (ownerPresets.any { (it.second as AgentPresetContribution).id == preset.id }) {
+                        throw PluginException("AGENT_PRESET_DUPLICATE", "agent preset ${preset.id} is already contributed by $ownerId")
                     }
                 }
                 ExtensionPoints.EXECUTION_ENVIRONMENTS.id -> {

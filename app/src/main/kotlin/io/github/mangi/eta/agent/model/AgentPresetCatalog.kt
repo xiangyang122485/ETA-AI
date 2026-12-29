@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.plugin.EtaKernel
+
 /**
  * 会话级 Agent 预设（模式）：预先定义一组工具能力开关与行为提示。
  * 预设绑定在会话创建/选择时，并随会话持久化；修改预设只影响之后新建的会话。
@@ -62,6 +64,30 @@ object AgentPresetCatalog {
         ),
     )
 
+    /** 插件贡献的预设 id 带插件 owner 命名空间，卸载/停用后自动消失。 */
+    fun pluginPresetId(ownerId: String, presetId: String): String = "plugin:$ownerId:$presetId"
+
+    fun pluginPresets(): List<AgentPresetProfile> =
+        EtaKernel.agentPresetContributions().map { (ownerId, preset) ->
+            AgentPresetProfile(
+                id = pluginPresetId(ownerId, preset.id),
+                name = preset.name,
+                description = preset.description,
+                order = preset.order,
+                terminalTools = preset.terminalTools,
+                browserTools = preset.browserTools,
+                deviceDirectTools = preset.deviceDirectTools,
+                deviceSensitiveReadTools = preset.deviceSensitiveReadTools,
+                deviceSensitiveActionTools = preset.deviceSensitiveActionTools,
+                subagentTools = preset.subagentTools,
+                promptGuidance = preset.promptGuidance,
+            )
+        }
+
+    /** 内置预设 + 当前启用插件贡献的预设，按 order 稳定排序。 */
+    fun all(): List<AgentPresetProfile> =
+        (builtins + pluginPresets()).sortedBy(AgentPresetProfile::order)
+
     fun find(id: String?): AgentPresetProfile =
-        builtins.firstOrNull { it.id == id } ?: builtins.first()
+        all().firstOrNull { it.id == id } ?: builtins.first()
 }

@@ -155,7 +155,7 @@ internal fun ConversationInfoPane(
                         }
                     }
                 }
-                AgentPresetInfoCard(agentPreset, onSelectAgentPreset)
+                AgentPresetInfoCard(agentPreset, onSelectAgentPreset, surfaceRevision)
                 InfoCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -254,9 +254,12 @@ internal fun ConversationInfoPane(
 private fun AgentPresetInfoCard(
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile?,
     onSelectAgentPreset: (String) -> Unit,
+    surfaceRevision: Long,
 ) {
-    val current = agentPreset ?: io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null)
-    val presets = io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins
+    val presets = remember(surfaceRevision) { io.github.mangi.eta.agent.model.AgentPresetCatalog.all() }
+    val current = agentPreset?.takeIf { active ->
+        presets.any { it.id == active.id }
+    } ?: presets.firstOrNull() ?: io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null)
     // 与 DSH Go 信息页一致：左侧标签、右侧当前模式，点击后由 Miuix 原生锚点形变下拉面板选择。
     var expanded by remember { mutableStateOf(false) }
     val present = remember { mutableStateOf(false) }
@@ -316,7 +319,11 @@ private fun AgentPresetInfoCard(
             sizing = GlassPopupSizing(),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 presets.forEach { preset ->

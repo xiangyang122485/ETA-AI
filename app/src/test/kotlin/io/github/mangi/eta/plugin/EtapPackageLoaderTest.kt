@@ -842,6 +842,48 @@ class EtapPackageLoaderTest {
     }
 
     @Test
+    fun `external agent presets require explicit grant and disappear on disable`() {
+        val preset = JSONObject()
+            .put("id", "creator-plus")
+            .put("name", "Creator Plus")
+            .put("description", "Focused plugin authoring mode.")
+            .put("order", 20)
+            .put("terminalTools", true)
+            .put("browserTools", true)
+            .put("deviceDirectTools", false)
+            .put("promptGuidance", "Focus on plugin authoring.")
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = listOf(PluginCapability.AGENT_PRESETS),
+                extraManifestFields = mapOf("runtime" to "V8"),
+                extraPackageFields = mapOf(
+                    "agentPresets" to org.json.JSONArray().put(preset),
+                ),
+            ),
+        )
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = setOf(PluginCapability.AGENT_PRESETS),
+            requireExplicitCapabilityGrants = true,
+        )
+        host.registerInstalledPackage(loaded, imported = true)
+        host.startAll()
+
+        val denied = runCatching { host.enable("test.plugin", manual = true) }.exceptionOrNull()
+        assertEquals("CAPABILITY_DENIED", (denied as? PluginException)?.code)
+        host.grantCapabilities("test.plugin", setOf(PluginCapability.AGENT_PRESETS))
+        host.enable("test.plugin", manual = true)
+        val active = EtaKernel.agentPresetContributions(host).single()
+        assertEquals("test.plugin", active.first)
+        assertEquals("creator-plus", active.second.id)
+        assertEquals("Creator Plus", active.second.name)
+        assertEquals(true, active.second.terminalTools)
+        assertEquals(false, active.second.deviceDirectTools)
+        host.disable("test.plugin")
+        assertTrue(EtaKernel.agentPresetContributions(host).isEmpty())
+    }
+
+    @Test
     fun `external prompt presets require explicit grant and disappear on disable`() {
         val preset = JSONObject()
             .put("id", "factory-persona")

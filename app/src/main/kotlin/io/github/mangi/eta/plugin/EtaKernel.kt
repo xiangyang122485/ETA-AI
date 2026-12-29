@@ -1080,6 +1080,10 @@ internal object EtaKernel {
     fun uiPages(source: PluginHost? = host): List<UiPageContribution> =
         source?.activeExtensions(ExtensionPoints.UI_PAGES).orEmpty()
 
+    /** 当前启用插件贡献的 Agent 预设（带 ownerId 命名空间隔离）。 */
+    fun agentPresetContributions(source: PluginHost? = host): List<Pair<String, AgentPresetContribution>> =
+        source?.activeExtensionsWithOwner(ExtensionPoints.AGENT_PRESETS).orEmpty()
+
     fun themeContributions(source: PluginHost? = host): List<Pair<String, EtapThemeContribution>> =
         source?.activeExtensionsWithOwner(ExtensionPoints.THEMES).orEmpty()
 
@@ -1228,6 +1232,7 @@ internal object EtaKernel {
                 PluginCapability.SKILLS,
                 PluginCapability.PROMPT,
                 PluginCapability.PROMPT_OVERRIDE,
+                PluginCapability.AGENT_PRESETS,
                 PluginCapability.STORAGE,
                 PluginCapability.FILES,
                 PluginCapability.DEVICE,

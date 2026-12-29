@@ -175,6 +175,7 @@ internal data class LoadedEtapPackage(
     val sidecarTools: List<EtapToolDefinition> = emptyList(),
     val promptSegments: List<PromptSegment> = emptyList(),
     val promptPresets: List<PromptPresetContribution> = emptyList(),
+    val agentPresets: List<AgentPresetContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
     val browserUi: List<BrowserUiContribution> = emptyList(),
     val themes: List<EtapThemeContribution> = emptyList(),
@@ -243,6 +244,7 @@ internal data class LoadedEtapPackage(
             }
             promptSegments.forEach { segment -> context.contribute(ExtensionPoints.PROMPT_SEGMENTS, segment) }
             promptPresets.forEach { preset -> context.contribute(ExtensionPoints.PROMPT_PRESETS, preset) }
+            agentPresets.forEach { preset -> context.contribute(ExtensionPoints.AGENT_PRESETS, preset) }
             uiPages.forEach { page ->
                 context.contribute(ExtensionPoints.UI_PAGES, page.copy(spec = JSONObject(page.spec.toString())))
                 context.contribute(
@@ -582,6 +584,7 @@ internal object EtapPackageLoader {
     const val MAX_SKILL_PROVIDERS = 4
     const val MAX_WEB_ROUTES = 16
     const val MAX_PROMPT_SEGMENTS = 16
+    const val MAX_AGENT_PRESETS = 16
     const val MAX_PROMPT_TEXT_LENGTH = 4_000
     const val MAX_UI_PAGES = 8
     const val MAX_FEATURES = 16
@@ -784,6 +787,7 @@ internal object EtapPackageLoader {
                 PluginCapability.SKILLS,
                 PluginCapability.PROMPT,
                 PluginCapability.PROMPT_OVERRIDE,
+                PluginCapability.AGENT_PRESETS,
                 PluginCapability.UI,
                 PluginCapability.MCP,
                 PluginCapability.MODEL,
@@ -2233,6 +2237,54 @@ internal object EtapPackageLoader {
             require((PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == promptPresets.isNotEmpty()) {
                 "ETAP_PROMPT_PRESET_CAPABILITY_MISMATCH"
             }
+            val agentPresetJson = packageJson.optJSONArray("agentPresets") ?: org.json.JSONArray()
+            require(!packageJson.has("agentPresets") || packageJson.optJSONArray("agentPresets") != null) {
+                "ETAP_AGENT_PRESETS_PAYLOAD_INVALID"
+            }
+            require(agentPresetJson.length() <= MAX_AGENT_PRESETS &&
+                (PluginCapability.AGENT_PRESETS in manifest.capabilities || agentPresetJson.length() == 0)
+            ) { "ETAP_AGENT_PRESET_COUNT_INVALID" }
+            fun optTriState(descriptor: JSONObject, key: String): Boolean? =
+                if (descriptor.has(key) && !descriptor.isNull(key)) descriptor.getBoolean(key) else null
+            val agentPresetIds = mutableSetOf<String>()
+            val agentPresets = (0 until agentPresetJson.length()).map { index ->
+                val descriptor = agentPresetJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf(
+                        "id", "name", "description", "order",
+                        "terminalTools", "browserTools", "deviceDirectTools",
+                        "deviceSensitiveReadTools", "deviceSensitiveActionTools", "subagentTools", "promptGuidance",
+                    ),
+                    setOf("id", "name", "description"),
+                )
+                val id = descriptor.getString("id")
+                val name = descriptor.getString("name")
+                val description = descriptor.getString("description")
+                val order = descriptor.optInt("order", 100)
+                val promptGuidance = descriptor.optString("promptGuidance", "")
+                require(PAYLOAD_ID.matches(id) && agentPresetIds.add(id)) { "ETAP_AGENT_PRESET_ID_INVALID" }
+                require(name.isNotBlank() && name.length <= 64) { "ETAP_AGENT_PRESET_NAME_INVALID" }
+                require(description.length <= 512) { "ETAP_AGENT_PRESET_DESCRIPTION_INVALID" }
+                require(order in 0..10_000) { "ETAP_AGENT_PRESET_ORDER_INVALID" }
+                require(promptGuidance.length <= MAX_PROMPT_TEXT_LENGTH) { "ETAP_AGENT_PRESET_GUIDANCE_INVALID" }
+                AgentPresetContribution(
+                    id = id,
+                    name = name,
+                    description = description,
+                    order = order,
+                    terminalTools = optTriState(descriptor, "terminalTools"),
+                    browserTools = optTriState(descriptor, "browserTools"),
+                    deviceDirectTools = optTriState(descriptor, "deviceDirectTools"),
+                    deviceSensitiveReadTools = optTriState(descriptor, "deviceSensitiveReadTools"),
+                    deviceSensitiveActionTools = optTriState(descriptor, "deviceSensitiveActionTools"),
+                    subagentTools = optTriState(descriptor, "subagentTools"),
+                    promptGuidance = promptGuidance,
+                )
+            }
+            require((PluginCapability.AGENT_PRESETS in manifest.capabilities) == agentPresets.isNotEmpty()) {
+                "ETAP_AGENT_PRESET_CAPABILITY_MISMATCH"
+            }
             val promptIds = mutableSetOf<String>()
             val promptSegments = (0 until promptJson.length()).map { index ->
                 val descriptor = promptJson.getJSONObject(index)
@@ -2677,6 +2729,7 @@ internal object EtapPackageLoader {
                 sidecarTools = sidecarTools,
                 promptSegments = promptSegments,
                 promptPresets = promptPresets,
+                agentPresets = agentPresets,
                 uiPages = pages,
                 browserUi = browserUi,
                 chatSlots = chatSlots,
@@ -3016,6 +3069,7 @@ internal object EtapPackageLoader {
             PluginCapability.SKILLS,
             PluginCapability.PROMPT,
             PluginCapability.PROMPT_OVERRIDE,
+            PluginCapability.AGENT_PRESETS,
             PluginCapability.UI,
             PluginCapability.MCP,
             PluginCapability.MODEL,
@@ -3512,6 +3566,8 @@ internal object EtapPackageLoader {
                 packageDefinition.promptSegments.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
                 packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
+                (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty() &&
+                packageDefinition.agentPresets.size <= MAX_AGENT_PRESETS &&
                 (PluginCapability.UI in manifest.capabilities) ==
                 (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
                 packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS && packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&

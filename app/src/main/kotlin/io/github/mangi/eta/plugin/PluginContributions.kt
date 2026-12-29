@@ -48,6 +48,12 @@ object ExtensionPoints {
         setOf(PluginCapability.PROMPT_OVERRIDE),
     )
 
+    /** 会话级 Agent 预设（模式）：与内置预设合并展示在信息页与输入框胶囊；id 由宿主按插件命名空间隔离。 */
+    val AGENT_PRESETS = ExtensionPoint<AgentPresetContribution>(
+        "agent.presets",
+        setOf(PluginCapability.AGENT_PRESETS),
+    )
+
     /** 技能：进入技能索引，可按 id 读取正文；与磁盘 Skill 同一套 listing。 */
     val SKILLS = ExtensionPoint<SkillContribution>("agent.skills", setOf(PluginCapability.SKILLS))
 
@@ -607,6 +613,33 @@ internal interface ContextSourceBinding {
     val ownerId: String
     val activationGeneration: Long
     val source: ContextSourceContribution
+}
+
+/** 插件贡献的 Agent 预设；工具开关为 null 表示沿用用户设置，true/false 为强制开启/关闭。 */
+data class AgentPresetContribution(
+    val id: String,
+    val name: String,
+    val description: String,
+    val order: Int = 100,
+    val terminalTools: Boolean? = null,
+    val browserTools: Boolean? = null,
+    val deviceDirectTools: Boolean? = null,
+    val deviceSensitiveReadTools: Boolean? = null,
+    val deviceSensitiveActionTools: Boolean? = null,
+    val subagentTools: Boolean? = null,
+    val promptGuidance: String = "",
+) {
+    init {
+        require(ID_PATTERN.matches(id)) { "invalid agent preset id: $id" }
+        require(name.isNotBlank() && name.length <= 64) { "invalid agent preset name: $id" }
+        require(description.length <= 512) { "invalid agent preset description: $id" }
+        require(order in 0..10_000) { "invalid agent preset order: $id" }
+        require(promptGuidance.length <= 16_000) { "invalid agent preset guidance: $id" }
+    }
+
+    private companion object {
+        val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    }
 }
 
 data class PromptPresetContribution(

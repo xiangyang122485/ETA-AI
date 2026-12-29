@@ -54,6 +54,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Shield
@@ -64,6 +65,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
+import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.agent.model.AgentPresetProfile
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.config.AgentApprovalMode
@@ -1073,15 +1076,64 @@ private fun AgentPresetChip(
                     onMeasured = { measuredPopupHeightPx = it.height },
                     anchorContent = { chipContent() },
                 ) {
-                    AgentPresetCatalog.builtins.forEach { item ->
-                        GlassPopupItem(
-                            text = item.name,
-                            selected = item.id == preset.id,
-                            onClick = {
-                                showPopup = false
-                                onSelect(item.id)
-                            },
-                        )
+                    val surfaceRevision by (EtaKernel.pluginHost()?.surfaceRevision ?: flowOf(0L))
+                        .collectAsStateWithLifecycle(initialValue = 0L)
+                    val presets = remember(surfaceRevision) { AgentPresetCatalog.all() }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        presets.forEach { item ->
+                            val selected = item.id == preset.id
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                        else Color.Transparent,
+                                    )
+                                    .clickable(role = Role.Button) {
+                                        showPopup = false
+                                        onSelect(item.id)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = item.name,
+                                        style = MiuixTheme.textStyles.body1,
+                                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MiuixTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                if (item.description.isNotBlank()) {
+                                    Text(
+                                        text = item.description,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
