@@ -1138,6 +1138,12 @@ internal object EtaKernel {
     fun features(source: PluginHost? = host): List<FeatureContribution> =
         source?.activeExtensions(ExtensionPoints.FEATURES).orEmpty()
 
+    /** 当前启用插件贡献的输入框加号菜单项，按分区由宿主渲染。 */
+    fun composerMenuContributions(
+        source: PluginHost? = host,
+    ): List<Pair<String, ComposerMenuContribution>> =
+        source?.activeExtensionsWithOwner(ExtensionPoints.COMPOSER_MENU).orEmpty()
+
     /** 执行功能入口；异常归因到插件并返回失败文案，界面永远拿到可展示的结果。 */
     fun runFeature(id: String, source: PluginHost? = host): FeatureOutcome? {
         val pluginHost = source ?: return null

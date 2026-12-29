@@ -181,6 +181,7 @@ internal data class LoadedEtapPackage(
     val themes: List<EtapThemeContribution> = emptyList(),
     val startupAnimations: List<EtapStartupAnimationContribution> = emptyList(),
     val features: List<EtapStaticFeatureDefinition> = emptyList(),
+    val composerMenu: List<ComposerMenuContribution> = emptyList(),
     val chatSlots: List<ChatSlotContribution> = emptyList(),
     val chatSuggestions: List<ChatSuggestionContribution> = emptyList(),
     val middleware: List<EtapMiddlewareDefinition> = emptyList(),
@@ -297,6 +298,7 @@ internal data class LoadedEtapPackage(
                     ),
                 )
             }
+            composerMenu.forEach { item -> context.contribute(ExtensionPoints.COMPOSER_MENU, item) }
             mcpServers.forEach { server ->
                 context.contribute(
                     ExtensionPoints.MCP_SERVERS,
@@ -588,6 +590,7 @@ internal object EtapPackageLoader {
     const val MAX_PROMPT_TEXT_LENGTH = 4_000
     const val MAX_UI_PAGES = 8
     const val MAX_FEATURES = 16
+    const val MAX_COMPOSER_MENU = 12
     const val MAX_CHAT_SLOTS = 8
     const val MAX_CHAT_SUGGESTIONS = 8
     const val MAX_UI_SECTIONS = 32
@@ -2336,6 +2339,10 @@ internal object EtapPackageLoader {
             val pagesJson = packageJson.optJSONArray("uiPages") ?: org.json.JSONArray()
             val browserUiJson = packageJson.optJSONArray("browserUi") ?: org.json.JSONArray()
             val featuresJson = packageJson.optJSONArray("features") ?: org.json.JSONArray()
+            val composerMenuJson = packageJson.optJSONArray("composerMenu") ?: org.json.JSONArray()
+            require(!packageJson.has("composerMenu") || packageJson.optJSONArray("composerMenu") != null) {
+                "ETAP_COMPOSER_MENU_PAYLOAD_INVALID"
+            }
             val chatSlotsJson = packageJson.optJSONArray("chatSlots") ?: org.json.JSONArray()
             val chatSuggestionsJson = packageJson.optJSONArray("chatSuggestions") ?: org.json.JSONArray()
             require(!packageJson.has("chatSuggestions") || packageJson.optJSONArray("chatSuggestions") != null) {
@@ -2357,10 +2364,10 @@ internal object EtapPackageLoader {
             }
             require(
                 if (PluginCapability.UI in manifest.capabilities) {
-                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || chatSuggestionsJson.length() in 1..MAX_CHAT_SUGGESTIONS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8
-                } else pagesJson.length() == 0 && featuresJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && chatSuggestionsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
+                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || composerMenuJson.length() in 1..MAX_COMPOSER_MENU || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || chatSuggestionsJson.length() in 1..MAX_CHAT_SUGGESTIONS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8
+                } else pagesJson.length() == 0 && featuresJson.length() == 0 && composerMenuJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && chatSuggestionsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
             ) { "ETAP_UI_PAYLOAD_INVALID" }
-            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && chatSlotsJson.length() <= MAX_CHAT_SLOTS && chatSuggestionsJson.length() <= MAX_CHAT_SUGGESTIONS) {
+            require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && composerMenuJson.length() <= MAX_COMPOSER_MENU && chatSlotsJson.length() <= MAX_CHAT_SLOTS && chatSuggestionsJson.length() <= MAX_CHAT_SUGGESTIONS) {
                 "ETAP_UI_COUNT_INVALID"
             }
             require(webRoutesJson.length() <= MAX_WEB_ROUTES &&
@@ -2531,6 +2538,33 @@ internal object EtapPackageLoader {
                     "ETAP_FEATURE_RESPONSE_INVALID"
                 }
                 EtapStaticFeatureDefinition(id, title, description, response)
+            }
+            val composerMenuIds = mutableSetOf<String>()
+            val composerMenu = (0 until composerMenuJson.length()).map { index ->
+                val descriptor = composerMenuJson.getJSONObject(index)
+                requireKeys(
+                    descriptor,
+                    setOf("id", "section", "title", "summary", "icon", "featureId", "order"),
+                    setOf("id", "section", "title", "featureId"),
+                )
+                val id = descriptor.getString("id")
+                require(PAYLOAD_ID.matches(id) && composerMenuIds.add(id)) { "ETAP_COMPOSER_MENU_ID_INVALID" }
+                val section = ComposerMenuContribution.Section.fromKey(descriptor.getString("section"))
+                    ?: error("ETAP_COMPOSER_MENU_SECTION_INVALID")
+                val title = descriptor.getString("title")
+                require(title.isNotBlank() && title.length <= MAX_UI_TEXT_LENGTH) { "ETAP_COMPOSER_MENU_TITLE_INVALID" }
+                val summary = descriptor.optString("summary")
+                require(summary.length <= MAX_UI_TEXT_LENGTH) { "ETAP_COMPOSER_MENU_SUMMARY_INVALID" }
+                val icon = descriptor.optString("icon", "extension")
+                require(icon.isNotBlank() && icon.length <= 32) { "ETAP_COMPOSER_MENU_ICON_INVALID" }
+                val featureId = descriptor.getString("featureId")
+                require(featureId in featureIds) { "ETAP_COMPOSER_MENU_FEATURE_INVALID" }
+                val order = if (descriptor.has("order")) {
+                    require(descriptor.opt("order") is Number) { "ETAP_COMPOSER_MENU_ORDER_INVALID" }
+                    descriptor.getInt("order")
+                } else 100
+                require(order in 0..10000) { "ETAP_COMPOSER_MENU_ORDER_INVALID" }
+                ComposerMenuContribution(id, section, title, summary, icon, featureId, order)
             }
             val chatSlotIds = mutableSetOf<String>()
             val chatSlots = (0 until chatSlotsJson.length()).map { index ->
@@ -2738,6 +2772,7 @@ internal object EtapPackageLoader {
                 themes = themes,
                 startupAnimations = startupAnimations,
                 features = features,
+                composerMenu = composerMenu,
                 mcpServers = mcpServers,
                 contextSources = contextSources,
                 schedulerTasks = schedulerTasks,
@@ -3426,6 +3461,17 @@ internal object EtapPackageLoader {
             }
             animation.frames.forEach(::validateThemeImageBytes)
         }
+        val composerMenuFeatureIds = packageDefinition.features.map { it.id }.toSet()
+        val composerMenuIdsForValidation = mutableSetOf<String>()
+        packageDefinition.composerMenu.forEach { item ->
+            require(PAYLOAD_ID.matches(item.id) && composerMenuIdsForValidation.add(item.id)) {
+                "ETAP_COMPOSER_MENU_ID_INVALID"
+            }
+            require(item.title.isNotBlank() && item.title.length <= 64 && item.summary.length <= 512 && item.order in 0..10000) {
+                "ETAP_COMPOSER_MENU_INVALID"
+            }
+            require(item.featureId in composerMenuFeatureIds) { "ETAP_COMPOSER_MENU_FEATURE_INVALID" }
+        }
         val featureIdsForBrowserUi = packageDefinition.features.map { it.id }.toSet()
         packageDefinition.browserUi.forEach { contribution ->
             require(PAYLOAD_ID.matches(contribution.id) && contribution.sections.size in 1..8) {
@@ -3569,7 +3615,7 @@ internal object EtapPackageLoader {
                 (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty() &&
                 packageDefinition.agentPresets.size <= MAX_AGENT_PRESETS &&
                 (PluginCapability.UI in manifest.capabilities) ==
-                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
+                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.composerMenu.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
                 packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS && packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&
                 packageDefinition.webRoutes.size <= MAX_WEB_ROUTES &&
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&

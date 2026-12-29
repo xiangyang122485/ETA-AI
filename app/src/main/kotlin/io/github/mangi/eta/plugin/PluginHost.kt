@@ -522,7 +522,7 @@ class PluginHost internal constructor(
             packageDefinition.providerAdapters.size <= EtapPackageLoader.MAX_PROVIDER_ADAPTERS
         ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         require(
-            packageDefinition.uiPages.isEmpty() && packageDefinition.features.isEmpty() && packageDefinition.browserUi.isEmpty() &&
+            packageDefinition.uiPages.isEmpty() && packageDefinition.features.isEmpty() && packageDefinition.composerMenu.isEmpty() && packageDefinition.browserUi.isEmpty() &&
                 packageDefinition.chatSlots.isEmpty() && packageDefinition.chatSuggestions.isEmpty() &&
                 packageDefinition.webRoutes.isEmpty() && packageDefinition.themes.isEmpty() && packageDefinition.startupAnimations.isEmpty() ||
                 PluginCapability.UI in manifest.capabilities,
@@ -547,7 +547,7 @@ class PluginHost internal constructor(
                 packageDefinition.knowledgeParsers.isNotEmpty() || packageDefinition.memoryProviders.isNotEmpty() ||
                 packageDefinition.connectorCatalogProviders.isNotEmpty() || packageDefinition.compactionProviders.isNotEmpty(),
             externalUiGrantEligible = packageDefinition.uiPages.isNotEmpty() ||
-                packageDefinition.features.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
+                packageDefinition.features.isNotEmpty() || packageDefinition.composerMenu.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() ||
                 packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() ||
                 packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() ||
                 packageDefinition.startupAnimations.isNotEmpty(),
@@ -2564,6 +2564,7 @@ class PluginHost internal constructor(
             ContributionQuota("agent_presets", def.agentPresets.size, EtapPackageLoader.MAX_AGENT_PRESETS),
             ContributionQuota("ui_pages", def.uiPages.size, EtapPackageLoader.MAX_UI_PAGES),
             ContributionQuota("features", def.features.size, EtapPackageLoader.MAX_FEATURES),
+            ContributionQuota("composer_menu", def.composerMenu.size, EtapPackageLoader.MAX_COMPOSER_MENU),
             ContributionQuota("chat_slots", def.chatSlots.size, EtapPackageLoader.MAX_CHAT_SLOTS),
             ContributionQuota("chat_suggestions", def.chatSuggestions.size, EtapPackageLoader.MAX_CHAT_SUGGESTIONS),
             ContributionQuota("mcp_servers", def.mcpServers.size, EtapPackageLoader.MAX_MCP_SERVERS),
@@ -3335,6 +3336,12 @@ class PluginHost internal constructor(
                     val feature = value as FeatureContribution
                     if (existing.any { (it as FeatureContribution).id == feature.id }) {
                         throw PluginException("FEATURE_DUPLICATE", "feature ${feature.id} is already contributed")
+                    }
+                }
+                ExtensionPoints.COMPOSER_MENU.id -> {
+                    val item = value as ComposerMenuContribution
+                    if (existing.any { (it as ComposerMenuContribution).id == item.id }) {
+                        throw PluginException("COMPOSER_MENU_DUPLICATE", "composer menu ${item.id} is already contributed")
                     }
                 }
                 ExtensionPoints.BROWSER_UI.id -> {

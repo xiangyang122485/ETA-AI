@@ -572,7 +572,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         ("prompt_override", ("promptPresets",)),
         ("agent_presets", ("agentPresets",)),
         ("model", ("providerAdapters",)),
-        ("ui", ("uiPages", "features", "browserUi", "chatSlots", "chatSuggestions", "themes", "startupAnimations")),
+        ("ui", ("uiPages", "features", "composerMenu", "browserUi", "chatSlots", "chatSuggestions", "themes", "startupAnimations")),
     )
     for capability, payload_names in capability_payloads:
         present = any(bool(root.get(payload)) for payload in payload_names)

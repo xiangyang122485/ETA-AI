@@ -754,6 +754,8 @@ internal fun AgentChatInputBar(
                                 onAttachFolder = onAttachFolder,
                                 onAttachFilePath = onAttachFilePath,
                                 onInviteRole = onInviteRole,
+                                agentPreset = agentPreset,
+                                onSelectAgentPreset = onSelectAgentPreset,
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))

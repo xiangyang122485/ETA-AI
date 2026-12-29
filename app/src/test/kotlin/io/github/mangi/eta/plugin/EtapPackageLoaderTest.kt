@@ -46,6 +46,7 @@ class EtapPackageLoaderTest {
         promptPresets: List<JSONObject> = emptyList(),
         uiPages: List<JSONObject> = emptyList(),
         features: List<JSONObject> = emptyList(),
+        composerMenu: List<JSONObject> = emptyList(),
         chatSlots: List<JSONObject> = emptyList(),
         webRoutes: List<JSONObject> = emptyList(),
         mcpServers: List<JSONObject> = emptyList(),
@@ -103,6 +104,7 @@ class EtapPackageLoaderTest {
         if (promptPresets.isNotEmpty()) packageJson.put("promptPresets", org.json.JSONArray(promptPresets))
         if (uiPages.isNotEmpty()) packageJson.put("uiPages", org.json.JSONArray(uiPages))
         if (features.isNotEmpty()) packageJson.put("features", org.json.JSONArray(features))
+        if (composerMenu.isNotEmpty()) packageJson.put("composerMenu", org.json.JSONArray(composerMenu))
         if (chatSlots.isNotEmpty()) packageJson.put("chatSlots", org.json.JSONArray(chatSlots))
         if (webRoutes.isNotEmpty()) packageJson.put("webRoutes", org.json.JSONArray(webRoutes))
         if (themes.isNotEmpty()) packageJson.put("themes", org.json.JSONArray(themes))
@@ -1127,6 +1129,52 @@ class EtapPackageLoaderTest {
         assertTrue(EtaKernel.uiPages(host).isEmpty())
         assertTrue(EtaKernel.features(host).isEmpty())
         assertNull(EtaKernel.runFeature("demo.show", host))
+    }
+
+    @Test
+    fun `composer menu items load by section only after UI grant and run their feature`() {
+        val feature = JSONObject()
+            .put("id", "demo.open")
+            .put("title", "Open entry")
+            .put("description", "Runs from the composer menu")
+            .put("response", "Composer menu outcome")
+        val menuItem = JSONObject()
+            .put("id", "demo.context")
+            .put("section", "context")
+            .put("title", "Demo capability")
+            .put("summary", "Contributed by plugin")
+            .put("icon", "sparkles")
+            .put("featureId", "demo.open")
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = listOf(PluginCapability.UI),
+                features = listOf(feature),
+                composerMenu = listOf(menuItem),
+                extraManifestFields = mapOf("runtime" to "V8"),
+            ),
+        )
+        val host = PluginHost(
+            store = MemoryPluginStateStore(),
+            grantedCapabilities = emptySet(),
+            requireExplicitCapabilityGrants = true,
+        )
+
+        host.registerInstalledPackage(loaded, imported = true)
+        assertTrue(host.canGrantCapability("test.plugin", PluginCapability.UI))
+        assertTrue(EtaKernel.composerMenuContributions(host).isEmpty())
+        val denied = runCatching { host.enable("test.plugin", manual = true) }.exceptionOrNull()
+        assertEquals("CAPABILITY_DENIED", (denied as? PluginException)?.code)
+
+        host.grantCapabilities("test.plugin", setOf(PluginCapability.UI))
+        host.enable("test.plugin", manual = true)
+        val contributions = EtaKernel.composerMenuContributions(host)
+        assertEquals(listOf("demo.context"), contributions.map { it.second.id })
+        assertEquals(ComposerMenuContribution.Section.CONTEXT, contributions.single().second.section)
+        assertEquals("demo.open", contributions.single().second.featureId)
+        assertEquals("Composer menu outcome", EtaKernel.runFeature("demo.open", host)?.message)
+
+        host.disable("test.plugin")
+        assertTrue(EtaKernel.composerMenuContributions(host).isEmpty())
     }
 
     @Test

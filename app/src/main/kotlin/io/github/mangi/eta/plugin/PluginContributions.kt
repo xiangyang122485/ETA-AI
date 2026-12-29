@@ -96,6 +96,9 @@ object ExtensionPoints {
     /** 空聊天页的建议卡片：插件贡献标题与完整发送文本，不执行脚本、不注入 UI 树。 */
     val CHAT_SUGGESTIONS = ExtensionPoint<ChatSuggestionContribution>("ui.chat_suggestions", setOf(PluginCapability.UI))
 
+    /** 输入框加号菜单：插件按分区贡献入口，宿主渲染并调用对应 UI 功能。 */
+    val COMPOSER_MENU = ExtensionPoint<ComposerMenuContribution>("ui.composer_menu", setOf(PluginCapability.UI))
+
     /** Static color tokens rendered by the host; no plugin code is evaluated. */
     val THEMES = ExtensionPoint<EtapThemeContribution>("ui.themes", setOf(PluginCapability.UI))
 
@@ -1016,6 +1019,42 @@ data class FeatureContribution(
 ) {
     init {
         require(ID_PATTERN.matches(id)) { "invalid feature id: $id" }
+    }
+
+    private companion object {
+        val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    }
+}
+
+/**
+ * 输入框加号菜单的插件贡献项。宿主按 [section] 渲染到对应分区，点击时调用 [featureId]
+ * 对应的 UI 功能；插件不能直接注入 Compose 或任意宿主界面。
+ */
+data class ComposerMenuContribution(
+    val id: String,
+    val section: Section,
+    val title: String,
+    val summary: String = "",
+    val icon: String = "extension",
+    val featureId: String,
+    val order: Int = 100,
+) {
+    enum class Section(val key: String) {
+        INPUT("input"),
+        CONTEXT("context"),
+        EXTENSIONS("extensions");
+
+        companion object {
+            fun fromKey(value: String): Section? = entries.firstOrNull { it.key == value }
+        }
+    }
+
+    init {
+        require(ID_PATTERN.matches(id)) { "invalid composer menu id: $id" }
+        require(ID_PATTERN.matches(featureId)) { "invalid composer menu feature id: $featureId" }
+        require(title.isNotBlank() && title.length <= 64) { "invalid composer menu title" }
+        require(summary.length <= 512) { "composer menu summary is too long" }
+        require(order in 0..10000) { "invalid composer menu order: $order" }
     }
 
     private companion object {
