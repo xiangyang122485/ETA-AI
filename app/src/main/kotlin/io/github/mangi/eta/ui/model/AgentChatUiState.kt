@@ -242,6 +242,7 @@ internal data class QueuedMessageUi(
     val content: String,
     val pendingImages: List<PendingImageUi> = emptyList(),
     val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
+    val composerReferences: List<ComposerReferenceUi> = emptyList(),
     val immediateInterrupt: Boolean = false,
 )
 
@@ -251,6 +252,7 @@ data class MessageEditUiState(
     val previousInput: String,
     val previousImages: List<PendingImageUi>,
     val previousFileReferences: List<PendingFileReferenceUi>,
+    val previousComposerReferences: List<ComposerReferenceUi> = emptyList(),
     val hasLaterTurns: Boolean,
     val preserveFollowingMessages: Boolean = false,
 )

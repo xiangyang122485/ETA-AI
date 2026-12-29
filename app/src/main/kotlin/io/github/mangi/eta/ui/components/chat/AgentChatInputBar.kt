@@ -269,6 +269,7 @@ internal fun AgentChatInputBar(
     enabledAgentControlIds: Set<String> = emptySet(),
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
     selectedComposerReferenceIds: Set<String> = emptySet(),
+    hasComposerReferences: Boolean = false,
     onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     /** 仅新会话/空会话展示输入框上方的预设胶囊；选定或开始对话后收起，不再占位。 */
     showAgentPresetChip: Boolean = true,
@@ -353,7 +354,8 @@ internal fun AgentChatInputBar(
     var syncedVersion by remember { mutableIntStateOf(inputSyncVersion) }
     val canSend = textFieldState.text.isNotBlank() ||
         pendingImages.isNotEmpty() ||
-        pendingFileReferences.isNotEmpty()
+        pendingFileReferences.isNotEmpty() ||
+        hasComposerReferences
     val mention = activeMention(textFieldState.text.toString(), textFieldState.selection.end)
     val insertMention: (ChatContextMention) -> Unit = { candidate ->
         mention?.let { active ->

@@ -23,6 +23,7 @@ import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferencePolicy
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
+import io.github.mangi.eta.agent.model.AgentPromptReference
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.ConversationTitleGenerator
 import io.github.mangi.eta.agent.roleplay.CharacterCardCodec
@@ -2300,7 +2301,8 @@ internal class AgentAppState(
         }
         val pendingImages = homeState.pendingImages
         val pendingFileReferences = homeState.pendingFileReferences
-        if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty()) {
+        val pendingComposerReferences = homeState.composerReferences
+        if (prompt.isBlank() && pendingImages.isEmpty() && pendingFileReferences.isEmpty() && pendingComposerReferences.isEmpty()) {
             return
         }
         if (!homeState.isStreaming) {
@@ -2346,11 +2348,12 @@ internal class AgentAppState(
                 content = prompt,
                 pendingImages = pendingImages,
                 pendingFileReferences = pendingFileReferences,
+                composerReferences = pendingComposerReferences,
                 immediateInterrupt = immediateInterrupt && pendingImages.isEmpty(),
             )
             if (immediateInterrupt && pendingImages.isNotEmpty()) {
                 updateCurrentConversation(
-                    state = AgentMessageQueueReducer.enqueueAtHead(homeState, queued),
+                    state = AgentMessageQueueReducer.enqueueAtHead(homeState, queued).copy(composerReferences = emptyList()),
                     updateTimestamp = false,
                 )
                 Toast.makeText(
@@ -2361,7 +2364,7 @@ internal class AgentAppState(
                 return
             }
             updateCurrentConversation(
-                state = AgentMessageQueueReducer.enqueue(homeState, queued),
+                state = AgentMessageQueueReducer.enqueue(homeState, queued).copy(composerReferences = emptyList()),
                 updateTimestamp = false,
             )
             if (immediateInterrupt) {
@@ -2416,6 +2419,7 @@ internal class AgentAppState(
             prompt = prompt,
             pendingImages = pendingImages,
             pendingFileReferences = pendingFileReferences,
+            composerReferences = pendingComposerReferences,
             editBoundary = editBoundary,
             explicitContextSource = if (editBoundary == null) consumeContextSourceReference() else null,
         )
@@ -2437,6 +2441,7 @@ internal class AgentAppState(
         val steerPrompt = AgentFileReferencePromptCodec.format(
             item.content,
             item.pendingFileReferences.map { it.reference },
+            item.composerReferences.map { AgentPromptReference(it.kind, it.id, it.name) },
         ).trim()
         if (activeRunId == null || steerPrompt.isBlank()) {
             demoteToQueueHead()
@@ -2499,6 +2504,7 @@ internal class AgentAppState(
             prompt = item.content,
             pendingImages = item.pendingImages,
             pendingFileReferences = item.pendingFileReferences,
+            composerReferences = item.composerReferences,
             editBoundary = null,
             preserveCurrentDraft = true,
         )
@@ -2510,6 +2516,7 @@ internal class AgentAppState(
         prompt: String,
         pendingImages: List<PendingImageUi>,
         pendingFileReferences: List<PendingFileReferenceUi>,
+        composerReferences: List<ComposerReferenceUi> = emptyList(),
         editBoundary: AgentConversationRevisionReducer.Boundary?,
         preserveCurrentDraft: Boolean = false,
         explicitContextSource: ContextSourceDescriptor? = null,
@@ -2517,7 +2524,8 @@ internal class AgentAppState(
         hiddenUserMessage: Boolean = false,
     ) {
         val fileReferences = pendingFileReferences.map { it.reference }
-        val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences)
+        val promptReferences = composerReferences.map { AgentPromptReference(it.kind, it.id, it.name) }
+        val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences, promptReferences)
         val runId = "run-${UUID.randomUUID()}"
         val userMessage = UserMessageUi(
             id = editBoundary?.userMessage?.id ?: "user-$runId",
@@ -2600,6 +2608,7 @@ internal class AgentAppState(
                     input = "",
                     pendingImages = emptyList(),
                     pendingFileReferences = emptyList(),
+                    composerReferences = emptyList(),
                     messageEdit = null,
                 )
             },
@@ -2634,6 +2643,7 @@ internal class AgentAppState(
             )
         }
         val parsedPrompt = AgentFileReferencePromptCodec.parse(boundary.userMessage.content)
+        val composerReferences = parsedPrompt.promptReferences.map { ComposerReferenceUi(it.kind, it.id, it.name) }
         val fileReferences = parsedPrompt.references.mapIndexed { index, reference ->
             PendingFileReferenceUi(
                 id = "edit-${boundary.userMessage.id}-file-$index",
@@ -2645,11 +2655,13 @@ internal class AgentAppState(
                 input = parsedPrompt.request,
                 pendingImages = images,
                 pendingFileReferences = fileReferences,
+                composerReferences = composerReferences,
                 messageEdit = MessageEditUiState(
                     targetMessageId = boundary.userMessage.id,
                     previousInput = homeState.input,
                     previousImages = homeState.pendingImages,
                     previousFileReferences = homeState.pendingFileReferences,
+                    previousComposerReferences = homeState.composerReferences,
                     hasLaterTurns = boundary.laterTurnCount > 0,
                 ),
             )
@@ -2664,6 +2676,7 @@ internal class AgentAppState(
                 input = edit.previousInput,
                 pendingImages = edit.previousImages,
                 pendingFileReferences = edit.previousFileReferences,
+                composerReferences = edit.previousComposerReferences,
                 messageEdit = null,
             )
         )
@@ -2890,14 +2903,19 @@ internal class AgentAppState(
             val goalGuidance = if (activeControls.any { it.goalMode } && state.goal.isNotBlank()) {
                 "当前会话目标（必须持续推进并验证完成）：" + state.goal.trim()
             } else ""
-            val referenceGuidance = state.composerReferences.joinToString("\n") { ref ->
-                if (ref.kind == "skill") {
-                    "用户已快速引用 Skill「${ref.name}」（id=${ref.id}），请优先加载并遵循该 Skill。"
-                } else {
-                    "用户已快速引用插件「${ref.name}」（id=${ref.id}），请优先结合该插件能力。"
+            val baseRuntimeConfig = RuntimeConfigRepository.runtimeConfigFor(runModelId)
+            val reasoningCapabilities = baseRuntimeConfig?.reasoningCapabilities
+            val runEffort = when {
+                !disableReasoning -> runReasoningEffort
+                reasoningCapabilities?.mandatory != true -> ReasoningEffort.OFF
+                else -> {
+                    // 强制思考模型不允许 Off：省 Token 模式退而选择其可选的最低非 Off 档位。
+                    val selectable = reasoningCapabilities.selectableEfforts.filter { it != ReasoningEffort.OFF }
+                    selectable.filter { it != ReasoningEffort.DEFAULT }.minByOrNull { it.rank }
+                        ?: selectable.minByOrNull { it.rank }
+                        ?: runReasoningEffort
                 }
             }
-            val runEffort = if (disableReasoning) ReasoningEffort.OFF else runReasoningEffort
             fun capabilityEnabled(key: String, prefKey: String): Boolean =
                 roleProfile?.allowsCapability(key) != false && agentBooleanForUi(prefKey)
             // Agent 预设可以显式关闭能力；显式开启仍需角色允许，但不受全局设置禁用影响。
@@ -2909,7 +2927,7 @@ internal class AgentAppState(
             }
             // 绑定角色后，名字提示改用角色名，避免系统同时声明「你叫 Eta」和「你叫某角色」。
             val roleIdentityName = roleProfile?.takeUnless { it.builtin }?.displayName
-            val config = RuntimeConfigRepository.runtimeConfigFor(runModelId)?.copy(
+            val config = baseRuntimeConfig?.copy(
                 terminalTools = presetCapability("terminal", Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
                 browserTools = presetCapability("browser", Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
                 deviceDirectTools = presetCapability("device", Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),
@@ -2925,7 +2943,7 @@ internal class AgentAppState(
                 assistantName = roleIdentityName ?: Prefs.assistantName(),
                 userAppellation = Prefs.userAppellation(),
                 compactInstructions = compactInstructions,
-                userInstructions = listOf(Prefs.userInstructions(), controlGuidance, goalGuidance, referenceGuidance)
+                userInstructions = listOf(Prefs.userInstructions(), controlGuidance, goalGuidance)
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n"),
             )

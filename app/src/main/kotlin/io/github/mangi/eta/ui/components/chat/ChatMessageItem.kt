@@ -345,9 +345,19 @@ private fun UserMessageBubble(
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val overlayBubbleColor = if (isDark) Color(0xFF37393D) else Color(0xFFE5E7EA)
     val imagePreviewer = LocalChatImagePreviewer.current
-    val hasTextBubble = visiblePrompt.references.isNotEmpty() || visiblePrompt.request.isNotBlank()
+    val hasTextBubble = visiblePrompt.references.isNotEmpty() ||
+        visiblePrompt.promptReferences.isNotEmpty() ||
+        visiblePrompt.request.isNotBlank()
     val canCopy = message.content.isNotBlank()
     val bubbleContent: @Composable () -> Unit = {
+        if (visiblePrompt.promptReferences.isNotEmpty()) {
+            SentComposerReferenceFlow(
+                references = visiblePrompt.promptReferences,
+                modifier = Modifier.padding(
+                    bottom = if (visiblePrompt.request.isNotBlank() || visiblePrompt.references.isNotEmpty()) 8.dp else 0.dp,
+                ),
+            )
+        }
         if (visiblePrompt.references.isNotEmpty()) {
             SentFileReferenceFlow(
                 references = visiblePrompt.references,

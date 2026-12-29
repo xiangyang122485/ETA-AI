@@ -1649,6 +1649,7 @@ private fun AgentChatBottomBar(
                 enabledAgentControlIds = enabledAgentControlIds,
                 onToggleAgentControl = onToggleAgentControl,
                 selectedComposerReferenceIds = composerReferences.map { it.id }.toSet(),
+                hasComposerReferences = composerReferences.isNotEmpty(),
                 onToggleComposerReference = onToggleComposerReference,
                 showAgentPresetChip = showAgentPresetChip,
                 onSubmit = onSubmit,

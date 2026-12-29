@@ -54,10 +54,9 @@ internal object CoreAgentControlsPlugin : EtaPlugin {
             AgentControlContribution(
                 id = "token_saver",
                 title = "省 Token 模式",
-                description = "精简指令集：把同一套系统规则压缩到约一半，同时关闭思考与子代理，以最少 Token 完成任务。",
+                description = "精简指令集：把同一套系统规则压缩到约一半，尽量关闭思考（模型强制思考时自动用最低档）与子代理，以最少 Token 完成任务。",
                 order = 3,
-                promptGuidance = "当前会话处于「省 Token 模式」：系统规则已压缩为精简指令集但仍须完整遵守。回答简短直接，不复述问题，不重复已知信息；" +
-                    "优先使用已有上下文和最小必要工具调用，避免长篇推理与冗余解释。",
+                promptGuidance = "",
                 disableReasoning = true,
                 disableSubagent = true,
                 compactInstructions = true,

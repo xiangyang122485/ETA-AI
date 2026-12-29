@@ -50,7 +50,7 @@ internal object AgentSkillToolCatalog {
                 AgentToolSchema.function(
                     name = "skills_read",
                     description = "Read the SKILL.md body of an installed skill by id, name, or path, one page at a time. " +
-                        "Use when you know a skill might be relevant but its body was not injected this turn. " +
+                        "If the user message already references a skill id, call skills_read directly with it and do not call skills_list first. " +
                         "bodyTruncated=true means the rest is still there: call again with offset=bodyNextOffset. " +
                         "Never report the body as shorter than bodyTotalChars says.",
                     parameters = JSONObject()
@@ -62,7 +62,7 @@ internal object AgentSkillToolCatalog {
                                     "skillId",
                                     JSONObject()
                                         .put("type", "string")
-                                        .put("description", "The skill's id, name, or SKILL.md path. Use skills_list first if unsure.")
+                                        .put("description", "The skill's id, name, or SKILL.md path. Pass an id from the user message directly without listing first.")
                                 )
                                 .put(
                                     "maxChars",
