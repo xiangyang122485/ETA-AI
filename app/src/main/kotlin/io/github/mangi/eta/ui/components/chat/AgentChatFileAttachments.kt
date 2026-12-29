@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
@@ -159,7 +160,9 @@ import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.DialogActions
+import io.github.mangi.eta.ui.app.LocalTopLayer
 import io.github.mangi.eta.ui.components.TopLayer
+import io.github.mangi.eta.ui.components.TopLayerState
 import io.github.mangi.eta.ui.components.EtaSwitch
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -304,6 +307,7 @@ internal fun AgentAttachmentPickerButton(
     var showPopup by remember { mutableStateOf(false) }
     var showAppSheet by remember { mutableStateOf(false) }
     var extractingApp by remember { mutableStateOf(false) }
+    val hostTopLayer = LocalTopLayer.current
     val scope = rememberCoroutineScope()
     var menuPage by remember { mutableStateOf(PlusMenuPage.Main) }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
@@ -505,6 +509,7 @@ internal fun AgentAttachmentPickerButton(
             AppExtractSheetContent(
                 extracting = extractingApp,
                 backdrop = overlayBackdrop,
+                topLayerState = hostTopLayer,
                 onDismissRequest = { if (!extractingApp) showAppSheet = false },
                 onConfirmApp = { item ->
                     if (!extractingApp) {
@@ -1229,6 +1234,7 @@ private fun SkillToggleRow(
 private fun AppExtractSheetContent(
     extracting: Boolean,
     backdrop: Backdrop?,
+    topLayerState: TopLayerState?,
     onConfirmApp: (AppExtractItem) -> Unit,
     onDismissRequest: () -> Unit = {},
 ) {
@@ -1268,46 +1274,51 @@ private fun AppExtractSheetContent(
     val canGoTop = filtered.isNotEmpty() &&
         (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(sheetHeight)
-            .navigationBarsPadding(),
-    ) {
-        Text(
-            text = stringResource(R.string.attachment_app_extract_subtitle, filtered.size),
-            style = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 19.sp),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            textAlign = TextAlign.Center,
+    val fallbackBackdrop = rememberLayerBackdrop()
+    val menuBackdrop = backdrop ?: currentGlassOverlayBackdrop() ?: fallbackBackdrop
+
+    CompositionLocalProvider(LocalTopLayer provides topLayerState) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 12.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .height(sheetHeight)
+                .navigationBarsPadding(),
         ) {
-            InputField(
-                query = query,
-                onQueryChange = { query = it },
-                onSearch = {},
-                expanded = false,
-                onExpandedChange = {},
-                label = stringResource(R.string.attachment_app_extract_search),
-                color = glassOverlayFieldBackgroundColor(),
-                modifier = Modifier.weight(1f),
+            Text(
+                text = stringResource(R.string.attachment_app_extract_subtitle, filtered.size),
+                style = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 12.dp),
             )
-            Box {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp),
+            ) {
+                InputField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    onSearch = {},
+                    expanded = false,
+                    onExpandedChange = {},
+                    label = stringResource(R.string.attachment_app_extract_search),
+                    color = glassOverlayFieldBackgroundColor(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 48.dp),
+                )
                 IconButton(
                     onClick = { showMoreMenu = true },
                     minWidth = 42.dp,
                     minHeight = 42.dp,
                     modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(42.dp)
                         .glassPopupAnchor(anchor = moreAnchor, cornerRadius = 21.dp),
                 ) {
                     Icon(
@@ -1319,119 +1330,120 @@ private fun AppExtractSheetContent(
                         tint = MiuixTheme.colorScheme.onSurface,
                     )
                 }
-                val menuBackdrop = backdrop ?: currentGlassOverlayBackdrop() ?: rememberLayerBackdrop()
-                TopLayer {
-                    GlassTransformPopup(
-                        show = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false },
-                        anchor = moreAnchor,
-                        backdrop = menuBackdrop,
-                        sizing = GlassPopupSizing(
-                            minWidth = 176.dp,
-                            maxWidth = 236.dp,
-                            maxHeight = 240.dp,
-                        ),
-                        anchorContent = {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = null,
-                                modifier = Modifier.size(21.dp),
-                                tint = MiuixTheme.colorScheme.onSurface,
-                            )
-                        },
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                if (topLayerState != null) {
+                    TopLayer {
+                        GlassTransformPopup(
+                            show = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                            anchor = moreAnchor,
+                            backdrop = menuBackdrop,
+                            sizing = GlassPopupSizing(
+                                minWidth = 176.dp,
+                                maxWidth = 236.dp,
+                                maxHeight = 240.dp,
+                            ),
+                            anchorContent = {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(21.dp),
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                )
+                            },
                         ) {
-                            AppExtractMenuItem(
-                                text = stringResource(R.string.attachment_app_extract_menu_top),
-                                enabled = canGoTop,
-                                onClick = {
-                                    showMoreMenu = false
-                                    scope.launch { listState.animateScrollToItem(0) }
-                                },
-                            )
-                            AppExtractMenuItem(
-                                text = stringResource(R.string.attachment_app_extract_menu_refresh),
-                                enabled = !loading && !extracting,
-                                onClick = {
-                                    showMoreMenu = false
-                                    refreshToken += 1
-                                },
-                            )
-                            AppExtractMenuItem(
-                                text = stringResource(R.string.attachment_app_extract_menu_show_system),
-                                enabled = !loading && !extracting,
-                                checked = showSystemApps,
-                                onClick = {
-                                    showMoreMenu = false
-                                    showSystemApps = !showSystemApps
-                                },
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                AppExtractMenuItem(
+                                    text = stringResource(R.string.attachment_app_extract_menu_top),
+                                    enabled = canGoTop,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        scope.launch { listState.animateScrollToItem(0) }
+                                    },
+                                )
+                                AppExtractMenuItem(
+                                    text = stringResource(R.string.attachment_app_extract_menu_refresh),
+                                    enabled = !loading && !extracting,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        refreshToken += 1
+                                    },
+                                )
+                                AppExtractMenuItem(
+                                    text = stringResource(R.string.attachment_app_extract_menu_show_system),
+                                    enabled = !loading && !extracting,
+                                    checked = showSystemApps,
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showSystemApps = !showSystemApps
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        when {
-            loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.attachment_loading),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            filtered.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.attachment_app_extract_empty),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-            else -> LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) {
-                itemsIndexed(filtered, key = { _, app -> app.packageName }) { _, app ->
-                    AppExtractSheetRow(
-                        app = app,
-                        selected = app.packageName == selectedPackage,
-                        enabled = !extracting,
-                        onClick = { selectedPackage = app.packageName },
+            when {
+                loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(R.string.attachment_loading),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
+                filtered.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(R.string.attachment_app_extract_empty),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                else -> LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    itemsIndexed(filtered, key = { _, app -> app.packageName }) { _, app ->
+                        AppExtractSheetRow(
+                            app = app,
+                            selected = app.packageName == selectedPackage,
+                            enabled = !extracting,
+                            onClick = { selectedPackage = app.packageName },
+                        )
+                    }
+                }
             }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 6.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SheetActionButton(
-                text = stringResource(R.string.attachment_app_extract_cancel),
-                primary = false,
-                enabled = !extracting,
-                modifier = Modifier.weight(1f),
-                onClick = { if (!extracting) onDismissRequest() },
-            )
-            SheetActionButton(
-                text = if (extracting) {
-                    stringResource(R.string.attachment_app_extract_extracting)
-                } else {
-                    stringResource(R.string.attachment_app_extract_confirm)
-                },
-                primary = true,
-                enabled = selectedApp != null && !extracting,
-                modifier = Modifier.weight(1f),
-                onClick = { selectedApp?.let(onConfirmApp) },
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SheetActionButton(
+                    text = stringResource(R.string.attachment_app_extract_cancel),
+                    primary = false,
+                    enabled = !extracting,
+                    modifier = Modifier.weight(1f),
+                    onClick = { if (!extracting) onDismissRequest() },
+                )
+                SheetActionButton(
+                    text = if (extracting) {
+                        stringResource(R.string.attachment_app_extract_extracting)
+                    } else {
+                        stringResource(R.string.attachment_app_extract_confirm)
+                    },
+                    primary = true,
+                    enabled = selectedApp != null && !extracting,
+                    modifier = Modifier.weight(1f),
+                    onClick = { selectedApp?.let(onConfirmApp) },
+                )
+            }
         }
     }
 }
