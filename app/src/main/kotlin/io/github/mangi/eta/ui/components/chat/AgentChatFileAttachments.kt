@@ -105,6 +105,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -133,8 +134,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InputField
@@ -156,7 +155,6 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Add
 import top.yukonga.miuix.kmp.icon.glass.Contacts
-import top.yukonga.miuix.kmp.menu.OverlayIconDropdownMenu
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -279,6 +277,8 @@ private data class SkillPanelItem(
 private data class AppExtractItem(
     val label: String,
     val packageName: String,
+    val versionName: String,
+    val sizeBytes: Long,
     val icon: ImageBitmap?,
 )
 
@@ -289,7 +289,7 @@ internal fun AgentAttachmentPickerButton(
     onAttachImage: (String) -> Unit,
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onAttachFilePath: (String) -> Unit,
+    onAttachFilePath: (String) -> Unit,
     onInviteRole: (() -> Unit)? = null,
     agentPreset: AgentPresetProfile = AgentPresetCatalog.find(null),
     onSelectAgentPreset: (String) -> Unit = {},
@@ -303,6 +303,8 @@ internal fun AgentAttachmentPickerButton(
     val context = LocalContext.current
     var showPopup by remember { mutableStateOf(false) }
     var showAppSheet by remember { mutableStateOf(false) }
+    var extractingApp by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var menuPage by remember { mutableStateOf(PlusMenuPage.Main) }
     var buttonTopPx by remember { mutableFloatStateOf(0f) }
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
@@ -496,15 +498,42 @@ internal fun AgentAttachmentPickerButton(
             show = showAppSheet,
             backdrop = overlayBackdrop,
             progressiveBlur = false,
-            title = stringResource(R.string.attachment_app_extract),
-            onDismissRequest = { showAppSheet = false },
+            title = stringResource(R.string.attachment_app_extract_sheet_title),
+            onDismissRequest = { if (!extractingApp) showAppSheet = false },
             insideMargin = DpSize(0.dp, 0.dp),
         ) { _ ->
             AppExtractSheetContent(
-                onInsertApp = { item ->
-                    onInsertText("[应用] ${item.label} (${item.packageName}) ")
-                    Toast.makeText(context, context.getString(R.string.attachment_app_extract_added), Toast.LENGTH_SHORT).show()
-                    showAppSheet = false
+                extracting = extractingApp,
+                backdrop = overlayBackdrop,
+                onDismissRequest = { if (!extractingApp) showAppSheet = false },
+                onConfirmApp = { item ->
+                    if (!extractingApp) {
+                        extractingApp = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { extractInstalledApk(context, item) }
+                            }
+                            extractingApp = false
+                            result.onSuccess { path ->
+                                showAppSheet = false
+                                onAttachFilePath(path)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.attachment_app_extract_success, item.label),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }.onFailure { failure ->
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        R.string.attachment_app_extract_failed,
+                                        failure.message.orEmpty().take(80),
+                                    ),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
                 },
             )
         }
@@ -1198,7 +1227,10 @@ private fun SkillToggleRow(
 
 @Composable
 private fun AppExtractSheetContent(
-    onInsertApp: (AppExtractItem) -> Unit,
+    extracting: Boolean,
+    backdrop: Backdrop?,
+    onConfirmApp: (AppExtractItem) -> Unit,
+    onDismissRequest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1207,13 +1239,18 @@ private fun AppExtractSheetContent(
     var loading by remember { mutableStateOf(true) }
     var showSystemApps by remember { mutableStateOf(false) }
     var refreshToken by remember { mutableIntStateOf(0) }
+    var selectedPackage by remember { mutableStateOf<String?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    val moreAnchor = rememberGlassPopupAnchor()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val sheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.70f
+    val sheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.74f
 
     LaunchedEffect(showSystemApps, refreshToken) {
         loading = true
-        apps = withContext(Dispatchers.IO) { loadExtractApps(context, showSystemApps) }
+        val loaded = withContext(Dispatchers.IO) { loadExtractApps(context, showSystemApps) }
+        apps = loaded
+        selectedPackage = selectedPackage?.takeIf { pkg -> loaded.any { it.packageName == pkg } }
         loading = false
     }
     val filtered = remember(apps, query) {
@@ -1225,6 +1262,11 @@ private fun AppExtractSheetContent(
     LaunchedEffect(query, showSystemApps) {
         if (filtered.isNotEmpty()) listState.scrollToItem(0)
     }
+    val selectedApp = remember(apps, selectedPackage) {
+        apps.firstOrNull { it.packageName == selectedPackage }
+    }
+    val canGoTop = filtered.isNotEmpty() &&
+        (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
 
     Column(
         modifier = Modifier
@@ -1232,11 +1274,21 @@ private fun AppExtractSheetContent(
             .height(sheetHeight)
             .navigationBarsPadding(),
     ) {
+        Text(
+            text = stringResource(R.string.attachment_app_extract_subtitle, filtered.size),
+            style = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 19.sp),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 12.dp),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(top = 4.dp, bottom = 8.dp),
+                .padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1250,48 +1302,80 @@ private fun AppExtractSheetContent(
                 color = glassOverlayFieldBackgroundColor(),
                 modifier = Modifier.weight(1f),
             )
-            OverlayIconDropdownMenu(
-                entry = DropdownEntry(
-                    items = listOf(
-                        DropdownItem(
-                            text = stringResource(R.string.attachment_app_extract_menu_top),
-                            enabled = filtered.isNotEmpty() && (
-                                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
-                            ),
-                            onClick = { scope.launch { listState.animateScrollToItem(0) } },
+            Box {
+                IconButton(
+                    onClick = { showMoreMenu = true },
+                    minWidth = 42.dp,
+                    minHeight = 42.dp,
+                    modifier = Modifier
+                        .glassPopupAnchor(anchor = moreAnchor, cornerRadius = 21.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.attachment_app_extract_menu_more),
+                        modifier = Modifier
+                            .size(21.dp)
+                            .glassPopupAnchorContent(moreAnchor),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+                val menuBackdrop = backdrop ?: currentGlassOverlayBackdrop() ?: rememberLayerBackdrop()
+                TopLayer {
+                    GlassTransformPopup(
+                        show = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                        anchor = moreAnchor,
+                        backdrop = menuBackdrop,
+                        sizing = GlassPopupSizing(
+                            minWidth = 176.dp,
+                            maxWidth = 236.dp,
+                            maxHeight = 240.dp,
                         ),
-                        DropdownItem(
-                            text = stringResource(R.string.attachment_app_extract_menu_refresh),
-                            enabled = !loading,
-                            onClick = { refreshToken += 1 },
-                        ),
-                        DropdownItem(
-                            text = stringResource(
-                                if (showSystemApps) R.string.attachment_app_extract_menu_hide_system
-                                else R.string.attachment_app_extract_menu_show_system
-                            ),
-                            enabled = !loading,
-                            onClick = { showSystemApps = !showSystemApps },
-                        ),
-                    ),
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.attachment_app_extract_menu_more),
-                    tint = MiuixTheme.colorScheme.onSurface,
-                )
+                        anchorContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = null,
+                                modifier = Modifier.size(21.dp),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                            )
+                        },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            AppExtractMenuItem(
+                                text = stringResource(R.string.attachment_app_extract_menu_top),
+                                enabled = canGoTop,
+                                onClick = {
+                                    showMoreMenu = false
+                                    scope.launch { listState.animateScrollToItem(0) }
+                                },
+                            )
+                            AppExtractMenuItem(
+                                text = stringResource(R.string.attachment_app_extract_menu_refresh),
+                                enabled = !loading && !extracting,
+                                onClick = {
+                                    showMoreMenu = false
+                                    refreshToken += 1
+                                },
+                            )
+                            AppExtractMenuItem(
+                                text = stringResource(R.string.attachment_app_extract_menu_show_system),
+                                enabled = !loading && !extracting,
+                                checked = showSystemApps,
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSystemApps = !showSystemApps
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
-        Text(
-            text = stringResource(
-                if (showSystemApps) R.string.attachment_app_extract_system_on_hint
-                else R.string.attachment_app_extract_hint
-            ),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(horizontal = 18.dp).padding(bottom = 6.dp),
-        )
         when {
             loading -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Text(
@@ -1309,76 +1393,268 @@ private fun AppExtractSheetContent(
             }
             else -> LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 itemsIndexed(filtered, key = { _, app -> app.packageName }) { _, app ->
-                    AppExtractSheetRow(app = app, onClick = { onInsertApp(app) })
+                    AppExtractSheetRow(
+                        app = app,
+                        selected = app.packageName == selectedPackage,
+                        enabled = !extracting,
+                        onClick = { selectedPackage = app.packageName },
+                    )
                 }
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 6.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SheetActionButton(
+                text = stringResource(R.string.attachment_app_extract_cancel),
+                primary = false,
+                enabled = !extracting,
+                modifier = Modifier.weight(1f),
+                onClick = { if (!extracting) onDismissRequest() },
+            )
+            SheetActionButton(
+                text = if (extracting) {
+                    stringResource(R.string.attachment_app_extract_extracting)
+                } else {
+                    stringResource(R.string.attachment_app_extract_confirm)
+                },
+                primary = true,
+                enabled = selectedApp != null && !extracting,
+                modifier = Modifier.weight(1f),
+                onClick = { selectedApp?.let(onConfirmApp) },
+            )
+        }
     }
+}
+
+@Composable
+private fun AppExtractMenuItem(
+    text: String,
+    enabled: Boolean,
+    checked: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val fill by animateColorAsState(
+        targetValue = if (pressed && enabled) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = tween(120),
+        label = "appExtractMenuItemFill",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .squircleSurface(color = fill, cornerRadius = 11.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 18.sp),
+            color = if (enabled) colors.onSurface else colors.onSurfaceVariantSummary.copy(alpha = 0.5f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (checked) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetActionButton(
+    text: String,
+    primary: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val targetFill = when {
+        primary && enabled -> colors.primary
+        primary -> colors.primary.copy(alpha = 0.35f)
+        pressed && enabled -> colors.onSurface.copy(alpha = 0.11f)
+        else -> colors.onSurface.copy(alpha = 0.06f)
+    }
+    val fill by animateColorAsState(targetFill, animationSpec = tween(140), label = "sheetActionFill")
+    val contentColor = if (primary) colors.onPrimary.copy(alpha = if (enabled) 1f else 0.75f)
+    else colors.onSurface.copy(alpha = if (enabled) 1f else 0.4f)
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .squircleSurface(color = fill, cornerRadius = 24.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp, lineHeight = 20.sp),
+            color = contentColor,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun extractInstalledApk(context: Context, item: AppExtractItem): String {
+    val pm = context.packageManager
+    val info = pm.getApplicationInfo(item.packageName, 0)
+    val source = File(info.sourceDir.orEmpty())
+    if (!source.isFile || !source.canRead()) error("无法读取安装包文件")
+    val safeLabel = item.label.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+        .trim('_')
+        .take(40)
+        .ifBlank { item.packageName }
+    val safeVersion = item.versionName.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(24)
+    val fileName = buildString {
+        append(safeLabel)
+        if (safeVersion.isNotBlank()) append("_v").append(safeVersion)
+        append(".apk")
+    }
+    val dir = File(context.cacheDir, "extracted_apks").apply { mkdirs() }
+    val target = File(dir, fileName)
+    val temp = File(dir, "$fileName.tmp")
+    runCatching {
+        source.inputStream().use { input ->
+            temp.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (temp.length() <= 0L) error("提取的安装包为空")
+        if (target.exists()) target.delete()
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+    }.onFailure { error ->
+        temp.delete()
+        throw error
+    }
+    return target.absolutePath
 }
 
 private suspend fun loadExtractApps(context: Context, showSystemApps: Boolean): List<AppExtractItem> =
     withContext(Dispatchers.IO) {
         runCatching {
             val pm = context.packageManager
-            if (showSystemApps) {
-                pm.getInstalledApplications(0)
-                    .map { info ->
-                        val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()
-                            ?.takeIf { it.isNotBlank() } ?: info.packageName
-                        val icon = runCatching { info.loadIcon(pm).toBitmap(64, 64).asImageBitmap() }.getOrNull()
-                        AppExtractItem(label, info.packageName, icon)
-                    }
-                    .distinctBy { it.packageName }
-                    .sortedBy { it.label.lowercase() }
-            } else {
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                @Suppress("DEPRECATION")
-                val activities = pm.queryIntentActivities(intent, 0)
-                val unique = LinkedHashMap<String, AppExtractItem>()
-                activities.forEach { resolve ->
-                    val info = resolve.activityInfo?.applicationInfo ?: return@forEach
-                    if ((info.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@forEach
-                    val pkg = info.packageName
-                    if (pkg !in unique) {
-                        val label = runCatching { resolve.loadLabel(pm).toString().trim() }.getOrNull()
-                            ?.takeIf { it.isNotBlank() } ?: pkg
-                        val icon = runCatching {
-                            resolve.loadIcon(pm).toBitmap(64, 64).asImageBitmap()
-                        }.getOrNull()
-                        unique[pkg] = AppExtractItem(label, pkg, icon)
-                    }
-                }
-                unique.values.sortedBy { it.label.lowercase() }
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            val activities = pm.queryIntentActivities(launcherIntent, 0)
+            val result = LinkedHashMap<String, AppExtractItem>()
+            activities.forEach { resolve ->
+                val info = resolve.activityInfo?.applicationInfo ?: return@forEach
+                if (!showSystemApps && (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@forEach
+                val pkg = info.packageName
+                if (pkg in result) return@forEach
+                val label = runCatching { resolve.loadLabel(pm).toString().trim() }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: pkg
+                val pkgInfo = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
+                val version = pkgInfo?.versionName?.takeIf { it.isNotBlank() }.orEmpty()
+                val source = File(info.sourceDir.orEmpty())
+                val size = if (source.isFile && source.canRead()) source.length() else 0L
+                val icon = runCatching { resolve.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+                    ?: runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+                result[pkg] = AppExtractItem(label, pkg, version, size, icon)
             }
+            if (showSystemApps) {
+                runCatching { pm.getInstalledApplications(0) }.getOrNull()?.forEach { info ->
+                    val pkg = info.packageName
+                    if (pkg in result) return@forEach
+                    val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()
+                        ?.takeIf { it.isNotBlank() } ?: pkg
+                    val pkgInfo = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
+                    val version = pkgInfo?.versionName?.takeIf { it.isNotBlank() }.orEmpty()
+                    val source = File(info.sourceDir.orEmpty())
+                    val size = if (source.isFile && source.canRead()) source.length() else 0L
+                    val icon = runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+                    result[pkg] = AppExtractItem(label, pkg, version, size, icon)
+                }
+            }
+            result.values.sortedBy { it.label.lowercase() }
         }.getOrElse { emptyList() }
     }
 
 @Composable
-private fun AppExtractSheetRow(app: AppExtractItem, onClick: () -> Unit) {
+private fun AppExtractSheetRow(
+    app: AppExtractItem,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     val colors = MiuixTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val fill by animateColorAsState(
-        targetValue = if (pressed) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+        targetValue = when {
+            pressed && enabled -> colors.primary.copy(alpha = 0.13f)
+            selected -> colors.primary.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        },
         animationSpec = tween(120),
         label = "appExtractRowFill",
     )
+    val subtitle = buildString {
+        append(app.packageName)
+        if (app.versionName.isNotBlank()) append(" · v").append(app.versionName)
+        if (app.sizeBytes > 0L) {
+            append(" · ").append(String.format(java.util.Locale.US, "%.1f MB", app.sizeBytes / 1024f / 1024f))
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .squircleSurface(color = fill, cornerRadius = 13.dp)
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .squircleSurface(color = fill, cornerRadius = 16.dp)
+            .then(
+                if (selected) {
+                    Modifier.squircleBorder(
+                        width = 1.dp,
+                        color = colors.primary.copy(alpha = 0.45f),
+                        cornerRadius = 16.dp,
+                    )
+                } else Modifier
+            )
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1386,45 +1662,63 @@ private fun AppExtractSheetRow(app: AppExtractItem, onClick: () -> Unit) {
             Image(
                 bitmap = app.icon,
                 contentDescription = null,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(44.dp),
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .squircleSurface(color = colors.primary.copy(alpha = 0.12f), cornerRadius = 9.dp),
+                    .size(44.dp)
+                    .squircleSurface(color = colors.primary.copy(alpha = 0.12f), cornerRadius = 11.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Apps,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(22.dp),
                     tint = colors.primary,
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = app.label,
-                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp, lineHeight = 19.sp),
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp, lineHeight = 20.sp),
                 color = colors.onSurface,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = app.packageName,
-                style = MiuixTheme.textStyles.footnote1,
+                text = subtitle,
+                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = colors.onSurfaceVariantSummary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Icon(
-            imageVector = Icons.Rounded.Add,
-            contentDescription = null,
-            modifier = Modifier.size(19.dp),
-            tint = colors.primary,
-        )
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = stringResource(R.string.attachment_app_extract_selected),
+                    modifier = Modifier.size(14.dp),
+                    tint = colors.onPrimary,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .border(1.5.dp, colors.outline.copy(alpha = 0.35f), CircleShape),
+            )
+        }
     }
 }
 

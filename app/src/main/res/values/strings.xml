@@ -3774,7 +3774,7 @@
   <string name="attachment_app_extract_empty">No matching apps</string>
   <string name="attachment_app_extract_added">Added to input</string>
   <string name="attachment_loading">Loading…</string>
-  <string name="attachment_app_extract_summary">Extract info from an installed app</string>
+  <string name="attachment_app_extract_summary">Select an installed app and extract its APK</string>
   <string name="attachment_app_extract_menu_more">More app list actions</string>
   <string name="attachment_app_extract_menu_top">Back to top</string>
   <string name="attachment_app_extract_menu_refresh">Refresh list</string>
@@ -3788,4 +3788,12 @@
   <string name="attachment_reference_plugin_chip">Plugin: %1$s</string>
   <string name="attachment_reference_remove">Remove reference</string>
   <string name="attachment_goal_banner_placeholder">Goal mode is on. Your next input becomes the current goal, and the Agent keeps working until it is done.</string>
+  <string name="attachment_app_extract_sheet_title">Select an installed app</string>
+  <string name="attachment_app_extract_subtitle">%1$d apps · select one, then confirm to extract its APK</string>
+  <string name="attachment_app_extract_confirm">Confirm</string>
+  <string name="attachment_app_extract_cancel">Cancel</string>
+  <string name="attachment_app_extract_extracting">Extracting…</string>
+  <string name="attachment_app_extract_selected">Selected</string>
+  <string name="attachment_app_extract_success">Extracted the %1$s APK and attached it to the input</string>
+  <string name="attachment_app_extract_failed">Failed to extract APK: %1$s</string>
 </resources>
