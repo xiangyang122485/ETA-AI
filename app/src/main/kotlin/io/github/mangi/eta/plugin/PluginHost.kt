@@ -3422,8 +3422,9 @@ class PluginHost internal constructor(
                 }
                 ExtensionPoints.AGENT_CONTROLS.id -> {
                     val control = value as AgentControlContribution
-                    if (existing.any { (it as AgentControlContribution).id == control.id }) {
-                        throw PluginException("AGENT_CONTROL_DUPLICATE", "agent control ${control.id} is already contributed")
+                    val ownerControls = contributions[point]?.filter { it.first == ownerId }.orEmpty()
+                    if (ownerControls.any { (it.second as AgentControlContribution).id == control.id }) {
+                        throw PluginException("AGENT_CONTROL_DUPLICATE", "agent control ${control.id} is already contributed by $ownerId")
                     }
                 }
                 ExtensionPoints.AGENT_PRESETS.id -> {

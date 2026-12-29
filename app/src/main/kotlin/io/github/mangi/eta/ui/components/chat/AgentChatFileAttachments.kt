@@ -467,9 +467,6 @@ internal fun AgentAttachmentPickerButton(
                         }
                     },
                     onRunPluginItem = ::runPluginMenuItem,
-                    modifier = Modifier.onGloballyPositioned {
-                        measuredPopupHeightPx = it.size.height.toFloat()
-                    },
                 )
             }
         }
@@ -565,6 +562,7 @@ private fun PlusMenuMainPage(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(max = 360.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp),
