@@ -409,23 +409,26 @@ internal fun AgentChatInputBar(
                 .clickable { presetMenuExpanded = true }
                 .glassPopupAnchor(anchor = presetMenuAnchor, cornerRadius = 12.dp),
         ) {
-            TopLayer {
-                GlassTransformPopup(
-                    show = presetMenuExpanded,
-                    onDismissRequest = { presetMenuExpanded = false },
-                    anchor = presetMenuAnchor,
-                    backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
-                    sizing = GlassPopupSizing(maxWidth = 360.dp, safeMargin = 64.dp),
-                    anchorContent = { Text("Agent 预设 · ${agentPreset.name}") },
-                ) {
-                    io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
-                        GlassPopupItem(
-                            text = if (preset.id == agentPreset.id) "✓ ${preset.name}" else preset.name,
-                            onClick = {
-                                presetMenuExpanded = false
-                                onSelectAgentPreset(preset.id)
-                            },
-                        )
+            Text("Agent 预设 · ${agentPreset.name}")
+            if (presetMenuExpanded) {
+                TopLayer {
+                    GlassTransformPopup(
+                        show = true,
+                        onDismissRequest = { presetMenuExpanded = false },
+                        anchor = presetMenuAnchor,
+                        backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
+                        sizing = GlassPopupSizing(maxWidth = 360.dp, safeMargin = 64.dp),
+                        anchorContent = { Text("Agent 预设 · ${agentPreset.name}") },
+                    ) {
+                        io.github.mangi.eta.agent.model.AgentPresetCatalog.builtins.forEach { preset ->
+                            GlassPopupItem(
+                                text = if (preset.id == agentPreset.id) "✓ ${preset.name}" else preset.name,
+                                onClick = {
+                                    presetMenuExpanded = false
+                                    onSelectAgentPreset(preset.id)
+                                },
+                            )
+                        }
                     }
                 }
             }

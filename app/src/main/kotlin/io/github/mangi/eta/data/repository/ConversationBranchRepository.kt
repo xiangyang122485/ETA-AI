@@ -79,7 +79,6 @@ internal object ConversationBranchRepository {
         dao.insertConversations(listOf(ConversationEntity(
             id = branchId, title = title, thinkingEnabled = source.thinkingEnabled,
             reasoningEffort = source.reasoningEffort, modelId = source.modelId, roleId = source.roleId,
-            agentPresetId = source.agentPresetId,
             roleplayJson = source.roleplayJson,
             revisionsJson = if (source.roleplayJson.isBlank()) "" else json.encodeToString(remappedRoleplay),
             createdAt = now, updatedAt = now,

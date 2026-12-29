@@ -103,6 +103,9 @@ internal object AgentConversationStore {
         previous: Map<String, AgentConversationPersistence.Content>,
     ) {
         val appContext = context.applicationContext
+        current.forEach { (id, content) ->
+            if (content.isConversationLoaded) AgentPresetStore.set(appContext, id, content.agentPresetId)
+        }
         saveMutex.withLock {
             withContext(Dispatchers.IO) {
                 var phase = "read_metadata"
@@ -144,7 +147,6 @@ internal object AgentConversationStore {
                                     workflowStatesJson = if (id in stored) dao.workflowStatesJson(id) ?: "{}" else "{}",
                                     workflowId = state.workflowId,
                                     projectId = state.projectId,
-                                    agentPresetId = state.agentPresetId,
                                 )
                                 phase = "write_metadata"
                                 dao.insertConversations(listOf(row))
@@ -251,7 +253,7 @@ internal object AgentConversationStore {
                 input = "", isStreaming = false, thinkingEnabled = effort.enablesReasoning,
                 reasoningEffort = effort, modelId = conversation.modelId, roleId = conversation.roleId,
                 workflowId = conversation.workflowId,
-                agentPresetId = conversation.agentPresetId,
+                agentPresetId = AgentPresetStore.get(context, conversation.id),
                 isConversationLoaded = false,
                 conversationCharacterId = character?.id,
                 conversationCharacterName = character?.name, conversationCharacterAvatarPath = character?.avatarPath,
@@ -319,7 +321,7 @@ internal object AgentConversationStore {
                 modelId = conversation.modelId,
                 roleId = conversation.roleId,
                 workflowId = conversation.workflowId,
-                agentPresetId = conversation.agentPresetId,
+                agentPresetId = AgentPresetStore.get(context, conversationId),
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
             )

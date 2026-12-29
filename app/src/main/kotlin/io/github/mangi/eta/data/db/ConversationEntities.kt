@@ -34,8 +34,6 @@ internal data class ConversationEntity(
     @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     /** 所属项目 ID；null 表示独立历史对话。 */
     @ColumnInfo(name = "project_id") val projectId: String? = null,
-    /** 会话级 Agent 预设 id（标准/创造/聊天）。 */
-    @ColumnInfo(name = "agent_preset_id", defaultValue = "'standard'") val agentPresetId: String = "standard",
 )
 
 internal data class ConversationMetadata(
@@ -53,7 +51,6 @@ internal data class ConversationMetadata(
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
     @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
-    @ColumnInfo(name = "agent_preset_id") val agentPresetId: String = "standard",
 )
 
 /** 会话侧栏只读取定长预览，不读取上下文、角色卡与修订正文。 */
@@ -73,7 +70,6 @@ internal data class ConversationIndexRow(
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
     @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
-    @ColumnInfo(name = "agent_preset_id") val agentPresetId: String = "standard",
 )
 
 internal data class ConversationIdentity(

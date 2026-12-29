@@ -33,7 +33,7 @@ import org.json.JSONObject
         SubagentSessionEntity::class,
         TokenUsageEntity::class,
     ],
-    version = 45,
+    version = 44,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -99,7 +99,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_41_42,
                         MIGRATION_42_43,
                         MIGRATION_43_44,
-                        MIGRATION_44_45,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -539,11 +538,6 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 "CREATE INDEX IF NOT EXISTS `index_token_usage_ledger_timestamp_ms` " +
                     "ON `token_usage_ledger` (`timestamp_ms`)"
             )
-        }
-
-        /** 会话级 Agent 预设（标准/创造/聊天）。 */
-        internal val MIGRATION_44_45 = Migration(44, 45) { database ->
-            database.execSQL("ALTER TABLE conversations ADD COLUMN agent_preset_id TEXT NOT NULL DEFAULT 'standard'")
         }
 
         private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
