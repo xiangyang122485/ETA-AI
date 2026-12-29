@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.screens.usage
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,15 +11,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,16 +35,22 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.TokenUsageEntity
+import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.text.NumberFormat
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class TokenUsageTotals(
@@ -53,6 +68,7 @@ private data class TokenUsageTotals(
     val total: Int get() = input + output
     val speed: Double? get() = if (decodeMs > 0) decodeTokens * 1000.0 / decodeMs else null
     val averageTtftMs: Long? get() = if (ttftSteps > 0) ttftMs / ttftSteps else null
+    val cacheHitRate: Double? get() = if (input > 0) cached * 100.0 / input else null
 }
 
 private fun List<TokenUsageEntity>.totals(): TokenUsageTotals = TokenUsageTotals(
@@ -68,21 +84,89 @@ private fun List<TokenUsageEntity>.totals(): TokenUsageTotals = TokenUsageTotals
     ttftSteps = sumOf { it.ttftSteps },
 )
 
+private fun parseBudgetInput(text: String): Long? {
+    val normalized = text.trim().replace(",", "").replace("，", "").replace("_", "")
+    if (normalized.isEmpty()) return 0L
+    return normalized.toLongOrNull()?.takeIf { it >= 0L }
+}
+
 @Composable
 internal fun TokenUsageScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val rows by remember(context) {
         EtaDatabase.get(context.applicationContext).tokenUsageDao().observeAll()
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val todayKey = remember { LocalDate.now().toString() }
+    var budget by remember(context) { mutableStateOf(TokenUsageBudgetStore.load(context)) }
+    var showBudgetDialog by remember { mutableStateOf(false) }
+    var budgetError by remember { mutableStateOf(false) }
+    val dailyBudgetState = remember { TextFieldState() }
+    val monthlyBudgetState = remember { TextFieldState() }
+    val backdrop = currentGlassOverlayBackdrop()
+    var rangeDays by remember { mutableIntStateOf(7) }
+
+    val todayDate = LocalDate.now()
+    val todayKey = todayDate.toString()
+    val monthPrefix = todayDate.format(DateTimeFormatter.ofPattern("yyyy-MM"))
     val today = rows.filter { it.dayKey == todayKey }
+    val month = rows.filter { it.dayKey.startsWith(monthPrefix) }
     val todayTotals = today.totals()
+    val monthTotals = month.totals()
     val allTotals = rows.totals()
     val numberFormat = remember { NumberFormat.getIntegerInstance() }
 
     ScaffoldPage(
         title = stringResource(R.string.token_usage_title),
         onBack = onBack,
+        overlay = {
+            GlassDialog(
+                show = showBudgetDialog,
+                backdrop = backdrop,
+                title = stringResource(R.string.token_usage_budget_dialog_title),
+                onDismissRequest = { showBudgetDialog = false },
+            ) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassTextField(
+                        state = dailyBudgetState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        label = stringResource(R.string.token_usage_budget_daily_hint),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    GlassTextField(
+                        state = monthlyBudgetState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        label = stringResource(R.string.token_usage_budget_monthly_hint),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (budgetError) {
+                        Text(
+                            text = stringResource(R.string.token_usage_budget_invalid),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.error,
+                        )
+                    }
+                    DialogActions(
+                        modifier = Modifier.padding(top = 8.dp),
+                        confirmText = stringResource(R.string.action_save),
+                        onCancel = { showBudgetDialog = false },
+                        onConfirm = {
+                            val daily = parseBudgetInput(dailyBudgetState.text.toString())
+                            val monthly = parseBudgetInput(monthlyBudgetState.text.toString())
+                            if (daily == null || monthly == null) {
+                                budgetError = true
+                            } else {
+                                val next = TokenUsageBudget(daily, monthly)
+                                budget = next
+                                TokenUsageBudgetStore.save(context, next)
+                                budgetError = false
+                                showBudgetDialog = false
+                            }
+                        },
+                    )
+                }
+            }
+        },
     ) {
         if (rows.isEmpty()) {
             item(key = "token_usage_empty") {
@@ -122,6 +206,12 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                         )
                         SummaryBlock(
                             modifier = Modifier.weight(1f),
+                            label = stringResource(R.string.token_usage_month),
+                            value = numberFormat.format(monthTotals.total),
+                            detail = stringResource(R.string.token_usage_requests, monthTotals.requests),
+                        )
+                        SummaryBlock(
+                            modifier = Modifier.weight(1f),
                             label = stringResource(R.string.token_usage_total),
                             value = numberFormat.format(allTotals.total),
                             detail = stringResource(R.string.token_usage_requests, allTotals.requests),
@@ -137,6 +227,25 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        allTotals.cacheHitRate?.let { rate ->
+                            Text(
+                                text = stringResource(R.string.token_usage_cache_hit, rate),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        if (allTotals.reasoning > 0) {
+                            Text(
+                                text = stringResource(R.string.token_usage_reasoning, numberFormat.format(allTotals.reasoning)),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -160,6 +269,73 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
             }
         }
 
+        item(key = "token_usage_budget") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.token_usage_budget),
+                            style = MiuixTheme.textStyles.title4,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(R.string.token_usage_budget_settings),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    dailyBudgetState.setTextAndPlaceCursorAtEnd(
+                                        budget.dailyTokens.takeIf { it > 0L }?.toString().orEmpty(),
+                                    )
+                                    monthlyBudgetState.setTextAndPlaceCursorAtEnd(
+                                        budget.monthlyTokens.takeIf { it > 0L }?.toString().orEmpty(),
+                                    )
+                                    budgetError = false
+                                    showBudgetDialog = true
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (!budget.hasAny) {
+                        Text(
+                            text = stringResource(R.string.token_usage_budget_unset),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    if (budget.dailyTokens > 0L) {
+                        BudgetProgressRow(
+                            label = stringResource(R.string.token_usage_budget_daily),
+                            used = todayTotals.total.toLong(),
+                            limit = budget.dailyTokens,
+                            numberFormat = numberFormat,
+                        )
+                    }
+                    if (budget.monthlyTokens > 0L) {
+                        BudgetProgressRow(
+                            label = stringResource(R.string.token_usage_budget_monthly),
+                            used = monthTotals.total.toLong(),
+                            limit = budget.monthlyTokens,
+                            numberFormat = numberFormat,
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "token_usage_days") {
             Card(
                 modifier = Modifier
@@ -170,15 +346,19 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.token_usage_last_7_days),
-                        style = MiuixTheme.textStyles.title4,
-                        fontWeight = FontWeight.Medium,
-                        color = MiuixTheme.colorScheme.onSurface,
+                    GlassSegmentedTabRow(
+                        tabs = listOf(
+                            stringResource(R.string.token_usage_range_7),
+                            stringResource(R.string.token_usage_range_30),
+                        ),
+                        selectedIndex = if (rangeDays == 7) 0 else 1,
+                        onSelect = { rangeDays = if (it == 0) 7 else 30 },
+                        backdrop = backdrop ?: rememberLayerBackdrop(),
+                        surfaceAlpha = 0f,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    val todayDate = LocalDate.now()
-                    val days = remember(rows, todayDate) {
-                        (6 downTo 0).map { offset ->
+                    val days = remember(rows, todayDate, rangeDays) {
+                        ((rangeDays - 1) downTo 0).map { offset ->
                             val date = todayDate.minusDays(offset.toLong())
                             val key = date.toString()
                             date to rows.filter { it.dayKey == key }.sumOf { it.totalTokens }
@@ -190,17 +370,17 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(132.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (rangeDays > 7) 2.dp else 6.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        days.forEach { (date, value) ->
+                        days.forEachIndexed { index, (date, value) ->
                             Column(
                                 modifier = Modifier.weight(1f),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = if (value > 0) formatCompactTokens(value) else "",
+                                    text = if (value > 0 && (rangeDays <= 7 || value == maxValue)) formatCompactTokens(value) else "",
                                     style = MiuixTheme.textStyles.footnote2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     maxLines = 1,
@@ -208,7 +388,7 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                                 val barHeight = (value.toFloat() / maxValue * 76f).coerceAtLeast(if (value > 0) 4f else 2f)
                                 Box(
                                     modifier = Modifier
-                                        .width(18.dp)
+                                        .width(if (rangeDays > 7) 6.dp else 18.dp)
                                         .height(barHeight.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(
@@ -216,8 +396,9 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                                             else MiuixTheme.colorScheme.surfaceContainerHigh
                                         ),
                                 )
+                                val showLabel = rangeDays <= 7 || index % 5 == 4 || index == days.lastIndex
                                 Text(
-                                    text = date.format(dayFormatter),
+                                    text = if (showLabel) date.format(dayFormatter) else "",
                                     style = MiuixTheme.textStyles.footnote2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     maxLines = 1,
@@ -249,16 +430,63 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                         if (provider.isBlank()) model else "$provider · $model"
                     }.entries.sortedByDescending { it.value.sumOf(TokenUsageEntity::totalTokens) }
                 }
+                val grandTotal = allTotals.total.coerceAtLeast(1)
                 grouped.forEach { (label, entries) ->
                     val totals = entries.totals()
-                    BasicComponent(
-                        title = label,
-                        summary = stringResource(
-                            R.string.token_usage_model_summary,
-                            totals.requests,
-                            numberFormat.format(totals.total),
-                        ),
-                    )
+                    val share = totals.total * 100.0 / grandTotal
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MiuixTheme.textStyles.body1,
+                                color = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.token_usage_model_share,
+                                    share,
+                                    formatCompactTokens(totals.total),
+                                ),
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                        ) {
+                            if (share > 0.0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth((share / 100.0).toFloat().coerceIn(0f, 1f))
+                                        .height(4.dp)
+                                        .background(MiuixTheme.colorScheme.primary),
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.token_usage_model_summary,
+                                totals.requests,
+                                numberFormat.format(totals.total),
+                            ),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
                 }
             }
         }
@@ -276,7 +504,7 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                     fontWeight = FontWeight.Medium,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
-                rows.take(30).forEach { row ->
+                rows.take(50).forEach { row ->
                     val kindLabel = when (row.requestKind) {
                         AgentTokenUsage.REQUEST_KIND_COMPACTION -> stringResource(R.string.token_usage_request_compaction)
                         else -> stringResource(R.string.token_usage_request_chat)
@@ -301,6 +529,73 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
 }
 
 @Composable
+private fun BudgetProgressRow(
+    label: String,
+    used: Long,
+    limit: Long,
+    numberFormat: NumberFormat,
+) {
+    val ratio = if (limit > 0L) (used.toDouble() / limit.toDouble()).coerceIn(0.0, 1.0) else 0.0
+    val percent = if (limit > 0L) (used * 100.0 / limit).toInt() else 0
+    val exceeded = used > limit
+    val nearLimit = used * 100.0 / limit.coerceAtLeast(1L) >= 80.0
+    val barColor = when {
+        exceeded -> MiuixTheme.colorScheme.error
+        nearLimit -> MiuixTheme.colorScheme.primary
+        else -> MiuixTheme.colorScheme.primary
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = label,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(
+                    R.string.token_usage_budget_progress,
+                    numberFormat.format(used),
+                    numberFormat.format(limit),
+                    percent,
+                ),
+                style = MiuixTheme.textStyles.body2,
+                color = if (exceeded) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurface,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            if (ratio > 0.0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(ratio.toFloat())
+                        .height(6.dp)
+                        .background(barColor),
+                )
+            }
+        }
+        Text(
+            text = if (exceeded) {
+                stringResource(R.string.token_usage_budget_exceeded, numberFormat.format(used - limit))
+            } else {
+                stringResource(R.string.token_usage_budget_remaining, numberFormat.format(limit - used))
+            },
+            style = MiuixTheme.textStyles.footnote2,
+            color = if (exceeded) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
 private fun SummaryBlock(
     label: String,
     value: String,
@@ -318,7 +613,7 @@ private fun SummaryBlock(
         )
         Text(
             text = value,
-            style = MiuixTheme.textStyles.title2,
+            style = MiuixTheme.textStyles.title4,
             fontWeight = FontWeight.SemiBold,
             color = MiuixTheme.colorScheme.onSurface,
             maxLines = 1,

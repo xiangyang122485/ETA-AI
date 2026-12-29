@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
@@ -127,6 +128,11 @@ internal fun ConversationInfoPane(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            val contextRatio = if (usage.contextTokens != null && usage.contextWindow != null && usage.contextWindow > 0) {
+                (usage.contextTokens.toFloat() / usage.contextWindow.toFloat()).coerceIn(0f, 1f)
+            } else {
+                null
+            }
             if (selectedTab == 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -155,47 +161,108 @@ internal fun ConversationInfoPane(
                         }
                     }
                 }
-                AgentPresetInfoCard(agentPreset, onSelectAgentPreset, surfaceRevision)
-                InfoCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatValue(stats.turns.toString(), stringResource(R.string.conversation_info_turns), Modifier.weight(1f))
-                            StatValue(stats.steps.toString(), stringResource(R.string.conversation_info_steps), Modifier.weight(1f))
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatValue(if (stats.hasTokenUsage) "${stats.totalTokens}" else "—", stringResource(R.string.conversation_info_token_usage), Modifier.weight(1f))
-                            StatValue(
-                                if (stats.decodeMs > 0 && stats.decodeTokens > 0) "${(stats.decodeTokens * 1000.0 / stats.decodeMs).toInt()} tok/s" else "—",
-                                stringResource(R.string.conversation_info_output_speed),
-                                Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    HorizontalDivider()
-                    val contextLabel = if (usage.contextTokens != null && usage.contextWindow != null && usage.contextWindow > 0) {
-                        "${usage.contextTokens} / ${usage.contextWindow}"
-                    } else {
-                        "—"
-                    }
-                    InfoStackedRow(stringResource(R.string.ui_contextual_usage_d12810), contextLabel)
-                    HorizontalDivider()
-                    InfoStackedRow(stringResource(R.string.conversation_info_status), if (isStreaming) stringResource(R.string.chat_queue_interrupting) else stringResource(R.string.conversation_info_idle))
-                    HorizontalDivider()
-                    InfoModelRow(
-                        label = stringResource(R.string.conversation_dock_models),
-                        value = model?.displayName ?: stringResource(R.string.conversation_model_unconfigured),
-                        onClick = onOpenModels,
-                    )
-                }
-                if (!sessionId.isNullOrBlank()) {
-                    DshGoSessionActionsSection(ownerId = "dshgo-chat-ui", sessionId = sessionId)
-                }
-                // 插件 uiPages 同时渲染到信息页与拓展页：信息面板和插件面板都可被插件自定义。
-                pages.forEach { page ->
+
+                PaneSection(stringResource(R.string.conversation_info_section_session)) {
                     InfoCard {
-                        Text(page.title, style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(bottom = 8.dp))
-                        page.resolvedSections().forEach { section ->
-                            ExtensionSection(section, onRunFeature)
+                        AgentPresetInfoRow(agentPreset, onSelectAgentPreset, surfaceRevision)
+                        HorizontalDivider()
+                        InfoModelRow(
+                            label = stringResource(R.string.conversation_dock_models),
+                            value = model?.displayName ?: stringResource(R.string.conversation_model_unconfigured),
+                            onClick = onOpenModels,
+                        )
+                        HorizontalDivider()
+                        InfoRow(
+                            label = stringResource(R.string.conversation_info_status),
+                            value = if (isStreaming) stringResource(R.string.chat_queue_interrupting) else stringResource(R.string.conversation_info_idle),
+                        )
+                    }
+                }
+
+                PaneSection(stringResource(R.string.conversation_info_section_usage)) {
+                    InfoCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                StatValue(stats.turns.toString(), stringResource(R.string.conversation_info_turns), Modifier.weight(1f))
+                                StatValue(stats.steps.toString(), stringResource(R.string.conversation_info_steps), Modifier.weight(1f))
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                StatValue(if (stats.hasTokenUsage) "${stats.totalTokens}" else "—", stringResource(R.string.conversation_info_token_usage), Modifier.weight(1f))
+                                StatValue(
+                                    if (stats.decodeMs > 0 && stats.decodeTokens > 0) "${(stats.decodeTokens * 1000.0 / stats.decodeMs).toInt()} tok/s" else "—",
+                                    stringResource(R.string.conversation_info_output_speed),
+                                    Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ui_contextual_usage_d12810),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (usage.contextTokens != null && usage.contextWindow != null && usage.contextWindow > 0) {
+                                        "${usage.contextTokens} / ${usage.contextWindow} · ${(contextRatio!! * 100).toInt()}%"
+                                    } else {
+                                        "—"
+                                    },
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                            }
+                            if (contextRatio != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(MiuixTheme.colorScheme.surfaceContainerHigh),
+                                ) {
+                                    if (contextRatio > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(contextRatio)
+                                                .height(6.dp)
+                                                .background(MiuixTheme.colorScheme.primary),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (!sessionId.isNullOrBlank()) {
+                    PaneSection(stringResource(R.string.conversation_info_section_session_actions)) {
+                        DshGoSessionActionsSection(ownerId = "dshgo-chat-ui", sessionId = sessionId)
+                    }
+                }
+
+                // 插件 uiPages/features 同时渲染到信息页与拓展页：信息面板和插件面板都可被插件自定义。
+                if (pages.isNotEmpty() || features.isNotEmpty()) {
+                    PaneSection(stringResource(R.string.conversation_info_section_plugins)) {
+                        pages.forEach { page ->
+                            InfoCard {
+                                Text(page.title, style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(bottom = 8.dp))
+                                page.resolvedSections().forEach { section ->
+                                    ExtensionSection(section, onRunFeature)
+                                }
+                            }
+                        }
+                        features.forEach { feature ->
+                            InfoCard {
+                                Text(feature.title, style = MiuixTheme.textStyles.title3)
+                                if (feature.description.isNotBlank()) Text(feature.description, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                Text(stringResource(R.string.conversation_extension_run), color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable { onRunFeature(feature.id) }.padding(top = 8.dp))
+                            }
                         }
                     }
                 }
@@ -205,44 +272,50 @@ internal fun ConversationInfoPane(
                     Text(stringResource(R.string.conversation_extensions_empty), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
                 if (workflows.isNotEmpty()) {
-                    InfoCard {
-                        Text(stringResource(R.string.conversation_info_workflows), style = MiuixTheme.textStyles.title3)
-                        workflows.forEach { workflow ->
-                            InfoRow(
-                                workflow.workflowId,
-                                if (selectedWorkflowId == "${workflow.ownerId}/${workflow.workflowId}" || selectedWorkflowId == workflow.workflowId) {
-                                    stringResource(R.string.conversation_info_selected)
-                                } else {
-                                    workflow.ownerId
-                                },
-                            )
+                    PaneSection(stringResource(R.string.conversation_info_workflows)) {
+                        InfoCard {
+                            workflows.forEach { workflow ->
+                                InfoRow(
+                                    workflow.workflowId,
+                                    if (selectedWorkflowId == "${workflow.ownerId}/${workflow.workflowId}" || selectedWorkflowId == workflow.workflowId) {
+                                        stringResource(R.string.conversation_info_selected)
+                                    } else {
+                                        workflow.ownerId
+                                    },
+                                )
+                            }
                         }
                     }
                 }
                 if (contextSources.isNotEmpty()) {
-                    InfoCard {
-                        Text(stringResource(R.string.conversation_info_context_sources), style = MiuixTheme.textStyles.title3)
-                        contextSources.forEach { source ->
-                            InfoRow(
-                                source.title,
-                                if (selectedContextSource == source) stringResource(R.string.conversation_info_selected) else source.ownerId,
-                            )
+                    PaneSection(stringResource(R.string.conversation_info_context_sources)) {
+                        InfoCard {
+                            contextSources.forEach { source ->
+                                InfoRow(
+                                    source.title,
+                                    if (selectedContextSource == source) stringResource(R.string.conversation_info_selected) else source.ownerId,
+                                )
+                            }
                         }
                     }
                 }
-                pages.forEach { page ->
-                    InfoCard {
-                        Text(page.title, style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(bottom = 8.dp))
-                        page.resolvedSections().forEach { section ->
-                            ExtensionSection(section, onRunFeature)
+                if (pages.isNotEmpty() || features.isNotEmpty()) {
+                    PaneSection(stringResource(R.string.conversation_info_section_plugins)) {
+                        pages.forEach { page ->
+                            InfoCard {
+                                Text(page.title, style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(bottom = 8.dp))
+                                page.resolvedSections().forEach { section ->
+                                    ExtensionSection(section, onRunFeature)
+                                }
+                            }
                         }
-                    }
-                }
-                features.forEach { feature ->
-                    InfoCard {
-                        Text(feature.title, style = MiuixTheme.textStyles.title3)
-                        if (feature.description.isNotBlank()) Text(feature.description, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        Text(stringResource(R.string.conversation_extension_run), color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable { onRunFeature(feature.id) }.padding(top = 8.dp))
+                        features.forEach { feature ->
+                            InfoCard {
+                                Text(feature.title, style = MiuixTheme.textStyles.title3)
+                                if (feature.description.isNotBlank()) Text(feature.description, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                Text(stringResource(R.string.conversation_extension_run), color = MiuixTheme.colorScheme.primary, modifier = Modifier.clickable { onRunFeature(feature.id) }.padding(top = 8.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -251,7 +324,7 @@ internal fun ConversationInfoPane(
 }
 
 @Composable
-private fun AgentPresetInfoCard(
+private fun AgentPresetInfoRow(
     agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile?,
     onSelectAgentPreset: (String) -> Unit,
     surfaceRevision: Long,
@@ -279,34 +352,32 @@ private fun AgentPresetInfoCard(
             }
         }
     }
-    InfoCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .glassPopupAnchorRow(anchor)
-                .onGloballyPositioned { rowBounds = it.boundsInWindow() }
-                .clickable(role = Role.DropdownList) {
-                    if (!expanded) present.value = true
-                    expanded = !expanded
-                }
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Agent 预设",
-                style = MiuixTheme.textStyles.body1,
-                color = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = current.name,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Row(modifier = Modifier.glassPopupAnchorValue(anchor)) {
-                DropdownArrowEndAction(actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPopupAnchorRow(anchor)
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+            .clickable(role = Role.DropdownList) {
+                if (!expanded) present.value = true
+                expanded = !expanded
             }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Agent 预设",
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = current.name,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Row(modifier = Modifier.glassPopupAnchorValue(anchor)) {
+            DropdownArrowEndAction(actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions)
         }
     }
     val popupBody: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
@@ -387,6 +458,22 @@ private fun AgentPresetInfoCard(
         ) {
             Box(modifier = Modifier.fillMaxSize(), content = popupBody)
         }
+    }
+}
+
+@Composable
+private fun PaneSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+        content()
     }
 }
 

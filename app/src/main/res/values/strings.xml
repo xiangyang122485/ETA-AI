@@ -3523,6 +3523,28 @@
   <string name="token_usage_recent_summary">%1$s · %2$s · %3$s tokens</string>
   <string name="token_usage_request_chat">Chat</string>
   <string name="token_usage_request_compaction">Context compaction</string>
+  <string name="token_usage_model_share">%1$.1f%% · %2$s tokens</string>
+  <string name="token_usage_range_30">Last 30 days</string>
+  <string name="token_usage_range_7">Last 7 days</string>
+  <string name="token_usage_reasoning">Reasoning %1$s tokens</string>
+  <string name="token_usage_cache_hit">Cache hit %1$.1f%%</string>
+  <string name="token_usage_budget_invalid">Enter a non-negative integer</string>
+  <string name="token_usage_budget_monthly_hint">Monthly token budget (blank = unlimited)</string>
+  <string name="token_usage_budget_daily_hint">Daily token budget (blank = unlimited)</string>
+  <string name="token_usage_budget_dialog_title">Set token budget</string>
+  <string name="token_usage_budget_exceeded">Over by %1$s</string>
+  <string name="token_usage_budget_remaining">Remaining %1$s</string>
+  <string name="token_usage_budget_progress">%1$s / %2$s · %3$d%%</string>
+  <string name="token_usage_budget_monthly">Monthly budget</string>
+  <string name="token_usage_budget_daily">Daily budget</string>
+  <string name="token_usage_budget_unset">No budget set. Tap Set to add daily or monthly token limits.</string>
+  <string name="token_usage_budget_settings">Set</string>
+  <string name="token_usage_budget">Budget</string>
+  <string name="token_usage_month">This month</string>
+  <string name="conversation_info_section_plugins">Plugin content</string>
+  <string name="conversation_info_section_session_actions">Session actions</string>
+  <string name="conversation_info_section_usage">Usage</string>
+  <string name="conversation_info_section_session">Session settings</string>
   <string name="doctor_title">Doctor</string>
   <string name="doctor_entry_summary">Inspect crashes, export diagnostic logs, and enable plugin safe mode</string>
   <string name="doctor_section_status">Self-rescue tools</string>
