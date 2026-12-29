@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -284,6 +286,7 @@ private data class AppExtractItem(
     val versionName: String,
     val sizeBytes: Long,
     val icon: ImageBitmap?,
+    val isSystemApp: Boolean = false,
 )
 
 @Composable
@@ -1576,45 +1579,67 @@ private fun extractInstalledApk(context: Context, item: AppExtractItem): String 
 
 private suspend fun loadExtractApps(context: Context, showSystemApps: Boolean): List<AppExtractItem> =
     withContext(Dispatchers.IO) {
-        runCatching {
-            val pm = context.packageManager
-            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            @Suppress("DEPRECATION")
-            val activities = pm.queryIntentActivities(launcherIntent, 0)
-            val result = LinkedHashMap<String, AppExtractItem>()
-            activities.forEach { resolve ->
-                val info = resolve.activityInfo?.applicationInfo ?: return@forEach
-                if (!showSystemApps && (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@forEach
-                val pkg = info.packageName
-                if (pkg in result) return@forEach
-                val label = runCatching { resolve.loadLabel(pm).toString().trim() }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()?.takeIf { it.isNotBlank() }
-                    ?: pkg
-                val pkgInfo = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
-                val version = pkgInfo?.versionName?.takeIf { it.isNotBlank() }.orEmpty()
-                val source = File(info.sourceDir.orEmpty())
-                val size = if (source.isFile && source.canRead()) source.length() else 0L
-                val icon = runCatching { resolve.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-                    ?: runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-                result[pkg] = AppExtractItem(label, pkg, version, size, icon)
+        val pm = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launcherResolves = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
             }
-            if (showSystemApps) {
-                runCatching { pm.getInstalledApplications(0) }.getOrNull()?.forEach { info ->
-                    val pkg = info.packageName
-                    if (pkg in result) return@forEach
-                    val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()
-                        ?.takeIf { it.isNotBlank() } ?: pkg
-                    val pkgInfo = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
-                    val version = pkgInfo?.versionName?.takeIf { it.isNotBlank() }.orEmpty()
-                    val source = File(info.sourceDir.orEmpty())
-                    val size = if (source.isFile && source.canRead()) source.length() else 0L
-                    val icon = runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-                    result[pkg] = AppExtractItem(label, pkg, version, size, icon)
+        }.getOrNull().orEmpty()
+        val launcherByPackage = LinkedHashMap<String, ResolveInfo>()
+        launcherResolves.forEach { resolve ->
+            val pkg = resolve.activityInfo?.applicationInfo?.packageName ?: return@forEach
+            launcherByPackage.putIfAbsent(pkg, resolve)
+        }
+
+        val installedInfos = if (showSystemApps) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstalledApplications(0)
                 }
-            }
-            result.values.sortedBy { it.label.lowercase() }
-        }.getOrElse { emptyList() }
+            }.getOrNull().orEmpty()
+        } else {
+            emptyList()
+        }
+
+        val allInfos = LinkedHashMap<String, ApplicationInfo>()
+        installedInfos.forEach { info -> allInfos[info.packageName] = info }
+        launcherByPackage.forEach { (pkg, resolve) ->
+            val info = resolve.activityInfo?.applicationInfo ?: return@forEach
+            allInfos.putIfAbsent(pkg, info)
+        }
+
+        allInfos.mapNotNull { (pkg, info) ->
+            val resolve = launcherByPackage[pkg]
+            val isSystem = info.flags and (
+                ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                ) != 0
+            if (!showSystemApps && (isSystem || resolve == null)) return@mapNotNull null
+            val label = runCatching { resolve?.loadLabel(pm)?.toString()?.trim() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: runCatching { info.loadLabel(pm).toString().trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: pkg
+            val pkgInfo = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
+            val version = pkgInfo?.versionName?.takeIf { it.isNotBlank() }.orEmpty()
+            val source = File(info.sourceDir.orEmpty())
+            val size = if (source.isFile && source.canRead()) source.length() else 0L
+            val icon = runCatching { resolve?.loadIcon(pm)?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull()
+                ?: runCatching { info.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+            AppExtractItem(label, pkg, version, size, icon, isSystemApp = isSystem)
+        }.sortedWith(
+            if (showSystemApps) {
+                compareByDescending<AppExtractItem> { it.isSystemApp }
+                    .thenBy { it.label.lowercase() }
+            } else {
+                compareBy { it.label.lowercase() }
+            },
+        )
     }
 
 @Composable
@@ -1636,7 +1661,11 @@ private fun AppExtractSheetRow(
         animationSpec = tween(120),
         label = "appExtractRowFill",
     )
+    val systemTag = stringResource(R.string.attachment_app_extract_system_tag)
     val subtitle = buildString {
+        if (app.isSystemApp) {
+            append(systemTag).append(" · ")
+        }
         append(app.packageName)
         if (app.versionName.isNotBlank()) append(" · v").append(app.versionName)
         if (app.sizeBytes > 0L) {

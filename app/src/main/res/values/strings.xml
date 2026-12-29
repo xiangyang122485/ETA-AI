@@ -3790,6 +3790,7 @@
   <string name="attachment_goal_banner_placeholder">Goal mode is on. Your next input becomes the current goal, and the Agent keeps working until it is done.</string>
   <string name="attachment_app_extract_sheet_title">Select an installed app</string>
   <string name="attachment_app_extract_subtitle">%1$d apps · select one, then confirm to extract its APK</string>
+  <string name="attachment_app_extract_system_tag">System</string>
   <string name="attachment_app_extract_confirm">Confirm</string>
   <string name="attachment_app_extract_cancel">Cancel</string>
   <string name="attachment_app_extract_extracting">Extracting…</string>

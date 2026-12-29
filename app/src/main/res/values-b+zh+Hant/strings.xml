@@ -3733,6 +3733,7 @@
   <string name="attachment_goal_banner_placeholder">目標模式已開啟：下一條輸入將成為目前目標，Agent 會持續工作直到完成。</string>
   <string name="attachment_app_extract_sheet_title">選擇已安裝應用</string>
   <string name="attachment_app_extract_subtitle">共 %1$d 個，點選後點確定上傳其 APK</string>
+  <string name="attachment_app_extract_system_tag">系統</string>
   <string name="attachment_app_extract_confirm">確定</string>
   <string name="attachment_app_extract_cancel">取消</string>
   <string name="attachment_app_extract_extracting">提取中…</string>
