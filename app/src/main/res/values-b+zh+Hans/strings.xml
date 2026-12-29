@@ -3773,4 +3773,13 @@
   <string name="attachment_app_extract_selected">已选中</string>
   <string name="attachment_app_extract_success">已提取 %1$s 的 APK 并附加到输入框</string>
   <string name="attachment_app_extract_failed">提取 APK 失败：%1$s</string>
+  <string name="reasoning_effort_popup_title">思考强度</string>
+  <string name="reasoning_effort_desc_off">不启用思考，直接回答。</string>
+  <string name="reasoning_effort_desc_default">使用模型自身的推理设置。</string>
+  <string name="reasoning_effort_desc_minimal">用尽可能少的思考快速作答。</string>
+  <string name="reasoning_effort_desc_low">用较少的思考量作答。</string>
+  <string name="reasoning_effort_desc_medium">在思考深度和响应速度之间保持平衡。</string>
+  <string name="reasoning_effort_desc_high">更深入地推理后再作答。</string>
+  <string name="reasoning_effort_desc_xhigh">用更高的思考强度处理复杂问题。</string>
+  <string name="reasoning_effort_desc_max">使用最高思考强度，适合最困难的问题。</string>
 </resources>

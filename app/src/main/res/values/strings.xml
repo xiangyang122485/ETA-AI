@@ -3801,4 +3801,13 @@
   <string name="attachment_app_extract_selected">Selected</string>
   <string name="attachment_app_extract_success">Extracted the %1$s APK and attached it to the input</string>
   <string name="attachment_app_extract_failed">Failed to extract APK: %1$s</string>
+  <string name="reasoning_effort_popup_title">Thinking effort</string>
+  <string name="reasoning_effort_desc_off">Disables thinking and answers directly.</string>
+  <string name="reasoning_effort_desc_default">Uses the model’s own reasoning settings.</string>
+  <string name="reasoning_effort_desc_minimal">Uses as little thinking as possible.</string>
+  <string name="reasoning_effort_desc_low">Thinks briefly before answering.</string>
+  <string name="reasoning_effort_desc_medium">Balances reasoning depth and response speed.</string>
+  <string name="reasoning_effort_desc_high">Reasons more deeply before answering.</string>
+  <string name="reasoning_effort_desc_xhigh">Uses extra-high reasoning for complex problems.</string>
+  <string name="reasoning_effort_desc_max">Uses maximum reasoning for the hardest problems.</string>
 </resources>

@@ -93,6 +93,7 @@ import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.reasoningEffortLabelRes
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
@@ -329,11 +330,11 @@ private fun SettingsPageContent(
             .orEmpty()
     }
     val providerDefaultLabel = stringResource(R.string.conversation_title_settings_reasoning_provider_default)
-    val effortLabels = remember(effortOptions, providerDefaultLabel) {
+    val effortLabels = remember(effortOptions, providerDefaultLabel, context) {
         effortOptions.map { effort ->
             when (effort) {
                 ReasoningEffort.DEFAULT -> providerDefaultLabel
-                else -> effort.displayName
+                else -> context.getString(reasoningEffortLabelRes(effort))
             }
         }
     }

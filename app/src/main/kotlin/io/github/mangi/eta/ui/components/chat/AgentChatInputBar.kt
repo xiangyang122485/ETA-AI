@@ -31,11 +31,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,6 +97,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -118,6 +121,8 @@ import io.github.mangi.eta.ui.components.SpeechDictationButton
 import io.github.mangi.eta.ui.components.SpeechInputFeedback
 import io.github.mangi.eta.ui.components.rememberSpeechInput
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -150,11 +155,13 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import io.github.mangi.eta.ui.components.reasoningEffortDescription
 import io.github.mangi.eta.ui.components.reasoningEffortLabel
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.platform.LocalDensity
 import top.yukonga.miuix.kmp.basic.ListPopupDefaults
 import androidx.compose.foundation.layout.statusBars
+import kotlin.math.roundToInt
 
 private val SendButtonVisualSize = ChatInputActionIconSize
 private val SendIconSize = 16.dp
@@ -1318,8 +1325,13 @@ private fun ThinkingEffortChip(
                     anchor = popupAnchor,
                     backdrop = overlayBackdrop,
                     gap = popupLayout.gap,
-                    sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
+                    sizing = GlassPopupSizing(
+                        minWidth = 300.dp,
+                        maxWidth = 324.dp,
+                        maxHeight = popupLayout.maxHeight,
+                    ),
                     onMeasured = { measuredPopupHeightPx = it.height },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     anchorContent = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1334,17 +1346,84 @@ private fun ThinkingEffortChip(
                         }
                     },
                 ) {
-                    options.forEach { option ->
-                        GlassPopupItem(
-                            text = option.displayName,
-                            selected = option == effort,
-                            onClick = {
-                                showPopup = false
-                                onEffortChange(option)
-                            },
-                        )
-                    }
+                    ThinkingEffortSliderContent(
+                        effort = effort,
+                        options = options,
+                        onEffortChange = onEffortChange,
+                    )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 思考强度线性滑层内容：标题、当前档位说明和离散档位滑杆。
+ * 外层沿用 [ThinkingEffortChip] 的 GlassTransformPopup，跟随思考胶囊做原生锚点形变展开/收起。
+ */
+@Composable
+private fun ThinkingEffortSliderContent(
+    effort: ReasoningEffort,
+    options: List<ReasoningEffort>,
+    onEffortChange: (ReasoningEffort) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val selectedIndex = options.indexOf(effort).coerceIn(options.indices)
+    val selected = options[selectedIndex]
+    var sliderValue by remember(options) { mutableFloatStateOf(selectedIndex.toFloat()) }
+    LaunchedEffect(effort, options) {
+        val index = options.indexOf(effort)
+        if (index >= 0) sliderValue = index.toFloat()
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.reasoning_effort_popup_title),
+            style = MiuixTheme.textStyles.title4.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceContainerHigh)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Text(
+                text = reasoningEffortLabel(selected),
+                style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = reasoningEffortDescription(selected),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            if (options.size > 1) {
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { raw ->
+                        val index = raw.roundToInt().coerceIn(options.indices)
+                        sliderValue = index.toFloat()
+                        val picked = options[index]
+                        if (picked != effort) onEffortChange(picked)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    valueRange = 0f..options.lastIndex.toFloat(),
+                    steps = (options.size - 2).coerceAtLeast(0),
+                    showKeyPoints = true,
+                    keyPoints = options.indices.map { it.toFloat() },
+                    magnetThreshold = 0.08f,
+                    hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                )
             }
         }
     }

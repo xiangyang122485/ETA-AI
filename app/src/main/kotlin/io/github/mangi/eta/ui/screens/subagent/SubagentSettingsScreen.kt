@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -53,6 +54,7 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.TopBarActionButton
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.reasoningEffortLabelRes
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -155,12 +157,13 @@ internal fun SubagentSettingsScreen(
     }
     val followDefaultEffortLabel = stringResource(R.string.subagent_settings_reasoning_follow_default)
     val autoEffortLabel = stringResource(R.string.subagent_i18n_reasoning_auto)
-    val effortLabels = remember(effortOptions, followDefaultEffortLabel, autoEffortLabel) {
+    val effortLabelContext = LocalContext.current
+    val effortLabels = remember(effortOptions, followDefaultEffortLabel, autoEffortLabel, effortLabelContext) {
         effortOptions.map { effort ->
             when (effort) {
                 null -> followDefaultEffortLabel
                 ReasoningEffort.DEFAULT -> autoEffortLabel
-                else -> effort.displayName
+                else -> effortLabelContext.getString(reasoningEffortLabelRes(effort))
             }
         }
     }

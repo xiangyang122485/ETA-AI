@@ -73,6 +73,7 @@ import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.ui.components.TopBarActionButton
 import io.github.mangi.eta.ui.screens.subagent.ConversationRolePickerSheet
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.reasoningEffortLabelRes
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -265,7 +266,7 @@ internal fun ScheduledTaskEditorScreen(
         when (effort) {
             null -> stringResource(R.string.scheduled_effort_follow_default)
             ReasoningEffort.DEFAULT -> stringResource(R.string.scheduled_effort_model_default)
-            else -> effort.displayName
+            else -> context.getString(reasoningEffortLabelRes(effort))
         }
     }
     val selectedEffortIndex = remember(effortOptions, selectedReasoningEffort) {

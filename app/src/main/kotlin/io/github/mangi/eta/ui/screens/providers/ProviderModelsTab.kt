@@ -99,6 +99,7 @@ import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
+import io.github.mangi.eta.ui.components.reasoningEffortLabel
 import io.github.mangi.eta.ui.model.ModelSearchQuery
 import io.github.mangi.eta.ui.model.formatCompactTokenCount
 import kotlinx.coroutines.CancellationException
@@ -1497,7 +1498,7 @@ private fun ModelEditDialog(
                         availableEfforts.forEach { effort ->
                             val checked = effort in selectedReasoningEfforts
                             ChoiceChip(
-                                text = effort.displayName,
+                                text = reasoningEffortLabel(effort),
                                 selected = checked,
                                 onClick = {
                                     reasoningOverrideActive = true
