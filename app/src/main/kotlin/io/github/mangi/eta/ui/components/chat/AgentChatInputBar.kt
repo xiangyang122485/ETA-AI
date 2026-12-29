@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -19,6 +21,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -77,9 +80,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -120,6 +128,9 @@ import kotlinx.coroutines.withContext
 import io.github.mangi.eta.ui.components.SpeechDictationButton
 import io.github.mangi.eta.ui.components.SpeechInputFeedback
 import io.github.mangi.eta.ui.components.rememberSpeechInput
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
@@ -644,6 +655,7 @@ internal fun AgentChatInputBar(
         )
         val inputShape = remember { GlassShape(24.dp) }
         var inputContainerTopPx by remember { mutableFloatStateOf(0f) }
+        var inputContainerBottomPx by remember { mutableFloatStateOf(0f) }
         if (!isEditingMessage && showAgentPresetChip) {
             AgentPresetChip(
                 preset = agentPreset,
@@ -657,7 +669,9 @@ internal fun AgentChatInputBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
-                    inputContainerTopPx = coordinates.boundsInWindow().top
+                    val bounds = coordinates.boundsInWindow()
+                    inputContainerTopPx = bounds.top
+                    inputContainerBottomPx = bounds.bottom
                 },
         ) {
             Column(
@@ -771,6 +785,7 @@ internal fun AgentChatInputBar(
                             AgentAttachmentPickerButton(
                                 glassBackdrop = glassBackdrop,
                                 inputContainerTopPx = inputContainerTopPx,
+                                inputContainerBottomPx = inputContainerBottomPx,
                                 onAttachImage = onAttachImage,
                                 onAttachFiles = onAttachFiles,
                                 onAttachFolder = onAttachFolder,
@@ -794,6 +809,7 @@ internal fun AgentChatInputBar(
                                     enabled = !isStreaming,
                                     glassBackdrop = glassBackdrop,
                                     inputContainerTopPx = inputContainerTopPx,
+                                    inputContainerBottomPx = inputContainerBottomPx,
                                     onEffortChange = onReasoningEffortChange,
                                 )
                             }
@@ -801,6 +817,7 @@ internal fun AgentChatInputBar(
                             AgentApprovalShield(
                                 glassBackdrop = glassBackdrop,
                                 inputContainerTopPx = inputContainerTopPx,
+                                inputContainerBottomPx = inputContainerBottomPx,
                             )
                         }
 
@@ -1180,6 +1197,7 @@ private fun ThinkingEffortChip(
     enabled: Boolean,
     glassBackdrop: Backdrop?,
     inputContainerTopPx: Float,
+    inputContainerBottomPx: Float,
     onEffortChange: (ReasoningEffort) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1244,6 +1262,7 @@ private fun ThinkingEffortChip(
     val useTransformPopup = binaryToggleTarget == null
     val popupLayout = rememberInputBarPopupLayout(
         inputContainerTopPx = inputContainerTopPx,
+        inputContainerBottomPx = inputContainerBottomPx,
         anchorTopPx = chipTopPx,
         anchorBottomPx = chipBottomPx,
         measuredHeightPx = measuredPopupHeightPx,
@@ -1375,56 +1394,229 @@ private fun ThinkingEffortSliderContent(
         val index = options.indexOf(effort)
         if (index >= 0) sliderValue = index.toFloat()
     }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = stringResource(R.string.reasoning_effort_popup_title),
-            style = MiuixTheme.textStyles.title4.copy(fontWeight = FontWeight.SemiBold),
-            color = colors.onSurface,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-        )
+    val maxOption = options.lastOrNull()
+    var wasAtMax by remember(options) {
+        mutableStateOf(options.size > 1 && selected == maxOption)
+    }
+    var burstTrigger by remember { mutableIntStateOf(0) }
+    LaunchedEffect(selected, options) {
+        val atMax = options.size > 1 && selected == maxOption
+        if (atMax && !wasAtMax) burstTrigger += 1
+        wasAtMax = atMax
+    }
+    Box(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(colors.surfaceContainerHigh)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = reasoningEffortLabel(selected),
-                style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold),
+                text = stringResource(R.string.reasoning_effort_popup_title),
+                style = MiuixTheme.textStyles.title4.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
             )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = reasoningEffortDescription(selected),
-                style = MiuixTheme.textStyles.footnote1,
-                color = colors.onSurfaceVariantSummary,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            if (options.size > 1) {
-                Slider(
-                    value = sliderValue,
-                    onValueChange = { raw ->
-                        val index = raw.roundToInt().coerceIn(options.indices)
-                        sliderValue = index.toFloat()
-                        val picked = options[index]
-                        if (picked != effort) onEffortChange(picked)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    valueRange = 0f..options.lastIndex.toFloat(),
-                    steps = (options.size - 2).coerceAtLeast(0),
-                    showKeyPoints = true,
-                    keyPoints = options.indices.map { it.toFloat() },
-                    magnetThreshold = 0.08f,
-                    hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    text = reasoningEffortLabel(selected),
+                    style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
                 )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = reasoningEffortDescription(selected),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceVariantSummary,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                if (options.size > 1) {
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = { raw ->
+                            val index = raw.roundToInt().coerceIn(options.indices)
+                            sliderValue = index.toFloat()
+                            val picked = options[index]
+                            if (picked != effort) onEffortChange(picked)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        valueRange = 0f..options.lastIndex.toFloat(),
+                        steps = (options.size - 2).coerceAtLeast(0),
+                        showKeyPoints = true,
+                        keyPoints = options.indices.map { it.toFloat() },
+                        magnetThreshold = 0.08f,
+                        hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                    )
+                }
             }
+        }
+        if (burstTrigger > 0) {
+            UltraParticleBurst(
+                trigger = burstTrigger,
+                accent = colors.primary,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+private data class UltraParticle(
+    val angleDeg: Float,
+    val distanceDp: Float,
+    val sizeDp: Float,
+    val trailDp: Float,
+    val delay: Float,
+    val cyan: Boolean,
+)
+
+private val UltraParticles = listOf(
+    UltraParticle(angleDeg = -148f, distanceDp = 82f, sizeDp = 4.6f, trailDp = 26f, delay = 0.02f, cyan = true),
+    UltraParticle(angleDeg = -112f, distanceDp = 64f, sizeDp = 3.4f, trailDp = 20f, delay = 0.08f, cyan = false),
+    UltraParticle(angleDeg = -76f, distanceDp = 92f, sizeDp = 4.0f, trailDp = 30f, delay = 0.00f, cyan = true),
+    UltraParticle(angleDeg = -38f, distanceDp = 70f, sizeDp = 3.2f, trailDp = 22f, delay = 0.10f, cyan = false),
+    UltraParticle(angleDeg = -8f, distanceDp = 58f, sizeDp = 3.8f, trailDp = 18f, delay = 0.06f, cyan = true),
+    UltraParticle(angleDeg = -164f, distanceDp = 54f, sizeDp = 2.8f, trailDp = 16f, delay = 0.14f, cyan = false),
+    UltraParticle(angleDeg = -132f, distanceDp = 44f, sizeDp = 2.4f, trailDp = 14f, delay = 0.18f, cyan = true),
+    UltraParticle(angleDeg = -54f, distanceDp = 48f, sizeDp = 2.6f, trailDp = 15f, delay = 0.16f, cyan = true),
+)
+
+/**
+ * 思考强度拉到最高档时的一次性「核心迸发科技粒子」动画，致敬《纳米核心》开场意象。
+ * 只在到达最高档的那一下播放约 1.1 秒，不做常驻循环，避免打扰操作和额外耗电。
+ * 核心定位在滑杆右端圆点处，粒子向外放射并逐帧衰减。
+ */
+@Composable
+private fun UltraParticleBurst(
+    trigger: Int,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(trigger) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 1150,
+                easing = LinearOutSlowInEasing,
+            ),
+        )
+    }
+    val cyan = Color(0xFF45D6FF)
+    Canvas(modifier = modifier) {
+        val p = progress.value
+        if (p >= 1f) return@Canvas
+        val fade = (1f - p).coerceIn(0f, 1f)
+        val core = Offset(
+            x = size.width - 26.dp.toPx(),
+            y = size.height - 28.dp.toPx(),
+        )
+        val flash = (1f - p / 0.32f).coerceIn(0f, 1f)
+
+        // 核心光晕：蓝青径向渐变，随进度扩散但很快衰减。
+        val glowRadius = 22.dp.toPx() + 46.dp.toPx() * p
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    cyan.copy(alpha = 0.58f * fade),
+                    accent.copy(alpha = 0.24f * fade),
+                    Color.Transparent,
+                ),
+                center = core,
+                radius = glowRadius,
+            ),
+            radius = glowRadius,
+            center = core,
+        )
+
+        // 两圈扩散能量环，填充与描边交替，保持克制不遮挡文字。
+        val ringRadius = 9.dp.toPx() + 58.dp.toPx() * p
+        drawCircle(
+            color = cyan.copy(alpha = 0.42f * fade),
+            radius = ringRadius,
+            center = core,
+            style = Stroke(width = (1.8f * fade + 0.4f).dp.toPx()),
+        )
+        val outerRing = 5.dp.toPx() + 78.dp.toPx() * p
+        drawCircle(
+            color = accent.copy(alpha = 0.24f * fade),
+            radius = outerRing,
+            center = core,
+            style = Stroke(width = 1.dp.toPx()),
+        )
+
+        // 两段旋转弧线，带一点机械/能量核心的科技感。
+        val arcRadius = 16.dp.toPx() + 44.dp.toPx() * p
+        val arcTopLeft = Offset(core.x - arcRadius, core.y - arcRadius)
+        val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+        drawArc(
+            color = cyan.copy(alpha = 0.52f * fade),
+            startAngle = -150f + 110f * p,
+            sweepAngle = 62f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+        )
+        drawArc(
+            color = accent.copy(alpha = 0.38f * fade),
+            startAngle = 30f + 80f * p,
+            sweepAngle = 46f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
+        )
+
+        // 核心本体：亮白核心 + 蓝青光点，起手瞬间略微放大。
+        drawCircle(
+            color = Color(0xFFC4F5FF).copy(alpha = (0.35f + 0.65f * flash) * (0.4f + 0.6f * fade)),
+            radius = 6.2.dp.toPx() * (1f + 0.28f * flash),
+            center = core,
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.92f * fade),
+            radius = 2.8.dp.toPx() * (1f + 0.18f * flash),
+            center = core,
+        )
+
+        // 科技粒子：从核心向外飞散，带短拖尾、空心环和亮度衰减。
+        UltraParticles.forEach { particle ->
+            val local = ((p - particle.delay) / (1f - particle.delay)).coerceIn(0f, 1f)
+            if (local <= 0f) return@forEach
+            val eased = 1f - (1f - local) * (1f - local)
+            val angle = particle.angleDeg * PI.toFloat() / 180f
+            val direction = Offset(cos(angle), sin(angle))
+            val distance = particle.distanceDp.dp.toPx() * eased
+            val position = core + direction * distance
+            val alpha = (1f - local * local).coerceIn(0f, 1f)
+            val color = if (particle.cyan) cyan else accent
+            val tail = particle.trailDp.dp.toPx() * (0.35f + 0.65f * eased)
+            drawLine(
+                color = color.copy(alpha = alpha * 0.72f),
+                start = position - direction * tail,
+                end = position,
+                strokeWidth = (particle.sizeDp * 0.46f).dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = color.copy(alpha = alpha),
+                radius = particle.sizeDp.dp.toPx() * 0.62f,
+                center = position,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = alpha * 0.88f),
+                radius = particle.sizeDp.dp.toPx() * 0.28f,
+                center = position,
+            )
         }
     }
 }
@@ -1437,6 +1629,7 @@ private fun ThinkingEffortSliderContent(
 private fun AgentApprovalShield(
     glassBackdrop: Backdrop?,
     inputContainerTopPx: Float,
+    inputContainerBottomPx: Float,
     modifier: Modifier = Modifier,
 ) {
     val prefs = remember { Prefs.localAgentPreferences() }
@@ -1462,6 +1655,7 @@ private fun AgentApprovalShield(
     // 避免按无 IME 的窗口底边误判成向下展开、压回输入框。
     val popupLayout = rememberInputBarPopupLayout(
         inputContainerTopPx = inputContainerTopPx,
+        inputContainerBottomPx = inputContainerBottomPx,
         anchorTopPx = anchorTopPx,
         anchorBottomPx = anchorBottomPx,
         measuredHeightPx = measuredPopupHeightPx,

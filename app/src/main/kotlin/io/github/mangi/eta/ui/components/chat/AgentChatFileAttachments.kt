@@ -186,14 +186,14 @@ internal data class InputBarPopupLayout(
 )
 
 /**
- * 底部输入区弹窗需悬浮在整块输入容器上方，避免回退向上展开时压住按钮与输入栏本身。
- *
- * `GlassTransformPopup` 内部按无 `ime` 的窗口底边判断是否向下展开；当软键盘抬高输入栏时，
- * 下方看似空余极大而触发向下对齐，导致菜单压回输入框并被键盘裁切。这里按相同的窗口底边
- * 提前判定实际对齐方向，并在向下对齐分支反推 `gap`，让菜单底边始终停在输入栏上方 [ChatInputPopupMargin]。
+ * 输入区弹层采用「原地展开」：面板底边贴着输入容器底边，向上展开时覆盖输入框本身，
+ * 而不是刻意悬在输入框上方。`GlassTransformPopup` 的 `gap` 会平移锚点矩形，
+ * 因此令 `gap = 目标底边 - 锚点顶边`，展开后的面板底边就落在输入容器底边。
+ * 弹层最大高度按目标底边到状态栏的安全空间计算，避免开键盘时被裁切。
  */
 internal fun calculateInputBarPopupLayout(
     inputContainerTopPx: Float,
+    inputContainerBottomPx: Float,
     anchorTopPx: Float,
     anchorBottomPx: Float,
     measuredHeightPx: Float,
@@ -204,38 +204,31 @@ internal fun calculateInputBarPopupLayout(
     density: Float,
     defaultMaxHeightDp: Dp = GlassPopupDefaults.MaxHeight,
 ): InputBarPopupLayout {
-    val maxHeightDp = if (inputContainerTopPx > statusBarTopPx) {
-        ((inputContainerTopPx - statusBarTopPx - marginPx - safeMarginPx) / density).dp
-    } else {
-        defaultMaxHeightDp
-    }.coerceIn(96.dp, defaultMaxHeightDp)
-
-    if (inputContainerTopPx <= 0f || anchorBottomPx <= 0f) {
+    if (inputContainerTopPx <= 0f || anchorTopPx <= 0f) {
+        val maxHeightDp = if (inputContainerTopPx > statusBarTopPx) {
+            ((inputContainerTopPx - statusBarTopPx - marginPx - safeMarginPx) / density).dp
+        } else {
+            defaultMaxHeightDp
+        }.coerceIn(96.dp, defaultMaxHeightDp)
         return InputBarPopupLayout(gap = 0.dp, maxHeight = maxHeightDp)
     }
-
-    val targetBottomPx = inputContainerTopPx - marginPx
-    val baseGapPx = (targetBottomPx - anchorBottomPx).coerceAtMost(0f)
-    val gapPx = if (measuredHeightPx > 0f && anchorTopPx > 0f) {
-        val minTopPx = statusBarTopPx + safeMarginPx
-        val shiftedTop = anchorTopPx + baseGapPx
-        val below = windowBottomPx - safeMarginPx - shiftedTop
-        val above = targetBottomPx - minTopPx
-        val willAlignTop = measuredHeightPx <= below || below >= above
-        if (willAlignTop) {
-            ((targetBottomPx - measuredHeightPx) - anchorTopPx).coerceAtMost(0f)
-        } else {
-            baseGapPx
-        }
+    val windowSafeBottomPx = windowBottomPx - marginPx
+    val targetBottomPx = if (inputContainerBottomPx > inputContainerTopPx) {
+        inputContainerBottomPx.coerceAtMost(windowSafeBottomPx)
     } else {
-        baseGapPx
+        windowSafeBottomPx
     }
+    val maxHeightDp = ((targetBottomPx - statusBarTopPx - safeMarginPx) / density)
+        .dp
+        .coerceIn(96.dp, defaultMaxHeightDp)
+    val gapPx = targetBottomPx - anchorTopPx
     return InputBarPopupLayout(gap = (gapPx / density).dp, maxHeight = maxHeightDp)
 }
 
 @Composable
 internal fun rememberInputBarPopupLayout(
     inputContainerTopPx: Float,
+    inputContainerBottomPx: Float,
     anchorTopPx: Float,
     anchorBottomPx: Float,
     measuredHeightPx: Float,
@@ -248,6 +241,7 @@ internal fun rememberInputBarPopupLayout(
     return with(density) {
         calculateInputBarPopupLayout(
             inputContainerTopPx = inputContainerTopPx,
+            inputContainerBottomPx = inputContainerBottomPx,
             anchorTopPx = anchorTopPx,
             anchorBottomPx = anchorBottomPx,
             measuredHeightPx = measuredHeightPx,
@@ -318,6 +312,7 @@ private fun hasInstalledAppsPermission(context: Context): Boolean =
 internal fun AgentAttachmentPickerButton(
     glassBackdrop: Backdrop?,
     inputContainerTopPx: Float,
+    inputContainerBottomPx: Float,
     onAttachImage: (String) -> Unit,
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
@@ -426,6 +421,7 @@ internal fun AgentAttachmentPickerButton(
 
     val popupLayout = rememberInputBarPopupLayout(
         inputContainerTopPx = inputContainerTopPx,
+        inputContainerBottomPx = inputContainerBottomPx,
         anchorTopPx = buttonTopPx,
         anchorBottomPx = buttonBottomPx,
         measuredHeightPx = measuredPopupHeightPx,

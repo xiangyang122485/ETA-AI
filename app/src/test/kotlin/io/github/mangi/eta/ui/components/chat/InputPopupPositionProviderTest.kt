@@ -43,10 +43,11 @@ class InputPopupPositionProviderTest {
     }
 
     @Test
-    fun calculateInputBarPopupLayout_placesBottomAboveInputWhenKeyboardClosed() {
+    fun calculateInputBarPopupLayout_placesPanelBottomOnInputContainerBottom() {
         val density = 3f
         val layout = calculateInputBarPopupLayout(
             inputContainerTopPx = 2_700f,
+            inputContainerBottomPx = 2_910f,
             anchorTopPx = 2_820f,
             anchorBottomPx = 2_910f,
             measuredHeightPx = 600f,
@@ -57,17 +58,21 @@ class InputPopupPositionProviderTest {
             density = density,
         )
 
-        // 目标底边 = 2700 - 24 = 2676；未开键盘时向下空间不足，走底部对齐：gap = 2676 - 2910 = -234px = -78dp
-        assertEquals((-78).dp, layout.gap)
+        // 目标底边 = 输入容器底边 2910；gap = 2910 - 2820 = 90px = 30dp
+        assertEquals(30.dp, layout.gap)
+        val computedBottom = 2_820f + layout.gap.value * density
+        assertEquals(2_910f, computedBottom, 0.01f)
+        assertEquals(416.dp, layout.maxHeight)
     }
 
     @Test
-    fun calculateInputBarPopupLayout_keepsPopupAboveInputWhenKeyboardOpen() {
+    fun calculateInputBarPopupLayout_followsInputContainerWhenKeyboardOpen() {
         val density = 3f
         val anchorTop = 1_620f
         val measuredHeight = 600f
         val layout = calculateInputBarPopupLayout(
             inputContainerTopPx = 1_500f,
+            inputContainerBottomPx = 1_710f,
             anchorTopPx = anchorTop,
             anchorBottomPx = 1_710f,
             measuredHeightPx = measuredHeight,
@@ -78,10 +83,10 @@ class InputPopupPositionProviderTest {
             density = density,
         )
 
-        // 开键盘时窗口底边仍为 3000，GlassPopupSurface 会选中向下展开（top = anchorTop + gap），
-        // gap 应自动补偿高度使底边仍落在 1500 - 24 = 1476：top = 1476 - 600 = 876 => gap = 876 - 1620 = -744px = -248dp
-        assertEquals((-248).dp, layout.gap)
-        val computedTop = anchorTop + layout.gap.value * density
-        assertEquals(1_476f, computedTop + measuredHeight, 0.01f)
+        // 开键盘时目标底边跟随输入容器底边 1710，面板从 1710 向上展开到 1110
+        assertEquals(30.dp, layout.gap)
+        val computedTop = anchorTop + layout.gap.value * density - measuredHeight
+        assertEquals(1_110f, computedTop, 0.01f)
+        assertEquals(1_710f, computedTop + measuredHeight, 0.01f)
     }
 }

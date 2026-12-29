@@ -12,6 +12,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -368,8 +370,8 @@ internal fun AgentTopBarChatHeader(
                 backdrop = overlayBackdrop,
                 sizing = GlassPopupSizing(
                     minWidth = ModelPopupWidth,
-                    maxWidth = 300.dp,
-                    maxHeight = 380.dp,
+                    maxWidth = 340.dp,
+                    maxHeight = 400.dp,
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 anchorContent = {
@@ -561,13 +563,18 @@ private fun GlassModelPopupItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            ModelCapabilityBadgeRow(
+                model = model,
+                modifier = Modifier.padding(top = 3.dp),
+            )
             if (summary != null) {
                 Text(
                     text = summary,
-                    style = MiuixTheme.textStyles.body2,
+                    style = MiuixTheme.textStyles.footnote2,
                     color = summaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp),
                 )
             }
         }
@@ -809,6 +816,7 @@ internal fun ModelPickerSheetContent(
                         modelId = entry.model.modelId,
                         sourceType = entry.model.providerSourceType,
                         selected = entry.model.id == effectiveSelectedId,
+                        option = entry.model,
                         onClick = { select(entry.model.id) },
                     )
                 }
@@ -877,6 +885,7 @@ private fun ModelPickerOptionRow(
     selected: Boolean,
     onClick: () -> Unit,
     horizontalPadding: Dp = 12.dp,
+    option: AgentModelOptionUi? = null,
 ) {
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val containerColor = if (selected) {
@@ -926,6 +935,12 @@ private fun ModelPickerOptionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (option != null) {
+                ModelCapabilityBadgeRow(
+                    model = option,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
         if (selected) {
             Spacer(modifier = Modifier.width(8.dp))
@@ -937,6 +952,71 @@ private fun ModelPickerOptionRow(
             )
         }
     }
+}
+
+/**
+ * 模型能力与上下文徽标：借鉴 AiCode 模型列表的紧凑信息条。
+ * 只展示已解析出的能力与窗口，没有数据的项不占位，避免给未知模型编造徽标。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelCapabilityBadgeRow(
+    model: AgentModelOptionUi,
+    modifier: Modifier = Modifier,
+) {
+    val visionLabel = stringResource(R.string.model_badge_vision)
+    val toolsLabel = stringResource(R.string.model_badge_tools)
+    val reasoningLabel = stringResource(R.string.model_badge_reasoning)
+    val badges = buildList {
+        if (model.supportsVision) add(visionLabel)
+        if (model.supportsTools) add(toolsLabel)
+        if (model.supportsReasoning) add(reasoningLabel)
+        model.contextWindow?.takeIf { it > 0 }?.let {
+            add("↑ " + formatModelTokenWindow(it))
+        }
+        model.maxOutputTokens?.takeIf { it > 0 }?.let {
+            add("↓ " + formatModelTokenWindow(it))
+        }
+    }
+    if (badges.isEmpty()) return
+    val colors = MiuixTheme.colorScheme
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        badges.forEach { badge ->
+            Text(
+                text = badge,
+                style = MiuixTheme.textStyles.footnote2.copy(
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = colors.primary.copy(alpha = 0.92f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.primary.copy(alpha = 0.10f))
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
+            )
+        }
+    }
+}
+
+internal fun formatModelTokenWindow(tokens: Int): String {
+    if (tokens <= 0) return "0"
+    if (tokens >= 1_000_000) {
+        val whole = tokens / 1_000_000
+        val tenth = (tokens % 1_000_000) / 100_000
+        return if (tenth == 0) "${whole}M" else "$whole.${tenth}M"
+    }
+    if (tokens >= 1_000) {
+        val whole = tokens / 1_000
+        val tenth = (tokens % 1_000) / 100
+        return if (tenth == 0) "${whole}K" else "$whole.${tenth}K"
+    }
+    return tokens.toString()
 }
 
 @Composable
@@ -972,7 +1052,7 @@ internal fun ModelBrandMark(
     }
 }
 
-private val ModelPopupWidth = 248.dp
+private val ModelPopupWidth = 300.dp
 
 /** 不超过这个数量时弹窗一眼就能看完，不需要搜索。 */
 private const val ModelPopupLimit = 8

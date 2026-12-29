@@ -34,6 +34,10 @@ internal data class AgentModelOptionUi(
     val modelId: String,
     val displayName: String,
     val contextWindow: Int?,
+    val maxOutputTokens: Int? = null,
+    val supportsVision: Boolean = false,
+    val supportsTools: Boolean = false,
+    val supportsReasoning: Boolean = false,
 )
 
 @Immutable
@@ -217,6 +221,10 @@ internal object AgentModelPickerProjector {
             modelId = model.modelId,
             displayName = model.displayName.ifBlank { model.modelId },
             contextWindow = model.effectiveContextWindow,
+            maxOutputTokens = model.effectiveMaxOutputTokens,
+            supportsVision = model.supportsVision,
+            supportsTools = model.supportsTools,
+            supportsReasoning = model.supportsReasoning,
         )
 }
 

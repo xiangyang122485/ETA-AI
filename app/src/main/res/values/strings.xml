@@ -3810,4 +3810,7 @@
   <string name="reasoning_effort_desc_high">Reasons more deeply before answering.</string>
   <string name="reasoning_effort_desc_xhigh">Uses extra-high reasoning for complex problems.</string>
   <string name="reasoning_effort_desc_max">Uses maximum reasoning for the hardest problems.</string>
+  <string name="model_badge_vision">Vision</string>
+  <string name="model_badge_tools">Tools</string>
+  <string name="model_badge_reasoning">Thinking</string>
 </resources>

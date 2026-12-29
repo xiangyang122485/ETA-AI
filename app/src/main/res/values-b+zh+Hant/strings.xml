@@ -3753,4 +3753,7 @@
   <string name="reasoning_effort_desc_high">更深入地推理後再作答。</string>
   <string name="reasoning_effort_desc_xhigh">用更高的思考強度處理複雜問題。</string>
   <string name="reasoning_effort_desc_max">使用最高思考強度，適合最困難的問題。</string>
+  <string name="model_badge_vision">識圖</string>
+  <string name="model_badge_tools">工具</string>
+  <string name="model_badge_reasoning">思考</string>
 </resources>
