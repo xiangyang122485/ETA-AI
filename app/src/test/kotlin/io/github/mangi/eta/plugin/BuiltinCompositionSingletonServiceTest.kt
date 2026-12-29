@@ -18,6 +18,26 @@ import org.robolectric.annotation.Config
 class BuiltinCompositionSingletonServiceTest {
     private val defaults = BuiltinPlugins.defaultComposition
 
+    @Test fun `default composition has unique instance ids and passes startup validation`() {
+        val ids = defaults.base.map { it.instanceId }
+        assertEquals(ids.size, ids.toSet().size)
+        val resolved = BuiltinPlugins.validateComposition(defaults)
+        assertEquals(defaults.base.size, resolved.size)
+        assertEquals(resolved.size, BuiltinPlugins.catalog(defaults).size)
+        assertEquals(resolved.size, PluginCompositionCodec.decode(PluginCompositionCodec.encode(defaults)).base.size)
+    }
+
+    @Test fun `new defaults repair duplicate persisted entries without losing user state`() {
+        val duplicate = defaults.base.first { it.implementationId == "core.system_prompt" }
+        val persisted = defaults.copy(base = listOf(duplicate.copy(enabled = false)) + defaults.base)
+        val repaired = BuiltinPlugins.withNewDefaults(persisted)
+        val matches = repaired.base.filter { it.implementationId == "core.system_prompt" }
+        assertEquals(1, matches.size)
+        assertEquals(false, matches.single().enabled)
+        assertEquals(repaired.base.size, repaired.base.map { it.instanceId }.toSet().size)
+        assertEquals(defaults.base.size, repaired.base.size)
+    }
+
     @Test fun `each core singleton rejects multiple enabled owners before any registration`() {
         val context = RuntimeEnvironment.getApplication()
         for (implementation in listOf("core.reflection", "core.prompt", "core.compaction")) {

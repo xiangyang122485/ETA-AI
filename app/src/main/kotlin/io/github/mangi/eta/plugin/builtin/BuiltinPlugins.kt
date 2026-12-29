@@ -124,17 +124,17 @@ internal object BuiltinPlugins {
         CoreSystemPromptPlugin.manifest,
     )
 
+    private val defaultManifests = (listOf(
+        CoreReflectionPlugin.manifest,
+        CoreCompactionPlugin.manifest,
+        CorePromptPlugin.manifest,
+        CoreAndroidExecutionEnvironment.manifest,
+        CoreLinuxExecutionEnvironment.manifest,
+        CoreMultimodalProvidersPlugin.manifest,
+    ) + nativeFeaturePlugins).distinctBy { it.id }
+
     val defaultComposition = PluginCompositionSpec(
-        base = (listOf(
-            CoreReflectionPlugin.manifest,
-            CoreCompactionPlugin.manifest,
-            CorePromptPlugin.manifest,
-            CoreAndroidExecutionEnvironment.manifest,
-            CoreLinuxExecutionEnvironment.manifest,
-            CoreMultimodalProvidersPlugin.manifest,
-        ) + nativeFeaturePlugins + listOf(
-            CoreSystemPromptPlugin.manifest,
-            )).map { manifest ->
+        base = defaultManifests.map { manifest ->
             PluginCompositionEntry(PluginCompositionId(manifest.id), manifest.id, manifest)
         },
     )
@@ -151,8 +151,11 @@ internal object BuiltinPlugins {
      * 已由 layer 显式 Remove 的实现不会补回；已有条目的 enabled/config 保持不变。
      */
     fun withNewDefaults(composition: PluginCompositionSpec): PluginCompositionSpec {
-        val present = composition.base.map { it.implementationId }.toSet()
-        val removedByLayer = composition.layers
+        val seenInstanceIds = mutableSetOf<PluginCompositionId>()
+        val base = composition.base.filter { seenInstanceIds.add(it.instanceId) }
+        val sanitized = if (base.size == composition.base.size) composition else composition.copy(base = base)
+        val present = sanitized.base.map { it.implementationId }.toSet()
+        val removedByLayer = sanitized.layers
             .flatMap { it.operations }
             .filterIsInstance<PluginCompositionOperation.Remove>()
             .map { it.target }
@@ -160,8 +163,8 @@ internal object BuiltinPlugins {
         val missing = defaultComposition.base.filter { entry ->
             entry.implementationId !in present && entry.instanceId !in removedByLayer
         }
-        if (missing.isEmpty()) return composition
-        return composition.copy(base = composition.base + missing)
+        if (missing.isEmpty()) return sanitized
+        return sanitized.copy(base = sanitized.base + missing)
     }
 
     /** 内置插件目录投影：给插件页展示名称、说明、能力与启用状态。 */
