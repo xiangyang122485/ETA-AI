@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.filterNotNull
 internal enum class ConversationPaneAnchor {
     LeftOpen,
     Closed,
-    RightOpen,
 }
 
 internal fun conversationPaneSettledValues(

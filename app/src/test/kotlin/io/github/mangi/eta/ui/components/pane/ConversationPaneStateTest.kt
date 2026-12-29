@@ -39,7 +39,6 @@ class ConversationPaneStateTest {
             val anchors = DraggableAnchors {
                 ConversationPaneAnchor.LeftOpen at 320f
                 ConversationPaneAnchor.Closed at 0f
-                ConversationPaneAnchor.RightOpen at -320f
             }
             val state = AnchoredDraggableState(initialValue = initial, anchors = anchors)
             val dragging = mutableStateOf(false)

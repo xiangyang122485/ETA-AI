@@ -1640,6 +1640,12 @@
     <string name="agent_approval_mode_auto_desc">只攔截高風險操作，日常讀寫檔案、瀏覽和介面操作直接執行。</string>
     <string name="agent_approval_mode_ask_desc">執行命令、讀寫檔案和使用裝置能力前都會先詢問。</string>
     <string name="agent_approval_mode_full_desc">不再詢問，所有操作直接執行，請謹慎使用。</string>
+    <string name="agent_approval_auto_review_title">使用新版自動審批（Beta）</string>
+    <string name="agent_approval_auto_review_summary">僅「自動審批」檔生效：由目前模型複核原本需要確認的操作，判定安全才自動放行；模型無法使用或不確定時仍會彈窗確認。</string>
+    <string name="chat_fast_mode_title">快速模式（Fast）</string>
+    <string name="chat_fast_mode_summary">僅 OpenAI 協定模型生效：請求攜帶 service_tier=fast，回應更快，可能產生額外費用。</string>
+    <string name="chat_fast_mode_hint">回應更快，可能產生額外費用。</string>
+    <string name="chat_fast_mode_badge">Fast</string>
     <string name="agent_approval_tool_label">工具：%1$s</string>
     <string name="agent_approval_user_assistance_dialog_summary">登入、密碼、驗證碼這類私密操作需要您本人完成。在您點「我已完成協助」之前，代理不會讀取頁面、螢幕或剪貼簿。</string>
     <string name="agent_approval_user_assistance_dialog_title">需要您本人完成一步</string>

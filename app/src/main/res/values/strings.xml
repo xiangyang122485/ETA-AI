@@ -1762,6 +1762,12 @@
   <string name="agent_approval_mode_auto_desc">Only blocks risky actions; everyday file writes, browsing and screen actions run directly.</string>
   <string name="agent_approval_mode_ask_desc">Asks before commands, file changes and access to device capabilities.</string>
   <string name="agent_approval_mode_full_desc">Never asks and runs every action directly. Use with care.</string>
+  <string name="agent_approval_auto_review_title">Use new auto review (Beta)</string>
+  <string name="agent_approval_auto_review_summary">Only applies to Auto mode: the current model reviews actions that would otherwise need confirmation and allows them only when it judges them safe. If the model is unavailable or unsure, Eta still asks you.</string>
+  <string name="chat_fast_mode_title">Fast mode</string>
+  <string name="chat_fast_mode_summary">Only applies to OpenAI-protocol models: requests include service_tier=fast for faster responses. May cost more.</string>
+  <string name="chat_fast_mode_hint">Faster responses; may incur extra charges.</string>
+  <string name="chat_fast_mode_badge">Fast</string>
     <string name="agent_approval_tool_label">Tool: %1$s</string>
     <string name="agent_approval_user_assistance_dialog_summary">Log-in, passwords and verification codes must be handled by you in person. Until you tap "I have finished", the agent will not read the page, screen or clipboard.</string>
     <string name="agent_approval_user_assistance_dialog_title">The agent needs your help</string>

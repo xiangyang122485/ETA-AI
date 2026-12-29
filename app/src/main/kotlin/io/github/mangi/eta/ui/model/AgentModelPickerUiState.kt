@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
+import io.github.mangi.eta.data.provider.effectiveProtocolFor
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.isFreeModelId
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
@@ -38,6 +39,8 @@ internal data class AgentModelOptionUi(
     val supportsVision: Boolean = false,
     val supportsTools: Boolean = false,
     val supportsReasoning: Boolean = false,
+    /** OpenAI 协议模型支持 Fast 模式（service_tier=fast）。 */
+    val supportsFastMode: Boolean = false,
 )
 
 @Immutable
@@ -225,6 +228,7 @@ internal object AgentModelPickerProjector {
             supportsVision = model.supportsVision,
             supportsTools = model.supportsTools,
             supportsReasoning = model.supportsReasoning,
+            supportsFastMode = effectiveProtocolFor(model).isOpenAi,
         )
 }
 

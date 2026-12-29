@@ -2,11 +2,13 @@ package io.github.mangi.eta.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsBar
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwipeUp
@@ -69,6 +71,24 @@ internal fun ConversationFlowSettingsScreen(
                 )
                 AgentPromptPresetPref(prefs = agentPrefs)
                 AgentApprovalPref(prefs = agentPrefs)
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.agent_approval_auto_review_title),
+                    summary = stringResource(R.string.agent_approval_auto_review_summary),
+                    key = Prefs.Keys.AGENT_APPROVAL_AUTO_REVIEW,
+                    icon = Icons.Rounded.Shield,
+                    iconTint = SettingsIconColors.Orange,
+                )
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.chat_fast_mode_title),
+                    summary = stringResource(R.string.chat_fast_mode_summary),
+                    key = Prefs.Keys.AGENT_FAST_MODE,
+                    icon = Icons.Rounded.Bolt,
+                    iconTint = SettingsIconColors.Blue,
+                )
             }
         }
         item(key = "conversation_flow_identity") {

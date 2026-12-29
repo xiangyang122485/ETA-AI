@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderReasoning
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
+import io.github.mangi.eta.data.model.ProviderTypes
 
 internal object ResponsesRequestBuilder {
     private const val IMAGE_NOT_SENT_TEXT = "[附件图片未随本次请求发送：图片引用为空]"
@@ -85,6 +86,9 @@ internal object ResponsesRequestBuilder {
             !request.has("prompt_cache_key")
         ) {
             request.put("prompt_cache_key", clampPromptCacheKey(sessionId, compat.promptCacheKeyMaxLength))
+        }
+        if (config.fastMode && config.providerType == ProviderTypes.OPENAI_COMPATIBLE) {
+            request.put("service_tier", "fast")
         }
         return request
     }

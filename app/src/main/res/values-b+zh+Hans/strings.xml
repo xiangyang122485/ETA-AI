@@ -1743,6 +1743,12 @@
     <string name="agent_approval_mode_auto_desc">只拦截高风险操作，日常读写文件、浏览和界面操作直接执行。</string>
     <string name="agent_approval_mode_ask_desc">执行命令、读写文件和使用设备能力前都会先询问。</string>
     <string name="agent_approval_mode_full_desc">不再询问，所有操作直接执行，请谨慎使用。</string>
+    <string name="agent_approval_auto_review_title">使用新版自动审批（Beta）</string>
+    <string name="agent_approval_auto_review_summary">仅“自动审批”档生效：由当前模型复核原本需要确认的操作，判定安全才自动放行；模型不可用或拿不准时仍弹窗确认。</string>
+    <string name="chat_fast_mode_title">快速模式（Fast）</string>
+    <string name="chat_fast_mode_summary">仅 OpenAI 协议模型生效：请求携带 service_tier=fast，响应更快，可能产生额外费用。</string>
+    <string name="chat_fast_mode_hint">响应更快，可能产生额外费用。</string>
+    <string name="chat_fast_mode_badge">Fast</string>
     <string name="agent_approval_tool_label">工具：%1$s</string>
     <string name="agent_approval_user_assistance_dialog_summary">登录、密码、验证码这类私密操作需要你本人完成。在你点「我已完成协助」之前，代理不会读取页面、屏幕或剪贴板。</string>
     <string name="agent_approval_user_assistance_dialog_title">需要你本人完成一步</string>

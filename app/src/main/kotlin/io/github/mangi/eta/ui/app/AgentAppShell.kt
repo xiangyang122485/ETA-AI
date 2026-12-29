@@ -41,7 +41,6 @@ import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.components.AdaptiveTopAppBar
 import io.github.mangi.eta.ui.components.AgentTopBarChatHeader
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
-import io.github.mangi.eta.ui.components.pane.ConversationInfoPane
 import io.github.mangi.eta.ui.components.pane.ConversationSidePaneScaffold
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.RoleplayChatUi
@@ -53,8 +52,6 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.progressiveTopBarBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
-import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
-import io.github.mangi.eta.plugin.ContextSourceDescriptor
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
@@ -105,12 +102,9 @@ internal fun AgentAppShell(
     isCurrentRoute: Boolean,
     conversationPaneState: ConversationPaneUiState?,
     isConversationPaneOpen: Boolean,
-    isConversationInfoPaneOpen: Boolean = false,
     onBack: () -> Unit,
     onOpenConversationPane: () -> Unit,
     onDismissConversationPane: () -> Unit,
-    onOpenConversationInfoPane: () -> Unit = {},
-    onDismissConversationInfoPane: () -> Unit = {},
     onSearchConversations: (String) -> Unit,
     onNewConversation: () -> Unit,
     onInviteRole: () -> Unit,
@@ -149,17 +143,8 @@ internal fun AgentAppShell(
     homeCharacter: RoleplayChatUi? = null,
     homeRole: RoleChatBadgeUi? = null,
     homeModelPickerState: AgentModelPickerUiState? = null,
-    homeAgentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile? = null,
-    onHomeAgentPresetSelected: (String) -> Unit = {},
     isHomeStreaming: Boolean = false,
     hasPermissionAttention: Boolean = false,
-    homeMessages: List<io.github.mangi.eta.ui.model.AgentChatMessageUi> = emptyList(),
-    homeWorkflows: List<AgentWorkflowDescriptor> = emptyList(),
-    homeSelectedWorkflowId: String? = null,
-    homeContextSources: List<ContextSourceDescriptor> = emptyList(),
-    homeSelectedContextSource: ContextSourceDescriptor? = null,
-    homePluginSurfaceRevision: Long = 0L,
-    onRunHomeFeature: (String) -> Unit = {},
     onHomeModelSelected: (String) -> Unit = {},
     onOpenCharacter: () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
@@ -182,7 +167,6 @@ internal fun AgentAppShell(
                         backdrop = pageBackdrop,
                         onBack = onBack,
                         onOpenConversationPane = onOpenConversationPane,
-                        onOpenConversationInfoPane = onOpenConversationInfoPane,
                         onNewConversation = onNewConversation,
                         onOpenTerminal = onOpenTerminal,
                         onOpenBrowser = onOpenBrowser,
@@ -221,36 +205,9 @@ internal fun AgentAppShell(
             ConversationSidePaneScaffold(
                 state = conversationPaneState,
                 visible = isConversationPaneOpen,
-                rightVisible = isConversationInfoPaneOpen,
                 backHandlerEnabled = isCurrentRoute,
                 onOpen = onOpenConversationPane,
                 onDismiss = onDismissConversationPane,
-                onOpenRight = onOpenConversationInfoPane,
-                onDismissRight = onDismissConversationInfoPane,
-                rightPanel = {
-                    ConversationInfoPane(
-                        title = homeTitle,
-                        sessionId = conversationPaneState?.selectedConversationId,
-                        model = homeModelPickerState?.selectedModel,
-                        agentPreset = homeAgentPreset,
-                        onSelectAgentPreset = onHomeAgentPresetSelected,
-                        onRenameConversation = { conversationId ->
-                            conversationPaneState?.conversations
-                                ?.firstOrNull { it.id == conversationId }
-                                ?.let(onConversationRename)
-                        },
-                        messages = homeMessages,
-                        isStreaming = isHomeStreaming,
-                        surfaceRevision = homePluginSurfaceRevision,
-                        workflows = homeWorkflows,
-                        selectedWorkflowId = homeSelectedWorkflowId,
-                        contextSources = homeContextSources,
-                        selectedContextSource = homeSelectedContextSource,
-                        onOpenModels = onOpenHomeModelPicker,
-                        onRunFeature = onRunHomeFeature,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                },
                 onSearchChange = onSearchConversations,
                 onNewConversation = onNewConversation,
                 onInviteRole = onInviteRole,
@@ -307,7 +264,6 @@ private fun AgentTopBar(
     backdrop: Backdrop?,
     onBack: () -> Unit,
     onOpenConversationPane: () -> Unit,
-    onOpenConversationInfoPane: () -> Unit,
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -328,7 +284,6 @@ private fun AgentTopBar(
             backdrop = backdrop,
             isCurrentRoute = isCurrentRoute,
             onOpenConversationPane = onOpenConversationPane,
-            onOpenConversationInfoPane = onOpenConversationInfoPane,
             onNewConversation = onNewConversation,
             onOpenTerminal = onOpenTerminal,
             onOpenBrowser = onOpenBrowser,
@@ -364,7 +319,6 @@ private fun HomeTopBar(
     backdrop: Backdrop?,
     isCurrentRoute: Boolean,
     onOpenConversationPane: () -> Unit,
-    onOpenConversationInfoPane: () -> Unit,
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
@@ -431,17 +385,6 @@ private fun HomeTopBar(
                 contentAlignment = Alignment.Center,
             ) {
                 centerContent()
-            }
-            GlassIconButton(
-                onClick = onOpenConversationInfoPane,
-                backdrop = buttonBackdrop,
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Glass.Processor,
-                    modifier = Modifier.size(24.dp),
-                    tint = MiuixTheme.colorScheme.onSurface,
-                    contentDescription = stringResource(R.string.conversation_info_open),
-                )
             }
             TopBarOverflowMenu(
                 backdrop = buttonBackdrop,

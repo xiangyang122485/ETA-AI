@@ -78,6 +78,14 @@ internal object AgentApprovalCenter {
     private val _pending = MutableStateFlow<List<AgentApprovalRequest>>(emptyList())
     val pending = _pending.asStateFlow()
 
+    /** 涉及安装/注入/改写长期自我记忆的类别，不让模型复核替代人工确认。 */
+    private val autoReviewBlockedCategories = setOf(
+        AgentApprovalCategory.EXTENSION_INSTALL,
+        AgentApprovalCategory.DYNAMIC_INSTRUMENT,
+        AgentApprovalCategory.EVOLUTION_WRITE,
+        AgentApprovalCategory.HANDOVER_RESUME,
+    )
+
     /**
      * 需要问就问，答案回来才放行。返回 null 表示这一条不需要审批或用户已允许，调用方照常执行工具。
      *
@@ -93,6 +101,8 @@ internal object AgentApprovalCenter {
         mcpTool: McpToolApprovalInfo? = null,
         pluginName: String? = null,
         pluginRisk: PluginToolRisk? = null,
+        /** Beta 新版自动审批：仅 AUTO 档、且规则判定需要确认时调用；返回 ALLOW 才跳过人工确认。 */
+        autoReview: ((AgentAutoReviewInput) -> AgentAutoReviewResult?)? = null,
         onWait: (Long) -> Unit = {},
     ): AgentModelClient.ToolResult? {
         val effectiveCall = AgentConsolidatedTools.find(toolCall.name)?.let { _ ->
@@ -131,6 +141,25 @@ internal object AgentApprovalCenter {
             )
         }
         if (!AgentApprovalPolicy.requiresApproval(mode, category, command)) return null
+        if (mode == AgentApprovalMode.AUTO && autoReview != null && category !in autoReviewBlockedCategories) {
+            val verdict = runCatching {
+                autoReview(
+                    AgentAutoReviewInput(
+                        category = category,
+                        toolName = effectiveCall.name,
+                        argumentsJson = effectiveCall.argumentsJson,
+                        latestUserMessage = "",
+                    ),
+                )
+            }.getOrNull()
+            if (verdict != null) {
+                AndroidAgentLogger.info(
+                    "Agent auto review: run=$runId, tool=${effectiveCall.name}, " +
+                        "decision=${verdict.decision.name}, reason=${verdict.reason.boundedAt(80)}",
+                )
+            }
+            if (verdict?.decision == AgentAutoReviewDecision.ALLOW) return null
+        }
         val request = AgentApprovalRequest(
             id = UUID.randomUUID().toString(),
             runId = runId,

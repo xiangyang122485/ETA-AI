@@ -397,7 +397,6 @@ fun AgentAppRoot(
     }
 
     var conversationPaneOpen by rememberSaveable { mutableStateOf(false) }
-    var conversationInfoPaneOpen by rememberSaveable { mutableStateOf(false) }
     var characterRoleInviteOpen by rememberSaveable { mutableStateOf(false) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
@@ -574,18 +573,9 @@ fun AgentAppRoot(
             isCurrentRoute = backStack.lastOrNull() == route,
             conversationPaneState = agentState.conversationPaneState,
             isConversationPaneOpen = conversationPaneOpen,
-            isConversationInfoPaneOpen = conversationInfoPaneOpen,
             onBack = { popRoute() },
-            onOpenConversationPane = {
-                conversationInfoPaneOpen = false
-                conversationPaneOpen = true
-            },
+            onOpenConversationPane = { conversationPaneOpen = true },
             onDismissConversationPane = { conversationPaneOpen = false },
-            onOpenConversationInfoPane = {
-                conversationPaneOpen = false
-                conversationInfoPaneOpen = true
-            },
-            onDismissConversationInfoPane = { conversationInfoPaneOpen = false },
             onSearchConversations = { query -> agentState.updateSearchQuery(query) },
             onNewConversation = { createConversation() },
             onInviteRole = { characterRoleInviteOpen = true },
@@ -690,20 +680,9 @@ fun AgentAppRoot(
             homeCharacter = if (isHome) agentState.homeState.roleplayChatUi() else null,
             homeRole = if (isHome) agentState.homeRoleBadge else null,
             homeModelPickerState = if (isHome) agentState.modelPickerState else null,
-            homeAgentPreset = if (isHome) agentState.currentAgentPreset else null,
-            onHomeAgentPresetSelected = agentState::selectAgentPreset,
             isHomeStreaming = isHome && agentState.homeState.isStreaming,
             hasPermissionAttention = isHome && hasPermissionAttention,
-            homeMessages = if (isHome) agentState.homeState.messages else emptyList(),
-            homeWorkflows = if (isHome) agentState.activeAgentWorkflows else emptyList(),
-            homeSelectedWorkflowId = if (isHome) agentState.selectedWorkflowId else null,
-            homeContextSources = if (isHome) agentState.activeContextSources else emptyList(),
-            homeSelectedContextSource = if (isHome) agentState.selectedContextSourceDescriptor else null,
             onHomeModelSelected = agentState::selectModel,
-            onRunHomeFeature = { featureId ->
-                uiScope.launch { runPluginFeatureWithFeedback(context, featureId) }
-            },
-            homePluginSurfaceRevision = routePluginHost?.surfaceRevision?.collectAsState()?.value ?: 0L,
             onOpenCharacter = {
                 agentState.homeState.roleplay?.let { pushRoute(AppRoute.CharacterDetail(it.characterId)) }
             },

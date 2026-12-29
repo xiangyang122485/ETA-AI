@@ -71,6 +71,8 @@ internal object AgentModelClient {
                     ReasoningEffort.OFF
                 }
                 return runtime.copy(
+                    fastMode = Prefs.isEnabled(Prefs.Keys.AGENT_FAST_MODE) &&
+                        runtime.providerType == ProviderTypes.OPENAI_COMPATIBLE,
                     terminalTools = Prefs.isEnabled(Prefs.Keys.AGENT_TERMINAL_TOOLS),
                     browserTools = Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS),
                     deviceDirectTools = Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
@@ -679,6 +681,8 @@ internal object AgentModelClient {
         val reasoningEffort: ReasoningEffort? = null,
         val reasoningCapabilities: ModelReasoningCapabilities? = null,
         val extraBodyJson: String = "",
+        /** OpenAI 协议模型的 Fast 模式：请求携带 service_tier=fast。 */
+        val fastMode: Boolean = false,
         val customHeaders: List<CustomHeader> = emptyList(),
         val customBody: List<CustomBody> = emptyList(),
         val autoCompactionEnabled: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),

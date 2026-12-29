@@ -5,6 +5,7 @@ import android.os.SystemClock
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
 import io.github.mangi.eta.agent.approval.AgentApprovalCenter
+import io.github.mangi.eta.agent.approval.AgentAutoReviewer
 import io.github.mangi.eta.agent.extension.AgentExtensionPackageBuilder
 import io.github.mangi.eta.agent.extension.AgentExtensionToolCatalog
 import io.github.mangi.eta.agent.approval.AgentApprovalRequestToolCatalog
@@ -27,6 +28,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentModelMiddleware
+import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
@@ -653,6 +655,17 @@ internal class AgentRuntimeRunExecutor(
                 }
             } else null
             val approvalMode = Prefs.agentApprovalMode()
+            val autoReviewProvider by lazy { ProviderClientFactory.getClient(request.config) }
+            val recentAutoReviewActivity = ArrayDeque<String>()
+            val latestAutoReviewUserRequest = request.prompt.ifBlank {
+                request.history.lastOrNull { it.role == "user" }?.content.orEmpty()
+            }
+            val recentAutoReviewUserMessages = request.history
+                .asSequence()
+                .filter { it.role == "user" && it.content.isNotBlank() }
+                .map { it.content }
+                .toList()
+                .takeLast(3)
             // 审批门对「主模型」和「Subagent 内部工具」用同一份判定：Subagent 只换模型与工具白名单，
             // 不换权限——否则并发派发就成了绕过审批的后门。
             val gateToolCall: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult? = gate@ { rawCall ->
@@ -682,6 +695,9 @@ internal class AgentRuntimeRunExecutor(
                     rawCall.copy(name = target.modelName, argumentsJson = innerArguments)
                 }
                 handoverGate.beforeTool(call)?.let { return@gate it }
+                val recentForReview = recentAutoReviewActivity.toList()
+                recentAutoReviewActivity.addLast("${call.name}: ${call.argumentsJson.take(200)}")
+                while (recentAutoReviewActivity.size > 4) recentAutoReviewActivity.removeFirst()
                 val approval = AgentApprovalCenter.gate(
                     mode = Prefs.agentApprovalMode(),
                     runId = request.runId,
@@ -698,6 +714,22 @@ internal class AgentRuntimeRunExecutor(
                     },
                     pluginName = pluginBinding?.ownerId,
                     pluginRisk = pluginBinding?.contribution?.risk,
+                    autoReview = { input ->
+                        if (!Prefs.isEnabled(Prefs.Keys.AGENT_APPROVAL_AUTO_REVIEW)) {
+                            null
+                        } else {
+                            AgentAutoReviewer.reviewBlocking(
+                                config = request.config,
+                                provider = autoReviewProvider,
+                                input = input.copy(
+                                    latestUserMessage = latestAutoReviewUserRequest,
+                                    recentUserMessages = recentAutoReviewUserMessages,
+                                    recentActivity = recentForReview,
+                                ),
+                                isCancelled = { runController.isCancelled },
+                            )
+                        }
+                    },
                     onWait = evidenceCollector::approvalWait,
                 )
                 if (approval != null) return@gate approval

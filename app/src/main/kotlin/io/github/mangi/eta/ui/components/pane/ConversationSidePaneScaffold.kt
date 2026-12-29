@@ -70,13 +70,9 @@ private object ConversationPaneMetrics {
 fun ConversationSidePaneScaffold(
     state: ConversationPaneUiState,
     visible: Boolean,
-    rightVisible: Boolean = false,
     backHandlerEnabled: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
-    onOpenRight: () -> Unit = {},
-    onDismissRight: () -> Unit = {},
-    rightPanel: @Composable () -> Unit = { Box(Modifier.fillMaxSize()) },
     onSearchChange: (String) -> Unit,
     onNewConversation: () -> Unit = {},
     onInviteRole: () -> Unit = {},
@@ -126,14 +122,9 @@ fun ConversationSidePaneScaffold(
             DraggableAnchors {
                 ConversationPaneAnchor.LeftOpen at paneWidthPx
                 ConversationPaneAnchor.Closed at 0f
-                ConversationPaneAnchor.RightOpen at -paneWidthPx
             }
         }
-        val initialAnchor = when {
-            visible -> ConversationPaneAnchor.LeftOpen
-            rightVisible -> ConversationPaneAnchor.RightOpen
-            else -> ConversationPaneAnchor.Closed
-        }
+        val initialAnchor = if (visible) ConversationPaneAnchor.LeftOpen else ConversationPaneAnchor.Closed
         val paneDragState = remember {
             AnchoredDraggableState(initialValue = initialAnchor, anchors = anchors)
         }
@@ -152,20 +143,14 @@ fun ConversationSidePaneScaffold(
             animationSpec = settleAnimation,
         )
         val currentVisible by rememberUpdatedState(visible)
-        val currentRightVisible by rememberUpdatedState(rightVisible)
         val currentOnOpen by rememberUpdatedState(onOpen)
         val currentOnDismiss by rememberUpdatedState(onDismiss)
-        val currentOnOpenRight by rememberUpdatedState(onOpenRight)
-        val currentOnDismissRight by rememberUpdatedState(onDismissRight)
         val dragInteractions = remember { MutableInteractionSource() }
         val isDragging by dragInteractions.collectIsDraggedAsState()
         val isLeftRevealed by remember(paneDragState) {
             derivedStateOf { paneDragState.offset > 0.5f }
         }
-        val isRightRevealed by remember(paneDragState) {
-            derivedStateOf { paneDragState.offset < -0.5f }
-        }
-        val isRevealed = isLeftRevealed || isRightRevealed
+        val isRevealed = isLeftRevealed
         val panelListState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         val focusManager = LocalFocusManager.current
@@ -173,11 +158,7 @@ fun ConversationSidePaneScaffold(
         val closePane: () -> Unit = {
             focusManager.clearFocus()
             keyboard?.hide()
-            when (paneDragState.targetValue) {
-                ConversationPaneAnchor.LeftOpen -> currentOnDismiss()
-                ConversationPaneAnchor.RightOpen -> currentOnDismissRight()
-                ConversationPaneAnchor.Closed -> Unit
-            }
+            if (paneDragState.targetValue == ConversationPaneAnchor.LeftOpen) currentOnDismiss()
             scope.launch { paneDragState.animateTo(ConversationPaneAnchor.Closed, settleAnimation) }
         }
         LaunchedEffect(isRevealed) {
@@ -191,12 +172,8 @@ fun ConversationSidePaneScaffold(
             paneDragState.updateAnchors(anchors)
         }
 
-        val requestedAnchor = when {
-            visible -> ConversationPaneAnchor.LeftOpen
-            rightVisible -> ConversationPaneAnchor.RightOpen
-            else -> ConversationPaneAnchor.Closed
-        }
-        LaunchedEffect(visible, rightVisible, paneWidthPx) {
+        val requestedAnchor = if (visible) ConversationPaneAnchor.LeftOpen else ConversationPaneAnchor.Closed
+        LaunchedEffect(visible, paneWidthPx) {
             if (requestedAnchor == ConversationPaneAnchor.Closed && isRevealed) {
                 focusManager.clearFocus()
                 keyboard?.hide()
@@ -209,18 +186,8 @@ fun ConversationSidePaneScaffold(
         LaunchedEffect(paneDragState) {
             conversationPaneSettledValues(paneDragState) { isDragging }.collectLatest { settledValue ->
                 when (settledValue) {
-                    ConversationPaneAnchor.LeftOpen -> {
-                        if (currentRightVisible) currentOnDismissRight()
-                        if (!currentVisible) currentOnOpen()
-                    }
-                    ConversationPaneAnchor.RightOpen -> {
-                        if (currentVisible) currentOnDismiss()
-                        if (!currentRightVisible) currentOnOpenRight()
-                    }
-                    ConversationPaneAnchor.Closed -> {
-                        if (currentVisible) currentOnDismiss()
-                        if (currentRightVisible) currentOnDismissRight()
-                    }
+                    ConversationPaneAnchor.LeftOpen -> if (!currentVisible) currentOnOpen()
+                    ConversationPaneAnchor.Closed -> if (currentVisible) currentOnDismiss()
                 }
             }
         }
@@ -312,12 +279,10 @@ fun ConversationSidePaneScaffold(
                             )
                         }
                     }
-                    rightPanel()
                 },
             ) { measurables, constraints ->
                 val left = measurables[0].measure(Constraints.fixed(paneWidthPx.fastRoundToInt(), constraints.maxHeight))
                 val page = measurables[1].measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight))
-                val right = measurables[2].measure(Constraints.fixed(paneWidthPx.fastRoundToInt(), constraints.maxHeight))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val motion = conversationPaneMotion(
                         paneDragState.offset,
@@ -326,7 +291,6 @@ fun ConversationSidePaneScaffold(
                     )
                     left.placeWithLayer(motion.leftPanelOffset.fastRoundToInt(), 0)
                     page.placeWithLayer(motion.foregroundOffset.fastRoundToInt(), 0)
-                    right.placeWithLayer(motion.rightPanelOffset.fastRoundToInt(), 0)
                 }
             }
         }

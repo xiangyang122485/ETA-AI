@@ -156,6 +156,7 @@ import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.EtaPreferenceColors
+import io.github.mangi.eta.ui.components.EtaSwitch
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
 import io.github.mangi.eta.ui.components.LocalRoleplayChat
 import io.github.mangi.eta.ui.components.StatusError
@@ -263,6 +264,7 @@ internal fun AgentChatInputBar(
     isStreaming: Boolean,
     reasoningEffort: ReasoningEffort,
     availableReasoningEfforts: List<ReasoningEffort>,
+    supportsFastMode: Boolean = false,
     pendingImages: List<PendingImageUi>,
     pendingFileReferences: List<PendingFileReferenceUi>,
     mentionCandidates: List<ChatContextMention> = emptyList(),
@@ -328,6 +330,24 @@ internal fun AgentChatInputBar(
         }
     }
     val speechSettings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsStateWithLifecycle(initialValue = null)
+    val fastPrefs = remember { Prefs.localAgentPreferences() }
+    var fastMode by remember(fastPrefs) {
+        mutableStateOf(fastPrefs?.getBoolean(Prefs.Keys.AGENT_FAST_MODE, false) == true)
+    }
+    DisposableEffect(fastPrefs) {
+        val targetPrefs = fastPrefs ?: return@DisposableEffect onDispose {}
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
+            if (key == Prefs.Keys.AGENT_FAST_MODE) {
+                fastMode = changedPrefs?.getBoolean(Prefs.Keys.AGENT_FAST_MODE, false) == true
+            }
+        }
+        targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val fastModeActive = supportsFastMode && fastMode
+    val onFastModeChange: (Boolean) -> Unit = { enabled ->
+        if (writeFastMode(fastPrefs, enabled)) fastMode = enabled
+    }
     val recognitionEnabled = speechSettings?.recognitionEnabled == true
     val dictation = rememberSpeechInput(
         onHoldResult = { recognized ->
@@ -802,7 +822,7 @@ internal fun AgentChatInputBar(
 
                             Spacer(modifier = Modifier.width(2.dp))
 
-                            if (availableReasoningEfforts.isNotEmpty()) {
+                            if (availableReasoningEfforts.isNotEmpty() || supportsFastMode) {
                                 ThinkingEffortChip(
                                     effort = reasoningEffort,
                                     options = availableReasoningEfforts,
@@ -811,7 +831,11 @@ internal fun AgentChatInputBar(
                                     inputContainerTopPx = inputContainerTopPx,
                                     inputContainerBottomPx = inputContainerBottomPx,
                                     onEffortChange = onReasoningEffortChange,
+                                    supportsFastMode = supportsFastMode,
+                                    fastMode = fastModeActive,
+                                    onFastModeChange = onFastModeChange,
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
                             }
 
                             AgentApprovalShield(
@@ -1199,16 +1223,20 @@ private fun ThinkingEffortChip(
     inputContainerTopPx: Float,
     inputContainerBottomPx: Float,
     onEffortChange: (ReasoningEffort) -> Unit,
+    supportsFastMode: Boolean = false,
+    fastMode: Boolean = false,
+    onFastModeChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showPopup by remember { mutableStateOf(false) }
     var chipTopPx by remember { mutableFloatStateOf(0f) }
     var chipBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
-    val active = effort != ReasoningEffort.OFF
-    val interactive = enabled && options.size > 1
-    val binaryToggleTarget = remember(options, effort) {
-        if (options.size == 2 && ReasoningEffort.OFF in options) {
+    val fastActive = supportsFastMode && fastMode
+    val active = effort != ReasoningEffort.OFF || fastActive
+    val interactive = enabled && (options.size > 1 || supportsFastMode)
+    val binaryToggleTarget = remember(options, effort, supportsFastMode) {
+        if (!supportsFastMode && options.size == 2 && ReasoningEffort.OFF in options) {
             options.firstOrNull { it != effort }
         } else {
             null
@@ -1257,7 +1285,10 @@ private fun ThinkingEffortChip(
         ReasoningEffort.DEFAULT -> stringResource(R.string.reasoning_chip_default)
         else -> effortLabel
     }
-    val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effortLabel)
+    val fastBadge = stringResource(R.string.chat_fast_mode_badge)
+    val displayLabel = if (fastActive) "$chipLabel · $fastBadge" else chipLabel
+    val accessibilityLabel = stringResource(R.string.chat_reasoning_effort, effortLabel) +
+        if (fastActive) " · $fastBadge" else ""
     val interactionSource = remember { MutableInteractionSource() }
     val useTransformPopup = binaryToggleTarget == null
     val popupLayout = rememberInputBarPopupLayout(
@@ -1277,7 +1308,7 @@ private fun ThinkingEffortChip(
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
-                text = chipLabel,
+                text = displayLabel,
                 style = MiuixTheme.textStyles.footnote1.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 16.sp,
@@ -1369,6 +1400,9 @@ private fun ThinkingEffortChip(
                         effort = effort,
                         options = options,
                         onEffortChange = onEffortChange,
+                        supportsFastMode = supportsFastMode,
+                        fastMode = fastMode,
+                        onFastModeChange = onFastModeChange,
                     )
                 }
             }
@@ -1385,10 +1419,13 @@ private fun ThinkingEffortSliderContent(
     effort: ReasoningEffort,
     options: List<ReasoningEffort>,
     onEffortChange: (ReasoningEffort) -> Unit,
+    supportsFastMode: Boolean,
+    fastMode: Boolean,
+    onFastModeChange: (Boolean) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val selectedIndex = options.indexOf(effort).coerceIn(options.indices)
-    val selected = options[selectedIndex]
+    val selectedIndex = options.indexOf(effort).coerceIn(0, (options.size - 1).coerceAtLeast(0))
+    val selected = options.getOrNull(selectedIndex) ?: effort
     var sliderValue by remember(options) { mutableFloatStateOf(selectedIndex.toFloat()) }
     LaunchedEffect(effort, options) {
         val index = options.indexOf(effort)
@@ -1404,65 +1441,99 @@ private fun ThinkingEffortSliderContent(
         if (atMax && !wasAtMax) burstTrigger += 1
         wasAtMax = atMax
     }
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(R.string.reasoning_effort_popup_title),
-                style = MiuixTheme.textStyles.title4.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.surfaceContainerHigh)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Text(
-                    text = reasoningEffortLabel(selected),
-                    style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = reasoningEffortDescription(selected),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = colors.onSurfaceVariantSummary,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                if (options.size > 1) {
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = { raw ->
-                            val index = raw.roundToInt().coerceIn(options.indices)
-                            sliderValue = index.toFloat()
-                            val picked = options[index]
-                            if (picked != effort) onEffortChange(picked)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        valueRange = 0f..options.lastIndex.toFloat(),
-                        steps = (options.size - 2).coerceAtLeast(0),
-                        showKeyPoints = true,
-                        keyPoints = options.indices.map { it.toFloat() },
-                        magnetThreshold = 0.08f,
-                        hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(
+                if (options.isNotEmpty()) R.string.reasoning_effort_popup_title else R.string.chat_fast_mode_title,
+            ),
+            style = MiuixTheme.textStyles.title4.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+        )
+        if (options.isNotEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(colors.surfaceContainerHigh)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        text = reasoningEffortLabel(selected),
+                        style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = reasoningEffortDescription(selected),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceVariantSummary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (options.size > 1) {
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { raw ->
+                                val index = raw.roundToInt().coerceIn(options.indices)
+                                sliderValue = index.toFloat()
+                                val picked = options[index]
+                                if (picked != effort) onEffortChange(picked)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            valueRange = 0f..options.lastIndex.toFloat(),
+                            steps = (options.size - 2).coerceAtLeast(0),
+                            showKeyPoints = true,
+                            keyPoints = options.indices.map { it.toFloat() },
+                            magnetThreshold = 0.08f,
+                            hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                        )
+                    }
+                }
+                if (burstTrigger > 0) {
+                    UltraParticleBurst(
+                        trigger = burstTrigger,
+                        accent = colors.primary,
+                        modifier = Modifier.matchParentSize(),
                     )
                 }
             }
         }
-        if (burstTrigger > 0) {
-            UltraParticleBurst(
-                trigger = burstTrigger,
-                accent = colors.primary,
-                modifier = Modifier.matchParentSize(),
-            )
+        if (supportsFastMode) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.surfaceContainerHigh)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.chat_fast_mode_title),
+                        style = MiuixTheme.textStyles.title3.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.chat_fast_mode_hint),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceVariantSummary,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                EtaSwitch(
+                    checked = fastMode,
+                    onCheckedChange = onFastModeChange,
+                )
+            }
         }
     }
 }
@@ -1876,6 +1947,13 @@ private fun AgentApprovalMode.descriptionRes(): Int = when (this) {
     AgentApprovalMode.AUTO -> R.string.agent_approval_mode_auto_desc
     AgentApprovalMode.FULL_ACCESS -> R.string.agent_approval_mode_full_desc
 }
+
+private fun writeFastMode(prefs: SharedPreferences?, enabled: Boolean): Boolean =
+    runCatching {
+        prefs?.edit()
+            ?.putBoolean(Prefs.Keys.AGENT_FAST_MODE, enabled)
+            ?.commit() == true
+    }.getOrDefault(false)
 
 /** 同步提交，写成功才改 UI：档位只由 App 自己消费，写坏了会让"要不要问"和实际行为不一致。 */
 private fun writeApprovalMode(prefs: SharedPreferences?, mode: AgentApprovalMode): Boolean =

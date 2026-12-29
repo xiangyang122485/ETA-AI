@@ -73,6 +73,12 @@ internal object Prefs {
         /** 审批档位；值是 [AgentApprovalMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
         const val AGENT_APPROVAL_MODE = "agent_approval_mode"
 
+        /** Beta：自动审批档下用当前模型复核原本需要确认的操作；只由 App 消费。 */
+        const val AGENT_APPROVAL_AUTO_REVIEW = "agent_approval_auto_review"
+
+        /** OpenAI 协议模型的 Fast 模式：请求携带 service_tier=fast；只由 App 消费。 */
+        const val AGENT_FAST_MODE = "agent_fast_mode"
+
         /** 提示词预设；值是 [io.github.mangi.eta.agent.model.AgentPromptPreset.id]，缺省为 default。 */
         const val AGENT_PROMPT_PRESET = "agent_prompt_preset"
 
@@ -147,6 +153,8 @@ internal object Prefs {
             AGENT_EVOLUTION_SKILL_DRAFT_ENABLED to true,
             AGENT_EVOLUTION_SELF_RULES_ENABLED to true,
             AGENT_SHOW_FILE_CHANGES to true,
+            AGENT_APPROVAL_AUTO_REVIEW to false,
+            AGENT_FAST_MODE to false,
             APP_BOOT_AUTOSTART to false,
         )
 
@@ -170,6 +178,8 @@ internal object Prefs {
             AGENT_EVOLUTION_SKILL_DRAFT_ENABLED,
             AGENT_EVOLUTION_SELF_RULES_ENABLED,
             AGENT_SHOW_FILE_CHANGES,
+            AGENT_APPROVAL_AUTO_REVIEW,
+            AGENT_FAST_MODE,
         )
     }
 

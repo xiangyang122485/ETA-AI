@@ -6,6 +6,7 @@ import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import java.util.UUID
 import okhttp3.MediaType.Companion.toMediaType
@@ -167,6 +168,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 applyDefaultMaxTokens(request, config, compat, wireMessages, wireTools)
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 sanitizeTemperature(request, compat)
+                applyFastMode(request, config)
             }
         }
         return JSONObject()
@@ -185,7 +187,14 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 applyDefaultMaxTokens(request, config, compat, wireMessages, wireTools)
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 sanitizeTemperature(request, compat)
+                applyFastMode(request, config)
             }
+    }
+
+    private fun applyFastMode(request: JSONObject, config: AgentModelClient.ModelConfig) {
+        if (config.fastMode && config.providerType == ProviderTypes.OPENAI_COMPATIBLE) {
+            request.put("service_tier", "fast")
+        }
     }
 
     private fun normalizeTools(tools: JSONArray): JSONArray = JSONArray().also { normalized ->

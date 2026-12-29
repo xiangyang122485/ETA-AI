@@ -344,6 +344,7 @@ internal object RuntimeConfigRepository {
             reasoningEffort = reasoningCapabilities?.let { ReasoningEffort.DEFAULT }
                 ?: ReasoningEffort.OFF,
             reasoningCapabilities = reasoningCapabilities,
+            fastMode = Prefs.isEnabled(Prefs.Keys.AGENT_FAST_MODE) && effectiveProtocol.isOpenAi,
             customHeaders = provider.customHeaders + model.customHeaders,
             customBody = provider.customBody + model.customBody,
         )
