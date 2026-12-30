@@ -189,7 +189,7 @@ internal fun generateConversationDeleteParticles(
         val life = (0.52f + random.nextFloat() * 0.22f).coerceAtMost(1f - delay - 0.015f)
         // 漩涡旋转速度按列成绺变化，让粒子沿弯曲弧线成股甩出。
         val lane = sin(sx * 7.0f + (random.nextFloat() - 0.5f) * 0.6f)
-        val spin = 1.05f + lane * 0.52f
+        val spin = -(1.05f + lane * 0.52f)
         val grow = 0.16f + random.nextFloat() * 0.28f
         if (mist) {
             ConversationDeleteParticle(
@@ -429,13 +429,13 @@ internal fun DrawScope.drawConversationDeleteBurst(
     buffersLocal.reset()
     val unit = 1f.dp.toPx()
 
-    // 漩涡中心：卡片正上方约 1/4 卡高处；所有粒子围绕它旋转并整体上浮。
+    // 漩涡中心：卡片正上方约 1/4 卡高处；反向涡旋 + 持续上浮，避免右侧粉尘下坠。
     val vortexX = bounds.left + bounds.width * 0.5f
     val vortexY = bounds.top - bounds.height * 0.25f - 13f * unit
     geometryLocal.prepare(particles, bounds, vortexX, vortexY)
 
-    val risePerAge = 41.7f * unit
-    val fallPerAge2 = 18.3f * unit
+    val risePerAge = 206.7f * unit
+    val fallPerAge2 = 30.0f * unit
     val radiusGrow = 8.6f * unit
     val wobbleX = 8.0f * unit
     val wobbleY = 5.3f * unit
