@@ -1799,11 +1799,12 @@ fun AgentAppRoot(
                     val anchor = deleteParticleController.anchorFor("conversation:${conversation.id}")
                     deleteParticleController.burst(
                         bounds = anchor,
+                        anchorKey = "conversation:${conversation.id}",
                         seed = conversation.id.hashCode(),
-                        durationMillis = 1180,
+                        durationMillis = 1250,
                     )
                     uiScope.launch {
-                        delay(590)
+                        delay(520)
                         agentState.deleteConversation(conversation.id)
                     }
                 }
@@ -1845,10 +1846,10 @@ fun AgentAppRoot(
                     deleteParticleController.burst(
                         seed = targets.map { it.id }.hashCode(),
                         expansive = true,
-                        durationMillis = 1350,
+                        durationMillis = 1400,
                     )
                     uiScope.launch {
-                        delay(680)
+                        delay(560)
                         targets.forEach { agentState.deleteConversation(it.id) }
                         onDone?.invoke()
                     }
@@ -1891,11 +1892,12 @@ fun AgentAppRoot(
                     val messageAnchor = deleteParticleController.anchorFor("message:${target.messageId}")
                     deleteParticleController.burst(
                         bounds = messageAnchor,
+                        anchorKey = "message:${target.messageId}",
                         seed = target.messageId.hashCode(),
-                        durationMillis = 1150,
+                        durationMillis = 1250,
                     )
                     uiScope.launch {
-                        delay(580)
+                        delay(520)
                         agentState.deleteMessageTurn(target.messageId)
                     }
                 }
@@ -2059,10 +2061,10 @@ fun AgentAppRoot(
                 retainedProjectDelete?.let { project ->
                     deleteParticleController.burst(
                         seed = project.id.hashCode(),
-                        durationMillis = 1150,
+                        durationMillis = 1250,
                     )
                     uiScope.launch {
-                        delay(580)
+                        delay(520)
                         agentState.deleteProject(project.id)
                     }
                 }

@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -220,11 +221,24 @@ internal fun ChatMessageItem(
 ) {
     val deleteController = LocalDeleteParticleController.current
     // 记录这条消息在窗口中的真实位置，删除星尘从这条消息卡片本身开始。
-    val anchoredModifier = modifier.onGloballyPositioned { coordinates ->
-        if (coordinates.size.width > 0 && coordinates.size.height > 0) {
-            deleteController.registerAnchor("message:${message.id}", coordinates.boundsInWindow())
+    val anchoredModifier = modifier
+        .onGloballyPositioned { coordinates ->
+            if (coordinates.size.width > 0 && coordinates.size.height > 0) {
+                deleteController.registerAnchor("message:${message.id}", coordinates.boundsInWindow())
+            }
         }
-    }
+        .drawWithContent {
+            val dissolve = deleteController.dissolveFor("message:${message.id}")
+            if (dissolve > 0f) {
+                val raw = (dissolve / 0.36f).coerceIn(0f, 1f)
+                val cleared = raw * raw * (3f - 2f * raw)
+                clipRect(top = 0f, bottom = size.height * (1f - cleared)) {
+                    this@drawWithContent.drawContent()
+                }
+            } else {
+                drawContent()
+            }
+        }
     when (message) {
         is UserMessageUi -> UserMessageBubble(
             message = message,

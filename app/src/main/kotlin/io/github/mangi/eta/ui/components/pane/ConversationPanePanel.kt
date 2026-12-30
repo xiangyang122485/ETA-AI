@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -1060,6 +1062,18 @@ private fun ConversationHistoryRow(
                     }
                 }
                 .graphicsLayer { translationX = dragOffset }
+                .drawWithContent {
+                    val dissolve = deleteController.dissolveFor("conversation:${conversation.id}")
+                    if (dissolve > 0f) {
+                        val raw = (dissolve / 0.36f).coerceIn(0f, 1f)
+                        val cleared = raw * raw * (3f - 2f * raw)
+                        clipRect(top = 0f, bottom = size.height * (1f - cleared)) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        drawContent()
+                    }
+                }
                 .pointerInput(conversation.id, selectionMode) {
                     if (selectionMode) return@pointerInput
                     detectHorizontalDragGestures(
