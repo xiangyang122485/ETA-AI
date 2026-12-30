@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,10 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.plugin.DshGoCommunitySource
@@ -49,24 +50,30 @@ import io.github.mangi.eta.plugin.DshGoMarketInstaller
 import io.github.mangi.eta.plugin.DshGoMarketParser
 import io.github.mangi.eta.plugin.DshGoMarketRisk
 import io.github.mangi.eta.plugin.DshGoMarketScope
+import io.github.mangi.eta.plugin.DshGoPreparedInstall
+import io.github.mangi.eta.plugin.DshPackageCompat
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.EtapMarketplaceRemoteClient
 import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
-import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.EtaArrowPreference
-import io.github.mangi.eta.ui.components.EtaWindowDialog
-import io.github.mangi.eta.ui.components.SettingsTextField
-import java.io.ByteArrayInputStream
-import java.io.File
-import org.json.JSONArray
-import org.json.JSONObject
+import io.github.mangi.eta.plugin.PluginHost
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val MARKET_SOURCE_PREFS = "eta_plugin_market_source"
@@ -164,20 +171,26 @@ private fun riskLabel(risk: DshGoMarketRisk): String = when (risk) {
 private fun accentFor(name: String): Color =
     CardAccentColors[(name.hashCode() and Int.MAX_VALUE) % CardAccentColors.size]
 
+private fun formatMarketDate(epochSeconds: Long): String {
+    if (epochSeconds <= 0L) return "未知"
+    return runCatching {
+        SimpleDateFormat("M月d日", Locale.CHINA).format(Date(epochSeconds * 1000L))
+    }.getOrDefault("未知")
+}
+
 /**
- * 插件市场页签：支持 Eta 自有市场、DSH Go 市场、DSH Market Pro、DSHFind 以及用户自定义索引源，
- * 界面按参考图做成来源行 + 搜索 + 分类胶囊 + 大卡片安装按钮。
+ * 插件市场页签：来源行 + 搜索 + 分类胶囊 + 可点击卡片；点卡片弹出原生插件详情面板，
+ * 安装前展示介绍、自动检查结果和将申请的权限，底部蓝色按钮安装，安装后变成启用。
  */
 @Composable
 internal fun PluginMarketPane(
-    onOpenSettings: () -> Unit,
     onInstalled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember {
-        DshGoMarketClient(AgentHttpClient.client, File(context.filesDir, "dsh-go-market-cache"))
+        DshGoMarketClient(AgentHttpClient.client, java.io.File(context.filesDir, "dsh-go-market-cache"))
     }
     val installer = remember { DshGoMarketInstaller(AgentHttpClient.client) }
 
@@ -187,8 +200,10 @@ internal fun PluginMarketPane(
     val selectedSource = sources.firstOrNull { it.id == selectedSourceId } ?: sources.first()
 
     var reloadToken by remember { mutableStateOf(0) }
-    var sourceDialog by remember { mutableStateOf(false) }
+    var sourceSheet by remember { mutableStateOf(false) }
     var addSourceDialog by remember { mutableStateOf(false) }
+    var dshDetailVisible by remember { mutableStateOf(false) }
+    var etaDetailVisible by remember { mutableStateOf(false) }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
     var installedToken by remember { mutableStateOf(0) }
@@ -199,8 +214,29 @@ internal fun PluginMarketPane(
     var query by rememberSaveable { mutableStateOf("") }
     var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
-    var installedVersions by remember { mutableStateOf(EtaKernel.installedEtapManifests().associate { it.id to it.version }) }
+    var enablingId by remember { mutableStateOf<String?>(null) }
+    var installedManifests by remember { mutableStateOf(EtaKernel.installedEtapManifests().associateBy { it.id }) }
+    var hostStatuses by remember { mutableStateOf(EtaKernel.pluginHost()?.status().orEmpty()) }
     var showCount by remember { mutableStateOf(80) }
+
+    // 选中的市场条目
+    var selectedEntry by remember { mutableStateOf<DshGoMarketEntry?>(null) }
+    var selectedCandidate by remember { mutableStateOf<EtapRegistryCandidate?>(null) }
+
+    val dshPreparedCache = remember { mutableStateMapOf<String, DshGoPreparedInstall>() }
+    val etaArchiveCache = remember { mutableStateMapOf<String, ByteArray>() }
+    var dshInspection by remember { mutableStateOf<EtapReviewInspection?>(null) }
+    var dshInspectError by remember { mutableStateOf<String?>(null) }
+    var dshInspecting by remember { mutableStateOf(false) }
+    var etaInspection by remember { mutableStateOf<EtapReviewInspection?>(null) }
+    var etaInspectError by remember { mutableStateOf<String?>(null) }
+    var etaInspecting by remember { mutableStateOf(false) }
+
+    fun refreshInstalled() {
+        installedManifests = EtaKernel.installedEtapManifests().associateBy { it.id }
+        hostStatuses = EtaKernel.pluginHost()?.status().orEmpty()
+        installedToken += 1
+    }
 
     LaunchedEffect(selectedSource.id, reloadToken) {
         loading = true
@@ -247,24 +283,67 @@ internal fun PluginMarketPane(
         }.onFailure { loadError = it.message ?: it.javaClass.simpleName }
     }
 
-    LaunchedEffect(installedToken) {
-        installedVersions = EtaKernel.installedEtapManifests().associate { it.id to it.version }
+    // 打开详情面板时预取并静态审查插件包，不执行任何代码
+    LaunchedEffect(selectedEntry?.name, selectedEntry?.latest?.version) {
+        val entry = selectedEntry ?: return@LaunchedEffect
+        dshInspection = null
+        dshInspectError = null
+        dshInspecting = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val key = entry.name + "@" + entry.latest.version
+                val prepared = dshPreparedCache[key] ?: installer.prepare(entry, entry.listing).also {
+                    dshPreparedCache[key] = it
+                }
+                inspectEtapArchive(prepared.etapeBytes)
+            }
+        }
+        dshInspecting = false
+        result.onSuccess { dshInspection = it }.onFailure {
+            dshInspectError = it.message ?: it.javaClass.simpleName
+        }
+    }
+    LaunchedEffect(selectedCandidate?.pluginId, selectedCandidate?.version) {
+        val candidate = selectedCandidate ?: return@LaunchedEffect
+        etaInspection = null
+        etaInspectError = null
+        etaInspecting = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val key = candidate.pluginId + "@" + candidate.version
+                val bytes = etaArchiveCache[key] ?: EtaPluginMarketDefaults.loadCandidateArchive(
+                    context,
+                    candidate,
+                    EtapMarketplaceRemoteClient(AgentHttpClient.client),
+                ).also { etaArchiveCache[key] = it }
+                inspectEtapArchive(bytes)
+            }
+        }
+        etaInspecting = false
+        result.onSuccess { etaInspection = it }.onFailure {
+            etaInspectError = it.message ?: it.javaClass.simpleName
+        }
     }
 
-    fun install(entry: DshGoMarketEntry) {
+    fun installDsh(entry: DshGoMarketEntry) {
         if (installingId != null) return
         installingId = entry.name
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val prepared = installer.prepare(entry, entry.listing)
-                    val existing = EtaKernel.pluginHost()?.status()?.firstOrNull { it.implementationId == prepared.pluginId }
+                    val key = entry.name + "@" + entry.latest.version
+                    val prepared = dshPreparedCache[key] ?: installer.prepare(entry, entry.listing).also {
+                        dshPreparedCache[key] = it
+                    }
+                    val existing = EtaKernel.pluginHost()?.status()?.firstOrNull {
+                        it.implementationId == prepared.pluginId || it.id == prepared.pluginId
+                    }
                     if (existing != null) {
                         val review = installer.preflightUpdate(existing.ownerId, prepared)
                         EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
                     } else {
                         val manifest = installer.install(prepared)
-                        runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                        recordPluginInstallSource(context, manifest.id, "DSH Go 市场 · " + entry.latest.source.label)
                         manifest
                     }
                 }
@@ -272,7 +351,7 @@ internal fun PluginMarketPane(
             installingId = null
             result.onSuccess { manifest ->
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
-                installedToken += 1
+                refreshInstalled()
                 onInstalled()
             }.onFailure { failure ->
                 Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
@@ -286,17 +365,42 @@ internal fun PluginMarketPane(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val remote = EtapMarketplaceRemoteClient(AgentHttpClient.client)
-                    val archive = EtaPluginMarketDefaults.loadCandidateArchive(context, candidate, remote)
-                    val manifest = EtaKernel.installEtapPackage(ByteArrayInputStream(archive))
-                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                    val key = candidate.pluginId + "@" + candidate.version
+                    val archive = etaArchiveCache[key] ?: EtaPluginMarketDefaults.loadCandidateArchive(
+                        context,
+                        candidate,
+                        EtapMarketplaceRemoteClient(AgentHttpClient.client),
+                    ).also { etaArchiveCache[key] = it }
+                    val manifest = EtaKernel.installEtapPackage(java.io.ByteArrayInputStream(archive))
+                    recordPluginInstallSource(context, manifest.id, "Eta 插件市场")
                     manifest
                 }
             }
             installingId = null
             result.onSuccess { manifest ->
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
-                installedToken += 1
+                refreshInstalled()
+                onInstalled()
+            }.onFailure { failure ->
+                Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun enableInstalled(pluginId: String) {
+        if (enablingId != null) return
+        enablingId = pluginId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val host = EtaKernel.pluginHost() ?: error("插件内核尚未就绪")
+                    enablePluginWithAllPermissions(host, pluginId)
+                }
+            }
+            enablingId = null
+            result.onSuccess {
+                Toast.makeText(context, "已启用", Toast.LENGTH_SHORT).show()
+                refreshInstalled()
                 onInstalled()
             }.onFailure { failure ->
                 Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
@@ -336,7 +440,7 @@ internal fun PluginMarketPane(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { sourceDialog = true },
+                    .clickable { sourceSheet = true },
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -366,14 +470,18 @@ internal fun PluginMarketPane(
 
         item(key = "market_search") {
             Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                SettingsTextField(
-                    label = "搜索插件",
-                    value = query,
-                    singleLine = true,
-                    onChange = {
+                InputField(
+                    query = query,
+                    onQueryChange = {
                         query = it
                         showCount = 80
                     },
+                    onSearch = {},
+                    expanded = false,
+                    onExpandedChange = {},
+                    label = "搜索插件",
+                    color = glassOverlayFieldBackgroundColor(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -386,8 +494,8 @@ internal fun PluginMarketPane(
                     .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
                 if (selectedSource.kind == "eta") {
-                    MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
                     EtaPluginMarketDefaults.CATEGORIES.filter { it != "全部" }.forEach { category ->
                         MarketCategoryChip(category, categoryId == category) {
                             categoryId = if (categoryId == category) null else category
@@ -395,7 +503,6 @@ internal fun PluginMarketPane(
                         }
                     }
                 } else {
-                    MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
                     dshCategories.forEach { category ->
                         val label = category.title.resolve("zh").ifBlank { category.id }
                         MarketCategoryChip(label, categoryId == category.id) {
@@ -430,18 +537,11 @@ internal fun PluginMarketPane(
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MiuixTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { reloadToken += 1 },
-                    ) {
-                        Text(
-                            text = "重试",
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp),
-                            style = MiuixTheme.textStyles.button,
-                            color = MiuixTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
+                    TextButton(
+                        text = "重试",
+                        onClick = { reloadToken += 1 },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
                 }
             }
         }
@@ -449,22 +549,18 @@ internal fun PluginMarketPane(
         if (selectedSource.kind == "eta") {
             val visible = etaFiltered.take(showCount)
             items(visible, key = { "eta:" + it.pluginId }) { candidate ->
-                val installedVersion = installedVersions[candidate.pluginId]
-                val busy = installingId != null
-                val sameVersion = installedVersion == candidate.version
+                val installedVersion = installedManifests[candidate.pluginId]?.version
                 MarketPluginCard(
                     title = candidate.name,
                     summary = candidate.summary.ifBlank { candidate.pluginId },
                     meta = candidate.version + " · " + EtaPluginMarketDefaults.categoryOf(candidate.pluginId),
                     accent = accentFor(candidate.pluginId),
-                    buttonText = when {
-                        installingId == candidate.pluginId -> "安装中…"
-                        sameVersion -> "已安装"
-                        installedVersion != null -> "更新"
-                        else -> "安装"
+                    statusText = when {
+                        installedVersion == candidate.version -> "已安装"
+                        installedVersion != null -> "可更新"
+                        else -> "查看详情"
                     },
-                    buttonEnabled = !busy && !sameVersion,
-                    onInstall = { installEta(candidate) },
+                    onClick = { selectedCandidate = candidate; selectedEntry = null; etaDetailVisible = true; dshDetailVisible = false },
                 )
             }
             if (etaFiltered.size > showCount) {
@@ -473,17 +569,13 @@ internal fun PluginMarketPane(
                 }
             }
             if (!loading && loadError == null && etaCatalog != null && visible.isEmpty()) {
-                item(key = "market_empty_eta") {
-                    MarketEmptyHint("没有找到匹配的插件")
-                }
+                item(key = "market_empty_eta") { MarketEmptyHint("没有找到匹配的插件") }
             }
         } else {
             val visible = dshFiltered.take(showCount)
             items(visible, key = { "dsh:" + it.name }) { entry ->
-                val pluginId = io.github.mangi.eta.plugin.DshPackageCompat.pluginIdForPackageName(entry.name)
-                val installedVersion = installedVersions[pluginId]
-                val busy = installingId != null
-                val sameVersion = installedVersion == entry.latest.version
+                val pluginId = DshPackageCompat.pluginIdForPackageName(entry.name)
+                val installedVersion = installedManifests[pluginId]?.version
                 val category = entry.category?.title?.resolve("zh").orEmpty().ifBlank { "扩展" }
                 val meta = buildString {
                     append(entry.latest.version)
@@ -495,14 +587,12 @@ internal fun PluginMarketPane(
                     summary = entry.summary().ifBlank { entry.name },
                     meta = meta,
                     accent = accentFor(entry.name),
-                    buttonText = when {
-                        installingId == entry.name -> "安装中…"
-                        sameVersion -> "已安装"
-                        installedVersion != null -> "更新"
-                        else -> "安装"
+                    statusText = when {
+                        installedVersion == entry.latest.version -> "已安装"
+                        installedVersion != null -> "可更新"
+                        else -> "查看详情"
                     },
-                    buttonEnabled = !busy && !sameVersion,
-                    onInstall = { install(entry) },
+                    onClick = { selectedEntry = entry; selectedCandidate = null; dshDetailVisible = true; etaDetailVisible = false },
                 )
             }
             if (dshFiltered.size > showCount) {
@@ -511,109 +601,438 @@ internal fun PluginMarketPane(
                 }
             }
             if (!loading && loadError == null && dshCatalog != null && visible.isEmpty()) {
-                item(key = "market_empty_dsh") {
-                    MarketEmptyHint("没有找到匹配的插件")
-                }
+                item(key = "market_empty_dsh") { MarketEmptyHint("没有找到匹配的插件") }
             }
         }
     }
 
-    if (sourceDialog) {
-        EtaWindowDialog(
-            show = true,
-            title = "索引源选择",
-            summary = "选择插件索引来源，也可以添加自己的索引源。",
-            onDismissRequest = { sourceDialog = false },
+    // ===== 插件市场详情面板（安装前审查）=====
+    val dshEntry = selectedEntry
+    if (dshEntry != null) {
+        val pluginId = DshPackageCompat.pluginIdForPackageName(dshEntry.name)
+        val installedManifest = installedManifests[pluginId]
+        val status = hostStatuses.firstOrNull {
+            it.id == pluginId || it.implementationId == pluginId || it.ownerId == pluginId
+        }
+        val sameVersion = installedManifest?.version == dshEntry.latest.version
+        val enabled = status?.state == PluginHost.PluginState.ENABLED
+        val busy = installingId != null || enablingId != null
+        val inspecting = dshInspecting
+        val inspection = dshInspection
+        val permissions = buildList {
+            inspection?.let { addAll(permissionItemsForCapabilities(it.capabilities)) }
+            inspection?.sidecarPermissions?.forEach { finding ->
+                add(PluginPermissionItem(finding, "来自插件包内 Node/Cordis 脚本的静态扫描"))
+            }
+        }
+        val featureLines = buildList {
+            val features = dshEntry.listing?.features.orEmpty()
+            if (features.isNotEmpty()) addAll(features)
+            inspection?.let { info ->
+                if (info.skillCount > 0) add("附带 ${info.skillCount} 个 Skill 说明")
+                if (info.promptCount > 0) add("附带 ${info.promptCount} 个提示词片段")
+                if (info.sidecarScripts > 0) add("包含 ${info.sidecarScripts} 个 Node/Cordis 脚本文件")
+            }
+        }
+        val model = PluginDetailModel(
+            key = "dsh:" + dshEntry.name + ":" + dshEntry.latest.version,
+            title = dshEntry.title(),
+            subtitle = listOfNotNull(
+                dshEntry.category?.title?.resolve("zh"),
+                dshEntry.name,
+            ).joinToString(" · "),
+            badge = when {
+                dshEntry.isOfficial -> "官方"
+                dshEntry.isAdapted -> "适配 DSH Go"
+                else -> "社区"
+            },
+            accent = accentFor(dshEntry.name),
+            stats = listOf(
+                PluginDetailStat("版本", dshEntry.latest.version),
+                PluginDetailStat("层级", if (dshEntry.isOfficial) "官方" else if (dshEntry.isAdapted) "适配" else "社区"),
+                PluginDetailStat("更新", formatMarketDate(dshEntry.latest.publishedEpochSeconds)),
+            ),
+            description = dshEntry.summary().ifBlank { "暂无简介" },
+            tags = (dshEntry.labels.map { it.title.resolve("zh").ifBlank { it.id } } + dshEntry.plugin.keywords).distinct().take(6),
+            checkTitle = when (dshEntry.risk) {
+                DshGoMarketRisk.LOW -> "没有发现风险特征"
+                DshGoMarketRisk.MEDIUM -> "发现中等风险特征"
+                DshGoMarketRisk.HIGH -> "发现高风险特征"
+            },
+            checkSummary = buildString {
+                append("自动检查发现的特征，不代表插件有恶意")
+                dshEntry.listing?.checkedAt?.let { append(" · 检查于 ").append(it) }
+                append(" · 安装前只读取清单与脚本，不执行代码")
+            },
+            checkWarning = dshEntry.risk != DshGoMarketRisk.LOW,
+            features = featureLines,
+            featuresTitle = "将做什么 / 声明能力",
+            flags = dshEntry.flags,
+            permissions = permissions,
+            permissionsLoading = inspecting,
+            permissionsNote = if (permissions.isEmpty() && !inspecting) {
+                "声明式插件，不执行脚本，也不申请敏感能力。"
+            } else {
+                "点击底部按钮启用时会一次性授予以上全部权限，不再逐项询问。"
+            },
+            infoRows = buildList {
+                add("锁定版本" to dshEntry.latest.version)
+                add("来源" to dshEntry.latest.source.label)
+                dshEntry.latest.enginesDsh?.takeIf { it.isNotBlank() }?.let { add("需要 DSH" to it) }
+                dshEntry.category?.title?.resolve("zh")?.takeIf { it.isNotBlank() }?.let { add("分类" to it) }
+                dshEntry.plugin.author?.takeIf { it.isNotBlank() }?.let { add("作者" to it) }
+                add("包名" to dshEntry.name)
+                if (dshEntry.latest.source.type == "npm") {
+                    add("npm" to "https://www.npmjs.com/package/" + dshEntry.name)
+                }
+                dshEntry.plugin.homepage?.takeIf { it.isNotBlank() }?.let { add("主页" to it) }
+                dshEntry.listing?.integrity?.takeIf { it.isNotBlank() }?.let {
+                    add("完整性" to it.take(32) + (if (it.length > 32) "…" else ""))
+                }
+                dshEntry.listing?.checkedAt?.takeIf { it.isNotBlank() }?.let { add("检查日期" to it) }
+            },
+            loadError = dshInspectError,
+        )
+        val primaryText = when {
+            installingId == dshEntry.name -> "安装中…"
+            enablingId == pluginId -> "启用中…"
+            sameVersion && enabled -> "已启用"
+            sameVersion -> "启用"
+            installedManifest != null -> "更新到 ${dshEntry.latest.version}"
+            else -> "安装"
+        }
+        PluginDetailSheet(
+            model = model,
+            show = dshDetailVisible,
+            onDismissFinished = { if (!dshDetailVisible) selectedEntry = null },
+            onDismissRequest = { if (installingId == null && enablingId == null) dshDetailVisible = false },
+            primaryText = primaryText,
+            primaryEnabled = !busy && !(sameVersion && enabled),
+            primaryLoading = installingId == dshEntry.name || enablingId == pluginId,
+            onPrimary = {
+                if (sameVersion) {
+                    if (!enabled) enableInstalled(pluginId)
+                } else {
+                    installDsh(dshEntry)
+                }
+            },
+        )
+    }
+
+    val etaCandidate = selectedCandidate
+    if (etaCandidate != null) {
+        val manifest = installedManifests[etaCandidate.pluginId]
+        val status = hostStatuses.firstOrNull {
+            it.id == etaCandidate.pluginId || it.implementationId == etaCandidate.pluginId || it.ownerId == etaCandidate.pluginId
+        }
+        val sameVersion = manifest?.version == etaCandidate.version
+        val enabled = status?.state == PluginHost.PluginState.ENABLED
+        val busy = installingId != null || enablingId != null
+        val inspecting = etaInspecting
+        val inspection = etaInspection
+        val guide = EtaPluginMarketDefaults.guideFor(etaCandidate.pluginId)
+        val permissions = inspection?.let { info ->
+            buildList {
+                addAll(permissionItemsForCapabilities(info.capabilities))
+                info.sidecarPermissions.forEach { finding ->
+                    add(PluginPermissionItem(finding, "来自插件包内脚本的静态扫描"))
+                }
+            }
+        }.orEmpty()
+        val model = PluginDetailModel(
+            key = "eta:" + etaCandidate.pluginId + ":" + etaCandidate.version,
+            title = etaCandidate.name,
+            subtitle = etaCandidate.pluginId,
+            badge = "Eta 插件市场",
+            accent = accentFor(etaCandidate.pluginId),
+            stats = listOf(
+                PluginDetailStat("版本", etaCandidate.version),
+                PluginDetailStat("分类", guide.category),
+                PluginDetailStat("发布者", etaCandidate.source.publisher.ifBlank { "Eta" }),
+            ),
+            description = buildString {
+                if (etaCandidate.summary.isNotBlank()) append(etaCandidate.summary)
+                if (guide.highlights.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n")
+                    append(guide.highlights.joinToString("\n") { "· $it" })
+                }
+            },
+            tags = guide.tags,
+            checkTitle = if (inspection != null && permissions.isEmpty()) "没有发现风险特征" else "安装包摘要与权限清单已核对",
+            checkSummary = buildString {
+                append("SHA-256 与市场目录一致")
+                if (inspection != null) append(" · 已读取清单与脚本，不执行代码")
+                if (guide.setupHint.isNotBlank()) append(" · ").append(guide.setupHint)
+            },
+            features = guide.highlights,
+            featuresTitle = "它能做什么",
+            permissions = permissions,
+            permissionsLoading = inspecting,
+            permissionsNote = if (permissions.isEmpty() && !inspecting) {
+                "声明式插件，只贡献文案、界面或静态资源，不申请敏感权限。"
+            } else {
+                "点击底部按钮启用时会一次性授予以上全部权限，不再逐项询问。"
+            },
+            infoRows = buildList {
+                add("锁定版本" to etaCandidate.version)
+                add("来源" to "Eta 插件市场")
+                add("包名" to etaCandidate.pluginId)
+                add("分类" to guide.category)
+                add("发布者" to etaCandidate.source.publisher.ifBlank { "Eta" })
+                add("摘要" to EtaPluginMarketDefaults.shortDigest(etaCandidate.archiveDigest))
+            },
+            loadError = etaInspectError,
+        )
+        val primaryText = when {
+            installingId == etaCandidate.pluginId -> "安装中…"
+            enablingId == etaCandidate.pluginId -> "启用中…"
+            sameVersion && enabled -> "已启用"
+            sameVersion -> "启用"
+            manifest != null -> "更新到 ${etaCandidate.version}"
+            else -> "安装"
+        }
+        PluginDetailSheet(
+            model = model,
+            show = etaDetailVisible,
+            onDismissFinished = { if (!etaDetailVisible) selectedCandidate = null },
+            onDismissRequest = { if (installingId == null && enablingId == null) etaDetailVisible = false },
+            primaryText = primaryText,
+            primaryEnabled = !busy && !(sameVersion && enabled),
+            primaryLoading = installingId == etaCandidate.pluginId || enablingId == etaCandidate.pluginId,
+            onPrimary = {
+                if (sameVersion) {
+                    if (!enabled) enableInstalled(etaCandidate.pluginId)
+                } else {
+                    installEta(etaCandidate)
+                }
+            },
+        )
+    }
+
+    // ===== 索引源选择（原生底部面板）=====
+    MarketSourceSheet(
+        show = sourceSheet,
+        sources = sources,
+        selectedId = selectedSource.id,
+        onSelect = { source ->
+            selectedSourceId = source.id
+            saveSelectedSourceId(context, source.id)
+            categoryId = null
+            query = ""
+            showCount = 80
+            sourceSheet = false
+        },
+        onAddSource = {
+            sourceSheet = false
+            newSourceName = ""
+            newSourceUrl = ""
+            addSourceDialog = true
+        },
+        onDismissRequest = { sourceSheet = false },
+    )
+
+    AddIndexSourceSheet(
+        show = addSourceDialog,
+        name = newSourceName,
+        url = newSourceUrl,
+        onNameChange = { newSourceName = it },
+        onUrlChange = { newSourceUrl = it },
+        onDismissRequest = { addSourceDialog = false },
+        onConfirm = {
+            val id = "custom-" + System.currentTimeMillis()
+            val created = PluginMarketSource(
+                id = id,
+                title = newSourceName.trim(),
+                summary = newSourceUrl.trim(),
+                url = newSourceUrl.trim(),
+                kind = "custom",
+            )
+            customSources = customSources + created
+            saveCustomSources(context, customSources)
+            selectedSourceId = id
+            saveSelectedSourceId(context, id)
+            categoryId = null
+            query = ""
+            addSourceDialog = false
+        },
+    )
+}
+
+@Composable
+private fun MarketSourceSheet(
+    show: Boolean,
+    sources: List<PluginMarketSource>,
+    selectedId: String,
+    onSelect: (PluginMarketSource) -> Unit,
+    onAddSource: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    GlassBottomSheet(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
+        progressiveBlur = false,
+        title = "索引源选择",
+        onDismissRequest = onDismissRequest,
+        insideMargin = DpSize(0.dp, 0.dp),
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MiuixTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    sources.forEachIndexed { index, source ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp)
+                                    .height(1.dp)
+                                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(source) }
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = source.title,
+                                    style = MiuixTheme.textStyles.title4,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (source.id == selectedId) "当前使用 · ${source.summary}" else source.summary,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (source.id == selectedId) {
+                                Text(
+                                    text = "✓",
+                                    style = MiuixTheme.textStyles.title3,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(start = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MiuixTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onAddSource)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "+",
+                        style = MiuixTheme.textStyles.title2,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.width(30.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "添加索引源",
+                            style = MiuixTheme.textStyles.title4,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "使用其他 DSH 格式插件市场索引",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddIndexSourceSheet(
+    show: Boolean,
+    name: String,
+    url: String,
+    onNameChange: (String) -> Unit,
+    onUrlChange: (String) -> Unit,
+    onDismissRequest: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val valid = name.trim().isNotEmpty() && url.trim().startsWith("https://")
+    GlassBottomSheet(
+        show = show,
+        backdrop = currentGlassOverlayBackdrop(),
+        progressiveBlur = false,
+        title = "添加索引源",
+        onDismissRequest = onDismissRequest,
+        insideMargin = DpSize(0.dp, 0.dp),
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "填写名称和 https:// 开头的 DSH 格式市场索引地址，添加后可直接切换。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            )
+            InputField(
+                query = name,
+                onQueryChange = onNameChange,
+                onSearch = {},
+                expanded = false,
+                onExpandedChange = {},
+                label = "名称",
+                color = glassOverlayFieldBackgroundColor(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            InputField(
+                query = url,
+                onQueryChange = onUrlChange,
+                onSearch = { if (valid) onConfirm() },
+                expanded = false,
+                onExpandedChange = {},
+                label = "索引地址（https://…/index.json）",
+                color = glassOverlayFieldBackgroundColor(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            TextButton(
+                text = "添加",
+                onClick = onConfirm,
+                enabled = valid,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                cornerRadius = 16.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 430.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                sources.forEach { source ->
-                    EtaArrowPreference(
-                        title = source.title,
-                        summary = if (source.id == selectedSource.id) "当前使用 · ${source.summary}" else source.summary,
-                        onClick = {
-                            selectedSourceId = source.id
-                            saveSelectedSourceId(context, source.id)
-                            categoryId = null
-                            query = ""
-                            showCount = 80
-                            sourceDialog = false
-                        },
-                    )
-                }
-                EtaArrowPreference(
-                    title = "添加索引源",
-                    summary = "使用其他 DSH 格式插件市场索引",
-                    onClick = {
-                        sourceDialog = false
-                        newSourceName = ""
-                        newSourceUrl = ""
-                        addSourceDialog = true
-                    },
-                )
-            }
-            DialogActions(
-                confirmText = "关闭",
-                showCancel = false,
-                onCancel = { sourceDialog = false },
-                onConfirm = { sourceDialog = false },
-            )
-        }
-    }
-
-    if (addSourceDialog) {
-        EtaWindowDialog(
-            show = true,
-            title = "添加索引源",
-            summary = "填写名称和 https:// 开头的 DSH 格式索引地址。",
-            onDismissRequest = { addSourceDialog = false },
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SettingsTextField(
-                    label = "名称",
-                    value = newSourceName,
-                    singleLine = true,
-                    onChange = { newSourceName = it },
-                )
-                SettingsTextField(
-                    label = "索引地址",
-                    value = newSourceUrl,
-                    singleLine = true,
-                    onChange = { newSourceUrl = it },
-                )
-            }
-            DialogActions(
-                confirmText = "添加",
-                cancelText = "取消",
-                onCancel = { addSourceDialog = false },
-                confirmEnabled = newSourceName.isNotBlank() &&
-                    newSourceUrl.trim().startsWith("https://"),
-                onConfirm = {
-                    val id = "custom-" + System.currentTimeMillis()
-                    val created = PluginMarketSource(
-                        id = id,
-                        title = newSourceName.trim(),
-                        summary = newSourceUrl.trim(),
-                        url = newSourceUrl.trim(),
-                        kind = "custom",
-                    )
-                    customSources = customSources + created
-                    saveCustomSources(context, customSources)
-                    selectedSourceId = id
-                    saveSelectedSourceId(context, id)
-                    categoryId = null
-                    query = ""
-                    addSourceDialog = false
-                },
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 4.dp)
+                    .height(50.dp),
             )
         }
     }
@@ -643,18 +1062,11 @@ private fun MarketCategoryChip(
 @Composable
 private fun MarketMoreButton(text: String, onClick: () -> Unit) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MiuixTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
-        ) {
-            Text(
-                text = text,
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp),
-                style = MiuixTheme.textStyles.button,
-                color = MiuixTheme.colorScheme.onSecondaryContainer,
-            )
-        }
+        TextButton(
+            text = text,
+            onClick = onClick,
+            colors = ButtonDefaults.textButtonColorsPrimary(),
+        )
     }
 }
 
@@ -675,74 +1087,66 @@ private fun MarketPluginCard(
     summary: String,
     meta: String,
     accent: Color,
-    buttonText: String,
-    buttonEnabled: Boolean,
-    onInstall: () -> Unit,
+    statusText: String,
+    onClick: () -> Unit,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = title.trim().take(1).uppercase().ifBlank { "P" },
-                        style = MiuixTheme.textStyles.title4,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = MiuixTheme.textStyles.title4,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = summary,
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = meta,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (buttonEnabled) MiuixTheme.colorScheme.secondaryContainer else MiuixTheme.colorScheme.surfaceContainerHigh,
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = buttonEnabled, onClick = onInstall),
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = buttonText,
-                        style = MiuixTheme.textStyles.button,
-                        color = if (buttonEnabled) MiuixTheme.colorScheme.onSecondaryContainer else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
+                Text(
+                    text = title.trim().take(1).uppercase().ifBlank { "P" },
+                    style = MiuixTheme.textStyles.title4,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
             }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.title4,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = summary,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = meta,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = statusText,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.primary,
+                maxLines = 1,
+            )
         }
     }
 }

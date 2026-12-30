@@ -353,10 +353,23 @@ internal fun PluginSettingsScreen(
     var compositionSaving by remember { mutableStateOf(false) }
     var settingsTarget by remember { mutableStateOf<String?>(null) }
     var pluginDetailTarget by remember { mutableStateOf<PluginHost.PluginStatus?>(null) }
+    var pluginDetailVisible by remember { mutableStateOf(false) }
+    var pluginDetailManifest by remember { mutableStateOf<io.github.mangi.eta.plugin.PluginManifest?>(null) }
+    var pluginDetailBusy by remember { mutableStateOf(false) }
     var settingsDraft by remember { mutableStateOf<JSONObject?>(null) }
     var settingsSecrets by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var settingsClearSecrets by remember { mutableStateOf<Set<String>>(emptySet()) }
     var settingsSaving by remember { mutableStateOf(false) }
+    val currentDetailPluginId = pluginDetailTarget?.id
+    androidx.compose.runtime.LaunchedEffect(currentDetailPluginId) {
+        pluginDetailManifest = if (currentDetailPluginId == null) null else withContext(Dispatchers.IO) {
+            runCatching {
+                EtaKernel.installedEtapManifests().firstOrNull {
+                    it.id == currentDetailPluginId || it.id == pluginDetailTarget?.implementationId
+                }
+            }.getOrNull()
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(initialSettingsTarget) {
         val pluginId = initialSettingsTarget ?: return@LaunchedEffect
         val schema = snapshot.settingsSchemas[pluginId] ?: return@LaunchedEffect
@@ -791,8 +804,9 @@ internal fun PluginSettingsScreen(
             importTarget = null
             result.onSuccess { manifest ->
                 withContext(Dispatchers.IO) {
-                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                    runCatching { EtaKernel.pluginHost()?.let { enablePluginWithAllPermissions(it, manifest.id) } }
                 }
+                recordPluginInstallSource(context, manifest.id, "本地导入")
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
             }.onFailure { failure ->
                 Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
@@ -864,8 +878,9 @@ internal fun PluginSettingsScreen(
             registryImportRequest = null
             result.onSuccess { manifest ->
                 withContext(Dispatchers.IO) {
-                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                    runCatching { EtaKernel.pluginHost()?.let { enablePluginWithAllPermissions(it, manifest.id) } }
                 }
+                recordPluginInstallSource(context, manifest.id, "远程安装")
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
             }.onFailure { failure ->
                 Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
@@ -977,158 +992,157 @@ internal fun PluginSettingsScreen(
                 show = showPluginGuide,
                 onDismiss = { showPluginGuide = false },
             )
-            if (addPluginDialog) {
-                EtaWindowDialog(
-                    show = true,
-                    title = "远程安装插件",
-                    summary = "输入插件名或 npm 包名默认从 npm 安装；GitHub 仓库、仓库链接或直链走 GitHub；开启下载加速时自动套用镜像。也支持本地路径。",
-                    onDismissRequest = { if (!addPluginLoading) addPluginDialog = false },
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SettingsTextField(
-                            label = "插件名 / npm 包名 / GitHub 仓库 / 链接 / 路径",
-                            value = addPluginReference,
-                            singleLine = true,
-                            enabled = !addPluginLoading,
-                            onChange = { addPluginReference = it.trim() },
-                        )
-                    }
-                    DialogActions(
-                        confirmText = stringResource(if (addPluginLoading) R.string.plugins_loading else R.string.plugins_add_plugin),
-                        onCancel = { addPluginDialog = false },
-                        cancelEnabled = !addPluginLoading,
-                        confirmEnabled = !addPluginLoading && addPluginReference.isNotBlank(),
-                        onConfirm = { resolvePluginReference(addPluginReference.trim()) },
-                    )
-                }
-            }
+            PluginInputSheet(
+                show = addPluginDialog,
+                title = "远程安装插件",
+                summary = "输入插件名或 npm 包名默认从 npm 安装；GitHub 仓库、仓库链接或直链走 GitHub；开启下载加速时自动套用镜像。也支持本地路径。",
+                label = "插件名 / npm 包名 / GitHub 仓库 / 链接 / 路径",
+                value = addPluginReference,
+                onValueChange = { addPluginReference = it.trim() },
+                confirmText = if (addPluginLoading) "安装中…" else "安装",
+                confirmEnabled = addPluginReference.isNotBlank(),
+                loading = addPluginLoading,
+                onDismissRequest = { if (!addPluginLoading) addPluginDialog = false },
+                onConfirm = { resolvePluginReference(addPluginReference.trim()) },
+            )
             val detail = pluginDetailTarget
             if (detail != null) {
-                EtaWindowDialog(
-                    show = true,
-                    title = detail.ownerId,
-                    summary = stringResource(R.string.plugins_simple_plugin_summary, pluginStateLabel(detail.state), snapshot.capabilities[detail.id]?.declared?.size ?: 0),
-                    onDismissRequest = { pluginDetailTarget = null },
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 560.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        EtaSwitchPreference(
-                            title = stringResource(R.string.plugins_status_title),
-                            summary = stringResource(R.string.plugins_summary, pluginStateLabel(detail.state), detail.crashCount),
-                            checked = detail.state == PluginHost.PluginState.ENABLED,
-                            onCheckedChange = { enabled ->
-                                val host = EtaKernel.pluginHost() ?: return@EtaSwitchPreference
-                                scope.launch {
-                                    val failure = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            if (enabled) host.enable(detail.id, manual = true) else host.disable(detail.id)
-                                        }.exceptionOrNull()
-                                    }
-                                    failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
-                                    snapshot = readSnapshot()
-                                }
-                            },
-                        )
-                        if (detail.external) {
-                            snapshot.settingsSchemas[detail.id]?.let { schema ->
-                                EtaArrowPreference(
-                                    title = stringResource(R.string.plugins_configure_settings),
-                                    summary = stringResource(R.string.plugins_settings_count, schema.fields.size),
-                                    enabled = true,
-                                    onClick = {
-                                        val host = EtaKernel.pluginHost() ?: return@EtaArrowPreference
-                                        settingsTarget = detail.id
-                                        settingsDraft = runCatching { host.etapSettings(detail.id) }.getOrElse { schema.defaults }
-                                        settingsClearSecrets = emptySet()
-                                        settingsSecrets = schema.fields.filter(EtapSettingField::secret).associate { field ->
-                                            field.key to runCatching { host.etapSecretConfigured(detail.id, field.key) }.getOrDefault(false)
+                val hostForDetail = EtaKernel.pluginHost()
+                val declaredCapabilities = snapshot.capabilities[detail.id]?.declared.orEmpty()
+                val permissionItems = permissionItemsForCapabilities(declaredCapabilities)
+                val sourceLabel = installedPluginSourceLabel(context, detail.id)
+                val manifestForDetail = pluginDetailManifest
+                val isEnabled = detail.state == PluginHost.PluginState.ENABLED
+                val detailModel = PluginDetailModel(
+                    key = "installed:" + detail.id + ":" + detail.state.name,
+                    title = manifestForDetail?.name?.takeIf { it.isNotBlank() } ?: detail.ownerId,
+                    subtitle = detail.implementationId,
+                    badge = if (isEnabled) "已启用" else "已安装",
+                    accent = androidx.compose.ui.graphics.Color(0xFFDCE8FF),
+                    stats = listOf(
+                        PluginDetailStat("版本", manifestForDetail?.version ?: "未知"),
+                        PluginDetailStat("权限", declaredCapabilities.size.toString()),
+                        PluginDetailStat("状态", pluginStateLabel(detail.state)),
+                    ),
+                    description = if (detail.id.startsWith("dsh.")) {
+                        "DSH 兼容插件。声明式 Skill、提示词与工具由宿主接管；Node/Cordis 脚本仅在 Node 兼容侧车中运行。"
+                    } else {
+                        "外部 ETAP 插件包。启用后会在宿主授予的能力范围内向聊天、工具或界面贡献功能。"
+                    },
+                    tags = listOfNotNull(
+                        if (detail.id.startsWith("dsh.")) "DSH 兼容" else "ETAP 插件",
+                        if (detail.external) "外部安装" else null,
+                    ),
+                    checkTitle = if (isEnabled) "已启用，正在运行" else "已安装，尚未启用",
+                    checkSummary = if (declaredCapabilities.isNotEmpty()) {
+                        "点击底部「启用」会一次性授予该插件声明的 ${declaredCapabilities.size} 项权限，不再逐项询问。"
+                    } else {
+                        "声明式插件，不申请额外权限，点击底部「启用」即可使用。"
+                    },
+                    permissions = permissionItems,
+                    permissionsNote = if (declaredCapabilities.isNotEmpty()) {
+                        "以上为该插件声明的全部权限；停用或卸载后自动失效。"
+                    } else {
+                        "未声明需要宿主权限。"
+                    },
+                    infoRows = buildList {
+                        add("版本" to (manifestForDetail?.version ?: "未知"))
+                        add("来源" to sourceLabel)
+                        add("类型" to if (detail.id.startsWith("dsh.")) "DSH 兼容插件" else "ETAP 插件包")
+                        add("包名" to (manifestForDetail?.id ?: detail.implementationId))
+                        add("状态" to pluginStateLabel(detail.state))
+                        add("崩溃次数" to detail.crashCount.toString())
+                    },
+                )
+                PluginDetailSheet(
+                    model = detailModel,
+                    show = pluginDetailVisible,
+                    onDismissFinished = { if (!pluginDetailVisible) pluginDetailTarget = null },
+                    onDismissRequest = { if (!pluginDetailBusy) pluginDetailVisible = false },
+                    primaryText = when {
+                        pluginDetailBusy -> if (isEnabled) "停用中…" else "启用中…"
+                        isEnabled -> "停用"
+                        else -> "启用"
+                    },
+                    primaryEnabled = !pluginDetailBusy,
+                    primaryLoading = pluginDetailBusy,
+                    onPrimary = {
+                        if (!pluginDetailBusy && hostForDetail != null) {
+                            pluginDetailBusy = true
+                            scope.launch {
+                                val failure = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        if (isEnabled) {
+                                            hostForDetail.disable(detail.id)
+                                        } else {
+                                            enablePluginWithAllPermissions(hostForDetail, detail.id)
                                         }
-                                    },
-                                )
+                                    }.exceptionOrNull()
+                                }
+                                pluginDetailBusy = false
+                                failure?.let {
+                                    Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                                }
+                                val fresh = readSnapshot()
+                                snapshot = fresh
+                                pluginDetailTarget = fresh.statuses.firstOrNull { it.id == detail.id }
                             }
-                            snapshot.rollback[detail.id]?.retained?.let { retained ->
-                                EtaArrowPreference(
-                                    title = stringResource(R.string.plugins_roll_back_to, retained.version),
-                                    summary = stringResource(R.string.plugins_sha_grants_cleared, retained.digest.take(12)),
-                                    enabled = !rollbackInProgress && snapshot.rollback[detail.id]?.replacementState == io.github.mangi.eta.plugin.EtapReplacementState.IDLE,
-                                    onClick = { rollbackTarget = retained; pluginDetailTarget = null },
-                                )
-                            }
-                            EtaArrowPreference(
-                                title = stringResource(R.string.plugins_simple_check_update),
-                                summary = stringResource(R.string.plugins_browse_install),
-                                enabled = true,
-                                onClick = { pluginDetailTarget = null; pluginSettingsPage = false; selectedPluginTab = 1 },
-                            )
-                            EtaArrowPreference(
-                                title = stringResource(R.string.plugins_simple_replace_update),
-                                summary = stringResource(R.string.plugins_replace_summary),
-                                enabled = !replacementInProgress && snapshot.rollback[detail.id]?.replacementState == io.github.mangi.eta.plugin.EtapReplacementState.IDLE,
-                                onClick = {
-                                    replacementPickerTarget = detail.id
-                                    replacementInProgress = true
-                                    pluginDetailTarget = null
-                                    replacementPicker.launch(arrayOf("application/zip", "application/octet-stream"))
-                                },
-                            )
-                            EtaArrowPreference(
-                                title = stringResource(R.string.plugins_simple_uninstall),
-                                summary = stringResource(R.string.plugins_uninstall_row_summary),
-                                enabled = !uninstallInProgress,
-                                onClick = { uninstallTarget = detail; pluginDetailTarget = null },
-                            )
                         }
-                        val declaredCapabilities = snapshot.capabilities[detail.id]?.declared.orEmpty()
-                        if (declaredCapabilities.isNotEmpty()) {
-                            var showPermissions by remember(detail.id) { mutableStateOf(false) }
-                            EtaArrowPreference(
-                                title = stringResource(R.string.plugins_simple_security),
-                                summary = stringResource(R.string.plugins_simple_plugin_summary, stringResource(R.string.plugins_simple_enable), declaredCapabilities.size),
-                                enabled = true,
-                                onClick = { showPermissions = !showPermissions },
-                            )
-                            if (showPermissions) {
-                                declaredCapabilities.forEach { capability ->
-                                    EtaSwitchPreference(
-                                        title = stringResource(pluginCapabilityLabelRes(capability)),
-                                        summary = stringResource(R.string.plugins_capability_summary),
-                                        checked = capability in snapshot.capabilities[detail.id]?.explicitlyGranted.orEmpty(),
-                                        enabled = capability in snapshot.capabilities[detail.id]?.explicitlyGranted.orEmpty() ||
-                                            EtaKernel.pluginHost()?.canGrantCapability(detail.id, capability) == true,
-                                        onCheckedChange = { granted ->
-                                            val host = EtaKernel.pluginHost() ?: return@EtaSwitchPreference
-                                            scope.launch {
-                                                val failure = withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        if (granted) host.grantCapabilities(detail.id, setOf(capability))
-                                                        else host.revokeCapabilities(detail.id, setOf(capability))
-                                                    }.exceptionOrNull()
-                                                }
-                                                failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
-                                                snapshot = readSnapshot()
+                    },
+                    managementContent = {
+                        EtaPreferenceGroup(modifier = Modifier.fillMaxWidth()) {
+                            if (detail.external) {
+                                snapshot.settingsSchemas[detail.id]?.let { schema ->
+                                    EtaArrowPreference(
+                                        title = stringResource(R.string.plugins_configure_settings),
+                                        summary = stringResource(R.string.plugins_settings_count, schema.fields.size),
+                                        enabled = true,
+                                        onClick = {
+                                            val host = EtaKernel.pluginHost() ?: return@EtaArrowPreference
+                                            settingsTarget = detail.id
+                                            settingsDraft = runCatching { host.etapSettings(detail.id) }.getOrElse { schema.defaults }
+                                            settingsClearSecrets = emptySet()
+                                            settingsSecrets = schema.fields.filter(EtapSettingField::secret).associate { field ->
+                                                field.key to runCatching { host.etapSecretConfigured(detail.id, field.key) }.getOrDefault(false)
                                             }
                                         },
                                     )
                                 }
+                                snapshot.rollback[detail.id]?.retained?.let { retained ->
+                                    EtaArrowPreference(
+                                        title = stringResource(R.string.plugins_roll_back_to, retained.version),
+                                        summary = stringResource(R.string.plugins_sha_grants_cleared, retained.digest.take(12)),
+                                        enabled = !rollbackInProgress && snapshot.rollback[detail.id]?.replacementState == io.github.mangi.eta.plugin.EtapReplacementState.IDLE,
+                                        onClick = { rollbackTarget = retained; pluginDetailTarget = null },
+                                    )
+                                }
+                                EtaArrowPreference(
+                                    title = stringResource(R.string.plugins_simple_check_update),
+                                    summary = stringResource(R.string.plugins_browse_install),
+                                    enabled = true,
+                                    onClick = { pluginDetailTarget = null; pluginSettingsPage = false; selectedPluginTab = 1 },
+                                )
+                                EtaArrowPreference(
+                                    title = stringResource(R.string.plugins_simple_replace_update),
+                                    summary = stringResource(R.string.plugins_replace_summary),
+                                    enabled = !replacementInProgress && snapshot.rollback[detail.id]?.replacementState == io.github.mangi.eta.plugin.EtapReplacementState.IDLE,
+                                    onClick = {
+                                        replacementPickerTarget = detail.id
+                                        replacementInProgress = true
+                                        pluginDetailTarget = null
+                                        replacementPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                                    },
+                                )
+                                EtaArrowPreference(
+                                    title = stringResource(R.string.plugins_simple_uninstall),
+                                    summary = stringResource(R.string.plugins_uninstall_row_summary),
+                                    enabled = !uninstallInProgress,
+                                    onClick = { uninstallTarget = detail; pluginDetailTarget = null },
+                                )
                             }
                         }
-                    }
-                    DialogActions(
-                        confirmText = stringResource(R.string.action_close),
-                        showCancel = false,
-                        onCancel = { pluginDetailTarget = null },
-                        onConfirm = { pluginDetailTarget = null },
-                    )
-                }
+                    },
+                )
             }
             val settingsOwner = settingsTarget
             val settingsSchema = settingsOwner?.let(snapshot.settingsSchemas::get)
@@ -2152,13 +2166,13 @@ internal fun PluginSettingsScreen(
                             status = status,
                             stateLabel = pluginStateLabel(status.state),
                             permissionCount = snapshot.capabilities[status.id]?.declared?.size ?: 0,
-                            onOpen = { pluginDetailTarget = status },
+                            onOpen = { pluginDetailTarget = status; pluginDetailVisible = true },
                             onToggle = { enabled ->
                                 val host = EtaKernel.pluginHost() ?: return@SimpleInstalledPluginCard
                                 scope.launch {
                                     val failure = withContext(Dispatchers.IO) {
                                         runCatching {
-                                            if (enabled) host.enable(status.id, manual = true) else host.disable(status.id)
+                                            if (enabled) enablePluginWithAllPermissions(host, status.id) else host.disable(status.id)
                                         }.exceptionOrNull()
                                     }
                                     failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
@@ -2175,7 +2189,6 @@ internal fun PluginSettingsScreen(
             item(key = "plugins_market_pane") {
                 Box(modifier = Modifier.fillParentMaxSize()) {
                     PluginMarketPane(
-                        onOpenSettings = { pluginSettingsPage = true },
                         onInstalled = { snapshot = readSnapshot() },
                     )
                 }
