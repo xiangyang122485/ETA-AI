@@ -9,9 +9,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.adb.AdbAccess
+import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.data.model.DEFAULT_VIRTUAL_SCREEN_RESOLUTION_SCALE
 import io.github.mangi.eta.data.model.VIRTUAL_SCREEN_IDLE_MINUTES
@@ -47,9 +50,15 @@ internal fun VirtualScreenSettingsScreen(onBack: () -> Unit, onOpenViewer: () ->
     val settings by VirtualScreenCoordinator.settingsState.collectAsState()
     val display by VirtualScreenCoordinator.displayState.collectAsState()
     val notice by VirtualScreenCoordinator.noticeState.collectAsState()
+    val rootState by RootAccess.state.collectAsState()
+    val adbState by AdbAccess.state.collectAsState()
+    val context = LocalContext.current
 
     // 进页面就敲一次设备侧：看门狗 15 秒才刷新一次，用户点"立即关闭"后要马上看到结果。
-    LaunchedEffect(Unit) { VirtualScreenCoordinator.refresh() }
+    LaunchedEffect(Unit) {
+        VirtualScreenCoordinator.refresh()
+        RootAccess.refreshOnForeground(context)
+    }
 
     ScaffoldPage(title = stringResource(R.string.virtual_screen_settings_title), onBack = onBack) {
         item(key = "enable") {
@@ -117,6 +126,28 @@ internal fun VirtualScreenSettingsScreen(onBack: () -> Unit, onOpenViewer: () ->
                     onCheckedChange = { allowed ->
                         scope.launch {
                             VirtualScreenSettingsRepository.update { it.copy(allowMainScreenReturn = allowed) }
+                        }
+                    },
+                )
+                // Root 息屏执行：只有 Root 执行身份可用。ADB 模式与普通 User 模式下保留这一行并置灰，
+                // 让用户一眼看到"为什么现在不能开"，而不是开关凭空消失。
+                EtaPreferenceDivider(hasLeading = false)
+                val rootMode = rootState.isGranted
+                EtaSwitchPreference(
+                    title = stringResource(R.string.virtual_screen_allow_screen_off_title),
+                    summary = stringResource(
+                        when {
+                            rootMode -> R.string.virtual_screen_allow_screen_off_summary
+                            adbState.enabled -> R.string.virtual_screen_allow_screen_off_adb
+                            else -> R.string.virtual_screen_allow_screen_off_user
+                        },
+                    ),
+                    checked = rootMode && settings.allowScreenOffExecution,
+                    enabled = rootMode,
+                    onCheckedChange = { allowed ->
+                        if (!rootMode) return@EtaSwitchPreference
+                        scope.launch {
+                            VirtualScreenSettingsRepository.update { it.copy(allowScreenOffExecution = allowed) }
                         }
                     },
                 )

@@ -22,14 +22,21 @@ internal class AgentScreenAwakeLease(context: Context) {
     @Volatile
     private var lock: PowerManager.WakeLock? = null
 
-    fun acquire(): Boolean {
+    /**
+     * [screenOffMode] = true 时只拿 CPU 锁（PARTIAL_WAKE_LOCK），不强制点亮屏幕：
+     * 物理背光由 Root 息屏助手熄灭并保持逻辑唤醒，屏幕可以一直黑着而任务继续执行。
+     */
+    fun acquire(screenOffMode: Boolean = false): Boolean {
         if (lock != null) return true
         val manager = power ?: return false
         var acquired: PowerManager.WakeLock? = null
         return runCatching {
-            if (!manager.isInteractive) return false
+            if (!screenOffMode && !manager.isInteractive) return false
             @Suppress("DEPRECATION")
-            val created = manager.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "eta:run-screen")
+            val created = manager.newWakeLock(
+                if (screenOffMode) PowerManager.PARTIAL_WAKE_LOCK else PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
+                if (screenOffMode) "eta:run-cpu" else "eta:run-screen",
+            )
             acquired = created
             created.setReferenceCounted(false)
             created.acquire()

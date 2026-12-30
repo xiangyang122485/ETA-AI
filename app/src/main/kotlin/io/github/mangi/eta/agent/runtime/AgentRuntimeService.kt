@@ -31,6 +31,8 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.display.AdbDisplayState
 import io.github.mangi.eta.agent.display.MirrorStreamState
+import io.github.mangi.eta.agent.display.RootScreenOffBridge
+import io.github.mangi.eta.agent.display.ScreenOffExecutionPolicy
 import io.github.mangi.eta.agent.display.VirtualDisplayIdentity
 import io.github.mangi.eta.agent.display.VirtualScreenCapture
 import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
@@ -120,6 +122,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     /** 并发运行的轮数：虚拟屏与屏幕常亮按它开合，见 [enterRun]。 */
     private val activeRuns = java.util.concurrent.atomic.AtomicInteger(0)
     private var screenAwake: AgentScreenAwakeLease? = null
+    @Volatile
+    private var screenOffRunRequested = false
     private val hideToken = Any()
 
     override fun onCreate() {
@@ -190,6 +194,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     override fun onDestroy() {
         destroyed = true
         synchronized(this) {
+            screenOffRunRequested = false
+            RootScreenOffBridge.stop()
             screenAwake?.release()
             screenAwake = null
         }
@@ -689,12 +695,36 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         // 拿锁与释放必须落在一起：中间任一步抛异常就再也没人还锁，屏幕会一直亮到进程死。
         // 系统到点自己熄屏会把代理屏一起打灭，观察与动作双双退回用户主屏（2026-10-27 实测）；
         // 用户自己按电源键不受影响——那种情况由工具层的 DISPLAY_OFF 闸停手。
-        screenAwake = AgentScreenAwakeLease(this).also { it.acquire() }
+        // Root 息屏执行开启时改走另一条路：CPU 只拿 PARTIAL 锁，由 root 助手熄灭物理背光并让
+        // 逻辑显示保持唤醒，虚拟屏与 GUI 在息屏下继续可用。助手启动失败则回退原有的亮屏 + 拦截。
+        val allowScreenOff = ScreenOffExecutionPolicy.shouldEnable(
+            allowSetting = VirtualScreenCoordinator.settingsState.value.allowScreenOffExecution,
+            rootGranted = RootAccess.isGranted,
+        )
+        screenOffRunRequested = allowScreenOff
+        screenAwake = AgentScreenAwakeLease(this).also { it.acquire(screenOffMode = allowScreenOff) }
+        if (allowScreenOff) {
+            RootScreenOffBridge.start(this) { ready ->
+                if (ready) return@start
+                AndroidAgentLogger.warn("Root screen-off helper unavailable; falling back to screen-awake policy")
+                synchronized(this) {
+                    if (activeRuns.get() > 0 && screenOffRunRequested) {
+                        val lease = AgentScreenAwakeLease(this)
+                        if (lease.acquire()) {
+                            screenAwake?.release()
+                            screenAwake = lease
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Synchronized
     private fun leaveRun() {
         if (activeRuns.decrementAndGet() != 0) return
+        screenOffRunRequested = false
+        RootScreenOffBridge.stop()
         screenAwake?.release()
         screenAwake = null
         VirtualScreenCoordinator.onRunFinished()

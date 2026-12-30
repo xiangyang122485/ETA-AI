@@ -19,6 +19,8 @@ import io.github.mangi.eta.agent.model.AgentLinuxEnvironmentToolCatalog
 import io.github.mangi.eta.agent.model.AgentFridaToolCatalog
 import io.github.mangi.eta.agent.model.AgentGuiModeToolCatalog
 import io.github.mangi.eta.agent.model.AgentHomeToolCatalog
+import io.github.mangi.eta.agent.team.AgentTeamToolCatalog
+import io.github.mangi.eta.agent.team.SuperAgentToolCatalog
 
 /**
  * 声明模型可见的工具及其 JSON Schema；不包含任何执行逻辑。
@@ -58,6 +60,8 @@ internal object AgentToolCatalog {
         capabilities: AgentToolCapabilities = AgentToolCapabilities(rootAvailable = true),
         localWebSearch: Boolean = true,
         evolutionTools: Boolean = false,
+        teamTools: Boolean = false,
+        superAgentTools: Boolean = false,
         disabledTools: Set<String> = emptySet(),
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
@@ -98,6 +102,8 @@ internal object AgentToolCatalog {
             if (knowledgeTools) AgentKnowledgeToolCatalog.appendTo(tools, writable = knowledgeWritable)
             if (cloudDriveTools) AgentCloudDriveToolCatalog.appendTo(tools)
             if (evolutionTools) AgentEvolutionToolCatalog.appendTo(tools)
+            if (teamTools) AgentTeamToolCatalog.appendTo(tools)
+            if (superAgentTools) SuperAgentToolCatalog.appendTo(tools)
             if (terminalTools) {
                 AgentFileVisionToolCatalog.appendTo(tools)
                 AgentTerminalToolCatalog.appendTo(tools)

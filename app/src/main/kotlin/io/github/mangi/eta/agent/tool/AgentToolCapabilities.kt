@@ -88,7 +88,8 @@ internal data class AgentToolCapabilities(
             name.startsWith("memory_") || name.startsWith("character_memory_") -> NativeMemoryFeature::class.java
             name.startsWith("knowledge_") -> NativeKnowledgeFeature::class.java
             name == "web_search" || name == "fetch_url" -> NativeWebFeature::class.java
-            name in AgentSubagentToolCatalog.names -> NativeSubagentFeature::class.java
+            name in AgentSubagentToolCatalog.names || name == "agent_team" || name == "super_agent" ->
+                NativeSubagentFeature::class.java
             name in ScheduledTaskToolCatalog.manageNames || name in ScheduledTaskToolCatalog.selfRunNames -> NativeSchedulerFeature::class.java
             else -> null
         }

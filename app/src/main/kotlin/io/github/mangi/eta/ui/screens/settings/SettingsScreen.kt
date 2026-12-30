@@ -697,6 +697,11 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.Subagents) },
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.agent_team_title),
+                    startAction = { SettingsIcon(Icons.Rounded.AccountTree) },
+                    onClick = { onNavigate(AppRoute.AgentTeam) },
+                )
+                ArrowPreference(
                     title = stringResource(R.string.conversation_dock_characters),
                     startAction = { SettingsIcon(Icons.Rounded.SportsBar) },
                     onClick = { onNavigate(AppRoute.Characters) },

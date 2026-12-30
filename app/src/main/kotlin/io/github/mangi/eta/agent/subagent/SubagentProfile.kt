@@ -92,6 +92,9 @@ internal data class SubagentProfile(
         }
         // 屏幕工具不在只读/写入两档里，单独放行，避免继续落到"没写权限就一律拒绝"的分支。
         if (guiAllowed) return true
+        // Agent Team 任务板是协作基础设施：只读写 Eta 自己的任务状态，不是设备写入，
+        // teammate 无论只读还是可写都要能认领/更新自己的任务并回报 lead。
+        if (toolName == "agent_team") return true
         val customAllowlist = explicitTools
         if (customAllowlist != null) {
             if (toolName in customAllowlist) return true

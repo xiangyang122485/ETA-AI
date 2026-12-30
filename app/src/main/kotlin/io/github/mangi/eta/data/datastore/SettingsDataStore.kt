@@ -277,6 +277,8 @@ internal object SettingsDataStore {
     private val VIRTUAL_SCREEN_RESOLUTION_SCALE = intPreferencesKey("virtual_screen_resolution_scale")
     private val VIRTUAL_SCREEN_ALLOW_MAIN_SCREEN_RETURN =
         booleanPreferencesKey("virtual_screen_allow_main_screen_return")
+    private val VIRTUAL_SCREEN_ALLOW_SCREEN_OFF =
+        booleanPreferencesKey("virtual_screen_allow_screen_off")
     private const val SELECTED_MODEL_BY_PROVIDER_PREFIX = "selected_model_id_by_provider."
 
     // 迁移包只带走与设备无关的偏好；路径键、同步时间戳与 Linux 环境状态由迁移逻辑单独处理。
@@ -293,6 +295,7 @@ internal object SettingsDataStore {
         "appearance_monet_enabled", "appearance_pure_black_enabled", "appearance_blur_enabled",
         "appearance_swipe_dismiss_enabled", "appearance_predictive_back_enabled",
         "virtual_screen_enabled", "virtual_screen_allow_main_screen_return",
+        "virtual_screen_allow_screen_off",
     )
     private val MIGRATION_INT_KEYS = setOf(
         "virtual_screen_idle_minutes", "virtual_screen_resolution_scale",
@@ -657,6 +660,7 @@ internal object SettingsDataStore {
             resolutionScalePercent = this[VIRTUAL_SCREEN_RESOLUTION_SCALE]
                 ?: DEFAULT_VIRTUAL_SCREEN_RESOLUTION_SCALE,
             allowMainScreenReturn = this[VIRTUAL_SCREEN_ALLOW_MAIN_SCREEN_RETURN] ?: true,
+            allowScreenOffExecution = this[VIRTUAL_SCREEN_ALLOW_SCREEN_OFF] ?: false,
         ).normalized(),
     )
 
@@ -666,6 +670,7 @@ internal object SettingsDataStore {
         this[VIRTUAL_SCREEN_OPEN_MODE] = settings.openMode
         this[VIRTUAL_SCREEN_RESOLUTION_SCALE] = settings.resolutionScalePercent
         this[VIRTUAL_SCREEN_ALLOW_MAIN_SCREEN_RETURN] = settings.allowMainScreenReturn
+        this[VIRTUAL_SCREEN_ALLOW_SCREEN_OFF] = settings.allowScreenOffExecution
     }
 
     private fun MutablePreferences.putAppearance(settings: AppearanceSettings) {

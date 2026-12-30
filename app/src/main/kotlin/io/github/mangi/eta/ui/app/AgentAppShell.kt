@@ -548,6 +548,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
         if (route.taskId.isNullOrBlank()) R.string.route_scheduled_task_new else R.string.route_scheduled_task_edit,
     )
     is AppRoute.Subagents -> stringResource(R.string.ui_misc_route_subagents)
+    is AppRoute.AgentTeam -> stringResource(R.string.agent_team_title)
     is AppRoute.RoleLibrary -> stringResource(R.string.role_library_title)
     is AppRoute.ConversationTitleSettings -> stringResource(R.string.conversation_title_settings_title)
     is AppRoute.AssistantOverlaySettings -> stringResource(R.string.assistant_overlay_settings_title)

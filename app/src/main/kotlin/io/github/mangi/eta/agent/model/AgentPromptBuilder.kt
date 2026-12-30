@@ -294,6 +294,31 @@ internal object AgentPromptBuilder {
                 )
             )
         }
+        if (config.teamTools) {
+            messages.put(
+                systemMessage(
+                    "Agent Team mode is on. Use agent_team as the shared task board: lead creates concrete tasks with " +
+                        "dependencies and disjoint write_scopes, launches named subagents in the same round so they run in parallel, " +
+                        "then tracks them with agent_team(list). Teammates run agent_team(list) first, claim a ready task with its " +
+                        "expected_revision, do the work, then complete it with a concise result; use send_message to report blockers or " +
+                        "findings to lead and inbox to read messages. Respect dependencies and write_scopes; never overwrite another " +
+                        "teammate's files. Keep task updates short and factual, and make the final answer yours."
+                )
+            )
+        }
+        if (config.superAgentMode) {
+            messages.put(
+                systemMessage(
+                    "SUPER AGENT MODE: you are the orchestrator for a persistent mission. Start with super_agent(action=\"get\") to " +
+                        "recover mission and team state after a restart, then decompose the objective into agent_team tasks with clear " +
+                        "owners, dependencies, write_scopes and acceptance criteria. Dispatch the ready workers as named subagents in " +
+                        "parallel, review their results against evidence, resolve blockers and keep working until the objective is " +
+                        "verified. Record the plan with super_agent(action=\"plan\") and progress with progress; only call " +
+                        "request_user when a real decision or missing credential blocks you, and call super_agent(action=\"complete\") " +
+                        "with a verified final report. Do not stop at a plan or generic advice."
+                )
+            )
+        }
         roleplayContext?.personaMessage()?.let(messages::put)
         buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(messages::put)
         buildKnowledgeSystemMessage(knowledgeEnabled, writable = roleplayContext == null)?.let(messages::put)
@@ -760,6 +785,6 @@ private val RUN_ENVIRONMENT_NOTE = """
     · browser_use is Eta's built-in off-screen browser for web pages only; never call the virtual display a browser or merge them. If an action has no effect, check input method, node state and resulting UI first — do not blame the virtual display for lacking touch/input.
     · Execution identity: screen reads/gestures use Eta's accessibility service (executor=accessibility); commands/files use the host identity, whose highest available form is in capability_status and execution_scope (read it instead of assuming). Privileged identity allows system settings, logs/records, /data/local/tmp, and virtual display creation; private-directory access depends on root. Eta's own identity is user, constrained by app permissions and needing no privileged channel. execution_scope marks where an action landed and available identities; runtime.uid shows the actual UID.
     · To hand an app back to the user (password, verification code, personal confirmation), call return_to_main_screen with a reason: it asks first and takes effect after the current action batch; afterward that display is empty and earlier coordinates/indices are void — observe again. The app returns automatically when the user is done. A display_note in a terminal result means the virtual display or app no longer exists after the command completed; do not retry terminal recovery — relaunch with launch_app and observe.
-    · Screen off: while a run is active Eta keeps the screen awake; after the screen turns off the virtual display closes, display tools return DISPLAY_OFF without acting, and you must stop (do not retry or bypass) and tell the user what remains.
+    · Screen off: while a run is active Eta normally keeps the screen awake. If the user enabled Root screen-off execution, the physical panel may be off while the logical display and virtual display stay on, and screen tools keep working normally. Otherwise, after the screen turns off the virtual display closes, display tools return DISPLAY_OFF without acting, and you must stop (do not retry or bypass) and tell the user what remains.
     · Access approval: the input shield sets ask every time / auto approve / full access (default auto approve). Auto approve allows taps/swipes, UI node reads, read-only commands, network fetch (fetch_url, curl/wget), search, clipboard reads, handing content to other apps and file writes; it prompts at risk lines (system settings/device state changes, contacts/SMS/personal info, cross-display moves, sending messages as the user). For uncovered cases, if a step has a cost call request_approval (absent means full access). USER_DENIED_TOOL, APPROVAL_NOT_ANSWERED and MAIN_SCREEN_RETURN_DISABLED mean the call did not run — never resubmit the same call; continue another way or state the block plainly.
 """.trimIndent()

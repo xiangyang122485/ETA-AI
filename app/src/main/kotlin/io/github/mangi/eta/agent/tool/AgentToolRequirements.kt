@@ -62,6 +62,8 @@ internal object AgentToolRequirements {
             "read_tool_sources", "gui_function_save", "gui_function_manage",
             // 进化记录读写的是 Eta 自己 filesDir / skills 目录，应用身份即可；删除另经审批门。
             "evolution_status", "evolution_delete",
+            // 智能体团队任务板与 Super Agent 状态只读写 Eta 自己的 filesDir，应用身份即可。
+            "agent_team", "super_agent",
             // 计划账同样只读写 Eta 自己的 Room 库或本次运行的内存。
             "task_plan",
             // 连接器推荐只查目录、读已启用服务器与写推荐冷却记录，不建立连接也不动系统设置。

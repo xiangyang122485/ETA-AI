@@ -293,6 +293,8 @@ internal object AgentModelClient {
                 localWebSearch = !config.usesHostedWebSearch,
                 evolutionTools = evolutionEnabled,
                 disabledTools = Prefs.disabledTools(),
+                teamTools = config.teamTools,
+                superAgentTools = config.superAgentMode,
             )
             for (index in 0 until additionalTools.length()) {
                 tools.put(additionalTools.opt(index))
@@ -690,6 +692,10 @@ internal object AgentModelClient {
         val customBody: List<CustomBody> = emptyList(),
         val autoCompactionEnabled: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
         val subagentTools: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
+        /** Agent Team 共享任务板与团队消息工具。 */
+        val teamTools: Boolean = false,
+        /** 当前会话是 Super Agent 任务会话：附带编排状态工具与总控提示。 */
+        val superAgentMode: Boolean = false,
         val authMode: String = ProviderAuthModes.API_KEY,
         /** 会话绑定的 Agent 预设 id（标准/创造/聊天）；提示词与工具能力由 AgentPresetCatalog 统一解释。 */
         val agentPresetId: String = AgentPresetCatalog.DEFAULT_ID,

@@ -55,6 +55,12 @@ data class VirtualScreenSettings(
      * 只管代理的工具调用；用户自己在「打开虚拟屏」那一项上的搬运不受这条影响。
      */
     val allowMainScreenReturn: Boolean = true,
+
+    /**
+     * Root 息屏执行：仅 Root 执行身份可用，ADB/User 下界面置灰。
+     * 开启后运行期间物理屏幕会熄灭但系统逻辑保持唤醒，虚拟屏与 GUI 持续可用。
+     */
+    val allowScreenOffExecution: Boolean = false,
 ) {
     fun normalized(): VirtualScreenSettings = copy(
         idleTimeoutMinutes = normalizeVirtualScreenIdleMinutes(idleTimeoutMinutes),

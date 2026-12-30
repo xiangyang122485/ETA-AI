@@ -56,6 +56,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object Subagents : AppRoute
 
+    /** 智能体团队与 Super Agent：共享任务板、团队模式与总控任务入口。 */
+    @Serializable
+    data object AgentTeam : AppRoute
+
     /** 内置角色库：按部门分组的专家角色，用于直接派发或绑定到会话。 */
     @Serializable
     data object RoleLibrary : AppRoute

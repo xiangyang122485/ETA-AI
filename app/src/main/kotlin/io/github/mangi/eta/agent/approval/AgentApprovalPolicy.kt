@@ -461,6 +461,9 @@ internal object AgentApprovalPolicy {
             "set_sound_mode",
             "set_do_not_disturb",
             "set_hotspot",
+            // 团队任务板与 Super Agent 状态只动 Eta 自己的任务文件，不是设备写操作，任何档位都不打断。
+            "agent_team",
+            "super_agent",
         )
 
     /** 只把任意 URL 的抓取算作"送出设备"；内置浏览器与搜索按 [SEARCH] 处理，否则每次上网都要点一次。 */

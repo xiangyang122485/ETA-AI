@@ -915,6 +915,15 @@ internal class AgentLocalTools(
      */
     private fun displayDarkError(toolName: String): AgentModelClient.ToolResult? {
         if (toolName !in AgentExecutionScope.screenToolNames) return null
+        // Root 息屏执行：物理背光虽已熄灭，但逻辑显示与虚拟屏由 root 助手保持唤醒；
+        // 只有在助手确实就绪时放行，助手未启动 / 已退出仍按原来的 DISPLAY_OFF 闸停手。
+        if (io.github.mangi.eta.agent.display.ScreenOffExecutionPolicy.allowsScreenTools(
+                rootGranted = io.github.mangi.eta.agent.device.RootAccess.isGranted,
+                allowSetting = io.github.mangi.eta.agent.display.VirtualScreenCoordinator
+                    .settingsState.value.allowScreenOffExecution,
+                helperActive = io.github.mangi.eta.agent.display.RootScreenOffBridge.isActive,
+            )
+        ) return null
         if (!AgentDisplayTarget.isDark(context)) return null
         logger.warn("Agent screen tool blocked: tool=$toolName reason=DISPLAY_OFF")
         return textResult(

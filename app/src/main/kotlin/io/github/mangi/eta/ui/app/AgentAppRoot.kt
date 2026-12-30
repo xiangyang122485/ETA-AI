@@ -151,6 +151,8 @@ import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.ConversationRolePickerSheet
 import io.github.mangi.eta.ui.screens.subagent.RoleLibraryScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
+import io.github.mangi.eta.agent.team.SuperAgentRepository
+import io.github.mangi.eta.ui.screens.team.AgentTeamScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxFilesScreen
 import io.github.mangi.eta.ui.screens.terminal.RuntimeDetailScreen
@@ -917,6 +919,33 @@ fun AgentAppRoot(
                         SubagentSettingsScreen(
                             onBack = ::popRoute,
                             onOpenRoleLibrary = { pushRoute(AppRoute.RoleLibrary) },
+                        )
+                    }
+                    entry<AppRoute.AgentTeam>(swipeDismiss = activeSwipeDismiss) {
+                        AgentTeamScreen(
+                            onBack = ::popRoute,
+                            onStartSuperAgent = { mission ->
+                                focusManager.clearFocus()
+                                val prompt = buildString {
+                                    append(SuperAgentRepository.PROMPT_PREFIX)
+                                    append(mission.objective)
+                                    append("\n\n请以 Super Agent 身份推进这个任务：先调用 super_agent(action=\"get\") ")
+                                    append("恢复任务与团队状态，再用 agent_team 拆分任务并用并行 subagent 派发 teammate；")
+                                    append("逐项核验结果后调用 super_agent(action=\"complete\") 提交最终报告。")
+                                }
+                                agentState.createConversation()
+                                agentState.sendCurrentMessage(prompt)
+                                navigator.popToHome()
+                                conversationPaneOpen = false
+                                navigationResetKey++
+                            },
+                            onOpenConversation = { conversationId ->
+                                focusManager.clearFocus()
+                                agentState.selectConversation(conversationId)
+                                navigator.popToHome()
+                                conversationPaneOpen = false
+                                navigationResetKey++
+                            },
                         )
                     }
                     entry<AppRoute.RoleLibrary>(swipeDismiss = activeSwipeDismiss) {

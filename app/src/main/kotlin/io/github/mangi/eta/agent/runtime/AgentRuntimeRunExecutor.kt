@@ -88,6 +88,11 @@ import io.github.mangi.eta.plugin.builtin.NativeMcpFeature
 import io.github.mangi.eta.plugin.builtin.NativeMemoryFeature
 import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature
 import io.github.mangi.eta.plugin.builtin.NativeSubagentFeature
+import io.github.mangi.eta.agent.team.AgentTeamToolCatalog
+import io.github.mangi.eta.agent.team.SuperAgentRepository
+import io.github.mangi.eta.agent.team.SuperAgentToolCatalog
+import io.github.mangi.eta.agent.team.TeamBoardRepository
+import io.github.mangi.eta.agent.team.TeamExecutionContext
 import io.github.mangi.eta.plugin.builtin.NativeMultimodalFeature
 import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginException
@@ -882,6 +887,31 @@ internal class AgentRuntimeRunExecutor(
             val subagentAllowed = {
                 request.config.subagentTools && currentPermissions().subagentTools
             }
+            // Super Agent：首次运行把待启动任务绑定到当前会话；后续同一会话的每一轮都凭绑定关系识别。
+            if (request.prompt.startsWith(SuperAgentRepository.PROMPT_PREFIX)) {
+                runCatching {
+                    SuperAgentRepository.bindPendingLaunch(
+                        appContext, conversationId, browserKey, System.currentTimeMillis(),
+                    )
+                }
+            }
+            val superAgentMode = runCatching {
+                SuperAgentRepository.findActiveByConversation(appContext, conversationId)?.status?.active == true
+            }.getOrDefault(false)
+            val teamToolsEnabled = subagentAllowed() &&
+                NativeFeatures.isEnabled(NativeSubagentFeature::class.java) &&
+                (superAgentMode || Prefs.isEnabled(Prefs.Keys.AGENT_TEAM_MODE))
+            val runtimeConfig = request.config.copy(
+                teamTools = teamToolsEnabled,
+                superAgentMode = superAgentMode,
+            )
+            if (teamToolsEnabled) {
+                runCatching {
+                    TeamBoardRepository.bindConversation(
+                        appContext, browserKey, conversationId, System.currentTimeMillis(),
+                    )
+                }
+            }
             val subagentBaseToolExecutor = AgentModelClient.ToolExecutor { call ->
                 val initialGate = gateToolCall(call)
                 if (initialGate != null) {
@@ -919,13 +949,20 @@ internal class AgentRuntimeRunExecutor(
                 },
                 configProvider = { forked ->
                     val rawSubagentConfig = runBlocking {
-                        RuntimeConfigRepository.subagentRuntimeConfig(request.config, forked)
-                    }
+                        RuntimeConfigRepository.subagentRuntimeConfig(runtimeConfig, forked)
+                    }.copy(teamTools = teamToolsEnabled, superAgentMode = false)
                     AgentRuntimePolicy.constrain(rawSubagentConfig, currentPermissions())
                 },
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                 baseToolExecutor = subagentBaseToolExecutor,
-                scopedToolsFactory = { _, _, _ -> subagentBaseToolExecutor },
+                scopedToolsFactory = { subagentId, _, _ ->
+                    // 每个 teammate 用自己的名字操作任务板与团队消息，主 Agent 仍是 lead。
+                    AgentModelClient.ToolExecutor { subCall ->
+                        TeamExecutionContext.withMember(subagentId) {
+                            subagentBaseToolExecutor.execute(subCall)
+                        }
+                    }
+                },
                 skillContext = effectiveSkillContext,
                 memoryContext = memoryContext,
                 roleplayContext = roleplayContext,
@@ -1175,6 +1212,56 @@ internal class AgentRuntimeRunExecutor(
                     } else {
                         subagentExecutor.execute(call.round, call)
                     }
+                } else if (call.name == AgentTeamToolCatalog.NAME) {
+                    if (!teamToolsEnabled) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("scope", "team")
+                                .put("code", "TEAM_MODE_DISABLED")
+                                .put("message", "智能体团队模式未开启；先在设置 → 智能体团队中打开，或从 Super Agent 入口启动任务。")
+                                .toString(),
+                        )
+                    } else {
+                        val teamArgs = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull()
+                        if (teamArgs == null) {
+                            AgentModelClient.ToolResult(
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("scope", "team")
+                                    .put("code", "INVALID_ARGUMENT")
+                                    .put("message", "agent_team 参数不是合法 JSON。")
+                                    .toString(),
+                            )
+                        } else {
+                            AgentTeamToolCatalog.execute(appContext, browserKey, conversationId, teamArgs)
+                        }
+                    }
+                } else if (call.name == SuperAgentToolCatalog.NAME) {
+                    if (!superAgentMode) {
+                        AgentModelClient.ToolResult(
+                            JSONObject()
+                                .put("ok", false)
+                                .put("scope", "super_agent")
+                                .put("code", "SUPER_AGENT_DISABLED")
+                                .put("message", "当前会话不是进行中的 Super Agent 任务；如需使用请从 Super Agent 页面新建任务。")
+                                .toString(),
+                        )
+                    } else {
+                        val saArgs = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull()
+                        if (saArgs == null) {
+                            AgentModelClient.ToolResult(
+                                JSONObject()
+                                    .put("ok", false)
+                                    .put("scope", "super_agent")
+                                    .put("code", "INVALID_ARGUMENT")
+                                    .put("message", "super_agent 参数不是合法 JSON。")
+                                    .toString(),
+                            )
+                        } else {
+                            SuperAgentToolCatalog.execute(appContext, conversationId, saArgs)
+                        }
+                    }
                 } else if (call.name == AgentConversationToolCatalog.READ_HISTORY && historyTool != null) {
                     historyTool.execute(call)
                 } else if (call.name in CharacterMemoryTools.NAMES && characterMemoryTools != null) {
@@ -1321,7 +1408,7 @@ internal class AgentRuntimeRunExecutor(
                 }
             }
             val completedResponse = AgentModelClient.complete(
-                config = request.config,
+                config = runtimeConfig,
                 sessionId = request.effectiveModelSessionId,
                 operationId = request.runId,
                 initialWorkflowStateJson = conversationId?.let { id ->

@@ -52,6 +52,8 @@ internal object Prefs {
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
         const val AGENT_IME_ISOLATION = "agent_ime_isolation"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
+        /** 智能体团队模式：开启后主代理获得共享任务板与团队协作工具。 */
+        const val AGENT_TEAM_MODE = "agent_team_mode"
         const val AGENT_VIRTUAL_DISPLAY_ENABLED = "agent_virtual_display_enabled"
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
 
@@ -146,6 +148,7 @@ internal object Prefs {
             AGENT_AUTO_COMPACTION_ENABLED to true,
             AGENT_IME_ISOLATION to true,
             AGENT_SUBAGENT_ENABLED to true,
+            AGENT_TEAM_MODE to false,
             AGENT_VIRTUAL_DISPLAY_ENABLED to true,
             AGENT_KEEP_SCREEN_ON_ENABLED to true,
             AGENT_EVOLUTION_ENABLED to true,
@@ -171,6 +174,7 @@ internal object Prefs {
             AGENT_AUTO_COMPACTION_ENABLED,
             AGENT_IME_ISOLATION,
             AGENT_SUBAGENT_ENABLED,
+            AGENT_TEAM_MODE,
             AGENT_VIRTUAL_DISPLAY_ENABLED,
             AGENT_KEEP_SCREEN_ON_ENABLED,
             AGENT_EVOLUTION_ENABLED,
