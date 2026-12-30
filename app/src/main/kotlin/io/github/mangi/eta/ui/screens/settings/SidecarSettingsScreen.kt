@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -323,7 +324,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     }
 
     ScaffoldPage(
-        title = stringResource(R.string.eta_sidecar_settings_title),
+        title = "Node 兼容",
         onBack = onBack,
         modifier = Modifier.imePadding(),
     ) {
@@ -398,9 +399,9 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                         if (!hostErrorText.isNullOrBlank()) {
                             Text(text = hostErrorText, fontSize = 13.sp, color = StatusError)
                         }
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (!hostState.nodeReady || hostState.error != null) {
                                 TextButton(
@@ -408,7 +409,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                                     onClick = { installNodeRuntime() },
                                     enabled = !installing && !busy,
                                     colors = ButtonDefaults.textButtonColorsPrimary(),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp),
                                 )
                             }
                             TextButton(
@@ -422,7 +423,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                                     }
                                 },
                                 enabled = !installing && !busy,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
                             )
                         }
                     }

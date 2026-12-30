@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -298,8 +299,9 @@ internal fun PluginSettingsScreen(
     val addAnchor = rememberGlassPopupAnchor()
     var mirrorEnabled by remember { mutableStateOf(false) }
     var mirrorPrefixes by remember { mutableStateOf(GitHubDownloadMirror.builtInPrefixes) }
-    var mirrorDialog by remember { mutableStateOf(false) }
+    var mirrorPage by rememberSaveable { mutableStateOf(false) }
     var mirrorDraft by remember { mutableStateOf("") }
+    var settingsAdvanced by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(surfaceRevision, runtimeRevision) { snapshot = readSnapshot() }
     var uninstallTarget by remember { mutableStateOf<PluginHost.PluginStatus?>(null) }
     var uninstallInProgress by remember { mutableStateOf(false) }
@@ -804,88 +806,14 @@ internal fun PluginSettingsScreen(
         if (raw.isEmpty()) return
         addPluginLoading = true
         scope.launch {
-            val looksLikeDirect = raw.startsWith("http://") || raw.startsWith("https://") ||
-                raw.startsWith("npm:") || raw.startsWith("npm+") || raw.startsWith("github:") ||
-                raw.startsWith("git+") || raw.startsWith("ssh://") || raw.startsWith("file:") ||
-                raw.startsWith("/") || raw.startsWith("~/") ||
-                Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw)
-
-            if (!looksLikeDirect) {
-                val installed = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val marketClient = DshGoMarketClient(
-                            AgentHttpClient.client,
-                            File(context.filesDir, "dsh-go-market-cache"),
-                        )
-                        val official = runCatching { marketClient.loadOfficial(refresh = false) }.getOrNull()
-                        val community = runCatching {
-                            marketClient.loadCommunity(DshGoCommunitySource.DSH_MARKET_PRO, refresh = false)
-                        }.getOrNull()
-                        val catalog = when {
-                            official != null && community != null ->
-                                DshGoMarketParser.mergeCommunityWithOfficial(community, official)
-                            community != null -> community
-                            official != null -> official
-                            else -> null
-                        }
-                        val needle = raw.lowercase()
-                        val entry = catalog?.entries?.firstOrNull {
-                            it.name.equals(raw, ignoreCase = true) || it.title().equals(raw, ignoreCase = true)
-                        } ?: catalog?.entries?.firstOrNull {
-                            it.name.contains(needle, ignoreCase = true) ||
-                                it.title().lowercase().contains(needle)
-                        }
-                        if (entry != null) {
-                            val installer = DshGoMarketInstaller(AgentHttpClient.client)
-                            val prepared = installer.prepare(entry, entry.listing)
-                            val existing = EtaKernel.pluginHost()?.status()?.firstOrNull {
-                                it.implementationId == prepared.pluginId
-                            }
-                            val manifest = if (existing != null) {
-                                val review = installer.preflightUpdate(existing.ownerId, prepared)
-                                EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
-                            } else {
-                                val installedManifest = installer.install(prepared)
-                                runCatching { EtaKernel.pluginHost()?.enable(installedManifest.id, manual = true) }
-                                installedManifest
-                            }
-                            manifest
-                        } else {
-                            // 市场没有同名项时，再按 npm 包名尝试一次。
-                            val archive = runCatching {
-                                EtapMarketplaceRemoteClient(AgentHttpClient.client)
-                                    .resolveAndFetchPluginArchive("npm:$raw")
-                            }.getOrElse {
-                                throw IllegalStateException(
-                                    "未找到插件「$raw」。可直接输入本地路径、直链、GitHub 仓库（owner/repo）、npm 包名，或 DSH Go 市场里的插件名。",
-                                )
-                            }
-                            null to archive
-                        }
-                    }
-                }
-                addPluginLoading = false
-                installed.onSuccess { value ->
-                    addPluginDialog = false
-                    addPluginReference = ""
-                    if (value is Pair<*, *>) {
-                        val archive = value.second as ByteArray
-                        scope.launch {
-                            val requestResult = withContext(Dispatchers.IO) {
-                                runCatching { buildImportRequestFromArchive(archive, "npm:$raw") }
-                            }
-                            requestResult.onSuccess { registryImportRequest = it }
-                                .onFailure { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
-                        }
-                    } else {
-                        val manifest = value as io.github.mangi.eta.plugin.PluginManifest
-                        Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
-                        snapshot = readSnapshot()
-                    }
-                }.onFailure { failure ->
-                    Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
-                }
-                return@launch
+            val isLocalPath = raw.startsWith("file:") || raw.startsWith("/") || raw.startsWith("~/")
+            val normalized = when {
+                isLocalPath -> raw
+                raw.startsWith("http://") || raw.startsWith("https://") ||
+                    raw.startsWith("github:") || raw.startsWith("git+") || raw.startsWith("ssh://") ||
+                    Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw) ||
+                    raw.startsWith("npm:") || raw.startsWith("npm+") -> raw
+                else -> "npm:$raw"
             }
 
             val result = withContext(Dispatchers.IO) {
@@ -904,7 +832,7 @@ internal fun PluginSettingsScreen(
                         if (converted.converted) converted.bytes else rawBytes
                     } else {
                         EtapMarketplaceRemoteClient(AgentHttpClient.client)
-                            .resolveAndFetchPluginArchive(raw)
+                            .resolveAndFetchPluginArchive(normalized)
                     }
                     buildImportRequestFromArchive(archive, raw)
                 }
@@ -947,11 +875,19 @@ internal fun PluginSettingsScreen(
     }
 
     ScaffoldPage(
-        title = if (pluginSettingsPage) "插件设置" else "插件",
-        onBack = if (pluginSettingsPage) ({ pluginSettingsPage = false }) else onBack,
+        title = when {
+            mirrorPage -> "下载加速"
+            pluginSettingsPage -> "插件设置"
+            else -> "插件"
+        },
+        onBack = when {
+            mirrorPage -> ({ mirrorPage = false })
+            pluginSettingsPage -> ({ pluginSettingsPage = false })
+            else -> onBack
+        },
         itemSpacing = 12.dp,
         actions = {
-            if (!pluginSettingsPage) {
+            if (!pluginSettingsPage && !mirrorPage) {
                 TopBarActionButton(
                     icon = MiuixIcons.Glass.SettingsFill,
                     contentDescription = "插件设置",
@@ -978,7 +914,7 @@ internal fun PluginSettingsScreen(
             }
         },
         topBarBottomContent = { backdrop ->
-            if (!pluginSettingsPage) {
+            if (!pluginSettingsPage && !mirrorPage) {
                 val externalCount = snapshot.statuses.count { it.isExternalUserPlugin() }
                 GlassSegmentedTabRow(
                     tabs = listOf("已安装 · $externalCount", "插件市场"),
@@ -994,7 +930,7 @@ internal fun PluginSettingsScreen(
             }
         },
         overlay = {
-            if (!pluginSettingsPage) {
+            if (!pluginSettingsPage && !mirrorPage) {
                 TopLayer {
                     GlassTransformPopup(
                         show = showAddMenu,
@@ -1037,44 +973,6 @@ internal fun PluginSettingsScreen(
                     }
                 }
             }
-            if (mirrorDialog) {
-                EtaWindowDialog(
-                    show = true,
-                    title = "GitHub 镜像前缀",
-                    summary = "每行一个 https:// 前缀；远程下载会按顺序尝试，全部失败后回退直连。",
-                    onDismissRequest = { mirrorDialog = false },
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SettingsTextField(
-                            label = "镜像前缀",
-                            value = mirrorDraft,
-                            singleLine = false,
-                            onChange = { mirrorDraft = it },
-                        )
-                        EtaTextButton(
-                            text = "恢复内置可用前缀",
-                            onClick = {
-                                mirrorDraft = GitHubDownloadMirror.builtInPrefixes.joinToString("\n")
-                            },
-                        )
-                    }
-                    DialogActions(
-                        confirmText = "保存",
-                        cancelText = "取消",
-                        onCancel = { mirrorDialog = false },
-                        onConfirm = {
-                            val cleaned = GitHubDownloadMirror.sanitizePrefixes(mirrorDraft.lines())
-                            GitHubDownloadMirror.setPrefixes(context, cleaned)
-                            mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
-                            mirrorDialog = false
-                            Toast.makeText(context, "已保存 ${mirrorPrefixes.size} 个镜像前缀", Toast.LENGTH_SHORT).show()
-                        },
-                    )
-                }
-            }
             PluginGuideDialog(
                 show = showPluginGuide,
                 onDismiss = { showPluginGuide = false },
@@ -1083,7 +981,7 @@ internal fun PluginSettingsScreen(
                 EtaWindowDialog(
                     show = true,
                     title = "远程安装插件",
-                    summary = "支持本地路径、网络直链、GitHub 仓库（owner/repo）、npm 包名，或直接输入市场插件名（如 DSH-Market-Pro）。",
+                    summary = "输入插件名或 npm 包名默认从 npm 安装；GitHub 仓库、仓库链接或直链走 GitHub；开启下载加速时自动套用镜像。也支持本地路径。",
                     onDismissRequest = { if (!addPluginLoading) addPluginDialog = false },
                 ) {
                     Column(
@@ -1091,7 +989,7 @@ internal fun PluginSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsTextField(
-                            label = "路径 / 链接 / 仓库 / 包名 / 插件名",
+                            label = "插件名 / npm 包名 / GitHub 仓库 / 链接 / 路径",
                             value = addPluginReference,
                             singleLine = true,
                             enabled = !addPluginLoading,
@@ -1909,7 +1807,137 @@ internal fun PluginSettingsScreen(
             }
         },
     ) {
-        if (pluginSettingsPage) {
+        if (mirrorPage) {
+            item(key = "mirror_enable") {
+                SmallTitle("下载加速")
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    EtaSwitchPreference(
+                        title = "启用下载加速",
+                        summary = "GitHub 仓库、GitHub 直链和 GitHub 索引优先走加速前缀，失败后自动回退直连",
+                        checked = mirrorEnabled,
+                        onCheckedChange = { enabled ->
+                            GitHubDownloadMirror.setEnabled(context, enabled)
+                            mirrorEnabled = enabled
+                        },
+                    )
+                }
+            }
+            item(key = "mirror_add") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "前缀地址",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        SettingsTextField(
+                            label = "https://",
+                            value = mirrorDraft,
+                            singleLine = true,
+                            onChange = { mirrorDraft = it.trim() },
+                        )
+                        val canAdd = GitHubDownloadMirror.sanitizePrefixes(listOf(mirrorDraft)).isNotEmpty()
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (canAdd) MiuixTheme.colorScheme.secondaryContainer else MiuixTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = canAdd) {
+                                    val cleaned = GitHubDownloadMirror.sanitizePrefixes(listOf(mirrorDraft))
+                                    val next = (mirrorPrefixes + cleaned).distinct()
+                                    GitHubDownloadMirror.setPrefixes(context, next)
+                                    mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
+                                    mirrorDraft = ""
+                                    Toast.makeText(context, "已添加镜像前缀", Toast.LENGTH_SHORT).show()
+                                },
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "添加到已保存",
+                                    style = MiuixTheme.textStyles.button,
+                                    color = if (canAdd) MiuixTheme.colorScheme.onSecondaryContainer else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "mirror_common") {
+                SmallTitle("常用前缀（点击添加）")
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    GitHubDownloadMirror.builtInPrefixes.forEach { prefix ->
+                        val added = prefix in mirrorPrefixes
+                        EtaArrowPreference(
+                            title = prefix,
+                            summary = if (added) "已保存" else "点击添加",
+                            onClick = {
+                                if (!added) {
+                                    val next = (mirrorPrefixes + prefix).distinct()
+                                    GitHubDownloadMirror.setPrefixes(context, next)
+                                    mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            item(key = "mirror_saved") {
+                SmallTitle("已保存的前缀")
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        if (mirrorPrefixes.isEmpty()) {
+                            Text(
+                                text = "暂无已保存的前缀",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                        mirrorPrefixes.forEach { prefix ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = prefix,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                EtaTextButton(
+                                    text = "删除",
+                                    onClick = {
+                                        val next = mirrorPrefixes.filterNot { it == prefix }
+                                        GitHubDownloadMirror.setPrefixes(context, next)
+                                        mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
+                                    },
+                                )
+                            }
+                        }
+                        EtaTextButton(
+                            text = "恢复内置可用前缀",
+                            onClick = {
+                                GitHubDownloadMirror.setPrefixes(context, GitHubDownloadMirror.builtInPrefixes)
+                                mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
+                            },
+                        )
+                    }
+                }
+            }
+        } else if (pluginSettingsPage) {
             item(key = "plugins_settings_node") {
                 SmallTitle("运行环境")
                 EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -1923,247 +1951,154 @@ internal fun PluginSettingsScreen(
             item(key = "plugins_settings_mirror") {
                 SmallTitle("下载与镜像")
                 EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    EtaSwitchPreference(
-                        title = "通过镜像下载",
-                        summary = "GitHub 直链、GitHub 仓库与索引优先走加速前缀，失败后自动回退直连",
-                        checked = mirrorEnabled,
-                        onCheckedChange = { enabled ->
-                            GitHubDownloadMirror.setEnabled(context, enabled)
-                            mirrorEnabled = enabled
-                        },
-                    )
                     EtaArrowPreference(
-                        title = "镜像加速前缀",
-                        summary = "已配置 ${mirrorPrefixes.size} 个 · 点击编辑或恢复默认",
-                        onClick = {
-                            mirrorDraft = mirrorPrefixes.joinToString("\n")
-                            mirrorDialog = true
-                        },
+                        title = "下载加速",
+                        summary = (if (mirrorEnabled) "已开启" else "已关闭") + " · 已保存 ${mirrorPrefixes.size} 个镜像前缀",
+                        onClick = { mirrorPage = true },
                     )
                 }
             }
-        if (pluginSettingsPage) item(key = "plugins_guide") {
-            SmallTitle(stringResource(R.string.plugin_guide_title))
-            EtaPreferenceGroup {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_market_guide_entry),
-                    summary = stringResource(R.string.plugins_market_guide_entry_summary),
-                    onClick = { showPluginGuide = true },
-                )
-            }
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_builtin_catalog") {
-            SmallTitle(stringResource(R.string.plugins_builtin_catalog))
-            EtaPreferenceGroup {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_builtin_catalog),
-                    summary = stringResource(R.string.plugins_builtin_catalog_summary),
-                    onClick = {
-                        builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
-                    },
-                )
-                builtinCatalog.forEach { item ->
-                    EtaSwitchPreference(
-                        title = item.name + " · " + item.version,
-                        summary = item.description,
-                        checked = item.enabled,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                val failure = withContext(Dispatchers.IO) {
-                                    runCatching { EtaKernel.setBuiltinPluginEnabled(item.instanceId, enabled) }.exceptionOrNull()
-                                }
-                                builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
-                                if (failure != null) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.plugins_builtin_catalog_failed) + ": " + (failure.message ?: failure.javaClass.simpleName),
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                                }
-                            }
-                        },
+            item(key = "plugins_guide") {
+                SmallTitle(stringResource(R.string.plugin_guide_title))
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    EtaArrowPreference(
+                        title = stringResource(R.string.plugins_market_guide_entry),
+                        summary = stringResource(R.string.plugins_market_guide_entry_summary),
+                        onClick = { showPluginGuide = true },
                     )
                 }
             }
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_composition") {
-            SmallTitle(stringResource(R.string.plugins_builtin_composition))
-            EtaPreferenceGroup {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_edit_composition),
-                    summary = stringResource(R.string.plugins_edit_composition_summary),
-                    onClick = {
-                        compositionDraft = io.github.mangi.eta.plugin.PluginCompositionCodec.encode(
-                            EtaKernel.builtinComposition(), pretty = true,
-                        )
-                        compositionDialog = true
-                    },
-                )
-            }
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_safe_mode") {
-            SmallTitle(stringResource(R.string.plugins_safe_mode_title))
-            EtaPreferenceGroup {
-                EtaSwitchPreference(
-                    title = stringResource(R.string.plugins_safe_mode_title),
-                    summary = stringResource(R.string.plugins_safe_mode_summary),
-                    checked = snapshot.safeMode,
-                    onCheckedChange = { enabled ->
-                        val changed = EtaKernel.setSafeMode(enabled)
-                        snapshot = readSnapshot()
-                        Toast.makeText(
-                            context,
-                            context.getString(
-                                if (!changed) R.string.plugins_safe_mode_unavailable
-                                else if (enabled) R.string.plugins_safe_mode_on
-                                else R.string.plugins_safe_mode_off,
-                            ),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
-                )
-            }
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_provider_hub") {
-            PluginProviderHubSection(surfaceRevision)
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_registry") {
-            SmallTitle(stringResource(R.string.plugins_downloads))
-            EtaPreferenceGroup {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_open_market),
-                    summary = stringResource(R.string.plugins_browse_install),
-                    onClick = { onOpenMarket() },
-                )
-            }
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_import") {
-            SmallTitle(stringResource(R.string.plugins_import_title))
-            EtaPreferenceGroup {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_add_plugin),
-                    summary = stringResource(R.string.plugins_add_plugin_summary),
-                    onClick = {
-                        addPluginReference = ""
-                        addPluginDialog = true
-                    },
-                )
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_import_action),
-                    summary = stringResource(R.string.plugins_import_summary),
-                    onClick = {
-                        registryRequestSequence++
-                        registryPickerRequest = null
-                        registryImportRequest = null
-                        packagePicker.launch(arrayOf("application/zip", "application/gzip", "application/x-gzip", "application/octet-stream"))
-                    },
-                )
-            }
-        }
-
-        if (pluginSettingsPage && snapshot.invalidUnregisteredPackages.isNotEmpty()) {
-            item(key = "plugins_invalid_unregistered") {
-                SmallTitle(stringResource(R.string.plugins_unreadable_packages))
-                EtaPreferenceGroup {
-                    snapshot.invalidUnregisteredPackages.forEach { id ->
-                        EtaArrowPreference(
-                            title = id,
-                            summary = stringResource(R.string.plugins_unreadable_summary),
-                            enabled = !invalidPackageRemoveInProgress,
-                            onClick = { invalidPackageRemoveTarget = id },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (pluginSettingsPage) item(key = "plugins_status") {
-            SmallTitle(stringResource(R.string.plugins_status_title))
-            if (snapshot.statuses.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.plugins_empty),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            } else {
-                EtaPreferenceGroup {
-                    snapshot.statuses.forEach { status ->
-                        EtaArrowPreference(
-                            title = if (status.ownerId == status.implementationId) status.ownerId
-                                else "${status.ownerId} (${status.implementationId})",
-                            summary = stringResource(
-                                R.string.plugins_summary,
-                                pluginStateLabel(status.state),
-                                status.crashCount,
-                            ),
-                            endActions = {
-                                EtaSwitch(
-                                    checked = status.state == PluginHost.PluginState.ENABLED,
-                                    onCheckedChange = { enabled ->
-                                        val host = EtaKernel.pluginHost() ?: return@EtaSwitch
-                                        scope.launch {
-                                            val failure = withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    if (enabled) host.enable(status.id, manual = true) else host.disable(status.id)
-                                                }.exceptionOrNull()
-                                            }
-                                            failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
-                                            snapshot = readSnapshot()
-                                        }
-                                    },
-                                )
+            item(key = "plugins_builtin_catalog") {
+                SmallTitle(stringResource(R.string.plugins_builtin_catalog))
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    builtinCatalog.forEach { item ->
+                        EtaSwitchPreference(
+                            title = item.name + " · " + item.version,
+                            summary = item.description,
+                            checked = item.enabled,
+                            onCheckedChange = { enabled ->
+                                scope.launch {
+                                    val failure = withContext(Dispatchers.IO) {
+                                        runCatching { EtaKernel.setBuiltinPluginEnabled(item.instanceId, enabled) }.exceptionOrNull()
+                                    }
+                                    builtinCatalog = runCatching { EtaKernel.builtinPluginCatalog() }.getOrDefault(emptyList())
+                                    if (failure != null) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.plugins_builtin_catalog_failed) + ": " + (failure.message ?: failure.javaClass.simpleName),
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                }
                             },
-                            onClick = { pluginDetailTarget = status },
                         )
                     }
                 }
             }
-        }
-
-        if (pluginSettingsPage) snapshot.lastCrash?.let { crash ->
-            item(key = "plugins_last_crash") {
-                SmallTitle(stringResource(R.string.plugins_last_crash))
-                Text(
-                    text = crash,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+            item(key = "plugins_safe_mode") {
+                SmallTitle(stringResource(R.string.plugins_safe_mode_title))
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    EtaSwitchPreference(
+                        title = stringResource(R.string.plugins_safe_mode_title),
+                        summary = stringResource(R.string.plugins_safe_mode_summary),
+                        checked = snapshot.safeMode,
+                        onCheckedChange = { enabled ->
+                            val changed = EtaKernel.setSafeMode(enabled)
+                            snapshot = readSnapshot()
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    if (!changed) R.string.plugins_safe_mode_unavailable
+                                    else if (enabled) R.string.plugins_safe_mode_on
+                                    else R.string.plugins_safe_mode_off,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
+                }
             }
-        }
-
-        if (pluginSettingsPage && snapshot.pages.isNotEmpty()) {
-            item(key = "plugins_pages") {
-                SmallTitle(stringResource(R.string.plugins_pages_title))
-                EtaPreferenceGroup {
-                    snapshot.pages.forEach { page ->
+            item(key = "plugins_advanced_toggle") {
+                SmallTitle("高级与诊断")
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    EtaArrowPreference(
+                        title = "高级与诊断",
+                        summary = if (settingsAdvanced) "已展开，点击收起" else "插件组合、核心链路接管、崩溃记录与贡献项",
+                        onClick = { settingsAdvanced = !settingsAdvanced },
+                    )
+                }
+            }
+            if (settingsAdvanced) {
+                item(key = "plugins_composition") {
+                    EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
                         EtaArrowPreference(
-                            title = page.title,
-                            summary = page.id,
-                            onClick = { onOpenPage(page.id) },
+                            title = stringResource(R.string.plugins_edit_composition),
+                            summary = stringResource(R.string.plugins_edit_composition_summary),
+                            onClick = {
+                                compositionDraft = io.github.mangi.eta.plugin.PluginCompositionCodec.encode(
+                                    EtaKernel.builtinComposition(), pretty = true,
+                                )
+                                compositionDialog = true
+                            },
                         )
                     }
                 }
-            }
-        }
-
-        if (pluginSettingsPage && snapshot.features.isNotEmpty()) {
-            item(key = "plugins_features") {
-                SmallTitle(stringResource(R.string.plugins_features_title))
-                EtaPreferenceGroup {
-                    snapshot.features.forEach { feature ->
-                        EtaArrowPreference(
-                            title = feature.title,
-                            summary = feature.description.ifBlank { feature.id },
-                            onClick = { scope.launch { runPluginFeatureWithFeedback(context, feature.id) } },
+                item(key = "plugins_provider_hub") {
+                    PluginProviderHubSection(surfaceRevision)
+                }
+                if (snapshot.invalidUnregisteredPackages.isNotEmpty()) {
+                    item(key = "plugins_invalid_unregistered") {
+                        SmallTitle(stringResource(R.string.plugins_unreadable_packages))
+                        EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                            snapshot.invalidUnregisteredPackages.forEach { id ->
+                                EtaArrowPreference(
+                                    title = id,
+                                    summary = stringResource(R.string.plugins_unreadable_summary),
+                                    enabled = !invalidPackageRemoveInProgress,
+                                    onClick = { invalidPackageRemoveTarget = id },
+                                )
+                            }
+                        }
+                    }
+                }
+                snapshot.lastCrash?.let { crash ->
+                    item(key = "plugins_last_crash") {
+                        SmallTitle(stringResource(R.string.plugins_last_crash))
+                        Text(
+                            text = crash,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
                 }
+                if (snapshot.pages.isNotEmpty()) {
+                    item(key = "plugins_pages") {
+                        SmallTitle(stringResource(R.string.plugins_pages_title))
+                        EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                            snapshot.pages.forEach { page ->
+                                EtaArrowPreference(
+                                    title = page.title,
+                                    summary = page.id,
+                                    onClick = { onOpenPage(page.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (snapshot.features.isNotEmpty()) {
+                    item(key = "plugins_features") {
+                        SmallTitle(stringResource(R.string.plugins_features_title))
+                        EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                            snapshot.features.forEach { feature ->
+                                EtaArrowPreference(
+                                    title = feature.title,
+                                    summary = feature.description.ifBlank { feature.id },
+                                    onClick = { scope.launch { runPluginFeatureWithFeedback(context, feature.id) } },
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        }
         } else if (selectedPluginTab == 0) {
         item(key = "plugins_simple_installed") {
             val externalPlugins = snapshot.statuses.filter { it.isExternalUserPlugin() }
