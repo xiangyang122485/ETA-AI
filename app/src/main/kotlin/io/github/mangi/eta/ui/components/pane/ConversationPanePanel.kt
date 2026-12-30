@@ -47,6 +47,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
@@ -973,6 +974,12 @@ private fun ConversationHistoryRow(
     val isDark = colors.surface.luminance() < 0.5f
     val scope = rememberCoroutineScope()
     val deleteController = LocalDeleteParticleController.current
+    val dissolveKey = "conversation:${conversation.id}"
+    val dissolveState = remember(deleteController, dissolveKey) { deleteController.dissolveState(dissolveKey) }
+    DisposableEffect(deleteController, dissolveKey, dissolveState) {
+        onDispose { deleteController.releaseDissolveState(dissolveKey, dissolveState) }
+    }
+    val dissolveClipPath = remember { Path() }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var rowWidthPx by remember { mutableIntStateOf(0) }
     val deleteThresholdPx = rowWidthPx * 0.26f
@@ -1064,7 +1071,7 @@ private fun ConversationHistoryRow(
                 }
                 .graphicsLayer { translationX = dragOffset }
                 .drawWithContent {
-                    val dissolve = deleteController.dissolveFor("conversation:${conversation.id}")
+                    val dissolve = dissolveState.value
                     if (dissolve > 0f) {
                         val raw = (dissolve / 0.43f).coerceIn(0f, 1f)
                         val cleared = raw * raw * (3f - 2f * raw)
@@ -1075,7 +1082,8 @@ private fun ConversationHistoryRow(
                             val edgeY = h * keep
                             val amp = (h * 0.10f * (0.30f + 0.70f * keep)).coerceAtMost(edgeY * 0.82f)
                             val phase = dissolve * 23f
-                            val path = Path().apply {
+                            val path = dissolveClipPath.apply {
+                                reset()
                                 moveTo(0f, 0f)
                                 lineTo(w, 0f)
                                 lineTo(w, (edgeY + kotlin.math.sin(phase + 2.1f) * amp * 0.6f).coerceIn(0f, h))

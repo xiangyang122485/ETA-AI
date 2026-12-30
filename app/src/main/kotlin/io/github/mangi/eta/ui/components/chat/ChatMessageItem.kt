@@ -221,6 +221,12 @@ internal fun ChatMessageItem(
     onEditGeneratedImage: ((String) -> Unit)? = null,
 ) {
     val deleteController = LocalDeleteParticleController.current
+    val dissolveKey = "message:${message.id}"
+    val dissolveState = remember(deleteController, dissolveKey) { deleteController.dissolveState(dissolveKey) }
+    DisposableEffect(deleteController, dissolveKey, dissolveState) {
+        onDispose { deleteController.releaseDissolveState(dissolveKey, dissolveState) }
+    }
+    val dissolveClipPath = remember { Path() }
     // 记录这条消息在窗口中的真实位置，删除星尘从这条消息卡片本身开始。
     val anchoredModifier = modifier
         .onGloballyPositioned { coordinates ->
@@ -229,7 +235,7 @@ internal fun ChatMessageItem(
             }
         }
             .drawWithContent {
-                val dissolve = deleteController.dissolveFor("message:${message.id}")
+                val dissolve = dissolveState.value
                 if (dissolve > 0f) {
                     val raw = (dissolve / 0.43f).coerceIn(0f, 1f)
                     val cleared = raw * raw * (3f - 2f * raw)
@@ -240,7 +246,8 @@ internal fun ChatMessageItem(
                         val edgeY = h * keep
                         val amp = (h * 0.10f * (0.30f + 0.70f * keep)).coerceAtMost(edgeY * 0.82f)
                         val phase = dissolve * 23f
-                        val path = Path().apply {
+                        val path = dissolveClipPath.apply {
+                            reset()
                             moveTo(0f, 0f)
                             lineTo(w, 0f)
                             lineTo(w, (edgeY + kotlin.math.sin(phase + 2.1f) * amp * 0.6f).coerceIn(0f, h))
