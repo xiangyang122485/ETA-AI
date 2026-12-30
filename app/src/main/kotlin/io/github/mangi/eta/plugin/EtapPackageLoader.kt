@@ -744,7 +744,7 @@ internal object EtapPackageLoader {
             }
             require(manifest.runtime == PluginRuntime.V8) { "ETAP_RUNTIME_UNSUPPORTED" }
             require(!manifest.defaultEnabled) { "ETAP_DEFAULT_ENABLED_FORBIDDEN" }
-            require(manifest.maxCrashes == 1) { "ETAP_CRASH_THRESHOLD_INVALID" }
+            require(manifest.maxCrashes == PluginManifest.EXTERNAL_MAX_CRASHES) { "ETAP_CRASH_THRESHOLD_INVALID" }
             val moduleRootsValue = packageJson.opt("v8ModuleRoots")
             require(moduleRootsValue == null || moduleRootsValue is org.json.JSONArray) { "ETAP_V8_MODULE_ROOTS_INVALID" }
             val v8ModuleRoots = (moduleRootsValue as? org.json.JSONArray)?.let { array ->
@@ -776,44 +776,7 @@ internal object EtapPackageLoader {
                     v8Modules[name] = text
                 }
             }
-            val packageCapabilities = setOf(
-                PluginCapability.TTS,
-                PluginCapability.WEB_SEARCH,
-                PluginCapability.WEB_FETCH,
-                PluginCapability.ASR,
-                PluginCapability.KNOWLEDGE,
-                PluginCapability.MEMORY,
-                PluginCapability.CONNECTORS,
-                PluginCapability.COMPACTION,
-                PluginCapability.EXECUTION_BACKEND,
-                PluginCapability.AGENT_TOOLS,
-                PluginCapability.AGENT_OBSERVER,
-                PluginCapability.AGENT_WORKFLOW,
-                PluginCapability.AGENT_HOOKS,
-                PluginCapability.SKILLS,
-                PluginCapability.PROMPT,
-                PluginCapability.PROMPT_OVERRIDE,
-                PluginCapability.AGENT_PRESETS,
-                PluginCapability.AGENT_CONTROLS,
-                PluginCapability.UI,
-                PluginCapability.MCP,
-                PluginCapability.MODEL,
-                PluginCapability.NETWORK,
-                PluginCapability.SECRETS,
-                PluginCapability.CONTEXT,
-                PluginCapability.SCHEDULER,
-                PluginCapability.EVENT,
-                PluginCapability.BACKGROUND_EVENTS,
-                PluginCapability.EXECUTION_ENVIRONMENT,
-                PluginCapability.TERMINAL,
-                PluginCapability.STORAGE,
-                PluginCapability.FILES,
-                PluginCapability.DEVICE,
-                PluginCapability.UI_AUTOMATION,
-                PluginCapability.IMAGE_GENERATION,
-                PluginCapability.MULTIMODAL_GENERATION,
-                PluginCapability.SIDECAR_PLUGIN,
-            )
+            val packageCapabilities = PluginCapability.etapExternal
             require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
                 (PluginCapability.STORAGE !in manifest.capabilities ||
                     PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities)
@@ -3136,44 +3099,7 @@ internal object EtapPackageLoader {
         val manifest = packageDefinition.manifest
         require(manifest.runtime == PluginRuntime.V8) { "ETAP_RUNTIME_UNSUPPORTED" }
         val scriptLimit = EtapRuntimeQuotas.forRuntime(manifest.runtime).maxScriptBytes
-        val packageCapabilities = setOf(
-            PluginCapability.TTS,
-            PluginCapability.WEB_SEARCH,
-            PluginCapability.WEB_FETCH,
-            PluginCapability.ASR,
-            PluginCapability.KNOWLEDGE,
-            PluginCapability.MEMORY,
-            PluginCapability.CONNECTORS,
-            PluginCapability.COMPACTION,
-            PluginCapability.EXECUTION_BACKEND,
-            PluginCapability.AGENT_TOOLS,
-            PluginCapability.AGENT_HOOKS,
-            PluginCapability.AGENT_OBSERVER,
-            PluginCapability.AGENT_WORKFLOW,
-            PluginCapability.SKILLS,
-            PluginCapability.PROMPT,
-            PluginCapability.PROMPT_OVERRIDE,
-            PluginCapability.AGENT_PRESETS,
-            PluginCapability.AGENT_CONTROLS,
-            PluginCapability.UI,
-            PluginCapability.MCP,
-            PluginCapability.MODEL,
-            PluginCapability.NETWORK,
-            PluginCapability.SECRETS,
-            PluginCapability.CONTEXT,
-            PluginCapability.SCHEDULER,
-            PluginCapability.EVENT,
-            PluginCapability.BACKGROUND_EVENTS,
-            PluginCapability.EXECUTION_ENVIRONMENT,
-            PluginCapability.TERMINAL,
-            PluginCapability.STORAGE,
-            PluginCapability.FILES,
-            PluginCapability.DEVICE,
-            PluginCapability.UI_AUTOMATION,
-            PluginCapability.IMAGE_GENERATION,
-            PluginCapability.MULTIMODAL_GENERATION,
-            PluginCapability.SIDECAR_PLUGIN,
-        )
+        val packageCapabilities = PluginCapability.etapExternal
         val hasSecretSettings = packageDefinition.settingsSchema?.fields?.any(EtapSettingField::secret) == true
         require((PluginCapability.SECRETS in manifest.capabilities) == hasSecretSettings) {
             "ETAP_SETTINGS_SECRET_CAPABILITY_MISMATCH"
@@ -3385,7 +3311,7 @@ internal object EtapPackageLoader {
             ) { "ETAP_CONNECTOR_CATALOG_INVALID" }
         }
         require(packageDefinition.runtimeFamilies.size <= MAX_RUNTIME_FAMILIES &&
-            (packageDefinition.runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities)
+            (PluginCapability.RUNTIME_FAMILIES in manifest.capabilities) == packageDefinition.runtimeFamilies.isNotEmpty()
         ) { "ETAP_RUNTIME_FAMILY_CAPABILITY_INVALID" }
         val runtimeFamilyIdsForValidation = mutableSetOf<String>()
         packageDefinition.runtimeFamilies.forEach { family ->
@@ -3403,7 +3329,7 @@ internal object EtapPackageLoader {
             }
         }
         require(packageDefinition.serviceProviders.size <= MAX_SERVICE_PROVIDERS &&
-            (packageDefinition.serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities)
+            (PluginCapability.SERVICES in manifest.capabilities) == packageDefinition.serviceProviders.isNotEmpty()
         ) { "ETAP_SERVICE_PROVIDER_CAPABILITY_INVALID" }
         val serviceProviderIdsForValidation = mutableSetOf<String>()
         packageDefinition.serviceProviders.forEach { provider ->

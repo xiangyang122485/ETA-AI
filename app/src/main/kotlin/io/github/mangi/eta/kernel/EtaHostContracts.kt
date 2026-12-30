@@ -157,5 +157,5 @@ object EtaHostServiceKeys {
     val EVENTS: EtaServiceKey<EtaEventBus> = etaServiceKey(EtaHostServices.EVENTS)
     val SETTINGS: EtaServiceKey<EtaPluginSettingsCatalog> = etaServiceKey(EtaHostServices.SETTINGS)
     val SIDECARS: EtaServiceKey<EtaSidecarCatalog> = etaServiceKey(EtaHostServices.SIDECAR)
-    val PLUGIN_SERVICES: EtaServiceKey<EtaPluginServiceBus> = etaServiceKey("plugin.services")
+    val PLUGIN_SERVICES: EtaServiceKey<EtaPluginServiceBus> = etaServiceKey(EtaHostServices.PLUGIN_SERVICES)
 }

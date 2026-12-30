@@ -15,9 +15,10 @@ object PluginCapability {
     const val SECRETS = "secrets"
     const val UI_AUTOMATION = "ui_automation"
     const val DEVICE = "device"
-    const val IMAGE_GENERATION = "image_generation"
     /** 统一多模态生成：插件工具可返回 image/video/audio 生成结果并由宿主落盘展示。 */
     const val MULTIMODAL_GENERATION = "multimodal_generation"
+    /** 兼容旧清单里的 image_generation 声明；解析与授权时统一归并到 [MULTIMODAL_GENERATION]。 */
+    const val IMAGE_GENERATION = MULTIMODAL_GENERATION
     const val STORAGE = "storage"
     const val UI = "ui"
     const val PROMPT = "prompt"
@@ -29,7 +30,6 @@ object PluginCapability {
     const val SKILLS = "skills"
     const val SERVICES = "services"
     const val SCHEDULER = "scheduler"
-    const val EVENT = "event"
     /** 可选辅内核调用能力；需单独授予，默认关闭。 */
     const val SIDECAR = "sidecar"
     /** 向可选辅内核提交可执行插件模块的能力；代码在侧车进程中运行，需单独授予。 */
@@ -39,6 +39,8 @@ object PluginCapability {
      * 后台事件订阅能力。与 [SCHEDULER] 相互独立；外部 ETAP 事件回调还必须声明并获授 [EVENT]。
      */
     const val BACKGROUND_EVENTS = "background_events"
+    /** 兼容旧清单里的 event 声明；解析与授权时统一归并到 [BACKGROUND_EVENTS]。 */
+    const val EVENT = BACKGROUND_EVENTS
     const val TTS = "tts"
     /** 外部插件向核心 web_search 提供搜索服务；必须与 network 配对声明。 */
     const val WEB_SEARCH = "web_search"
@@ -73,6 +75,29 @@ object PluginCapability {
         AGENT_TOOLS, AGENT_HOOKS, AGENT_OBSERVER, AGENT_WORKFLOW, EXECUTION_ENVIRONMENT, SCHEDULER, EVENT, BACKGROUND_EVENTS, CONTEXT,
         TTS, WEB_SEARCH, WEB_FETCH, ASR, KNOWLEDGE, MEMORY, CONNECTORS, COMPACTION, EXECUTION_BACKEND, SECRETS, SIDECAR, SIDECAR_PLUGIN, RUNTIME_FAMILIES,
     )
+
+    /** 旧版清单名称到统一能力名的映射；只在解析入口做一次归一化，运行时只认统一名称。 */
+    private val legacyAliases: Map<String, String> = mapOf(
+        "image_generation" to MULTIMODAL_GENERATION,
+        "event" to BACKGROUND_EVENTS,
+    )
+
+    /**
+     * 外部 .etap 包可声明的全部能力白名单（唯一来源）。
+     * 加载器和宿主注册都必须引用这一份，避免两处清单漂移导致「加载通过、注册被拒」。
+     */
+    val etapExternal: Set<String> = setOf(
+        TTS, WEB_SEARCH, WEB_FETCH, ASR, KNOWLEDGE, MEMORY, CONNECTORS, COMPACTION,
+        EXECUTION_BACKEND, AGENT_TOOLS, AGENT_OBSERVER, AGENT_WORKFLOW, AGENT_HOOKS,
+        SKILLS, PROMPT, PROMPT_OVERRIDE, AGENT_PRESETS, AGENT_CONTROLS, UI, MCP, MODEL,
+        NETWORK, SECRETS, CONTEXT, SCHEDULER, BACKGROUND_EVENTS, EXECUTION_ENVIRONMENT,
+        TERMINAL, STORAGE, FILES, DEVICE, UI_AUTOMATION, MULTIMODAL_GENERATION,
+        SIDECAR_PLUGIN, SERVICES, RUNTIME_FAMILIES,
+    )
+
+    fun normalize(raw: String): String = legacyAliases[raw] ?: raw
+
+    fun normalizeAll(raw: Iterable<String>): Set<String> = raw.mapTo(LinkedHashSet()) { normalize(it) }
 }
 
 /**
@@ -148,7 +173,7 @@ data class PluginManifest(
     val requires: Set<String> = emptySet(),
     val runtimeRequirements: List<PluginRuntimeRequirement> = emptyList(),
     /** 同一插件累计崩溃达到该次数就自动停用；1 表示一次崩溃即停用。 */
-    val maxCrashes: Int = 1,
+    val maxCrashes: Int = DEFAULT_MAX_CRASHES,
     /** ETAP v2 声明面；未声明的旧插件保持 null，不参与静态描述符装配校验。 */
     val descriptor: EtaPluginDescriptor? = null,
 ) {
@@ -189,6 +214,8 @@ data class PluginManifest(
         }
 
     companion object {
+        const val DEFAULT_MAX_CRASHES: Int = 1
+        const val EXTERNAL_MAX_CRASHES: Int = 1
         private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
 
         fun fromJson(json: JSONObject): PluginManifest {
@@ -197,9 +224,9 @@ data class PluginManifest(
                 ?: throw IllegalArgumentException("unknown runtime: $runtimeName")
             fun stringSet(key: String): Set<String> {
                 val array = json.optJSONArray(key) ?: return emptySet()
-                return (0 until array.length()).mapNotNull { index ->
+                return PluginCapability.normalizeAll((0 until array.length()).mapNotNull { index ->
                     array.optString(index).takeIf { it.isNotBlank() }
-                }.toSet()
+                })
             }
             val runtimeRequirements = (0 until (json.optJSONArray("runtimeRequirements")?.length() ?: 0)).map { index ->
                 val item = json.getJSONArray("runtimeRequirements").getJSONObject(index)
@@ -229,7 +256,7 @@ data class PluginManifest(
                 capabilities = stringSet("capabilities"),
                 requires = stringSet("requires"),
                 runtimeRequirements = runtimeRequirements,
-                maxCrashes = json.optInt("maxCrashes", 1),
+                maxCrashes = json.optInt("maxCrashes", DEFAULT_MAX_CRASHES),
                 descriptor = json.optJSONObject("descriptor")?.let(::descriptorFromJson),
             )
         }

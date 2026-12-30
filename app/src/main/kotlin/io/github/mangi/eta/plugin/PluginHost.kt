@@ -149,6 +149,7 @@ class PluginHost internal constructor(
     private val contributions = LinkedHashMap<ExtensionPoint<*>, MutableList<Pair<String, Any>>>()
     private var booted = false
     private var sessionCrashes = 0
+    private val recentCrashTimes = ArrayDeque<Long>()
     private val mutableSurfaceRevision = MutableStateFlow(0L)
     val surfaceRevision: StateFlow<Long> = mutableSurfaceRevision.asStateFlow()
 
@@ -384,121 +385,16 @@ class PluginHost internal constructor(
         EtapPackageLoader.validateLoadedPackage(packageDefinition)
         val manifest = packageDefinition.manifest
         require(!manifest.defaultEnabled && manifest.runtime == PluginRuntime.V8 &&
-            manifest.maxCrashes == 1
+            manifest.maxCrashes == PluginManifest.EXTERNAL_MAX_CRASHES
         ) {
             "ETAP_PACKAGE_POLICY_INVALID"
         }
-        val packageCapabilities = setOf(
-            PluginCapability.AGENT_TOOLS,
-            PluginCapability.AGENT_OBSERVER,
-            PluginCapability.AGENT_WORKFLOW,
-            PluginCapability.AGENT_HOOKS,
-            PluginCapability.SKILLS,
-            PluginCapability.PROMPT,
-            PluginCapability.PROMPT_OVERRIDE,
-            PluginCapability.AGENT_PRESETS,
-            PluginCapability.AGENT_CONTROLS,
-            PluginCapability.UI,
-            PluginCapability.MCP,
-            PluginCapability.MODEL,
-            PluginCapability.NETWORK,
-            PluginCapability.CONTEXT,
-            PluginCapability.SCHEDULER,
-            PluginCapability.EVENT,
-            PluginCapability.BACKGROUND_EVENTS,
-            PluginCapability.EXECUTION_ENVIRONMENT,
-            PluginCapability.TERMINAL,
-            PluginCapability.STORAGE,
-            PluginCapability.FILES,
-            PluginCapability.DEVICE,
-            PluginCapability.UI_AUTOMATION,
-            PluginCapability.IMAGE_GENERATION,
-            PluginCapability.MULTIMODAL_GENERATION,
-            PluginCapability.TTS,
-            PluginCapability.WEB_SEARCH,
-            PluginCapability.WEB_FETCH,
-            PluginCapability.ASR,
-            PluginCapability.KNOWLEDGE,
-            PluginCapability.MEMORY,
-            PluginCapability.CONNECTORS,
-            PluginCapability.COMPACTION,
-            PluginCapability.EXECUTION_BACKEND,
-            PluginCapability.SECRETS,
-            PluginCapability.SIDECAR_PLUGIN,
-            PluginCapability.SERVICES,
-            PluginCapability.RUNTIME_FAMILIES,
-        )
+        // 能力白名单、配对约束与 payload 一致性统一由 EtapPackageLoader.validateLoadedPackage 校验，
+        // 这里只保留宿主注册阶段特有的策略（V8 模块配额、外部包入口/默认启用约束）。
         require(packageDefinition.v8Modules.size <= EtapPackageLoader.MAX_V8_MODULES &&
             packageDefinition.v8Modules.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <=
             EtapPackageLoader.MAX_V8_MODULES_TOTAL_BYTES
         ) { "ETAP_V8_MODULES_INVALID" }
-        require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
-            (PluginCapability.TERMINAL !in manifest.capabilities ||
-                PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities ||
-                packageDefinition.tools.any { PluginCapability.TERMINAL in it.requiredCapabilities } ||
-                packageDefinition.executionBackends.any { it.command }) &&
-            (PluginCapability.STORAGE !in manifest.capabilities ||
-                PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities)
-        ) { "ETAP_CAPABILITY_SET_INVALID" }
-        require(PluginCapability.MCP !in manifest.capabilities || PluginCapability.NETWORK in manifest.capabilities) {
-            "ETAP_MCP_CAPABILITY_PAIR_INVALID"
-        }
-        require(PluginCapability.MODEL !in manifest.capabilities || PluginCapability.NETWORK in manifest.capabilities) {
-            "ETAP_MODEL_CAPABILITY_PAIR_INVALID"
-        }
-        require(PluginCapability.EXECUTION_ENVIRONMENT !in manifest.capabilities ||
-            PluginCapability.TERMINAL in manifest.capabilities
-        ) { "ETAP_EXECUTION_ENVIRONMENT_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.NETWORK !in manifest.capabilities ||
-            PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
-                PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
-                PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
-                PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
-                PluginCapability.WEB_SEARCH in manifest.capabilities ||
-                PluginCapability.WEB_FETCH in manifest.capabilities ||
-                PluginCapability.ASR in manifest.capabilities || PluginCapability.KNOWLEDGE in manifest.capabilities ||
-                PluginCapability.MEMORY in manifest.capabilities || PluginCapability.CONNECTORS in manifest.capabilities ||
-                PluginCapability.COMPACTION in manifest.capabilities
-        ) { "ETAP_NETWORK_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.MULTIMODAL_GENERATION !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_MULTIMODAL_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.WEB_SEARCH !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_WEB_SEARCH_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.WEB_FETCH !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_WEB_FETCH_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.ASR !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_ASR_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.KNOWLEDGE !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_KNOWLEDGE_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.MEMORY !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_MEMORY_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.CONNECTORS !in manifest.capabilities ||
-            PluginCapability.NETWORK in manifest.capabilities
-        ) { "ETAP_CONNECTORS_CAPABILITY_PAIR_INVALID" }
-        require(PluginCapability.STORAGE !in manifest.capabilities ||
-            packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
-        ) { "ETAP_CAPABILITY_SET_INVALID" }
-        require(packageDefinition.serviceProviders.isEmpty() || PluginCapability.SERVICES in manifest.capabilities) {
-            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
-        }
-        require(packageDefinition.runtimeFamilies.isEmpty() || PluginCapability.RUNTIME_FAMILIES in manifest.capabilities) {
-            "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
-        }
-        require((PluginCapability.MCP in manifest.capabilities) ==
-            (packageDefinition.mcpServers.isNotEmpty() || packageDefinition.connectorCatalog.isNotEmpty()) &&
-            (PluginCapability.CONNECTORS in manifest.capabilities) == packageDefinition.connectorCatalogProviders.isNotEmpty() &&
-            (PluginCapability.COMPACTION in manifest.capabilities) == packageDefinition.compactionProviders.isNotEmpty() &&
-            (PluginCapability.MODEL in manifest.capabilities) == packageDefinition.providerAdapters.isNotEmpty() &&
-            (PluginCapability.EXECUTION_ENVIRONMENT in manifest.capabilities) == packageDefinition.executionEnvironments.isNotEmpty() &&
-            (PluginCapability.STORAGE in manifest.capabilities) ==
-                packageDefinition.executionEnvironments.any { it.terminalProfiles.isNotEmpty() }
-        ) { "ETAP_CAPABILITY_PAYLOAD_MISMATCH" }
         require(!manifest.essential && manifest.entry == null) {
             "ETAP_MANIFEST_POLICY_INVALID"
         }
@@ -2524,9 +2420,16 @@ class PluginHost internal constructor(
             store.setEnabled(id, false)
             logger("plugin host: $id disabled after ${entry.crashCount} crash(es)")
         }
-        if (sessionCrashes >= SAFE_MODE_CRASH_TOTAL && !safeModeActive) {
+        // 只有短时间内连续崩溃（崩溃循环）才进入全局安全模式；几个小时里零散出现的几次失败
+        // 不应把整机所有插件一并停用。
+        val now = android.os.SystemClock.elapsedRealtime()
+        recentCrashTimes.addLast(now)
+        while (recentCrashTimes.isNotEmpty() && now - recentCrashTimes.first() > SAFE_MODE_CRASH_WINDOW_MS) {
+            recentCrashTimes.removeFirst()
+        }
+        if (recentCrashTimes.size >= SAFE_MODE_CRASH_TOTAL && !safeModeActive) {
             setSafeMode(true)
-            logger("plugin host: $sessionCrashes plugin crashes in one session, safe mode enabled")
+            logger("plugin host: ${recentCrashTimes.size} plugin crashes within ${SAFE_MODE_CRASH_WINDOW_MS}ms, safe mode enabled")
         }
     }
 
@@ -3520,5 +3423,6 @@ class PluginHost internal constructor(
 
         /** 一个进程内累计这么多次插件崩溃，就自动进入安全模式，下次启动不再加载任何插件。 */
         const val SAFE_MODE_CRASH_TOTAL = 3
+        const val SAFE_MODE_CRASH_WINDOW_MS = 60_000L
     }
 }

@@ -135,7 +135,6 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     PluginCapability.AGENT_HOOKS -> R.string.plugins_capability_agent_hooks
     PluginCapability.SKILLS -> R.string.plugins_capability_skills
     PluginCapability.SCHEDULER, PluginCapability.BACKGROUND_EVENTS -> R.string.plugins_capability_scheduler
-    PluginCapability.EVENT -> R.string.plugins_capability_event
     PluginCapability.UI -> R.string.plugins_capability_ui
     PluginCapability.PROMPT -> R.string.ui_system_prompt_word_193981
     PluginCapability.PROMPT_OVERRIDE -> R.string.plugins_capability_prompt_override
@@ -144,8 +143,7 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     PluginCapability.MCP -> R.string.route_mcp_servers
     PluginCapability.MODEL -> R.string.plugins_capability_model
     PluginCapability.NETWORK -> R.string.plugins_capability_network
-    PluginCapability.IMAGE_GENERATION -> R.string.plugins_capability_image_generation
-    PluginCapability.MULTIMODAL_GENERATION -> R.string.plugins_capability_multimodal_generation
+    PluginCapability.MULTIMODAL_GENERATION -> R.string.plugins_capability_image_generation
     PluginCapability.WEB_SEARCH -> R.string.plugins_capability_web_search
     PluginCapability.WEB_FETCH -> R.string.plugins_capability_web_fetch
     PluginCapability.ASR -> R.string.plugins_capability_asr

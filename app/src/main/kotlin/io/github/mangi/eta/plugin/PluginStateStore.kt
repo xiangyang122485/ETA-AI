@@ -83,10 +83,10 @@ class MemoryPluginStateStore : PluginStateStore {
         if (json == null) configs.remove(id) else configs[id] = json
     }
 
-    override fun grantedCapabilities(id: String): Set<String> = granted[id].orEmpty()
+    override fun grantedCapabilities(id: String): Set<String> = PluginCapability.normalizeAll(granted[id].orEmpty())
 
     override fun setGrantedCapabilities(id: String, capabilities: Set<String>) {
-        granted[id] = capabilities.toSet()
+        granted[id] = PluginCapability.normalizeAll(capabilities)
     }
 
     override fun dependencyOwners(id: String): Map<String, String> = dependencies[id].orEmpty()
@@ -217,10 +217,10 @@ class SharedPreferencesPluginStateStore(context: Context) : PluginStateStore {
     }
 
     override fun grantedCapabilities(id: String): Set<String> =
-        prefs.getStringSet("granted_capabilities_$id", emptySet()).orEmpty().toSet()
+        PluginCapability.normalizeAll(prefs.getStringSet("granted_capabilities_$id", emptySet()).orEmpty())
 
     override fun setGrantedCapabilities(id: String, capabilities: Set<String>) {
-        prefs.edit().putStringSet("granted_capabilities_$id", capabilities.toSet()).apply()
+        prefs.edit().putStringSet("granted_capabilities_$id", PluginCapability.normalizeAll(capabilities)).apply()
     }
 
     override fun dependencyOwners(id: String): Map<String, String> = runCatching {

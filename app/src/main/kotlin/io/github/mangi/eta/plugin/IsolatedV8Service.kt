@@ -69,7 +69,10 @@ internal object IsolatedV8Protocol {
     const val HOST_CALL_RESULT_JSON = "host_call_result_json"
 
     const val EXECUTION_LIMIT_MS = 30_000L
-    const val PROCESS_RETIRE_MS = 10_000L
+    /** 隔离进程空闲回收时间；同一进程可连续服务多次执行，避免每次工具调用都冷启动 V8。 */
+    const val PROCESS_RETIRE_MS = 60_000L
+    /** 客户端空闲连接回收时间，必须早于服务端兜底回收，避免回收后系统又拉起绑定。 */
+    const val WORKER_IDLE_MS = 45_000L
     const val HOST_CALL_TIMEOUT_MS = 15_000L
     const val TTS_ACK_TIMEOUT_MS = 15_000L
     const val MAX_HOST_CALLS_PER_EXECUTION = 32
@@ -96,8 +99,9 @@ internal class IsolatedV8Service : Service() {
     private val worker = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val retired = AtomicBoolean(false)
-    private val requestAccepted = AtomicBoolean(false)
+    private val busy = AtomicBoolean(false)
     private val responseSent = AtomicBoolean(false)
+    private val idleRetire = Runnable { retireNow() }
     private val activeHostBridge = AtomicReference<HostCallBridge?>()
     private val activeTts = AtomicReference<TtsServiceStream?>()
     private val endpoint by lazy { Messenger(IncomingHandler()) }
@@ -194,14 +198,32 @@ internal class IsolatedV8Service : Service() {
                 IsolatedV8Protocol.TTS_ACK -> acknowledgeTts(message)
                 IsolatedV8Protocol.TTS_CANCEL -> cancelTts(message)
                 IsolatedV8Protocol.HOST_CALL_RESULT -> activeHostBridge.get()?.acknowledge(message)
-                IsolatedV8Protocol.CANCEL, IsolatedV8Protocol.ACK -> retireNow()
+                // ACK 只表示客户端收到结果，可继续复用当前隔离进程；取消才立即回收。
+                IsolatedV8Protocol.ACK -> Unit
+                IsolatedV8Protocol.CANCEL -> retireNow()
                 else -> super.handleMessage(message)
             }
         }
 
         private fun execute(message: Message) {
-            if (!requestAccepted.compareAndSet(false, true)) return retireNow()
-            val replyTo = message.replyTo ?: return retireNow()
+            if (!busy.compareAndSet(false, true)) {
+                // 不触碰正在执行请求的 responseSent/busy 状态，只回一条忙响应。
+                message.replyTo?.let { replyTo ->
+                    val reply = Message.obtain(null, IsolatedV8Protocol.RESULT)
+                    reply.data = Bundle().apply {
+                        putBoolean(IsolatedV8Protocol.HAS_RESULT, false)
+                        putString(IsolatedV8Protocol.ERROR, "SERVICE_BUSY")
+                    }
+                    runCatching { replyTo.send(reply) }
+                }
+                return
+            }
+            mainHandler.removeCallbacks(idleRetire)
+            responseSent.set(false)
+            val replyTo = message.replyTo ?: run {
+                busy.set(false)
+                return
+            }
             val data = message.data
             val scriptFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.SCRIPT_FD)
             val resultFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.RESULT_FD)
@@ -268,8 +290,13 @@ internal class IsolatedV8Service : Service() {
         }
 
         private fun executeTts(message: Message) {
-            if (!requestAccepted.compareAndSet(false, true)) return retireNow()
-            val replyTo = message.replyTo ?: return retireNow()
+            if (!busy.compareAndSet(false, true)) return retireNow()
+            mainHandler.removeCallbacks(idleRetire)
+            responseSent.set(false)
+            val replyTo = message.replyTo ?: run {
+                busy.set(false)
+                return
+            }
             val data = message.data
             val token = data.getString(IsolatedV8Protocol.STREAM_TOKEN).orEmpty()
             val owner = data.getString(IsolatedV8Protocol.STREAM_OWNER).orEmpty()
@@ -344,7 +371,9 @@ internal class IsolatedV8Service : Service() {
                 putString(IsolatedV8Protocol.ERROR, error)
             }
             runCatching { replyTo.send(terminal) }.onFailure { retireNow() }
-            mainHandler.postDelayed({ retireNow() }, IsolatedV8Protocol.PROCESS_RETIRE_MS)
+            busy.set(false)
+            mainHandler.removeCallbacks(idleRetire)
+            mainHandler.postDelayed(idleRetire, IsolatedV8Protocol.PROCESS_RETIRE_MS)
         }
 
         private fun sendResult(replyTo: Messenger, hasResult: Boolean, error: String?) {
@@ -355,7 +384,10 @@ internal class IsolatedV8Service : Service() {
                 putString(IsolatedV8Protocol.ERROR, error)
             }
             runCatching { replyTo.send(reply) }.onFailure { retireNow() }
-            mainHandler.postDelayed({ retireNow() }, IsolatedV8Protocol.PROCESS_RETIRE_MS)
+            // 先释放忙标记再等下一请求；消息都在主线程串行处理，不会并发进入 execute。
+            busy.set(false)
+            mainHandler.removeCallbacks(idleRetire)
+            mainHandler.postDelayed(idleRetire, IsolatedV8Protocol.PROCESS_RETIRE_MS)
         }
     }
 
@@ -551,7 +583,10 @@ internal class IsolatedV8Service : Service() {
     }
 
     private fun retireNow() {
-        if (retired.compareAndSet(false, true)) Process.killProcess(Process.myPid())
+        if (retired.compareAndSet(false, true)) {
+            runCatching { mainHandler.removeCallbacksAndMessages(null) }
+            Process.killProcess(Process.myPid())
+        }
     }
 
     private companion object {
@@ -578,6 +613,174 @@ internal class IsolatedV8Service : Service() {
 @Suppress("DEPRECATION")
 private inline fun <reified T> Bundle.parcelable(key: String): T? = getParcelable(key) as? T
 
+/**
+ * 可复用的隔离 V8 工作进程槽位。
+ *
+ * 每次插件脚本执行都新建隔离进程会重复冷启动并映射 37MB 的 V8 库；这里按槽位复用绑定，
+ * 服务端一次只接受一个请求，空闲超时后由客户端主动取消并解绑，避免常驻进程堆积。
+ */
+private class IsolatedV8WorkerSlot(
+    private val context: Context,
+    val instanceName: String,
+) {
+    @Volatile var binder: IBinder? = null
+    @Volatile var messenger: Messenger? = null
+    @Volatile var dead: Boolean = false
+    @Volatile var disconnectedReason: String? = null
+    @Volatile var onDeath: (() -> Unit)? = null
+    @Volatile var idleTask: java.util.concurrent.ScheduledFuture<*>? = null
+    private val connected = CountDownLatch(1)
+
+    private val connection = object : android.content.ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            binder = service
+            messenger = Messenger(service)
+            connected.countDown()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) = markDead("SERVICE_DIED")
+
+        override fun onBindingDied(name: ComponentName) = markDead("SERVICE_DIED")
+
+        override fun onNullBinding(name: ComponentName) = markDead("SERVICE_UNAVAILABLE")
+    }
+
+    fun bind(): Boolean {
+        val accepted = runCatching {
+            context.bindIsolatedService(
+                Intent(context, IsolatedV8Service::class.java),
+                Context.BIND_AUTO_CREATE,
+                instanceName,
+                context.mainExecutor,
+                connection,
+            )
+        }.getOrDefault(false)
+        if (!accepted) {
+            dead = true
+            disconnectedReason = "SERVICE_UNAVAILABLE"
+            return false
+        }
+        val ready = runCatching { connected.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!ready || dead || binder == null) {
+            dead = true
+            if (disconnectedReason == null) disconnectedReason = "SERVICE_UNAVAILABLE"
+            return false
+        }
+        return true
+    }
+
+    private fun markDead(reason: String) {
+        dead = true
+        if (disconnectedReason == null) disconnectedReason = reason
+        connected.countDown()
+        onDeath?.invoke()
+    }
+
+    fun unbind() {
+        runCatching { context.unbindService(connection) }
+    }
+}
+
+private object IsolatedV8WorkerPool {
+    private const val MAX_WORKERS = 2
+    private val lock = java.lang.Object()
+    private val idle = ArrayDeque<IsolatedV8WorkerSlot>()
+    private var totalWorkers = 0
+    private val reaper = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "eta-v8-pool").apply { isDaemon = true }
+    }
+
+    private fun popIdleLocked(): IsolatedV8WorkerSlot? {
+        while (idle.isNotEmpty()) {
+            val candidate = idle.removeLast()
+            candidate.idleTask?.cancel(false)
+            candidate.idleTask = null
+            if (!candidate.dead && candidate.messenger != null) return candidate
+            totalWorkers -= 1
+            candidate.unbind()
+        }
+        return null
+    }
+
+    fun acquire(context: Context): IsolatedV8WorkerSlot {
+        val appContext = context.applicationContext
+        var create = false
+        var slot: IsolatedV8WorkerSlot?
+        synchronized(lock) {
+            slot = popIdleLocked()
+            if (slot == null) {
+                if (totalWorkers < MAX_WORKERS) {
+                    totalWorkers += 1
+                    create = true
+                } else {
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30L)
+                    while (slot == null) {
+                        val remainingNanos = deadline - System.nanoTime()
+                        if (remainingNanos <= 0L) {
+                            throw PluginException("SERVICE_BUSY", "isolated V8 workers are busy")
+                        }
+                        val waitMs = minOf(TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L), 1_000L)
+                        try {
+                            lock.wait(waitMs)
+                        } catch (interrupted: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw PluginException("PLUGIN_EXECUTION_CANCELLED", "waiting for V8 worker was interrupted", interrupted)
+                        }
+                        slot = popIdleLocked()
+                    }
+                }
+            }
+        }
+        if (slot != null) return slot
+        if (create) {
+            val created = IsolatedV8WorkerSlot(appContext, isolatedInstanceName())
+            if (created.bind()) return created
+            created.unbind()
+            synchronized(lock) {
+                totalWorkers -= 1
+                lock.notifyAll()
+            }
+            throw PluginException("SERVICE_UNAVAILABLE", "ISOLATED_SERVICE_BIND_FAILED")
+        }
+        throw PluginException("SERVICE_UNAVAILABLE", "ISOLATED_SERVICE_BIND_FAILED")
+    }
+
+    fun release(slot: IsolatedV8WorkerSlot, reusable: Boolean) {
+        slot.onDeath = null
+        var discard = false
+        synchronized(lock) {
+            if (!reusable || slot.dead) {
+                slot.dead = true
+                totalWorkers -= 1
+                discard = true
+                lock.notifyAll()
+            } else {
+                slot.idleTask = reaper.schedule({
+                    var retire = false
+                    synchronized(lock) {
+                        if (idle.remove(slot)) {
+                            slot.dead = true
+                            totalWorkers -= 1
+                            retire = true
+                            lock.notifyAll()
+                        }
+                    }
+                    if (retire) {
+                        runCatching { slot.messenger?.send(Message.obtain(null, IsolatedV8Protocol.CANCEL)) }
+                        slot.unbind()
+                    }
+                }, IsolatedV8Protocol.WORKER_IDLE_MS, TimeUnit.MILLISECONDS)
+                idle.addLast(slot)
+                lock.notifyAll()
+            }
+        }
+        if (discard) {
+            runCatching { slot.messenger?.send(Message.obtain(null, IsolatedV8Protocol.CANCEL)) }
+            slot.unbind()
+        }
+    }
+}
+
 internal object IsolatedV8Runner {
     fun evaluate(
         context: Context,
@@ -596,7 +799,7 @@ internal object IsolatedV8Runner {
             } catch (failure: PluginException) {
                 // 隔离进程可能被系统回收/回收竞争打断：换一个隔离实例重试一次，
                 // 不把这种瞬时基础设施失败记成插件崩溃而直接停用插件。
-                if (attempt == 0 && failure.code in setOf("SERVICE_DIED", "SERVICE_UNAVAILABLE") && !isCancelled()) {
+                if (attempt == 0 && failure.code in setOf("SERVICE_DIED", "SERVICE_UNAVAILABLE", "SERVICE_BUSY") && !isCancelled()) {
                     lastFailure = failure
                 } else {
                     throw failure
@@ -720,15 +923,32 @@ internal object IsolatedV8Runner {
         if (!IsolatedJsCalls.register(pluginId, generation, callId, cancelCall)) {
             throw PluginException("PLUGIN_DISABLED", "plugin $pluginId is no longer active")
         }
-        val connection = object : android.content.ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                val messenger = Messenger(service)
-                messengerRef.set(messenger)
-                if (cancelled.get() || responseSettled.get()) {
-                    runCatching { messenger.send(Message.obtain(null, IsolatedV8Protocol.CANCEL)) }
-                    return
+        var workerSlot: IsolatedV8WorkerSlot? = null
+        var reusableWorker = false
+        try {
+            scriptFile.writeBytes(scriptBytes)
+            if (!resultFile.exists()) resultFile.createNewFile()
+            scriptFd = ParcelFileDescriptor.open(scriptFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            resultFd = ParcelFileDescriptor.open(resultFile, ParcelFileDescriptor.MODE_READ_WRITE)
+            if (modulesBytes != null) {
+                modulesFile.writeBytes(modulesBytes)
+                modulesFd = ParcelFileDescriptor.open(modulesFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            val slot = IsolatedV8WorkerPool.acquire(context)
+            workerSlot = slot
+            val messenger = slot.messenger ?: throw PluginException("SERVICE_UNAVAILABLE", "ISOLATED_SERVICE_BIND_FAILED")
+            messengerRef.set(messenger)
+            slot.onDeath = {
+                if (responseSettled.compareAndSet(false, true)) {
+                    failure.set(slot.disconnectedReason ?: "SERVICE_DIED")
+                    completed.countDown()
                 }
-                if (!sent.compareAndSet(false, true)) return
+            }
+            if (cancelled.get() || responseSettled.get()) {
+                runCatching { messenger.send(Message.obtain(null, IsolatedV8Protocol.CANCEL)) }
+                throw AgentRunCancelledException()
+            }
+            if (sent.compareAndSet(false, true)) {
                 val request = Message.obtain(null, IsolatedV8Protocol.EXECUTE)
                 request.replyTo = replyMessenger
                 request.data = Bundle().apply {
@@ -748,46 +968,6 @@ internal object IsolatedV8Runner {
                     }
                 }
             }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                if (responseSettled.compareAndSet(false, true)) {
-                    failure.set("SERVICE_DIED")
-                    completed.countDown()
-                }
-            }
-
-            override fun onBindingDied(name: ComponentName) {
-                if (responseSettled.compareAndSet(false, true)) {
-                    failure.set("SERVICE_DIED")
-                    completed.countDown()
-                }
-            }
-
-            override fun onNullBinding(name: ComponentName) {
-                if (responseSettled.compareAndSet(false, true)) {
-                    failure.set("SERVICE_UNAVAILABLE")
-                    completed.countDown()
-                }
-            }
-        }
-        var bound = false
-        try {
-            scriptFile.writeBytes(scriptBytes)
-            if (!resultFile.exists()) resultFile.createNewFile()
-            scriptFd = ParcelFileDescriptor.open(scriptFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            resultFd = ParcelFileDescriptor.open(resultFile, ParcelFileDescriptor.MODE_READ_WRITE)
-            if (modulesBytes != null) {
-                modulesFile.writeBytes(modulesBytes)
-                modulesFd = ParcelFileDescriptor.open(modulesFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            }
-            bound = context.bindIsolatedService(
-                Intent(context, IsolatedV8Service::class.java),
-                Context.BIND_AUTO_CREATE,
-                isolatedInstanceName(),
-                context.mainExecutor,
-                connection,
-            )
-            if (!bound) throw PluginException("SERVICE_UNAVAILABLE", "ISOLATED_SERVICE_BIND_FAILED")
             val deadline = System.nanoTime() +
                 TimeUnit.MILLISECONDS.toNanos(IsolatedV8Protocol.EXECUTION_LIMIT_MS + 5_000L)
             while (!completed.await(100L, TimeUnit.MILLISECONDS)) {
@@ -801,7 +981,12 @@ internal object IsolatedV8Runner {
                 }
             }
             if (isCancelled()) throw AgentRunCancelledException()
-            failure.get()?.let { error ->
+            val error = failure.get()
+            // 只有服务正常回包且进程仍存活时才回收连接；超时、取消、服务死亡都丢弃该实例。
+            reusableWorker = !slot.dead && error != "PLUGIN_EXECUTION_TIMEOUT" &&
+                error != "PLUGIN_DISABLED" && error != "PLUGIN_EXECUTION_CANCELLED" &&
+                error != "SERVICE_DIED" && error != "SERVICE_UNAVAILABLE" && error != "SERVICE_BUSY"
+            if (error != null) {
                 if (error == "PLUGIN_EXECUTION_CANCELLED" || error == "PLUGIN_DISABLED") {
                     throw AgentRunCancelledException()
                 }
@@ -826,6 +1011,7 @@ internal object IsolatedV8Runner {
             return String(bytes, Charsets.UTF_8)
         } catch (interrupted: InterruptedException) {
             cancelled.set(true)
+            reusableWorker = false
             messengerRef.get()?.let { messenger ->
                 runCatching { messenger.send(Message.obtain(null, IsolatedV8Protocol.CANCEL)) }
             }
@@ -833,7 +1019,7 @@ internal object IsolatedV8Runner {
             throw PluginException("PLUGIN_EXECUTION_CANCELLED", "plugin $pluginId execution was cancelled", interrupted)
         } finally {
             IsolatedJsCalls.remove(pluginId, callId)
-            if (bound) runCatching { context.unbindService(connection) }
+            workerSlot?.let { IsolatedV8WorkerPool.release(it, reusableWorker) }
             runCatching { scriptFd?.close() }
             runCatching { resultFd?.close() }
             runCatching { modulesFd?.close() }

@@ -23,8 +23,6 @@ object EtaHostRpc {
 
     private val METHOD_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
-    private val SIDECAR_PLUGIN_ID_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
-    private val PLUGIN_SERVICE_ID_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
 
     fun dispatch(
         services: EtaServiceContainer,
@@ -124,7 +122,7 @@ object EtaHostRpc {
             "sidecar.invokePluginTool" -> sidecarEnvelope {
                 val targetPlugin = payload.optString("plugin").trim()
                 val targetTool = payload.optString("tool").trim()
-                if (!SIDECAR_PLUGIN_ID_PATTERN.matches(targetPlugin) || !SIDECAR_METHOD_PATTERN.matches(targetTool)) {
+                if (!METHOD_PATTERN.matches(targetPlugin) || !SIDECAR_METHOD_PATTERN.matches(targetTool)) {
                     return@sidecarEnvelope failure("HOST_PAYLOAD_INVALID", "sidecar plugin tool target is invalid")
                 }
                 val args = when {
@@ -165,7 +163,7 @@ object EtaHostRpc {
             "services.call" -> {
                 val serviceId = payload.optString("service").trim()
                 val callMethod = payload.optString("method").trim()
-                if (!PLUGIN_SERVICE_ID_PATTERN.matches(serviceId)) {
+                if (!METHOD_PATTERN.matches(serviceId)) {
                     return failure("HOST_PAYLOAD_INVALID", "plugin service id is invalid")
                 }
                 if (!SIDECAR_METHOD_PATTERN.matches(callMethod)) {

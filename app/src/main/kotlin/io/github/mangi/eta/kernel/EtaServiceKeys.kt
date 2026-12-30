@@ -24,10 +24,12 @@ object EtaHostServices {
     const val CAMERA = "camera"
     const val OVERLAY = "overlay"
     const val SIDECAR = "sidecar"
+    /** 插件间受控 JSON 服务总线，由宿主注册，不再是散落的字面量键。 */
+    const val PLUGIN_SERVICES = "plugin.services"
 
     val all: Set<String> = setOf(
         HOST_INFO, LLM, TOOLS, SKILLS, STORAGE, SETTINGS, SCHEDULER, EVENTS, MCP, SECRETS,
-        UI_SLOTS, WEB_SERVER, LOCATION, AUDIO, CAMERA, OVERLAY, SIDECAR,
+        UI_SLOTS, WEB_SERVER, LOCATION, AUDIO, CAMERA, OVERLAY, SIDECAR, PLUGIN_SERVICES,
     )
 
     /** 手机端必须由常驻权威角色吸收的约束；可替换实现，但不可缺失。 */

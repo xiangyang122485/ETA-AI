@@ -268,7 +268,7 @@ internal object DshPackageCompat {
             .put("essential", false)
             .put("capabilities", capabilities)
             .put("requires", JSONArray())
-            .put("maxCrashes", 1)
+            .put("maxCrashes", PluginManifest.DEFAULT_MAX_CRASHES)
         val etap = JSONObject().put("manifest", manifest)
         if (skills.length() > 0) etap.put("skills", skills)
         if (prompts.length() > 0) etap.put("promptSegments", prompts)
