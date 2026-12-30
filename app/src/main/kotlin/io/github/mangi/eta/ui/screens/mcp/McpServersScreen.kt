@@ -2251,7 +2251,7 @@ GlassDialog(
             DialogActions(
                 modifier = Modifier.padding(top = 16.dp),
                 confirmText = stringResource(R.string.mcp_catalog_oauth_cancel),
-                cancelText = null,
+                showCancel = false,
                 onCancel = onCancel,
                 onConfirm = onCancel,
             )
@@ -2307,7 +2307,7 @@ GlassDialog(
             DialogActions(
                 modifier = Modifier.padding(top = 16.dp),
                 confirmText = stringResource(R.string.action_close),
-                cancelText = null,
+                showCancel = false,
                 onCancel = onDismiss,
                 onConfirm = onDismiss,
             )

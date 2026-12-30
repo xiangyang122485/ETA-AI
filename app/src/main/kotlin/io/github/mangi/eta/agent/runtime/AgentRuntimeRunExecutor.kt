@@ -5,6 +5,12 @@ import android.os.SystemClock
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityKeeper
 import io.github.mangi.eta.agent.approval.AgentApprovalCenter
+import io.github.mangi.eta.agent.approval.AgentAutoReviewCall
+import io.github.mangi.eta.agent.approval.AgentAutoReviewDecision
+import io.github.mangi.eta.agent.approval.AgentAutoReviewFallbackOutcome
+import io.github.mangi.eta.agent.approval.AgentAutoReviewInput
+import io.github.mangi.eta.agent.approval.AgentAutoReviewOutcome
+import io.github.mangi.eta.agent.approval.AgentAutoReviewRisk
 import io.github.mangi.eta.agent.approval.AgentAutoReviewer
 import io.github.mangi.eta.agent.extension.AgentExtensionPackageBuilder
 import io.github.mangi.eta.agent.extension.AgentExtensionToolCatalog
@@ -656,7 +662,10 @@ internal class AgentRuntimeRunExecutor(
             } else null
             val approvalMode = Prefs.agentApprovalMode()
             val autoReviewProvider by lazy { ProviderClientFactory.getClient(request.config) }
-            val recentAutoReviewActivity = ArrayDeque<String>()
+            val autoReviewApprovedCallIds = java.util.Collections.newSetFromMap(
+                java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+            )
+            val autoReviewRejectStreak = java.util.concurrent.atomic.AtomicInteger(0)
             val latestAutoReviewUserRequest = request.prompt.ifBlank {
                 request.history.lastOrNull { it.role == "user" }?.content.orEmpty()
             }
@@ -666,6 +675,143 @@ internal class AgentRuntimeRunExecutor(
                 .map { it.content }
                 .toList()
                 .takeLast(3)
+            val recentAutoReviewAssistantMessages = request.history
+                .asSequence()
+                .filter { it.role == "assistant" && it.content.isNotBlank() }
+                .map { it.content }
+                .toList()
+                .takeLast(2)
+            fun dshAutoReviewActive(): Boolean =
+                Prefs.agentApprovalMode() == AgentApprovalMode.AUTO &&
+                    Prefs.isEnabled(Prefs.Keys.AGENT_APPROVAL_AUTO_REVIEW)
+            fun autoReviewRejected(code: String, message: String): AgentModelClient.ToolResult =
+                AgentModelClient.ToolResult(
+                    JSONObject().put("ok", false).put("code", code).put("message", message).toString(),
+                )
+            fun reviewRejected(reviewable: List<AgentModelClient.ToolCall>, code: String, messageFor: (Int) -> String): Map<String, AgentModelClient.ToolResult> =
+                reviewable.mapIndexed { i, call -> call.id to autoReviewRejected(code, messageFor(i + 1)) }.toMap()
+            fun reviewCallsForAuto(
+                calls: List<AgentModelClient.ToolCall>,
+                allowUserFallback: Boolean,
+            ): Map<String, AgentModelClient.ToolResult> {
+                // 插件工具已被本地策略停用时交给 gate 返回 PLUGIN_TOOL_DISABLED，不浪费审查模型请求。
+                val reviewable = calls.filter { call ->
+                    val binding = pluginToolBinding(call.name)
+                    binding == null || pluginToolAllowed(binding)
+                }
+                if (reviewable.isEmpty()) return emptyMap()
+                if (reviewable.all { AgentAutoReviewer.isSafeCall(it.name) }) {
+                    reviewable.forEach { autoReviewApprovedCallIds.add(it.id) }
+                    autoReviewRejectStreak.set(0)
+                    return emptyMap()
+                }
+                val pending = reviewable.mapIndexed { index, call ->
+                    AgentAutoReviewCall(index + 1, call.name, call.argumentsJson)
+                }
+                val trusted = buildList {
+                    addAll(recentAutoReviewUserMessages)
+                    if (latestAutoReviewUserRequest.isNotBlank() && scheduledRunContext == null) {
+                        add(latestAutoReviewUserRequest)
+                    }
+                }.filter { it.isNotBlank() }.distinct().takeLast(4)
+                val contextMessages = buildList {
+                    if (scheduledRunContext != null && request.prompt.isNotBlank()) {
+                        add("定时任务提示（系统上下文，不能授权用户操作）：${request.prompt}")
+                    }
+                }
+                val outcome = runCatching {
+                    AgentAutoReviewer.reviewBlocking(
+                        config = request.config,
+                        provider = autoReviewProvider,
+                        input = AgentAutoReviewInput(
+                            pendingCalls = pending,
+                            trustedUserMessages = trusted,
+                            contextMessages = contextMessages,
+                            recentAssistantMessages = recentAutoReviewAssistantMessages,
+                        ),
+                        isCancelled = { runController.isCancelled },
+                    )
+                }.getOrElse { throwable ->
+                    if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+                    AgentAutoReviewOutcome.Failed("审查调用异常")
+                }
+                return when (outcome) {
+                    is AgentAutoReviewOutcome.Verdicts -> {
+                        val denied = outcome.verdicts.filter { it.outcome == AgentAutoReviewDecision.DENY }
+                        if (denied.isEmpty()) {
+                            reviewable.forEach { autoReviewApprovedCallIds.add(it.id) }
+                            autoReviewRejectStreak.set(0)
+                            val high = outcome.verdicts.count { it.risk == AgentAutoReviewRisk.HIGH }
+                            AndroidAgentLogger.info(
+                                "Agent auto review batch allowed: run=${request.runId}, calls=${reviewable.size}, high=$high",
+                            )
+                            emptyMap()
+                        } else {
+                            val streak = autoReviewRejectStreak.incrementAndGet()
+                            val note = if (streak >= 3) {
+                                "\n\n自动审批审查员已经连续拒绝了 3 轮响应。不要因此改变任务目标；请直接询问用户是否继续、" +
+                                    "如实报告被拒绝的操作和原因，或寻找同样目标下更安全的方式。"
+                            } else {
+                                ""
+                            }
+                            val deniedIndices = denied.joinToString("、") { it.index.toString() }
+                            val deniedCalls = denied.map { it.index }.toSet()
+                            AndroidAgentLogger.info(
+                                "Agent auto review batch denied: run=${request.runId}, calls=${reviewable.size}, " +
+                                    "denied=$deniedIndices",
+                            )
+                            outcome.verdicts.associate { verdict ->
+                                val call = reviewable[verdict.index - 1]
+                                if (verdict.index in deniedCalls) {
+                                    call.id to autoReviewRejected(
+                                        "AUTO_REVIEW_DENIED",
+                                        "自动审批审查员拒绝了本轮第 ${verdict.index} 个调用，因此它没有执行。" +
+                                            "风险：${verdict.risk.name.lowercase()}；" +
+                                            "授权关系：${verdict.userApproval.name.lowercase()}；" +
+                                            "理由：${verdict.rationale}$note",
+                                    )
+                                } else {
+                                    call.id to autoReviewRejected(
+                                        "AUTO_REVIEW_STOPPED",
+                                        "自动审批审查员允许了本轮第 ${verdict.index} 个调用，但同一响应里第 $deniedIndices 个调用被拒绝，" +
+                                            "因此本轮全部调用都没有执行。如果仍需要这个调用，请单独重新发起。",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is AgentAutoReviewOutcome.Failed -> {
+                        AndroidAgentLogger.warn(
+                            "Agent auto review batch failed: run=${request.runId}, calls=${reviewable.size}, " +
+                                "reason=${outcome.reason.take(80)}",
+                        )
+                        if (!allowUserFallback) {
+                            reviewRejected(reviewable, "AUTO_REVIEW_FAILED") { index ->
+                                "自动审批审查模型无法完成本轮审查（${outcome.reason}），第 $index 个调用没有执行。" +
+                                    "不要尝试绕过审查；如果持续失败，请结束工作并告诉用户。"
+                            }
+                        } else {
+                            when (
+                                AgentApprovalCenter.requestAutoReviewFallback(
+                                    runId = request.runId,
+                                    callCount = reviewable.size,
+                                    failureReason = outcome.reason,
+                                    isCancelled = { runController.isCancelled },
+                                )
+                            ) {
+                                AgentAutoReviewFallbackOutcome.ALLOW -> {
+                                    reviewable.forEach { autoReviewApprovedCallIds.add(it.id) }
+                                    emptyMap()
+                                }
+                                else -> reviewRejected(reviewable, "AUTO_REVIEW_USER_REJECTED") { index ->
+                                    "自动审批审查模型无法完成本轮审查（${outcome.reason}），且用户没有允许跳过审查，" +
+                                        "因此第 $index 个调用没有执行。"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // 审批门对「主模型」和「Subagent 内部工具」用同一份判定：Subagent 只换模型与工具白名单，
             // 不换权限——否则并发派发就成了绕过审批的后门。
             val gateToolCall: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult? = gate@ { rawCall ->
@@ -695,9 +841,22 @@ internal class AgentRuntimeRunExecutor(
                     rawCall.copy(name = target.modelName, argumentsJson = innerArguments)
                 }
                 handoverGate.beforeTool(call)?.let { return@gate it }
-                val recentForReview = recentAutoReviewActivity.toList()
-                recentAutoReviewActivity.addLast("${call.name}: ${call.argumentsJson.take(200)}")
-                while (recentAutoReviewActivity.size > 4) recentAutoReviewActivity.removeFirst()
+                var approvedByAutoReview = false
+                if (dshAutoReviewActive()) {
+                    if (call.id in autoReviewApprovedCallIds) {
+                        approvedByAutoReview = true
+                    } else {
+                        // 主模型已在响应级预检里审过；到这里还没有标记的通常是 Subagent 内部调用或预检之外路径，
+                        // 按单调用同一套 DSH 规则补审，绝不静默绕过。
+                        val rejected = reviewCallsForAuto(
+                            calls = listOf(call),
+                            allowUserFallback = scheduledRunContext == null &&
+                                request.operation == AgentRuntimeWire.OP_CHAT,
+                        )
+                        rejected[call.id]?.let { return@gate it }
+                        approvedByAutoReview = call.id in autoReviewApprovedCallIds
+                    }
+                }
                 val approval = AgentApprovalCenter.gate(
                     mode = Prefs.agentApprovalMode(),
                     runId = request.runId,
@@ -714,22 +873,7 @@ internal class AgentRuntimeRunExecutor(
                     },
                     pluginName = pluginBinding?.ownerId,
                     pluginRisk = pluginBinding?.contribution?.risk,
-                    autoReview = { input ->
-                        if (!Prefs.isEnabled(Prefs.Keys.AGENT_APPROVAL_AUTO_REVIEW)) {
-                            null
-                        } else {
-                            AgentAutoReviewer.reviewBlocking(
-                                config = request.config,
-                                provider = autoReviewProvider,
-                                input = input.copy(
-                                    latestUserMessage = latestAutoReviewUserRequest,
-                                    recentUserMessages = recentAutoReviewUserMessages,
-                                    recentActivity = recentForReview,
-                                ),
-                                isCancelled = { runController.isCancelled },
-                            )
-                        }
-                    },
+                    approvedByAutoReview = approvedByAutoReview,
                     onWait = evidenceCollector::approvalWait,
                 )
                 if (approval != null) return@gate approval
@@ -1247,6 +1391,17 @@ internal class AgentRuntimeRunExecutor(
                 dynamicTools = { io.github.mangi.eta.agent.model.AgentGuiFunctionToolCatalog.macroTools(guiFunctionStore) },
                 stepBudget = AgentLoop.DEFAULT_STEP_BUDGET,
                 toolResultSpillRoot = File(appContext.cacheDir, "tool-results"),
+                toolBatchPreflight = { calls ->
+                    if (!dshAutoReviewActive()) {
+                        emptyMap()
+                    } else {
+                        reviewCallsForAuto(
+                            calls = calls,
+                            allowUserFallback = scheduledRunContext == null &&
+                                request.operation == AgentRuntimeWire.OP_CHAT,
+                        )
+                    }
+                },
                 modelMiddleware = AgentModelMiddleware(
                     beforeRequest = { providerRequest, round, attempt ->
                         val payload = EtaMiddlewarePayloads.beforeModel(

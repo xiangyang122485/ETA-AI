@@ -1641,7 +1641,7 @@
     <string name="agent_approval_mode_ask_desc">執行命令、讀寫檔案和使用裝置能力前都會先詢問。</string>
     <string name="agent_approval_mode_full_desc">不再詢問，所有操作直接執行，請謹慎使用。</string>
     <string name="agent_approval_auto_review_title">使用新版自動審批（Beta）</string>
-    <string name="agent_approval_auto_review_summary">僅「自動審批」檔生效：由目前模型複核原本需要確認的操作，判定安全才自動放行；模型無法使用或不確定時仍會彈窗確認。</string>
+    <string name="agent_approval_auto_review_summary">僅「自動審批」檔生效：按每輪回應把全部待執行工具呼叫交給模型按 DSH 規則做風險審查，安全唯讀呼叫跳過；任一呼叫被拒絕，本輪全部不執行；審查失敗時詢問你，不會自動放行。每輪可能多一次模型請求。</string>
     <string name="chat_fast_mode_title">快速模式（Fast）</string>
     <string name="chat_fast_mode_summary">僅 OpenAI 協定模型生效：請求攜帶 service_tier=fast，回應更快，可能產生額外費用。</string>
     <string name="chat_fast_mode_hint">回應更快，可能產生額外費用。</string>

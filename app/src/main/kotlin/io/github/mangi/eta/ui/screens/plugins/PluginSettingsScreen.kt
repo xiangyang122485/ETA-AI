@@ -969,8 +969,8 @@ internal fun PluginSettingsScreen(
                         }
                     }
                     DialogActions(
-                        cancelText = stringResource(R.string.action_close),
                         confirmText = stringResource(R.string.action_close),
+                        showCancel = false,
                         onCancel = { pluginDetailTarget = null },
                         onConfirm = { pluginDetailTarget = null },
                     )

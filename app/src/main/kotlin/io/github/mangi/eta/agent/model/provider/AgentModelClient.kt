@@ -216,6 +216,8 @@ internal object AgentModelClient {
         finalCheckNudge: (Boolean) -> String? = { null },
         /** 工具结果落盘根目录；null 表示只截断不落盘。 */
         toolResultSpillRoot: File? = null,
+        /** 新版自动审批的响应级预检；返回需要拒绝的调用结果。 */
+        toolBatchPreflight: ((List<AgentModelClient.ToolCall>) -> Map<String, AgentModelClient.ToolResult>)? = null,
         explicitContextReference: Pair<String, String>? = null,
         contextReferenceAccess: io.github.mangi.eta.agent.model.AgentContextReferenceAccess =
             io.github.mangi.eta.plugin.EtaKernel.contextReferenceAccess,
@@ -519,6 +521,7 @@ internal object AgentModelClient {
             unknownToolHint = unknownToolHint ?: { null },
             onUnknownTool = onUnknownTool,
             toolResultSpillRoot = toolResultSpillRoot,
+            toolBatchPreflight = toolBatchPreflight,
             sanitizeRevokedPluginSkillResults = ::discardRevokedPluginSkillReads,
             pluginToolIsCurrent = { name ->
                 runPluginBindings[name]?.let { binding ->

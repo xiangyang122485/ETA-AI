@@ -40,6 +40,13 @@ internal enum class AgentApprovalOutcome {
     CANCELLED,
 }
 
+internal enum class AgentAutoReviewFallbackOutcome {
+    ALLOW,
+    DENY,
+    NOT_ANSWERED,
+    CANCELLED,
+}
+
 /**
  * 一趟交接的等待：一张卡、一份答复、若干条停在上面的运行。
  *
@@ -78,19 +85,13 @@ internal object AgentApprovalCenter {
     private val _pending = MutableStateFlow<List<AgentApprovalRequest>>(emptyList())
     val pending = _pending.asStateFlow()
 
-    /** 涉及安装/注入/改写长期自我记忆的类别，不让模型复核替代人工确认。 */
-    private val autoReviewBlockedCategories = setOf(
-        AgentApprovalCategory.EXTENSION_INSTALL,
-        AgentApprovalCategory.DYNAMIC_INSTRUMENT,
-        AgentApprovalCategory.EVOLUTION_WRITE,
-        AgentApprovalCategory.HANDOVER_RESUME,
-    )
-
     /**
      * 需要问就问，答案回来才放行。返回 null 表示这一条不需要审批或用户已允许，调用方照常执行工具。
      *
      * [mainScreenReturnAllowed] 是虚拟屏那一页的「允许请求回退主屏」：关掉以后这条直接不执行，
      * 连问都不问——那是用户明确撤掉的能力，不是风险判断。
+     * [approvedByAutoReview] 表示新版自动审批（DSH 风格）已经按响应批次审查通过；只跳过风险审批规则，
+     * 主屏回退这类用户能力边界仍然照常检查。
      */
     fun gate(
         mode: AgentApprovalMode,
@@ -101,8 +102,7 @@ internal object AgentApprovalCenter {
         mcpTool: McpToolApprovalInfo? = null,
         pluginName: String? = null,
         pluginRisk: PluginToolRisk? = null,
-        /** Beta 新版自动审批：仅 AUTO 档、且规则判定需要确认时调用；返回 ALLOW 才跳过人工确认。 */
-        autoReview: ((AgentAutoReviewInput) -> AgentAutoReviewResult?)? = null,
+        approvedByAutoReview: Boolean = false,
         onWait: (Long) -> Unit = {},
     ): AgentModelClient.ToolResult? {
         val effectiveCall = AgentConsolidatedTools.find(toolCall.name)?.let { _ ->
@@ -140,26 +140,8 @@ internal object AgentApprovalCenter {
                     "不要重复提交同一条，改用虚拟屏内的路径继续，或把这一处缺口如实告诉用户后结束本轮。",
             )
         }
+        if (approvedByAutoReview) return null
         if (!AgentApprovalPolicy.requiresApproval(mode, category, command)) return null
-        if (mode == AgentApprovalMode.AUTO && autoReview != null && category !in autoReviewBlockedCategories) {
-            val verdict = runCatching {
-                autoReview(
-                    AgentAutoReviewInput(
-                        category = category,
-                        toolName = effectiveCall.name,
-                        argumentsJson = effectiveCall.argumentsJson,
-                        latestUserMessage = "",
-                    ),
-                )
-            }.getOrNull()
-            if (verdict != null) {
-                AndroidAgentLogger.info(
-                    "Agent auto review: run=$runId, tool=${effectiveCall.name}, " +
-                        "decision=${verdict.decision.name}, reason=${verdict.reason.boundedAt(80)}",
-                )
-            }
-            if (verdict?.decision == AgentAutoReviewDecision.ALLOW) return null
-        }
         val request = AgentApprovalRequest(
             id = UUID.randomUUID().toString(),
             runId = runId,
@@ -302,6 +284,36 @@ internal object AgentApprovalCenter {
             AgentApprovalOutcome.DENY -> answered(false, "USER_DENIED", "用户拒绝安装该扩展；不要安装或授权。")
             AgentApprovalOutcome.NOT_ANSWERED -> answered(false, "APPROVAL_NOT_ANSWERED", "聊天审批超时；扩展未安装或授权。")
             AgentApprovalOutcome.CANCELLED -> answered(false, "RUN_CANCELLED", "运行已取消；扩展未安装或授权。")
+        }
+    }
+
+    /**
+     * 新版自动审批 fail-closed 的兜底：审查模型超时、失败或返回无效判定时，就问用户一次整轮调用是否放行；
+     * 用户不允许就整轮不执行。不会自动放行。
+     */
+    fun requestAutoReviewFallback(
+        runId: String,
+        callCount: Int,
+        failureReason: String,
+        isCancelled: () -> Boolean,
+    ): AgentAutoReviewFallbackOutcome {
+        val request = AgentApprovalRequest(
+            id = UUID.randomUUID().toString(),
+            runId = runId,
+            toolName = "auto_review",
+            category = AgentApprovalCategory.MODEL_RISK,
+            detail = "自动审批审查模型暂时不可用：${failureReason.boundedAt(120)}\n" +
+                "是否允许本轮 $callCount 个工具调用跳过自动审查并继续执行？",
+            createdAt = System.currentTimeMillis(),
+        )
+        AndroidAgentLogger.info(
+            "Agent auto review fallback requested: run=$runId, id=${request.id}, calls=$callCount",
+        )
+        return when (await(request, isCancelled)) {
+            AgentApprovalOutcome.ALLOW -> AgentAutoReviewFallbackOutcome.ALLOW
+            AgentApprovalOutcome.DENY -> AgentAutoReviewFallbackOutcome.DENY
+            AgentApprovalOutcome.NOT_ANSWERED -> AgentAutoReviewFallbackOutcome.NOT_ANSWERED
+            AgentApprovalOutcome.CANCELLED -> AgentAutoReviewFallbackOutcome.CANCELLED
         }
     }
 

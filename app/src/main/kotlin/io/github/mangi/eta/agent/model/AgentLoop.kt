@@ -82,6 +82,11 @@ internal class AgentLoop(
     private val onUnknownTool: (String) -> Boolean = { false },
     /** 工具结果落盘根目录；null 表示只截断不落盘（JVM 测试或非 Android 进程）。 */
     private val toolResultSpillRoot: File? = null,
+    /**
+     * 新版自动审批的响应级预检：一次拿到同一 assistant 响应里的全部工具调用，返回需要拦下的调用
+     *（callId -> 拒绝结果）。返回空表表示全部放行。只在 Beta 自动审批启用时由运行时注入。
+     */
+    private val toolBatchPreflight: ((List<AgentModelClient.ToolCall>) -> Map<String, AgentModelClient.ToolResult>)? = null,
     private val pluginToolIsCurrent: (String) -> Boolean = { true },
     private val sanitizeRevokedPluginSkillResults: () -> Unit = {},
     private val explicitContextReference: Pair<String, String>? = null,
@@ -118,6 +123,7 @@ internal class AgentLoop(
     private var lastBalancedMessageEnd: Int = messages.length()
     private var pendingToolImageMessage: JSONObject? = null
     private var pendingToolResultImages = emptyMap<String, List<AgentModelClient.ModelImage>>()
+    private var batchPreflightRejections: Map<String, AgentModelClient.ToolResult> = emptyMap()
     private val turnMetrics = TurnMetricsAccumulator()
     private var precedingTools: JSONArray? = null
     private var explicitContextReferenceResolved = false
@@ -739,6 +745,20 @@ internal class AgentLoop(
         }
 
         val outcomes = mutableListOf<ToolOutcome>()
+        batchPreflightRejections = runCatching {
+            toolBatchPreflight?.invoke(toolCalls).orEmpty()
+        }.getOrElse { throwable ->
+            if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+            toolCalls.associate { call ->
+                call.id to AgentModelClient.ToolResult(
+                    JSONObject()
+                        .put("ok", false)
+                        .put("code", "AUTO_REVIEW_FAILED")
+                        .put("message", "自动审批预检异常，本轮工具调用未执行。请如实告诉用户这一步被挡住。")
+                        .toString(),
+                )
+            }
+        }
         // 逐条回报给调用方（写入历史、刷新对话、虚拟屏批内计数），并行 Subagent 也按返回顺序逐条报。
         fun record(outcome: ToolOutcome) {
             outcomes += outcome
@@ -959,6 +979,16 @@ internal class AgentLoop(
         toolCall: AgentModelClient.ToolCall,
     ): ToolOutcome {
         runController.throwIfCancelled()
+        batchPreflightRejections[toolCall.id]?.let { rejection ->
+            val payload = runCatching { JSONObject(rejection.content) }.getOrNull()
+            return rejectedToolOutcome(
+                round = round,
+                toolCall = toolCall,
+                code = payload?.optString("code")?.takeIf { it.isNotBlank() } ?: "AUTO_REVIEW_DENIED",
+                message = payload?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: "自动审批拒绝了本次工具调用，未执行。",
+            )
+        }
         if (toolCall.name.startsWith("plugin_") && !pluginToolIsCurrent(toolCall.name)) {
             return rejectedToolOutcome(
                 round = round,

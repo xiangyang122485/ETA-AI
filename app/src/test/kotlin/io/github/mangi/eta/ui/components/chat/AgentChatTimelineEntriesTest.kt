@@ -2,7 +2,10 @@ package io.github.mangi.eta.ui.components.chat
 
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
+import io.github.mangi.eta.ui.model.ToolActivityMessageUi
+import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
+import org.json.JSONObject
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
@@ -65,5 +68,36 @@ class AgentChatTimelineEntriesTest {
         val next = listOf(first, AgentMessageUi("answer", "中间结果"), last).toTimelineEntries(previous)
 
         assertEquals(next.size, next.map { it.key }.distinct().size)
+    }
+
+    @Test
+    fun pluginMediaResultStaysInMainTimeline() {
+        val payload = JSONObject()
+            .put("version", 1)
+            .put("mediaKind", "image")
+            .put("prompt", "a cat")
+            .put("images", org.json.JSONArray())
+            .toString()
+        val pluginCard = ToolActivityMessageUi(
+            id = "tool-plugin-image",
+            toolName = "plugin_demo_pollinations_image_url",
+            argumentsSummary = "prompt: a cat",
+            resultSummary = "done",
+            status = ToolActivityStatusUi.Success,
+            command = payload,
+        )
+        val ordinaryTool = ToolActivityMessageUi(
+            id = "tool-ordinary",
+            toolName = "read_file",
+            argumentsSummary = "a.txt",
+            resultSummary = "ok",
+            status = ToolActivityStatusUi.Success,
+        )
+
+        val entries = listOf(pluginCard, ordinaryTool).toTimelineEntries()
+
+        assertEquals(2, entries.size)
+        assertEquals("tool-plugin-image", (entries[0] as AgentTimelineEntry.Message).message.id)
+        assertEquals(1, (entries[1] as AgentTimelineEntry.WorkProcess).messages.size)
     }
 }

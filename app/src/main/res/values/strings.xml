@@ -1763,7 +1763,7 @@
   <string name="agent_approval_mode_ask_desc">Asks before commands, file changes and access to device capabilities.</string>
   <string name="agent_approval_mode_full_desc">Never asks and runs every action directly. Use with care.</string>
   <string name="agent_approval_auto_review_title">Use new auto review (Beta)</string>
-  <string name="agent_approval_auto_review_summary">Only applies to Auto mode: the current model reviews actions that would otherwise need confirmation and allows them only when it judges them safe. If the model is unavailable or unsure, Eta still asks you.</string>
+  <string name="agent_approval_auto_review_summary">Only applies to Auto mode: each response’s pending tool calls are reviewed by the model with DSH-style risk rules; safe read-only calls are skipped. If any call is denied, none run; if review fails, Eta asks you instead of allowing. May add one model request per response.</string>
   <string name="chat_fast_mode_title">Fast mode</string>
   <string name="chat_fast_mode_summary">Only applies to OpenAI-protocol models: requests include service_tier=fast for faster responses. May cost more.</string>
   <string name="chat_fast_mode_hint">Faster responses; may incur extra charges.</string>

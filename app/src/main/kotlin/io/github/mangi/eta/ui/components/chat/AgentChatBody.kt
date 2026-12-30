@@ -1402,10 +1402,23 @@ private fun AgentTimelineEntry.contentType(): Any = when (this) {
 private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
     this is ThinkingMessageUi ||
         this is ToolSummaryMessageUi ||
-        (this is ToolActivityMessageUi &&
+        (this is ToolActivityMessageUi && !hasMediaResultPayload() &&
             toolName != ImageGenToolCatalog.TOOL_NAME &&
             toolName != VideoGenToolCatalog.TOOL_NAME &&
             toolName != AudioGenToolCatalog.TOOL_NAME)
+
+/**
+ * 插件工具完成后会通过 command 携带与内置媒体工具相同的展示载荷；
+ * 这类消息必须留在正文显示媒体卡片，不能折叠进可收起的工作过程。
+ */
+private fun ToolActivityMessageUi.hasMediaResultPayload(): Boolean {
+    val raw = command.orEmpty()
+    if (!raw.startsWith("{") || !raw.contains("\"mediaKind\"")) return false
+    val mediaKind = runCatching {
+        org.json.JSONObject(raw).optString("mediaKind")
+    }.getOrNull()
+    return mediaKind == "image" || mediaKind == "video" || mediaKind == "audio"
+}
 
 /**
  * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。
