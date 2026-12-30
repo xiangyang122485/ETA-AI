@@ -102,8 +102,6 @@ internal object AgentToolCatalog {
             if (knowledgeTools) AgentKnowledgeToolCatalog.appendTo(tools, writable = knowledgeWritable)
             if (cloudDriveTools) AgentCloudDriveToolCatalog.appendTo(tools)
             if (evolutionTools) AgentEvolutionToolCatalog.appendTo(tools)
-            if (teamTools) AgentTeamToolCatalog.appendTo(tools)
-            if (superAgentTools) SuperAgentToolCatalog.appendTo(tools)
             if (terminalTools) {
                 AgentFileVisionToolCatalog.appendTo(tools)
                 AgentTerminalToolCatalog.appendTo(tools)

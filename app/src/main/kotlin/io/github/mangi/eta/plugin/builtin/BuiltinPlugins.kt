@@ -297,8 +297,14 @@ internal object BuiltinPlugins {
         CorePromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAgentPresetsPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_PRESETS),
         CoreAgentControlsPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
-        CoreAgentTeamPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
-        CoreSuperAgentPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
+        CoreAgentTeamPlugin.ID to setOf(
+            io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS,
+            io.github.mangi.eta.plugin.PluginCapability.AGENT_TOOLS,
+        ),
+        CoreSuperAgentPlugin.ID to setOf(
+            io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS,
+            io.github.mangi.eta.plugin.PluginCapability.AGENT_TOOLS,
+        ),
         CoreSystemPromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAndroidExecutionEnvironment.ID to setOf(
             io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,

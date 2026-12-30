@@ -550,6 +550,8 @@ data class AgentToolContribution(
     val fileOperation: String? = null,
     val sidecarPluginId: String? = null,
     val sidecarToolName: String? = null,
+    /** 仅限宿主内置插件的原生 Kotlin 工具：保留原始工具名，不走外部插件的通用审批风险标签。 */
+    val trustedNative: Boolean = false,
     val handler: ((argumentsJson: String) -> String)? = null,
 ) {
     init {
@@ -559,6 +561,9 @@ data class AgentToolContribution(
         require(sidecarPluginId == null || isolatedScript != null) { "sidecar tool requires an isolated bridge script" }
         require(listOf(isolatedScript != null, handler != null, browserAction != null, fileOperation != null).count { it } == 1) {
             "tool must have exactly one execution target"
+        }
+        require(!trustedNative || (handler != null && isolatedScript == null && sidecarPluginId == null && browserAction == null && fileOperation == null)) {
+            "trusted native tool must use a native handler only"
         }
         require(browserAction == null || browserAction in BROWSER_ACTIONS) { "invalid browser action" }
         require(fileOperation == null || fileOperation in FILE_OPERATIONS) { "invalid file operation" }

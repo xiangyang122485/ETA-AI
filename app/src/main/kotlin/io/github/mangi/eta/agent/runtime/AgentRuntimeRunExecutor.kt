@@ -91,6 +91,7 @@ import io.github.mangi.eta.plugin.builtin.NativeSubagentFeature
 import io.github.mangi.eta.agent.team.AgentTeamToolCatalog
 import io.github.mangi.eta.agent.team.SuperAgentRepository
 import io.github.mangi.eta.agent.team.SuperAgentToolCatalog
+import io.github.mangi.eta.agent.team.TeamNativeToolBridge
 import io.github.mangi.eta.agent.team.TeamBoardRepository
 import io.github.mangi.eta.agent.team.TeamExecutionContext
 import io.github.mangi.eta.plugin.builtin.NativeMultimodalFeature
@@ -502,6 +503,11 @@ internal class AgentRuntimeRunExecutor(
             val runToolCatalog = java.util.concurrent.atomic.AtomicReference<JSONArray?>(null)
             val pluginToolCandidates = EtaKernel.agentToolBindings()
             val pluginToolsByName = linkedMapOf<String, EtaKernel.AgentToolBinding>()
+            fun nativeToolModeAllows(binding: EtaKernel.AgentToolBinding): Boolean = when (binding.contribution.name) {
+                AgentTeamToolCatalog.NAME -> request.config.teamTools || request.config.superAgentMode || request.prompt.startsWith(SuperAgentRepository.PROMPT_PREFIX)
+                SuperAgentToolCatalog.NAME -> request.config.superAgentMode || request.prompt.startsWith(SuperAgentRepository.PROMPT_PREFIX)
+                else -> true
+            }
             fun pluginToolExposed(name: String): Boolean {
                 val catalog = runToolCatalog.get() ?: return false
                 for (index in 0 until catalog.length()) {
@@ -877,7 +883,10 @@ internal class AgentRuntimeRunExecutor(
                         )
                     },
                     pluginName = pluginBinding?.ownerId,
-                    pluginRisk = pluginBinding?.contribution?.risk,
+                    pluginRisk = pluginBinding
+                        ?.takeUnless { it.contribution.trustedNative }
+                        ?.contribution
+                        ?.risk,
                     approvedByAutoReview = approvedByAutoReview,
                     onWait = evidenceCollector::approvalWait,
                 )
@@ -973,6 +982,17 @@ internal class AgentRuntimeRunExecutor(
                         }
                     }
                 },
+                additionalToolsProvider = {
+                    JSONArray().also { extra ->
+                        pluginToolCandidates
+                            .filter { binding ->
+                                binding.contribution.trustedNative &&
+                                    (teamToolsEnabled || superAgentMode) &&
+                                    nativeToolModeAllows(binding)
+                            }
+                            .forEach { binding -> extra.put(EtaKernel.agentToolSchema(binding)) }
+                    }
+                },
                 skillContext = effectiveSkillContext,
                 memoryContext = memoryContext,
                 roleplayContext = roleplayContext,
@@ -1051,7 +1071,7 @@ internal class AgentRuntimeRunExecutor(
             }
             pluginToolCandidates.forEach { binding ->
                 val name = binding.modelName
-                if (name !in toolNames && pluginToolAllowed(binding)) {
+                if (name !in toolNames && pluginToolAllowed(binding) && nativeToolModeAllows(binding)) {
                     runTools.put(EtaKernel.agentToolSchema(binding))
                     pluginToolsByName[name] = binding
                     toolNames += name
@@ -1222,56 +1242,24 @@ internal class AgentRuntimeRunExecutor(
                     } else {
                         subagentExecutor.execute(call.round, call)
                     }
-                } else if (call.name == AgentTeamToolCatalog.NAME) {
-                    if (!teamToolsEnabled) {
-                        AgentModelClient.ToolResult(
-                            JSONObject()
-                                .put("ok", false)
-                                .put("scope", "team")
-                                .put("code", "TEAM_MODE_DISABLED")
-                                .put("message", "智能体团队模式未开启；先在设置 → 智能体团队中打开，或从 Super Agent 入口启动任务。")
-                                .toString(),
-                        )
-                    } else {
-                        val teamArgs = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull()
-                        if (teamArgs == null) {
-                            AgentModelClient.ToolResult(
-                                JSONObject()
-                                    .put("ok", false)
-                                    .put("scope", "team")
-                                    .put("code", "INVALID_ARGUMENT")
-                                    .put("message", "agent_team 参数不是合法 JSON。")
-                                    .toString(),
-                            )
-                        } else {
-                            AgentTeamToolCatalog.execute(appContext, browserKey, conversationId, teamArgs)
-                        }
-                    }
-                } else if (call.name == SuperAgentToolCatalog.NAME) {
-                    if (!superAgentMode) {
-                        AgentModelClient.ToolResult(
-                            JSONObject()
-                                .put("ok", false)
-                                .put("scope", "super_agent")
-                                .put("code", "SUPER_AGENT_DISABLED")
-                                .put("message", "当前会话不是进行中的 Super Agent 任务；如需使用请从 Super Agent 页面新建任务。")
-                                .toString(),
-                        )
-                    } else {
-                        val saArgs = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull()
-                        if (saArgs == null) {
-                            AgentModelClient.ToolResult(
-                                JSONObject()
-                                    .put("ok", false)
-                                    .put("scope", "super_agent")
-                                    .put("code", "INVALID_ARGUMENT")
-                                    .put("message", "super_agent 参数不是合法 JSON。")
-                                    .toString(),
-                            )
-                        } else {
-                            SuperAgentToolCatalog.execute(appContext, conversationId, saArgs)
-                        }
-                    }
+                } else if (call.name == AgentTeamToolCatalog.NAME && !teamToolsEnabled) {
+                    AgentModelClient.ToolResult(
+                        JSONObject()
+                            .put("ok", false)
+                            .put("scope", "team")
+                            .put("code", "TEAM_MODE_DISABLED")
+                            .put("message", "智能体团队模式未开启；先在加号面板的 Agent 模式里开启，或从 Super Agent 入口启动任务。")
+                            .toString(),
+                    )
+                } else if (call.name == SuperAgentToolCatalog.NAME && !superAgentMode) {
+                    AgentModelClient.ToolResult(
+                        JSONObject()
+                            .put("ok", false)
+                            .put("scope", "super_agent")
+                            .put("code", "SUPER_AGENT_DISABLED")
+                            .put("message", "当前会话不是进行中的 Super Agent 任务；如需使用请先开启 Super Agent 模式或从 Super Agent 页面新建任务。")
+                            .toString(),
+                    )
                 } else if (call.name == AgentConversationToolCatalog.READ_HISTORY && historyTool != null) {
                     historyTool.execute(call)
                 } else if (call.name in CharacterMemoryTools.NAMES && characterMemoryTools != null) {
@@ -1288,7 +1276,16 @@ internal class AgentRuntimeRunExecutor(
                     }
                 } else if (pluginToolBinding(call.name) != null) {
                     val binding = pluginToolsByName.getValue(call.name)
-                    val pluginResult = EtaKernel.executeAgentTool(
+                    val pluginResult = TeamNativeToolBridge.withSession(
+                        TeamNativeToolBridge.SessionContext(
+                            appContext = appContext,
+                            scopeKey = browserKey,
+                            conversationId = conversationId,
+                            teamToolsEnabled = teamToolsEnabled,
+                            superAgentMode = superAgentMode,
+                        ),
+                    ) {
+                        EtaKernel.executeAgentTool(
                         call,
                         binding,
                         isCancelled = { runController.isCancelled },
@@ -1319,6 +1316,7 @@ internal class AgentRuntimeRunExecutor(
                     ) ?: AgentModelClient.ToolResult(
                         JSONObject().put("ok", false).put("code", "PLUGIN_TOOL_UNAVAILABLE").toString(),
                     )
+                    }
                     pluginBindingForCommit = binding
                     PluginMultimodalToolBridge.adapt(
                         result = pluginResult,

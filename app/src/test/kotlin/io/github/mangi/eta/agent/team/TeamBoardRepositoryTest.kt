@@ -179,4 +179,39 @@ class TeamBoardRepositoryTest {
         assertFalse(interrupt.getBoolean("ok"))
         assertEquals("AGENT_NOT_RUNNING", interrupt.getString("code"))
     }
+
+    @Test
+    fun nativePluginBridgeExecutesTeamToolWithSessionContext() {
+        val result = TeamNativeToolBridge.withSession(
+            TeamNativeToolBridge.SessionContext(
+                appContext = context,
+                scopeKey = scope,
+                conversationId = "conv-bridge",
+                teamToolsEnabled = true,
+                superAgentMode = false,
+            ),
+        ) {
+            JSONObject(
+                TeamNativeToolBridge.executeAgentTeam(
+                    JSONObject().put("action", "create").put("subject", "桥接创建").toString(),
+                ),
+            )
+        }
+        assertTrue(result.getBoolean("ok"))
+        assertEquals("task-1", result.getJSONObject("task").getString("id"))
+
+        val blocked = TeamNativeToolBridge.withSession(
+            TeamNativeToolBridge.SessionContext(
+                appContext = context,
+                scopeKey = scope,
+                conversationId = "conv-bridge",
+                teamToolsEnabled = false,
+                superAgentMode = false,
+            ),
+        ) {
+            JSONObject(TeamNativeToolBridge.executeAgentTeam(JSONObject().put("action", "list").toString()))
+        }
+        assertFalse(blocked.getBoolean("ok"))
+        assertEquals("TEAM_MODE_DISABLED", blocked.getString("code"))
+    }
 }

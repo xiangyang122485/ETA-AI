@@ -128,4 +128,37 @@ class SuperAgentRepositoryTest {
         assertTrue(bound.getBoolean("ok"))
         assertEquals(mission.workspacePath, bound.getJSONObject("mission").getString("workspace"))
     }
+
+    @Test
+    fun nativePluginBridgeExecutesSuperAgentToolWithSessionContext() {
+        SuperAgentRepository.ensureForConversation(context, "conv-bridge-sa", "scope-bridge-sa", "桥接测试", 40_000L)
+        val result = TeamNativeToolBridge.withSession(
+            TeamNativeToolBridge.SessionContext(
+                appContext = context,
+                scopeKey = "scope-bridge-sa",
+                conversationId = "conv-bridge-sa",
+                teamToolsEnabled = true,
+                superAgentMode = true,
+            ),
+        ) {
+            JSONObject(TeamNativeToolBridge.executeSuperAgent(JSONObject().put("action", "get").toString()))
+        }
+        assertTrue(result.getBoolean("ok"))
+        assertEquals("super_agent", result.getString("scope"))
+        assertEquals("conv-bridge-sa", SuperAgentRepository.findActiveByConversation(context, "conv-bridge-sa")?.conversationId)
+
+        val disabled = TeamNativeToolBridge.withSession(
+            TeamNativeToolBridge.SessionContext(
+                appContext = context,
+                scopeKey = "scope-bridge-sa",
+                conversationId = "conv-bridge-sa",
+                teamToolsEnabled = false,
+                superAgentMode = false,
+            ),
+        ) {
+            JSONObject(TeamNativeToolBridge.executeSuperAgent(JSONObject().put("action", "get").toString()))
+        }
+        assertFalse(disabled.getBoolean("ok"))
+        assertEquals("SUPER_AGENT_DISABLED", disabled.getString("code"))
+    }
 }

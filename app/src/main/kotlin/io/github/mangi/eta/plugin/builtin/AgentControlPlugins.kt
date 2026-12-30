@@ -1,7 +1,12 @@
 package io.github.mangi.eta.plugin.builtin
 
+import io.github.mangi.eta.agent.team.AgentTeamToolCatalog
+import io.github.mangi.eta.agent.team.SuperAgentToolCatalog
+import io.github.mangi.eta.agent.team.TeamNativeToolBridge
 import io.github.mangi.eta.plugin.AgentControlContribution
+import io.github.mangi.eta.plugin.AgentToolContribution
 import io.github.mangi.eta.plugin.EtaPlugin
+import io.github.mangi.eta.plugin.PluginToolRisk
 import io.github.mangi.eta.plugin.ExtensionPoints
 import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginContext
@@ -78,10 +83,20 @@ internal object CoreAgentTeamPlugin : EtaPlugin {
         version = "1.0.0",
         runtime = PluginRuntime.BUILTIN,
         defaultEnabled = true,
-        capabilities = setOf(PluginCapability.AGENT_CONTROLS),
+        capabilities = setOf(PluginCapability.AGENT_CONTROLS, PluginCapability.AGENT_TOOLS),
     )
 
     override fun enable(context: PluginContext) {
+        context.contribute(
+            ExtensionPoints.AGENT_TOOLS,
+            AgentToolContribution(
+                name = AgentTeamToolCatalog.NAME,
+                schema = AgentTeamToolCatalog.schema(),
+                risk = PluginToolRisk.ACTION,
+                trustedNative = true,
+                handler = { argumentsJson -> TeamNativeToolBridge.executeAgentTeam(argumentsJson) },
+            ),
+        )
         context.contribute(
             ExtensionPoints.AGENT_CONTROLS,
             AgentControlContribution(
@@ -116,10 +131,20 @@ internal object CoreSuperAgentPlugin : EtaPlugin {
         version = "1.0.0",
         runtime = PluginRuntime.BUILTIN,
         defaultEnabled = true,
-        capabilities = setOf(PluginCapability.AGENT_CONTROLS),
+        capabilities = setOf(PluginCapability.AGENT_CONTROLS, PluginCapability.AGENT_TOOLS),
     )
 
     override fun enable(context: PluginContext) {
+        context.contribute(
+            ExtensionPoints.AGENT_TOOLS,
+            AgentToolContribution(
+                name = SuperAgentToolCatalog.NAME,
+                schema = SuperAgentToolCatalog.schema(),
+                risk = PluginToolRisk.ACTION,
+                trustedNative = true,
+                handler = { argumentsJson -> TeamNativeToolBridge.executeSuperAgent(argumentsJson) },
+            ),
+        )
         context.contribute(
             ExtensionPoints.AGENT_CONTROLS,
             AgentControlContribution(

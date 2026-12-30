@@ -689,7 +689,8 @@ internal object EtaKernel {
         val activeHost = source ?: return emptyList()
         val staticBindings = agentToolsWithOwner(activeHost).mapNotNull { (ownerId, contribution) ->
             val generation = activeHost.activationGeneration(ownerId) ?: return@mapNotNull null
-            AgentToolBinding(ownerId, generation, pluginToolName(ownerId, contribution.name), contribution)
+            val modelName = if (contribution.trustedNative) contribution.name else pluginToolName(ownerId, contribution.name)
+            AgentToolBinding(ownerId, generation, modelName, contribution)
         }
         if (activeHost.safeModeActive) return staticBindings
         val staticSidecarTargets = staticBindings.mapNotNull { binding ->
