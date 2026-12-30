@@ -912,7 +912,11 @@ internal class AgentRuntimeRunExecutor(
                         context = appContext,
                         conversationId = conversationId,
                         scopeKey = browserKey,
-                        objective = if (launchedByPrompt) "" else request.prompt,
+                        objective = if (launchedByPrompt) {
+                            request.prompt.removePrefix(SuperAgentRepository.PROMPT_PREFIX).trim()
+                        } else {
+                            request.prompt
+                        },
                         now = System.currentTimeMillis(),
                     )
                 }

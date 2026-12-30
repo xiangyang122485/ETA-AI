@@ -251,14 +251,10 @@ internal class AgentAppState(
         val turnedOffGoal = AgentControlCatalog.active(current).any { it.goalMode && it.id !in next }
         if (controlId == AgentControlCatalog.SUPER_AGENT_CONTROL_ID) {
             val conversationId = selectedConversationId
-            if (conversationId != null) {
-                if (enabled) {
-                    SuperAgentRepository.ensureForConversation(
-                        appContext, conversationId, conversationId, homeState.input, System.currentTimeMillis(),
-                    )
-                } else {
-                    SuperAgentRepository.disableForConversation(appContext, conversationId, System.currentTimeMillis())
-                }
+            // 开启 Super Agent 模式本身不创建任务：任务要等真正发送目标或从任务页新建时再创建，
+            // 否则反复开关会留下多条“等待用户给目标”的重复卡片。关闭时仍把进行中任务标记为已关闭。
+            if (!enabled && conversationId != null) {
+                SuperAgentRepository.disableForConversation(appContext, conversationId, System.currentTimeMillis())
             }
         }
         updateCurrentConversation(
@@ -1664,6 +1660,36 @@ internal class AgentAppState(
         )
         refreshConversationSummaries()
         persistConversations()
+    }
+
+    /** 确保存在一个可持久化的团队会话，并开启团队模式控制项，供团队页手动建任务/邀请专家使用。 */
+    fun ensureTeamConversation(): String =
+        ensurePersistedConversation(AgentControlCatalog.TEAM_CONTROL_ID, "新团队")
+
+    /** 确保存在一个可持久化的 Super Agent 会话，并开启 Super Agent 模式控制项。 */
+    fun ensureSuperAgentConversation(): String =
+        ensurePersistedConversation(AgentControlCatalog.SUPER_AGENT_CONTROL_ID, "Super Agent")
+
+    private fun ensurePersistedConversation(controlId: String, defaultTitle: String): String {
+        val existing = selectedConversationId
+        if (existing != null) {
+            if (controlId !in homeState.enabledAgentControlIds) {
+                toggleAgentControl(controlId, true)
+            }
+            return existing
+        }
+        createConversation()
+        val id = newConversationId()
+        selectedConversationId = id
+        homeState = emptyChatState(defaultReasoningEffort()).withCurrentReasoningCapabilities().copy(
+            enabledAgentControlIds = setOf(controlId),
+        )
+        conversationTitles = conversationTitles + (id to defaultTitle)
+        updateConversation(id, homeState)
+        conversationPaneState = conversationPaneState.copy(selectedConversationId = id, searchQuery = "")
+        refreshConversationSummaries()
+        persistConversations()
+        return id
     }
 
     fun createProject(

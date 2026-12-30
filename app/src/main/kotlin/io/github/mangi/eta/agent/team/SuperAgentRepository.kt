@@ -50,6 +50,7 @@ data class SuperAgentMission(
  */
 internal object SuperAgentRepository {
     const val PROMPT_PREFIX = "以 Super Agent 模式执行以下任务："
+    const val DEFAULT_OBJECTIVE = "当前会话由 Super Agent 持续统筹，等待用户给出具体目标并分派团队推进。"
 
     private const val MAX_MISSIONS = 30
     private const val MAX_TEXT_CHARS = 12_000
@@ -96,6 +97,15 @@ internal object SuperAgentRepository {
     ): SuperAgentMission? = synchronized(lock) {
         ensureLoaded(context)
         val mission = missions.filter { it.pendingLaunch }.maxByOrNull { it.createdAt } ?: return null
+        // 同一个会话只允许一个进行中的 Super Agent，旧的占位/重复任务统一关闭，避免出现两张相同卡片。
+        if (conversationId != null) {
+            for (index in missions.indices) {
+                val other = missions[index]
+                if (other.id != mission.id && other.conversationId == conversationId && other.status.active) {
+                    missions[index] = other.copy(status = SuperAgentStatus.STOPPED, updatedAt = now)
+                }
+            }
+        }
         val updated = mission.copy(
             conversationId = conversationId,
             scopeKey = scopeKey,
@@ -120,11 +130,18 @@ internal object SuperAgentRepository {
         now: Long,
     ): SuperAgentMission? {
         if (conversationId.isNullOrBlank()) return null
-        findActiveByConversation(context, conversationId)?.let { return it }
         synchronized(lock) {
             ensureLoaded(context)
+            findActiveByConversation(context, conversationId)?.let { return it }
+            // 同一会话只保留一条进行中任务；之前遗留的重复进行中记录直接关闭。
+            for (index in missions.indices) {
+                val other = missions[index]
+                if (other.conversationId == conversationId && other.status.active) {
+                    missions[index] = other.copy(status = SuperAgentStatus.STOPPED, updatedAt = now)
+                }
+            }
             val cleanObjective = objective.trim().take(MAX_TEXT_CHARS)
-                .ifEmpty { "当前会话由 Super Agent 持续统筹，等待用户给出具体目标并分派团队推进。" }
+                .ifEmpty { DEFAULT_OBJECTIVE }
             val missionId = "sa-${UUID.randomUUID().toString().take(8)}"
             val mission = SuperAgentMission(
                 id = missionId,
@@ -238,6 +255,40 @@ internal object SuperAgentRepository {
         }
     }
 
+    private fun sanitizeLocked() {
+        // 同一会话 + 同一目标只保留最新一条（倒序保留第一条）；自动生成的空占位任务若无进行中状态则清掉。
+        val seen = HashSet<String>()
+        val iterator = missions.iterator()
+        while (iterator.hasNext()) {
+            val mission = iterator.next()
+            val key = "${mission.conversationId.orEmpty()}|${mission.objective}"
+            if (!seen.add(key)) {
+                iterator.remove()
+                continue
+            }
+            if (mission.objective == DEFAULT_OBJECTIVE && !mission.status.active) {
+                iterator.remove()
+            }
+        }
+        // 同一会话只允许一条 active 任务。
+        val activeByConversation = HashMap<String, SuperAgentMission>()
+        for (mission in missions) {
+            val cid = mission.conversationId ?: continue
+            if (!mission.status.active) continue
+            val kept = activeByConversation[cid]
+            if (kept == null) {
+                activeByConversation[cid] = mission
+            } else if (mission.updatedAt > kept.updatedAt) {
+                val idx = missions.indexOfFirst { it.id == kept.id }
+                if (idx >= 0) missions[idx] = kept.copy(status = SuperAgentStatus.STOPPED)
+                activeByConversation[cid] = mission
+            } else {
+                val idx = missions.indexOfFirst { it.id == mission.id }
+                if (idx >= 0) missions[idx] = mission.copy(status = SuperAgentStatus.STOPPED)
+            }
+        }
+    }
+
     private fun replace(updated: SuperAgentMission) {
         val index = missions.indexOfFirst { it.id == updated.id }
         if (index >= 0) missions[index] = updated else missions.add(0, updated)
@@ -282,6 +333,7 @@ internal object SuperAgentRepository {
         }.onFailure { throwable ->
             AndroidAgentLogger.warn("Super Agent missions load failed: type=${throwable.safeLogType()}")
         }
+        sanitizeLocked()
     }
 
     private fun persistLocked(context: Context) {

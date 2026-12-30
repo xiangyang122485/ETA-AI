@@ -3954,6 +3954,17 @@
     <string name="agent_team_mode_title">启用智能体团队模式</string>
     <string name="agent_team_mode_summary">新会话默认开启：主代理可用共享任务板拆分任务、设置依赖与写入范围，并在同一轮并行派发具名子代理协作；单个会话可在加号面板的「Agent 模式」里单独开关。</string>
     <string name="agent_team_section_boards">团队任务板</string>
+    <string name="agent_team_new_team_conversation">新建团队会话</string>
+    <string name="agent_team_invite_expert">邀请专家加入团队</string>
+    <string name="agent_team_new_task">新建团队任务</string>
+    <string name="agent_team_new_task_title">新建团队任务</string>
+    <string name="agent_team_task_subject">任务标题</string>
+    <string name="agent_team_task_description">任务说明（可选）</string>
+    <string name="agent_team_task_subject_required">请填写任务标题。</string>
+    <string name="agent_team_task_create">创建任务</string>
+    <string name="agent_team_task_create_failed">创建失败：%1$s</string>
+    <string name="agent_team_invited_members">团队成员：%1$s</string>
+    <string name="agent_team_no_conversation_hint">还没有当前会话，创建任务时会自动新建一个开启团队模式的会话。</string>
     <string name="agent_team_boards_empty_title">还没有团队任务</string>
     <string name="agent_team_boards_empty_summary">打开团队模式或新建 Super Agent 任务后，任务板会出现在这里。</string>
     <string name="agent_team_board_conversation">会话 …%1$s</string>

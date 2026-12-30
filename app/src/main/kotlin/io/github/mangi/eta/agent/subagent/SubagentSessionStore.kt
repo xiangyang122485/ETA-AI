@@ -27,8 +27,8 @@ internal object SubagentSessionStore {
     private const val MAX_MEMORY_AGENTS_PER_SCOPE = 24
     private const val MAX_HISTORY_MESSAGES_PER_AGENT = 64
     private const val EPHEMERAL_TTL_MS = 24L * 60L * 60L * 1_000L
-    // 限制 1~32 位小写字母开头的短横线标识符，避免与 36 位 UUID 混淆并保持终端/面板展示紧凑。
-    private val SUBAGENT_NAME_REGEX = Regex("^[a-z][a-z0-9-]{0,31}$")
+    // 与 SubagentProfileCatalog.isValidName 保持一致（2~48 位小写短横线），内置 328 个专家角色中最长 id 为 46 位。
+    private val SUBAGENT_NAME_REGEX = Regex("^[a-z][a-z0-9-]{0,47}$")
     private val SUBAGENT_SEQ_REGEX = Regex("^(?:agent-|sub_)(\\d+)$")
 
     fun isValidSubagentName(name: String): Boolean =

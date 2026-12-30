@@ -944,6 +944,26 @@ fun AgentAppRoot(
                     entry<AppRoute.AgentTeam>(swipeDismiss = activeSwipeDismiss) {
                         AgentTeamScreen(
                             onBack = ::popRoute,
+                            currentConversationId = agentState.conversationPaneState.selectedConversationId,
+                            onEnsureTeamConversation = { agentState.ensureTeamConversation() },
+                            onSetConversationTeamControl = { enabled ->
+                                if (agentState.conversationPaneState.selectedConversationId != null) {
+                                    agentState.toggleAgentControl(AgentControlCatalog.TEAM_CONTROL_ID, enabled)
+                                }
+                            },
+                            onInviteToSuperAgent = { profile ->
+                                focusManager.clearFocus()
+                                agentState.ensureSuperAgentConversation()
+                                agentState.selectRole(profile.name)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.agent_invite_super_done, profile.displayName),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                navigator.popToHome()
+                                conversationPaneOpen = false
+                                navigationResetKey++
+                            },
                             onStartSuperAgent = { mission ->
                                 focusManager.clearFocus()
                                 val prompt = buildString {
@@ -1685,20 +1705,18 @@ fun AgentAppRoot(
         onInviteToTeam = { profile ->
             characterRoleInviteOpen = false
             val objective = agentState.homeState.input.trim()
-            if (agentState.conversationPaneState.selectedConversationId == null) {
-                agentState.createConversation()
-                if (objective.isNotEmpty()) agentState.insertDraftText(objective)
-            }
-            val conversationId = agentState.conversationPaneState.selectedConversationId
-            agentState.selectRole(profile.name)
-            if (conversationId != null) {
-                agentState.toggleAgentControl(AgentControlCatalog.TEAM_CONTROL_ID, true)
-                val now = System.currentTimeMillis()
-                TeamBoardRepository.bindConversation(context, conversationId, conversationId, now)
-                TeamBoardRepository.inviteAgent(
-                    context, conversationId, conversationId, profile.displayName, profile.name, now,
-                )
-            }
+            val conversationId = agentState.ensureTeamConversation()
+            if (objective.isNotEmpty()) agentState.insertDraftText(objective)
+            val now = System.currentTimeMillis()
+            TeamBoardRepository.bindConversation(context, conversationId, conversationId, now)
+            TeamBoardRepository.inviteAgent(
+                context = context,
+                scopeKey = conversationId,
+                conversationId = conversationId,
+                roleId = profile.name,
+                displayName = profile.displayName,
+                now = now,
+            )
             Toast.makeText(
                 context,
                 context.getString(R.string.agent_invite_team_done, profile.displayName),
@@ -1708,18 +1726,9 @@ fun AgentAppRoot(
         onInviteToSuperAgent = { profile ->
             characterRoleInviteOpen = false
             val objective = agentState.homeState.input.trim()
-            if (agentState.conversationPaneState.selectedConversationId == null) {
-                agentState.createConversation()
-                if (objective.isNotEmpty()) agentState.insertDraftText(objective)
-            }
-            val conversationId = agentState.conversationPaneState.selectedConversationId
+            agentState.ensureSuperAgentConversation()
+            if (objective.isNotEmpty()) agentState.insertDraftText(objective)
             agentState.selectRole(profile.name)
-            if (conversationId != null) {
-                agentState.toggleAgentControl(AgentControlCatalog.SUPER_AGENT_CONTROL_ID, true)
-                SuperAgentRepository.ensureForConversation(
-                    context, conversationId, conversationId, objective, System.currentTimeMillis(),
-                )
-            }
             Toast.makeText(
                 context,
                 context.getString(R.string.agent_invite_super_done, profile.displayName),

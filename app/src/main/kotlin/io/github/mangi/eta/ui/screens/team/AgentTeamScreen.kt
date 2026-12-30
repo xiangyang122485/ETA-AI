@@ -31,6 +31,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.team.SuperAgentMission
 import io.github.mangi.eta.agent.team.SuperAgentRepository
 import io.github.mangi.eta.agent.team.SuperAgentStatus
+import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.agent.team.TeamBoardRepository
 import io.github.mangi.eta.agent.team.TeamBoardSnapshot
 import io.github.mangi.eta.agent.team.TeamTaskStatus
@@ -40,6 +41,7 @@ import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopBarActionButton
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +64,11 @@ private class MissionDraft {
     val objective = TextFieldState("")
 }
 
+private class TaskDraft {
+    val subject = TextFieldState("")
+    val description = TextFieldState("")
+}
+
 /**
  * 智能体团队与 Super Agent 管理页。
  *
@@ -71,7 +78,11 @@ private class MissionDraft {
 @Composable
 internal fun AgentTeamScreen(
     onBack: () -> Unit,
+    currentConversationId: String?,
+    onEnsureTeamConversation: () -> String?,
+    onSetConversationTeamControl: (Boolean) -> Unit,
     onStartSuperAgent: (SuperAgentMission) -> Unit,
+    onInviteToSuperAgent: (SubagentProfile) -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -88,6 +99,11 @@ internal fun AgentTeamScreen(
     var retainedDraft by remember { mutableStateOf<MissionDraft?>(null) }
     if (draft != null) retainedDraft = draft
     var createError by remember { mutableStateOf<String?>(null) }
+    var taskDraft by remember { mutableStateOf<TaskDraft?>(null) }
+    var retainedTaskDraft by remember { mutableStateOf<TaskDraft?>(null) }
+    if (taskDraft != null) retainedTaskDraft = taskDraft
+    var taskError by remember { mutableStateOf<String?>(null) }
+    var inviteOpen by remember { mutableStateOf(false) }
     val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
 
     fun reload() {
@@ -106,6 +122,7 @@ internal fun AgentTeamScreen(
         val targetPrefs = agentPrefs
         if (targetPrefs != null && targetPrefs.edit().putBoolean(Prefs.Keys.AGENT_TEAM_MODE, checked).commit()) {
             teamMode = checked
+            onSetConversationTeamControl(checked)
             Prefs.reconcileAgentPreferences(EtaApp.serviceInstance)
             scope.launch {
                 RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
@@ -125,6 +142,91 @@ internal fun AgentTeamScreen(
         },
         overlay = {
             val overlayBackdrop = currentGlassOverlayBackdrop()
+            val activeTaskDraft = taskDraft ?: retainedTaskDraft
+            GlassDialog(
+                show = taskDraft != null,
+                backdrop = overlayBackdrop,
+                title = stringResource(R.string.agent_team_new_task_title),
+                onDismissRequest = { taskDraft = null },
+                onDismissFinished = { if (taskDraft == null) retainedTaskDraft = null },
+            ) {
+                if (activeTaskDraft != null) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        GlassTextField(
+                            state = activeTaskDraft.subject,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            label = stringResource(R.string.agent_team_task_subject),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        GlassTextField(
+                            state = activeTaskDraft.description,
+                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 6),
+                            label = stringResource(R.string.agent_team_task_description),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (currentConversationId == null) {
+                            Text(
+                                text = stringResource(R.string.agent_team_no_conversation_hint),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                        taskError?.let { error ->
+                            Text(
+                                text = error,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        DialogActions(
+                            confirmText = stringResource(R.string.agent_team_task_create),
+                            onCancel = { taskDraft = null },
+                            onConfirm = {
+                                val subject = activeTaskDraft.subject.text.toString().trim()
+                                if (subject.isEmpty()) {
+                                    taskError = context.getString(R.string.agent_team_task_subject_required)
+                                } else {
+                                    val conversationId = currentConversationId ?: onEnsureTeamConversation()
+                                    if (conversationId == null) {
+                                        taskError = context.getString(R.string.agent_team_task_create_failed, "no conversation")
+                                    } else {
+                                        val now = System.currentTimeMillis()
+                                        TeamBoardRepository.bindConversation(context, conversationId, conversationId, now)
+                                        val result = TeamBoardRepository.apply(
+                                            context = context,
+                                            scopeKey = conversationId,
+                                            actor = "lead",
+                                            action = "create",
+                                            arguments = JSONObject()
+                                                .put("subject", subject)
+                                                .put("description", activeTaskDraft.description.text.toString().trim()),
+                                            now = now,
+                                        )
+                                        if (result.ok) {
+                                            taskError = null
+                                            taskDraft = null
+                                            retainedTaskDraft = null
+                                            refreshTick += 1
+                                        } else {
+                                            taskError = context.getString(
+                                                R.string.agent_team_task_create_failed,
+                                                result.message.ifBlank { result.code },
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
             val activeDraft = draft ?: retainedDraft
             GlassDialog(
                 show = draft != null,
@@ -203,18 +305,57 @@ internal fun AgentTeamScreen(
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 12.dp),
             ) {
-                SwitchPreference(
-                    title = stringResource(R.string.agent_team_mode_title),
-                    summary = stringResource(R.string.agent_team_mode_summary),
-                    checked = teamMode,
-                    enabled = agentPrefs != null,
-                    onCheckedChange = onToggleTeam,
-                )
+                Column {
+                    SwitchPreference(
+                        title = stringResource(R.string.agent_team_mode_title),
+                        summary = stringResource(R.string.agent_team_mode_summary),
+                        checked = teamMode,
+                        enabled = agentPrefs != null,
+                        onCheckedChange = onToggleTeam,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TextButton(
+                            text = stringResource(R.string.agent_team_invite_expert),
+                            onClick = { inviteOpen = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            text = stringResource(R.string.agent_team_new_team_conversation),
+                            onClick = {
+                                val id = onEnsureTeamConversation()
+                                if (id != null) onOpenConversation(id)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
 
         item(key = "team_boards") {
             SmallTitle(stringResource(R.string.agent_team_section_boards))
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                TextButton(
+                    text = stringResource(R.string.agent_team_new_task),
+                    onClick = {
+                        taskError = null
+                        taskDraft = TaskDraft()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                )
+            }
             if (boards.isEmpty()) {
                 Card(
                     modifier = Modifier
@@ -279,6 +420,25 @@ internal fun AgentTeamScreen(
                                         },
                                     )
                                 }
+                            }
+                            if (snapshot.invitedAgents.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.agent_team_invited_members,
+                                        snapshot.invitedAgents.joinToString("、") { agent ->
+                                            agent.displayName.ifBlank { agent.name }
+                                        },
+                                    ),
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
+                            snapshot.conversationId?.takeIf { it.isNotBlank() }?.let { conversationId ->
+                                TextButton(
+                                    text = stringResource(R.string.agent_team_super_open),
+                                    onClick = { onOpenConversation(conversationId) },
+                                )
                             }
                             snapshot.board.views().take(8).forEach { view ->
                                 val owner = view.task.owner ?: stringResource(R.string.agent_team_task_unowned)
@@ -447,4 +607,30 @@ internal fun AgentTeamScreen(
             }
         }
     }
+    InviteAgentSheet(
+        show = inviteOpen,
+        selectedRoleId = null,
+        onInviteToTeam = { profile ->
+            val conversationId = currentConversationId ?: onEnsureTeamConversation()
+            if (conversationId != null) {
+                val now = System.currentTimeMillis()
+                TeamBoardRepository.bindConversation(context, conversationId, conversationId, now)
+                TeamBoardRepository.inviteAgent(
+                    context = context,
+                    scopeKey = conversationId,
+                    conversationId = conversationId,
+                    roleId = profile.name,
+                    displayName = profile.displayName,
+                    now = now,
+                )
+                refreshTick += 1
+            }
+            inviteOpen = false
+        },
+        onInviteToSuperAgent = { profile ->
+            inviteOpen = false
+            onInviteToSuperAgent(profile)
+        },
+        onDismissRequest = { inviteOpen = false },
+    )
 }

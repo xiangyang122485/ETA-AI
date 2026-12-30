@@ -3982,6 +3982,17 @@
     <string name="agent_team_mode_title">Enable Agent Team mode</string>
     <string name="agent_team_mode_summary">Default for new conversations: the main agent can split tasks with dependencies and write scopes, then dispatch named subagents in parallel. Each conversation can override this in the plus menu’s Agent mode page.</string>
     <string name="agent_team_section_boards">Team task boards</string>
+    <string name="agent_team_new_team_conversation">New team chat</string>
+    <string name="agent_team_invite_expert">Invite expert to team</string>
+    <string name="agent_team_new_task">New team task</string>
+    <string name="agent_team_new_task_title">New team task</string>
+    <string name="agent_team_task_subject">Task title</string>
+    <string name="agent_team_task_description">Details (optional)</string>
+    <string name="agent_team_task_subject_required">Enter a task title.</string>
+    <string name="agent_team_task_create">Create task</string>
+    <string name="agent_team_task_create_failed">Create failed: %1$s</string>
+    <string name="agent_team_invited_members">Team members: %1$s</string>
+    <string name="agent_team_no_conversation_hint">No active chat yet. Creating a task will automatically start a new team-mode chat.</string>
     <string name="agent_team_boards_empty_title">No team tasks yet</string>
     <string name="agent_team_boards_empty_summary">Turn on team mode or start a Super Agent mission and its board will appear here.</string>
     <string name="agent_team_board_conversation">Conversation …%1$s</string>

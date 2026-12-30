@@ -3921,6 +3921,17 @@
     <string name="agent_team_mode_title">啟用智慧體團隊模式</string>
     <string name="agent_team_mode_summary">新工作階段預設開啟：主代理可用共享任務板拆分任務、設定依賴與寫入範圍，並在同一輪平行派發具名子代理協作；單一工作階段可在加號面板的「Agent 模式」裡單獨開關。</string>
     <string name="agent_team_section_boards">團隊任務板</string>
+    <string name="agent_team_new_team_conversation">新建團隊會話</string>
+    <string name="agent_team_invite_expert">邀請專家加入團隊</string>
+    <string name="agent_team_new_task">新建團隊任務</string>
+    <string name="agent_team_new_task_title">新建團隊任務</string>
+    <string name="agent_team_task_subject">任務標題</string>
+    <string name="agent_team_task_description">任務說明（可選）</string>
+    <string name="agent_team_task_subject_required">請填寫任務標題。</string>
+    <string name="agent_team_task_create">建立任務</string>
+    <string name="agent_team_task_create_failed">建立失敗：%1$s</string>
+    <string name="agent_team_invited_members">團隊成員：%1$s</string>
+    <string name="agent_team_no_conversation_hint">還沒有目前會話，建立任務時會自動新建一個開啟團隊模式的會話。</string>
     <string name="agent_team_boards_empty_title">還沒有團隊任務</string>
     <string name="agent_team_boards_empty_summary">開啟團隊模式或新建 Super Agent 任務後，任務板會出現在這裡。</string>
     <string name="agent_team_board_conversation">工作階段 …%1$s</string>

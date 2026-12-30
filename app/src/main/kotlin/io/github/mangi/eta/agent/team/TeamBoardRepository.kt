@@ -18,9 +18,12 @@ data class TeamMessage(
 
 data class InvitedAgent(
     val id: String,
+    /** 团队成员名 / subagent 的 name，必须是合法 kebab-case 角色 id。 */
     val name: String,
     val roleId: String,
     val invitedAt: Long,
+    /** 角色中文名，仅用于界面展示。 */
+    val displayName: String = "",
 )
 
 data class TeamBoardSnapshot(
@@ -102,23 +105,37 @@ internal object TeamBoardRepository {
         context: Context,
         scopeKey: String,
         conversationId: String?,
-        name: String,
         roleId: String,
+        displayName: String = roleId,
         now: Long,
     ): InvitedAgent? {
         if (scopeKey.isBlank() || roleId.isBlank()) return null
-        val cleanName = name.trim().ifEmpty { roleId }.take(60)
+        val cleanRoleId = roleId.trim().lowercase()
+        val cleanDisplay = displayName.trim().ifEmpty { cleanRoleId }.take(60)
         synchronized(lock) {
             ensureLoaded(context)
             val record = boards.getOrPut(scopeKey) { BoardRecord() }
             if (!conversationId.isNullOrBlank()) record.conversationId = conversationId
-            val existing = record.invitedAgents.firstOrNull { it.roleId == roleId }
-            if (existing != null) return existing
+            // 迁移旧数据：旧版把中文显示名当成成员名，subagent 会因名称非法无法派发；统一改回角色 id。
+            val migrated = record.invitedAgents.map { agent ->
+                if (agent.roleId == cleanRoleId && agent.name != cleanRoleId) {
+                    agent.copy(name = cleanRoleId, displayName = agent.displayName.ifBlank { agent.name })
+                } else {
+                    agent
+                }
+            }
+            if (migrated != record.invitedAgents) record.invitedAgents = migrated
+            val existing = record.invitedAgents.firstOrNull { it.roleId == cleanRoleId || it.name == cleanRoleId }
+            if (existing != null) {
+                persistLocked(context)
+                return existing
+            }
             val invited = InvitedAgent(
                 id = "invited-${UUID.randomUUID().toString().take(8)}",
-                name = cleanName,
-                roleId = roleId,
+                name = cleanRoleId,
+                roleId = cleanRoleId,
                 invitedAt = now,
+                displayName = cleanDisplay,
             )
             record.invitedAgents = record.invitedAgents + invited
             record.updatedAt = now
@@ -423,6 +440,7 @@ internal object TeamBoardRepository {
                     .put("id", agent.id)
                     .put("name", agent.name)
                     .put("role_id", agent.roleId)
+                    .put("display_name", agent.displayName)
                     .put("invited_at", agent.invitedAt),
             )
         }
@@ -435,12 +453,17 @@ internal object TeamBoardRepository {
                 val item = optJSONObject(index) ?: continue
                 val roleId = item.optString("role_id").trim()
                 if (roleId.isEmpty()) continue
+                val cleanRoleId = roleId.trim().lowercase()
+                val rawName = item.optString("name").trim()
+                val validName = Regex("^[a-z][a-z0-9-]{0,47}$").matches(rawName)
+                val rawDisplay = item.optString("display_name").trim()
                 add(
                     InvitedAgent(
-                        id = item.optString("id").ifBlank { "invited-$roleId" },
-                        name = item.optString("name").ifBlank { roleId },
-                        roleId = roleId,
+                        id = item.optString("id").ifBlank { "invited-$cleanRoleId" },
+                        name = if (validName) rawName else cleanRoleId,
+                        roleId = cleanRoleId,
                         invitedAt = item.optLong("invited_at"),
+                        displayName = rawDisplay.ifBlank { if (!validName) rawName else cleanRoleId },
                     ),
                 )
             }

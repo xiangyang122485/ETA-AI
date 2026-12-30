@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.team
 
 import android.content.Context
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.agent.subagent.SubagentSessionStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,14 +70,14 @@ internal object AgentTeamToolCatalog {
                                                 listOf(
                                                     "create", "update", "claim", "release", "complete",
                                                     "reopen", "delete", "list", "get", "send_message", "inbox", "members",
-                                                    "wait_agent", "interrupt_agent",
+                                                    "roles", "wait_agent", "interrupt_agent",
                                                 ),
                                             ),
                                         )
                                         .put(
                                             "description",
                                             "create/update/claim/release/complete/reopen/delete mutate tasks; " +
-                                                "list/get/inbox/members read; send_message sends a note to lead or a teammate; " +
+                                                "list/get/inbox/members/roles read; roles searches the bundled expert role library by query/group; send_message sends a note to lead or a teammate; " +
                                                 "wait_agent waits for a named teammate (or all when lead omits name) to finish, bounded by timeout_ms; " +
                                                 "interrupt_agent cancels a running teammate and releases its in-progress tasks back to pending.",
                                         ),
@@ -94,6 +95,8 @@ internal object AgentTeamToolCatalog {
                                 .put("limit", JSONObject().put("type", "integer").put("description", "Max inbox messages, default 20."))
                                 .put("name", JSONObject().put("type", "string").put("description", "Teammate name / subagent id for wait_agent or interrupt_agent; omit name in wait_agent as lead to wait for all active teammates."))
                                 .put("timeout_ms", JSONObject().put("type", "integer").put("description", "wait_agent timeout in milliseconds, default 20000, max 60000."))
+                                .put("query", JSONObject().put("type", "string").put("description", "For roles: keyword matched against expert role id / Chinese name / department / description, e.g. 代码审查, SEO, 财务."))
+                                .put("group", JSONObject().put("type", "string").put("description", "For roles: optional department filter."))
                                 .put("reason", JSONObject().put("type", "string").put("description", "Optional reason when deleting a task (kept in tombstone).")),
                         )
                         .put("required", JSONArray(listOf("action"))),
@@ -130,6 +133,7 @@ internal object AgentTeamToolCatalog {
             }
             "inbox" -> inboxJson(context, scopeKey, member, arguments.optInt("limit", 20))
             "members" -> membersJson(context, scopeKey, conversationId)
+            "roles" -> rolesJson(arguments)
             "wait_agent" -> waitAgentJson(context, scopeKey, member, arguments)
             "interrupt_agent" -> interruptAgentJson(context, scopeKey, arguments, now)
             else -> error("UNKNOWN_ACTION", "未知的 agent_team 动作：$action")
@@ -216,6 +220,8 @@ internal object AgentTeamToolCatalog {
             if (invited.name !in ids) {
                 ids[invited.name] = JSONObject()
                     .put("id", invited.name)
+                    .put("name", invited.name)
+                    .put("display_name", invited.displayName.ifBlank { invited.name })
                     .put("role", "teammate")
                     .put("status", "invited")
                     .put("source", "invited-role")
@@ -237,7 +243,45 @@ internal object AgentTeamToolCatalog {
             .put("scope", "team")
             .put("conversation_id", conversationId.orEmpty())
             .put("members", JSONArray().also { array -> ids.values.forEach(array::put) })
-            .put("hint", "lead 通过 subagent 工具在同一轮并行派发 teammate；invited-role 条目是用户通过「邀请智能体」登记的角色，可直接按 name 作为 teammate 名称派发，名称需匹配 subagent 的 name 参数。")
+            .put("available_experts", expertRoles().size)
+            .put("hint", "派发成员：subagent(name=\"<成员 name>\", subagent_type=\"<角色 id>\", prompt=..., description=...)。" +
+                "invited-role 的 name 就是合法 subagent 名称，role_id 是角色档案 id（subagent_type 用它）；" +
+                "还没有邀请时，可先用 agent_team(action=\"roles\", query=\"部门或专长\") 从内置专家库检索，再把返回的 name 作为 subagent_type 派发并指定一个 kebab-case name。")
+        return AgentModelClient.ToolResult(json.toString())
+    }
+
+    private fun expertRoles() = runCatching {
+        SubagentProfileCatalog.listAll().filter { it.group != null }
+    }.getOrDefault(emptyList())
+
+    private fun rolesJson(arguments: JSONObject): AgentModelClient.ToolResult {
+        val all = expertRoles()
+        val query = arguments.optString("query").trim().lowercase()
+        val group = arguments.optString("group").trim()
+        val limit = arguments.optInt("limit", 12).coerceIn(1, 30)
+        val matched = all.filter { role ->
+            (group.isEmpty() || role.group == group) &&
+                (query.isEmpty() || role.matchesQuery(query))
+        }
+        val items = JSONArray()
+        matched.take(limit).forEach { role ->
+            items.put(
+                JSONObject()
+                    .put("name", role.name)
+                    .put("display_name", role.displayName)
+                    .put("group", role.group.orEmpty())
+                    .put("description", role.summary.take(240))
+                    .put("when_to_use", role.whenToUse.take(240)),
+            )
+        }
+        val json = JSONObject()
+            .put("ok", true)
+            .put("scope", "team")
+            .put("total_roles", all.size)
+            .put("matched", matched.size)
+            .put("roles", items)
+            .put("hint", if (all.isEmpty()) "内置专家角色库尚未补种完成，稍后重试或直接用通用 subagent 类型。" else
+                "把 role.name 作为 subagent(subagent_type=role.name, name=\"<kebab-case 成员名>\", prompt=..., description=...) 并行派发；需要固定团队成员时可在团队页邀请该专家。")
         return AgentModelClient.ToolResult(json.toString())
     }
 
