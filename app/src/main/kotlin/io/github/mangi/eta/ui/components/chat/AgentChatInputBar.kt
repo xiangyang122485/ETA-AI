@@ -29,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -788,6 +789,13 @@ internal fun AgentChatInputBar(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // 左侧工具栏在窄屏/多胶囊时横向滚动，避免挤压发送键变形成细条。
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         if (isEditingMessage) {
                             IconButton(
                                 onClick = onCancelMessageEdit,
@@ -848,8 +856,7 @@ internal fun AgentChatInputBar(
                         if (leadingSlot != null) {
                             leadingSlot()
                         }
-
-                        Spacer(modifier = Modifier.weight(1f))
+                    }
 
                         if (trailingSlot != null) {
                             trailingSlot()

@@ -1,5 +1,19 @@
 package io.github.mangi.eta.ui.components.pane
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,14 +97,11 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.BookOutline
 import top.yukonga.miuix.kmp.icon.glass.ChevronForward
 import top.yukonga.miuix.kmp.icon.glass.ClockOutline
-import top.yukonga.miuix.kmp.icon.glass.Contacts
 import top.yukonga.miuix.kmp.icon.glass.Delete
 import top.yukonga.miuix.kmp.icon.glass.Download
 import top.yukonga.miuix.kmp.icon.glass.Edit
-import top.yukonga.miuix.kmp.icon.glass.GridView
 import top.yukonga.miuix.kmp.icon.glass.More
 import top.yukonga.miuix.kmp.icon.glass.Pin
 import top.yukonga.miuix.kmp.icon.glass.Processor
@@ -132,6 +143,7 @@ internal fun ConversationPanePanel(
     onConversationRename: (ConversationSummaryUi) -> Unit,
     onConversationExport: (ConversationSummaryUi) -> Unit,
     onConversationDelete: (ConversationSummaryUi) -> Unit,
+    onConversationQuickDelete: (ConversationSummaryUi) -> Unit = onConversationDelete,
     onConversationsDelete: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
     onCreateProject: () -> Unit = {},
     onProjectNewConversation: (String) -> Unit = {},
@@ -232,9 +244,6 @@ internal fun ConversationPanePanel(
                                     PaneWorkbenchSection(
                                         activeModelLabel = activeModelLabel,
                                         onOpenModelProviders = onOpenModelProviders,
-                                        onOpenCharacters = onOpenCharacters,
-                                        onOpenTools = onOpenTools,
-                                        onOpenSkills = onOpenSkills,
                                         onOpenScheduledTasks = onOpenScheduledTasks,
                                         onOpenMcpConnectors = onOpenMcpConnectors,
                                         onOpenKnowledge = onOpenKnowledge,
@@ -309,6 +318,7 @@ internal fun ConversationPanePanel(
                                                         onRename = { onConversationRename(conversation) },
                                                         onExport = { onConversationExport(conversation) },
                                                         onDelete = { onConversationDelete(conversation) },
+                                                        onQuickDelete = { onConversationQuickDelete(conversation) },
                                                         onMoveToProject = { onConversationMoveToProject(conversation) },
                                                         onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                                     )
@@ -358,6 +368,7 @@ internal fun ConversationPanePanel(
                                             onRename = { onConversationRename(conversation) },
                                             onExport = { onConversationExport(conversation) },
                                             onDelete = { onConversationDelete(conversation) },
+                                            onQuickDelete = { onConversationQuickDelete(conversation) },
                                             onMoveToProject = { onConversationMoveToProject(conversation) },
                                             onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                         )
@@ -428,9 +439,6 @@ private data class WorkbenchEntry(
 private fun PaneWorkbenchSection(
     activeModelLabel: String?,
     onOpenModelProviders: () -> Unit,
-    onOpenCharacters: () -> Unit,
-    onOpenTools: () -> Unit,
-    onOpenSkills: () -> Unit,
     onOpenScheduledTasks: () -> Unit = {},
     onOpenMcpConnectors: () -> Unit,
     onOpenKnowledge: () -> Unit,
@@ -443,21 +451,6 @@ private fun PaneWorkbenchSection(
             title = stringResource(R.string.conversation_dock_models),
             trailingValue = modelSummary,
             onClick = onOpenModelProviders,
-        ),
-        WorkbenchEntry(
-            icon = MiuixIcons.Glass.Contacts,
-            title = stringResource(R.string.conversation_dock_characters),
-            onClick = onOpenCharacters,
-        ),
-        WorkbenchEntry(
-            icon = MiuixIcons.Glass.GridView,
-            title = stringResource(R.string.route_tools),
-            onClick = onOpenTools,
-        ),
-        WorkbenchEntry(
-            icon = MiuixIcons.Glass.BookOutline,
-            title = stringResource(R.string.route_skills),
-            onClick = onOpenSkills,
         ),
         WorkbenchEntry(
             icon = ConversationPaneIcons.Schedule,
@@ -918,6 +911,7 @@ private fun ConversationHistoryRow(
     onRename: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
+    onQuickDelete: () -> Unit,
     onMoveToProject: (() -> Unit)? = null,
     onRemoveFromProject: (() -> Unit)? = null,
 ) {
@@ -927,6 +921,27 @@ private fun ConversationHistoryRow(
     val moreAnchor = rememberGlassPopupAnchor()
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
+    val scope = rememberCoroutineScope()
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    var deleteArmed by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    val removalProgress = remember { Animatable(0f) }
+    val particles = remember(conversation.id) {
+        generateConversationDeleteParticles(conversation.id.hashCode())
+    }
+    val particlePalette = previewDeleteParticlePalette(colors.primary, colors.onSurface)
+    val deleteThresholdPx = rowWidthPx * 0.26f
+    val maxSwipePx = (rowWidthPx * 0.44f).coerceAtLeast(1f)
+    val settleBack: () -> Unit = {
+        scope.launch {
+            animate(
+                initialValue = dragOffset,
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+            ) { value, _ -> dragOffset = value }
+        }
+    }
 
     val rowBackground = if (selected) {
         colors.tertiaryContainer.copy(alpha = if (isDark) 0.72f else 0.90f)
@@ -950,13 +965,99 @@ private fun ConversationHistoryRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding),
+            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
+            .onSizeChanged { rowWidthPx = it.width }
+            .clip(RoundedCornerShape(ConversationPanelMetrics.RowCornerRadius)),
     ) {
+        // 左滑露出的删除底板：越过阈值后变实并轻微放大，提示松手即删。
+        val swipeProgress = if (deleteThresholdPx > 0f) {
+            (-dragOffset / deleteThresholdPx).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(colors.error.copy(alpha = 0.35f + 0.65f * swipeProgress)),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(end = 18.dp)
+                    .graphicsLayer {
+                        alpha = swipeProgress
+                        scaleX = 0.82f + 0.18f * swipeProgress
+                        scaleY = 0.82f + 0.18f * swipeProgress
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp),
+                    tint = Color.White,
+                )
+                Text(
+                    text = stringResource(R.string.action_delete),
+                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ConversationPanelMetrics.RowMinHeight)
                 .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+                .graphicsLayer {
+                    translationX = dragOffset -
+                        if (removing) removalProgress.value * rowWidthPx * 0.30f else 0f
+                    val p = if (removing) removalProgress.value else 0f
+                    alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
+                    scaleX = 1f - p * 0.10f
+                    scaleY = 1f - p * 0.42f
+                }
+                .pointerInput(conversation.id, removing) {
+                    if (removing) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            if (removing) return@detectHorizontalDragGestures
+                            val next = (dragOffset + dragAmount).coerceIn(-maxSwipePx, 0f)
+                            dragOffset = next
+                            if (next < 0f) change.consume()
+                            val armedNow = deleteThresholdPx > 0f && -next >= deleteThresholdPx
+                            if (armedNow != deleteArmed) {
+                                deleteArmed = armedNow
+                                if (armedNow) {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (removing) return@detectHorizontalDragGestures
+                            if (deleteThresholdPx > 0f && -dragOffset >= deleteThresholdPx) {
+                                removing = true
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                scope.launch {
+                                    removalProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 620, easing = LinearEasing),
+                                    )
+                                    onQuickDelete()
+                                }
+                            } else {
+                                deleteArmed = false
+                                settleBack()
+                            }
+                        },
+                        onDragCancel = {
+                            deleteArmed = false
+                            settleBack()
+                        },
+                    )
+                }
                 .then(rowModifier)
                 .combinedClickable(
                     onClick = onClick,
@@ -1097,6 +1198,16 @@ private fun ConversationHistoryRow(
                     )
                 }
             }
+        }
+
+        if (removing) {
+            ConversationDeleteParticleOverlay(
+                particles = particles,
+                progress = removalProgress.value,
+                palette = particlePalette,
+                horizontalOffsetPx = dragOffset,
+                modifier = Modifier.matchParentSize(),
+            )
         }
 
         // 将选中指示条放在左内边距留白区，普通与角色会话共用同一套选中反馈语言与左对齐节奏。

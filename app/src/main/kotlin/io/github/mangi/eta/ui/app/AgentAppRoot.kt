@@ -605,6 +605,9 @@ fun AgentAppRoot(
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
             },
+            onConversationQuickDelete = { conversation ->
+                agentState.deleteConversation(conversation.id)
+            },
             onCreateProject = {
                 projectEditorRequest = ProjectEditorRequest(
                     editingProject = null,
