@@ -198,6 +198,24 @@ class EtapMarketplaceRemoteClient(
         val uri = runCatching { java.net.URI(url) }.getOrNull()
         require(uri != null && uri.scheme.equals("https", true) && uri.host != null &&
             uri.rawUserInfo == null && uri.rawFragment == null) { "REGISTRY_REMOTE_SOURCE_INVALID" }
+        if (!GitHubDownloadMirror.isGitHubDownloadUrl(url)) return fetchSinglePublicBytes(url, maxBytes, accept)
+        var lastFailure: Throwable? = null
+        for (candidate in GitHubDownloadMirror.urlCandidates(url)) {
+            try {
+                return fetchSinglePublicBytes(candidate, maxBytes, accept)
+            } catch (failure: Throwable) {
+                if (failure is CancellationException) throw failure
+                lastFailure = failure
+            }
+        }
+        throw lastFailure ?: EtapMarketplaceDownloadException("REGISTRY_NETWORK_FAILED")
+    }
+
+    private suspend fun fetchSinglePublicBytes(
+        url: String,
+        maxBytes: Long,
+        accept: String = "application/json, application/octet-stream",
+    ): ByteArray {
         val request = Request.Builder().url(url).get().header("Accept", accept).build()
         return suspendCancellableCoroutine { continuation ->
             val call = safeClient.newCall(request)
@@ -264,11 +282,18 @@ class EtapMarketplaceRemoteClient(
         fetchNpmArchive(EtapNpmPackageReference.parse(reference))
 
     suspend fun resolveAndFetchPluginArchive(reference: String): ByteArray {
+        val raw = reference.trim()
+        val normalized = when {
+            raw.startsWith("github:") -> "https://github.com/" + raw.removePrefix("github:").trim('/')
+            Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw) -> "https://github.com/$raw"
+            else -> raw
+        }
         val archive = when {
-            reference.startsWith("npm+https://") -> fetchNpmEtapArchive(reference)
-            reference.startsWith("npm:") -> fetchNpmPackageArchive(reference.removePrefix("npm:"))
-            isGitHubRepositoryReference(reference) -> fetchGitHubReleaseArchive(reference)
-            else -> fetchRemoteEtapArchive(reference)
+            normalized.startsWith("npm+https://") -> fetchNpmEtapArchive(normalized)
+            normalized.startsWith("npm:") -> fetchNpmPackageArchive(normalized.removePrefix("npm:"))
+            normalized.startsWith("@") && normalized.count { it == '/' } == 1 -> fetchNpmPackageArchive(normalized)
+            isGitHubRepositoryReference(normalized) -> fetchGitHubReleaseArchive(normalized)
+            else -> fetchRemoteEtapArchive(normalized)
         }
         val converted = DshPackageCompat.convertIfNeeded(archive)
         return if (converted.converted) converted.bytes else archive
@@ -284,12 +309,27 @@ class EtapMarketplaceRemoteClient(
             "ETAP_GITHUB_REPOSITORY_REFERENCE_INVALID"
         }
         val api = "https://api.github.com/repos/${segments[0]}/${segments[1]}/releases/latest"
-        val release = JSONObject(fetchBytes(api, 1024 * 1024L).toString(Charsets.UTF_8))
-        val assets = release.optJSONArray("assets") ?: error("ETAP_GITHUB_RELEASE_ASSETS_MISSING")
-        val links = (0 until assets.length()).mapNotNull { assets.optJSONObject(it)?.optString("browser_download_url") }
-            .filter { it.endsWith(".etap", ignoreCase = true) }
-        require(links.size == 1) { "ETAP_GITHUB_RELEASE_REQUIRES_SINGLE_ETAP_ASSET" }
-        return fetchRemoteEtapArchive(links.single())
+        val release = runCatching {
+            JSONObject(fetchBytes(api, 1024 * 1024L).toString(Charsets.UTF_8))
+        }.getOrNull()
+        val assets = release?.optJSONArray("assets")
+        val links = assets?.let { array ->
+            (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("browser_download_url") }
+                .filter { it.endsWith(".etap", ignoreCase = true) }
+        }.orEmpty()
+        if (links.size == 1) return fetchRemoteEtapArchive(links.single())
+        require(links.size <= 1) { "ETAP_GITHUB_RELEASE_REQUIRES_SINGLE_ETAP_ASSET" }
+        // 没有 .etap Release 时按 DeepSeek Harness 仓库兼容：下载默认分支源码包，由 DshPackageCompat 转换。
+        val repoInfo = runCatching {
+            JSONObject(fetchBytes("https://api.github.com/repos/${segments[0]}/${segments[1]}", 1024 * 1024L).toString(Charsets.UTF_8))
+        }.getOrNull()
+        val branch = repoInfo?.optString("default_branch")
+            ?.takeIf { it.isNotBlank() && it.matches(Regex("[A-Za-z0-9._/-]+")) }
+            ?: "main"
+        return fetchBytes(
+            "https://codeload.github.com/${segments[0]}/${segments[1]}/tar.gz/$branch",
+            DshGoMarketInstaller.MAX_DOWNLOAD_BYTES,
+        )
     }
 
     private suspend fun fetchNpmPackageArchive(input: String): ByteArray {
@@ -478,6 +518,22 @@ class EtapMarketplaceRemoteClient(
     }
 
     private suspend fun fetchBytes(url: String, maxBytes: Long): ByteArray {
+        if (GitHubDownloadMirror.isGitHubDownloadUrl(url)) {
+            var lastFailure: Throwable? = null
+            for (candidate in GitHubDownloadMirror.urlCandidates(url)) {
+                try {
+                    return fetchSingleBytes(candidate, maxBytes)
+                } catch (failure: Throwable) {
+                    if (failure is CancellationException) throw failure
+                    lastFailure = failure
+                }
+            }
+            throw lastFailure ?: EtapMarketplaceDownloadException("REGISTRY_NETWORK_FAILED")
+        }
+        return fetchSingleBytes(url, maxBytes)
+    }
+
+    private suspend fun fetchSingleBytes(url: String, maxBytes: Long): ByteArray {
         val request = Request.Builder().url(url).get().header("Accept", "application/json, application/octet-stream").build()
         return suspendCancellableCoroutine { continuation ->
             val call = safeClient.newCall(request)

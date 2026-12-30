@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -70,6 +72,14 @@ import io.github.mangi.eta.ui.components.EtaSwitchPreference
 import io.github.mangi.eta.ui.components.EtaTextButton
 import io.github.mangi.eta.ui.components.EtaWindowDialog
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.TopLayer
+import io.github.mangi.eta.ui.components.TopBarActionButton
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.plugin.GitHubDownloadMirror
+import io.github.mangi.eta.plugin.DshGoCommunitySource
+import io.github.mangi.eta.plugin.DshGoMarketClient
+import io.github.mangi.eta.plugin.DshGoMarketInstaller
+import io.github.mangi.eta.plugin.DshGoMarketParser
 import io.github.mangi.eta.ui.components.SettingsTextField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +92,21 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.Add
+import top.yukonga.miuix.kmp.icon.glass.Download
+import top.yukonga.miuix.kmp.icon.glass.File
+import top.yukonga.miuix.kmp.icon.glass.SettingsFill
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class PluginSnapshot(
@@ -218,6 +243,34 @@ private fun pluginStateLabel(state: PluginHost.PluginState): String = stringReso
     },
 )
 
+private fun PluginHost.PluginStatus.isExternalUserPlugin(): Boolean {
+    if (!external) return false
+    val ids = listOf(id, ownerId, implementationId)
+    return ids.none { it.startsWith("core.") || it.startsWith("builtin.") || it == "core" }
+}
+
+private fun buildImportRequestFromArchive(archive: ByteArray, reference: String): EtapRegistryImportRequest {
+    val temp = File.createTempFile("etap-add-plugin-", ".etap")
+    try {
+        temp.writeBytes(archive)
+        val manifest = io.github.mangi.eta.plugin.EtapPackageLoader.load(temp).manifest
+        val digest = MessageDigest.getInstance("SHA-256").digest(archive)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val source = EtapRegistrySource("remote", reference, "direct-source")
+        val candidate = EtapRegistryCandidate(
+            pluginId = manifest.id,
+            name = manifest.name,
+            version = manifest.version,
+            archiveDigest = digest,
+            source = source,
+            archiveSource = source,
+        )
+        return createEtapRegistryImportRequest(candidate, archive)
+    } finally {
+        temp.delete()
+    }
+}
+
 /** 插件管理：启用状态、安全模式、插件贡献的页面与功能入口。 */
 @Composable
 internal fun PluginSettingsScreen(
@@ -226,6 +279,7 @@ internal fun PluginSettingsScreen(
     onOpenRuntimeMarket: (String) -> Unit = {},
     onOpenMarket: () -> Unit = {},
     onOpenDshGoMarket: (() -> Unit)? = null,
+    onOpenNodeCompat: () -> Unit = {},
     marketOnly: Boolean = false,
     initialSettingsTarget: String? = null,
 ) {
@@ -238,7 +292,14 @@ internal fun PluginSettingsScreen(
     val surfaceRevision by (pluginHost?.surfaceRevision ?: kotlinx.coroutines.flow.flowOf(0L)).collectAsState(initial = 0L)
     val runtimeRevision by RuntimeInstaller.changes.collectAsState()
     var snapshot by remember { mutableStateOf(readSnapshot()) }
-    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    var selectedPluginTab by rememberSaveable { mutableStateOf(if (marketOnly) 1 else 0) }
+    var pluginSettingsPage by rememberSaveable { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
+    val addAnchor = rememberGlassPopupAnchor()
+    var mirrorEnabled by remember { mutableStateOf(false) }
+    var mirrorPrefixes by remember { mutableStateOf(GitHubDownloadMirror.builtInPrefixes) }
+    var mirrorDialog by remember { mutableStateOf(false) }
+    var mirrorDraft by remember { mutableStateOf("") }
     androidx.compose.runtime.LaunchedEffect(surfaceRevision, runtimeRevision) { snapshot = readSnapshot() }
     var uninstallTarget by remember { mutableStateOf<PluginHost.PluginStatus?>(null) }
     var uninstallInProgress by remember { mutableStateOf(false) }
@@ -313,6 +374,9 @@ internal fun PluginSettingsScreen(
         registryIndexes = SettingsDataStore.etapMarketIndexes()
         registrySelectedUrl = registryIndexes.firstOrNull { it.enabled }?.url.orEmpty()
         publisherTrustKeys = PersistentEtapPublisherTrustStore(context).all()
+        runCatching { GitHubDownloadMirror.initialize(context) }
+        mirrorEnabled = GitHubDownloadMirror.isEnabled(context)
+        mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
     }
     androidx.compose.runtime.LaunchedEffect(marketOnly) {
         registryCatalogJob?.cancel()
@@ -724,7 +788,10 @@ internal fun PluginSettingsScreen(
             importInProgress = false
             importTarget = null
             result.onSuccess { manifest ->
-                Toast.makeText(context, context.getString(R.string.plugins_imported, manifest.name), Toast.LENGTH_LONG).show()
+                withContext(Dispatchers.IO) {
+                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                }
+                Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
             }.onFailure { failure ->
                 Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
             }
@@ -733,31 +800,113 @@ internal fun PluginSettingsScreen(
     }
     fun resolvePluginReference(reference: String) {
         if (addPluginLoading) return
+        val raw = reference.trim()
+        if (raw.isEmpty()) return
         addPluginLoading = true
         scope.launch {
+            val looksLikeDirect = raw.startsWith("http://") || raw.startsWith("https://") ||
+                raw.startsWith("npm:") || raw.startsWith("npm+") || raw.startsWith("github:") ||
+                raw.startsWith("git+") || raw.startsWith("ssh://") || raw.startsWith("file:") ||
+                raw.startsWith("/") || raw.startsWith("~/") ||
+                Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw)
+
+            if (!looksLikeDirect) {
+                val installed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val marketClient = DshGoMarketClient(
+                            AgentHttpClient.client,
+                            File(context.filesDir, "dsh-go-market-cache"),
+                        )
+                        val official = runCatching { marketClient.loadOfficial(refresh = false) }.getOrNull()
+                        val community = runCatching {
+                            marketClient.loadCommunity(DshGoCommunitySource.DSH_MARKET_PRO, refresh = false)
+                        }.getOrNull()
+                        val catalog = when {
+                            official != null && community != null ->
+                                DshGoMarketParser.mergeCommunityWithOfficial(community, official)
+                            community != null -> community
+                            official != null -> official
+                            else -> null
+                        }
+                        val needle = raw.lowercase()
+                        val entry = catalog?.entries?.firstOrNull {
+                            it.name.equals(raw, ignoreCase = true) || it.title().equals(raw, ignoreCase = true)
+                        } ?: catalog?.entries?.firstOrNull {
+                            it.name.contains(needle, ignoreCase = true) ||
+                                it.title().lowercase().contains(needle)
+                        }
+                        if (entry != null) {
+                            val installer = DshGoMarketInstaller(AgentHttpClient.client)
+                            val prepared = installer.prepare(entry, entry.listing)
+                            val existing = EtaKernel.pluginHost()?.status()?.firstOrNull {
+                                it.implementationId == prepared.pluginId
+                            }
+                            val manifest = if (existing != null) {
+                                val review = installer.preflightUpdate(existing.ownerId, prepared)
+                                EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
+                            } else {
+                                val installedManifest = installer.install(prepared)
+                                runCatching { EtaKernel.pluginHost()?.enable(installedManifest.id, manual = true) }
+                                installedManifest
+                            }
+                            manifest
+                        } else {
+                            // 市场没有同名项时，再按 npm 包名尝试一次。
+                            val archive = runCatching {
+                                EtapMarketplaceRemoteClient(AgentHttpClient.client)
+                                    .resolveAndFetchPluginArchive("npm:$raw")
+                            }.getOrElse {
+                                throw IllegalStateException(
+                                    "未找到插件「$raw」。可直接输入本地路径、直链、GitHub 仓库（owner/repo）、npm 包名，或 DSH Go 市场里的插件名。",
+                                )
+                            }
+                            null to archive
+                        }
+                    }
+                }
+                addPluginLoading = false
+                installed.onSuccess { value ->
+                    addPluginDialog = false
+                    addPluginReference = ""
+                    if (value is Pair<*, *>) {
+                        val archive = value.second as ByteArray
+                        scope.launch {
+                            val requestResult = withContext(Dispatchers.IO) {
+                                runCatching { buildImportRequestFromArchive(archive, "npm:$raw") }
+                            }
+                            requestResult.onSuccess { registryImportRequest = it }
+                                .onFailure { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
+                        }
+                    } else {
+                        val manifest = value as io.github.mangi.eta.plugin.PluginManifest
+                        Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
+                        snapshot = readSnapshot()
+                    }
+                }.onFailure { failure ->
+                    Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                }
+                return@launch
+            }
+
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val client = EtapMarketplaceRemoteClient(AgentHttpClient.client)
-                    val archive = client.resolveAndFetchPluginArchive(reference)
-                    val temp = File.createTempFile("etap-add-plugin-", ".etap")
-                    try {
-                        temp.writeBytes(archive)
-                        val manifest = io.github.mangi.eta.plugin.EtapPackageLoader.load(temp).manifest
-                        val digest = MessageDigest.getInstance("SHA-256").digest(archive)
-                            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                        val source = EtapRegistrySource("remote", reference, "direct-source")
-                        val candidate = EtapRegistryCandidate(
-                            pluginId = manifest.id,
-                            name = manifest.name,
-                            version = manifest.version,
-                            archiveDigest = digest,
-                            source = source,
-                            archiveSource = source,
-                        )
-                        createEtapRegistryImportRequest(candidate, archive)
-                    } finally {
-                        temp.delete()
+                    val localFile = when {
+                        raw.startsWith("file://") -> Uri.parse(raw).path?.let(::File)
+                        raw.startsWith("~/") -> File(System.getProperty("user.home") ?: "/", raw.removePrefix("~/"))
+                        raw.startsWith("/") -> File(raw)
+                        else -> null
                     }
+                    val archive = if (localFile != null) {
+                        require(localFile.isFile) { "本地插件文件不存在：${localFile.path}" }
+                        require(localFile.length() <= 64L * 1024 * 1024) { "插件包过大" }
+                        val rawBytes = localFile.readBytes()
+                        val converted = io.github.mangi.eta.plugin.DshPackageCompat.convertIfNeeded(rawBytes)
+                        if (converted.converted) converted.bytes else rawBytes
+                    } else {
+                        EtapMarketplaceRemoteClient(AgentHttpClient.client)
+                            .resolveAndFetchPluginArchive(raw)
+                    }
+                    buildImportRequestFromArchive(archive, raw)
                 }
             }
             addPluginLoading = false
@@ -786,7 +935,10 @@ internal fun PluginSettingsScreen(
             importInProgress = false
             registryImportRequest = null
             result.onSuccess { manifest ->
-                Toast.makeText(context, context.getString(R.string.plugins_imported, manifest.name), Toast.LENGTH_LONG).show()
+                withContext(Dispatchers.IO) {
+                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                }
+                Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
             }.onFailure { failure ->
                 Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
             }
@@ -795,18 +947,134 @@ internal fun PluginSettingsScreen(
     }
 
     ScaffoldPage(
-        title = if (marketOnly) stringResource(R.string.plugins_market_title) else stringResource(R.string.route_plugins),
-        onBack = onBack,
+        title = if (pluginSettingsPage) "插件设置" else "插件",
+        onBack = if (pluginSettingsPage) ({ pluginSettingsPage = false }) else onBack,
         itemSpacing = 12.dp,
         actions = {
-            if (marketOnly && onOpenDshGoMarket != null) {
-                EtaTextButton(
-                    text = "DSH Go 市场",
-                    onClick = onOpenDshGoMarket,
+            if (!pluginSettingsPage) {
+                TopBarActionButton(
+                    icon = MiuixIcons.Glass.SettingsFill,
+                    contentDescription = "插件设置",
+                    onClick = { pluginSettingsPage = true },
+                )
+                GlassIconButton(
+                    onClick = { showAddMenu = true },
+                    backdrop = null,
+                    modifier = Modifier.glassPopupAnchor(
+                        anchor = addAnchor,
+                        cornerRadius = GlassTopAppBarDefaults.ButtonSize / 2,
+                        floating = true,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Glass.Add,
+                        contentDescription = "安装插件",
+                        modifier = Modifier
+                            .size(28.dp)
+                            .glassPopupAnchorContent(addAnchor),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        },
+        topBarBottomContent = { backdrop ->
+            if (!pluginSettingsPage) {
+                val externalCount = snapshot.statuses.count { it.isExternalUserPlugin() }
+                GlassSegmentedTabRow(
+                    tabs = listOf("已安装 · $externalCount", "插件市场"),
+                    selectedIndex = selectedPluginTab,
+                    onSelect = { selectedPluginTab = it },
+                    backdrop = backdrop ?: rememberLayerBackdrop(),
+                    surfaceAlpha = 0f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 6.dp, bottom = 8.dp),
                 )
             }
         },
         overlay = {
+            if (!pluginSettingsPage) {
+                TopLayer {
+                    GlassTransformPopup(
+                        show = showAddMenu,
+                        onDismissRequest = { showAddMenu = false },
+                        anchor = addAnchor,
+                        backdrop = currentGlassOverlayBackdrop(),
+                        anchorContent = {
+                            Icon(
+                                imageVector = MiuixIcons.Glass.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                            )
+                        },
+                    ) {
+                        GlassPopupItem(
+                            text = "本地安装",
+                            icon = MiuixIcons.Glass.File,
+                            onClick = {
+                                showAddMenu = false
+                                pluginSettingsPage = false
+                                selectedPluginTab = 0
+                                registryRequestSequence++
+                                registryPickerRequest = null
+                                registryImportRequest = null
+                                packagePicker.launch(
+                                    arrayOf("application/zip", "application/gzip", "application/x-gzip", "application/octet-stream"),
+                                )
+                            },
+                        )
+                        GlassPopupItem(
+                            text = "远程安装",
+                            icon = MiuixIcons.Glass.Download,
+                            onClick = {
+                                showAddMenu = false
+                                addPluginReference = ""
+                                addPluginDialog = true
+                            },
+                        )
+                    }
+                }
+            }
+            if (mirrorDialog) {
+                EtaWindowDialog(
+                    show = true,
+                    title = "GitHub 镜像前缀",
+                    summary = "每行一个 https:// 前缀；远程下载会按顺序尝试，全部失败后回退直连。",
+                    onDismissRequest = { mirrorDialog = false },
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SettingsTextField(
+                            label = "镜像前缀",
+                            value = mirrorDraft,
+                            singleLine = false,
+                            onChange = { mirrorDraft = it },
+                        )
+                        EtaTextButton(
+                            text = "恢复内置可用前缀",
+                            onClick = {
+                                mirrorDraft = GitHubDownloadMirror.builtInPrefixes.joinToString("\n")
+                            },
+                        )
+                    }
+                    DialogActions(
+                        confirmText = "保存",
+                        cancelText = "取消",
+                        onCancel = { mirrorDialog = false },
+                        onConfirm = {
+                            val cleaned = GitHubDownloadMirror.sanitizePrefixes(mirrorDraft.lines())
+                            GitHubDownloadMirror.setPrefixes(context, cleaned)
+                            mirrorPrefixes = GitHubDownloadMirror.currentPrefixes(context)
+                            mirrorDialog = false
+                            Toast.makeText(context, "已保存 ${mirrorPrefixes.size} 个镜像前缀", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            }
             PluginGuideDialog(
                 show = showPluginGuide,
                 onDismiss = { showPluginGuide = false },
@@ -814,8 +1082,8 @@ internal fun PluginSettingsScreen(
             if (addPluginDialog) {
                 EtaWindowDialog(
                     show = true,
-                    title = stringResource(R.string.plugins_add_plugin),
-                    summary = stringResource(R.string.plugins_add_plugin_source_help),
+                    title = "远程安装插件",
+                    summary = "支持本地路径、网络直链、GitHub 仓库（owner/repo）、npm 包名，或直接输入市场插件名（如 DSH-Market-Pro）。",
                     onDismissRequest = { if (!addPluginLoading) addPluginDialog = false },
                 ) {
                     Column(
@@ -823,7 +1091,7 @@ internal fun PluginSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         SettingsTextField(
-                            label = stringResource(R.string.plugins_add_plugin_source_label),
+                            label = "路径 / 链接 / 仓库 / 包名 / 插件名",
                             value = addPluginReference,
                             singleLine = true,
                             enabled = !addPluginLoading,
@@ -901,7 +1169,7 @@ internal fun PluginSettingsScreen(
                                 title = stringResource(R.string.plugins_simple_check_update),
                                 summary = stringResource(R.string.plugins_browse_install),
                                 enabled = true,
-                                onClick = { pluginDetailTarget = null; onOpenMarket() },
+                                onClick = { pluginDetailTarget = null; pluginSettingsPage = false; selectedPluginTab = 1 },
                             )
                             EtaArrowPreference(
                                 title = stringResource(R.string.plugins_simple_replace_update),
@@ -1641,160 +1909,40 @@ internal fun PluginSettingsScreen(
             }
         },
     ) {
-        if (marketOnly) {
-            item(key = "market_featured") {
-                SmallTitle(stringResource(R.string.plugins_discover))
-                EtaPreferenceGroup {
-                    val selectedIndex = registryIndexes.firstOrNull { it.url == registrySelectedUrl }
+        if (pluginSettingsPage) {
+            item(key = "plugins_settings_node") {
+                SmallTitle("运行环境")
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
                     EtaArrowPreference(
-                        title = selectedIndex?.name ?: stringResource(R.string.plugins_choose_source),
-                        summary = selectedIndex?.let { marketIndexStatusLabel(it, registryIndexStatuses[it.url]) }
-                            ?: stringResource(R.string.plugins_add_catalog_source),
-                        enabled = !registryRemoteLoading && selectedIndex?.enabled == true,
-                        onClick = { selectedIndex?.let { loadRemoteRegistry(it.url) } },
+                        title = "Node 兼容",
+                        summary = "辅内核与 Node / Cordis 兼容运行环境",
+                        onClick = onOpenNodeCompat,
+                    )
+                }
+            }
+            item(key = "plugins_settings_mirror") {
+                SmallTitle("下载与镜像")
+                EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    EtaSwitchPreference(
+                        title = "通过镜像下载",
+                        summary = "GitHub 直链、GitHub 仓库与索引优先走加速前缀，失败后自动回退直连",
+                        checked = mirrorEnabled,
+                        onCheckedChange = { enabled ->
+                            GitHubDownloadMirror.setEnabled(context, enabled)
+                            mirrorEnabled = enabled
+                        },
                     )
                     EtaArrowPreference(
-                        title = stringResource(R.string.plugins_manage_sources),
-                        summary = stringResource(R.string.plugins_manage_sources_summary),
-                        onClick = { marketManageSourcesDialog = true },
+                        title = "镜像加速前缀",
+                        summary = "已配置 ${mirrorPrefixes.size} 个 · 点击编辑或恢复默认",
+                        onClick = {
+                            mirrorDraft = mirrorPrefixes.joinToString("\n")
+                            mirrorDialog = true
+                        },
                     )
                 }
-                EtapRegistryPicker(
-                    candidates = registryCandidates,
-                    title = {
-                        SmallTitle(
-                            if (registryRemoteLoading) stringResource(R.string.plugins_loading)
-                            else stringResource(R.string.route_plugins),
-                        )
-                    },
-                    emptyContent = {
-                        Text(
-                            text = if (registryIndexes.any { it.enabled }) stringResource(R.string.plugins_choose_source_to_load)
-                                else stringResource(R.string.plugins_no_enabled_sources),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    },
-                    onCandidateSelected = { registryReviewCandidate = it },
-                    searchQuery = registrySearchQuery,
-                    onSearchQueryChange = { registrySearchQuery = it },
-                    publisherStates = registryPublisherStates,
-                )
             }
-        }
-
-        if (!marketOnly) item(key = "plugins_quick_actions") {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.plugins_simple_subtitle),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SimplePluginActionButton(
-                            text = stringResource(R.string.plugins_simple_open_market),
-                            primary = true,
-                            onClick = onOpenMarket,
-                            modifier = Modifier.weight(1f),
-                        )
-                        SimplePluginActionButton(
-                            text = stringResource(R.string.plugins_simple_local_install),
-                            primary = false,
-                            onClick = {
-                                registryRequestSequence++
-                                registryPickerRequest = null
-                                registryImportRequest = null
-                                packagePicker.launch(arrayOf("application/zip", "application/gzip", "application/x-gzip", "application/octet-stream"))
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-
-        if (!marketOnly) item(key = "plugins_simple_installed") {
-            val externalPlugins = snapshot.statuses.filter { it.external }
-            SmallTitle(stringResource(R.string.plugins_simple_installed))
-            if (externalPlugins.isEmpty()) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.plugins_simple_empty_title),
-                            style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.plugins_simple_empty_summary),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    externalPlugins.forEach { status ->
-                        SimpleInstalledPluginCard(
-                            status = status,
-                            stateLabel = pluginStateLabel(status.state),
-                            permissionCount = snapshot.capabilities[status.id]?.declared?.size ?: 0,
-                            onOpen = { pluginDetailTarget = status },
-                            onToggle = { enabled ->
-                                val host = EtaKernel.pluginHost() ?: return@SimpleInstalledPluginCard
-                                scope.launch {
-                                    val failure = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            if (enabled) host.enable(status.id, manual = true) else host.disable(status.id)
-                                        }.exceptionOrNull()
-                                    }
-                                    failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
-                                    snapshot = readSnapshot()
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (!marketOnly) item(key = "plugins_advanced_toggle") {
-            EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_simple_advanced),
-                    summary = stringResource(
-                        if (showAdvanced) R.string.plugins_simple_advanced_expanded
-                        else R.string.plugins_simple_advanced_summary,
-                    ),
-                    onClick = { showAdvanced = !showAdvanced },
-                )
-            }
-        }
-
-        if (!marketOnly && showAdvanced) item(key = "plugins_guide") {
+        if (pluginSettingsPage) item(key = "plugins_guide") {
             SmallTitle(stringResource(R.string.plugin_guide_title))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1805,7 +1953,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_builtin_catalog") {
+        if (pluginSettingsPage) item(key = "plugins_builtin_catalog") {
             SmallTitle(stringResource(R.string.plugins_builtin_catalog))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1840,7 +1988,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_composition") {
+        if (pluginSettingsPage) item(key = "plugins_composition") {
             SmallTitle(stringResource(R.string.plugins_builtin_composition))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1856,7 +2004,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_safe_mode") {
+        if (pluginSettingsPage) item(key = "plugins_safe_mode") {
             SmallTitle(stringResource(R.string.plugins_safe_mode_title))
             EtaPreferenceGroup {
                 EtaSwitchPreference(
@@ -1880,11 +2028,11 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_provider_hub") {
+        if (pluginSettingsPage) item(key = "plugins_provider_hub") {
             PluginProviderHubSection(surfaceRevision)
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_registry") {
+        if (pluginSettingsPage) item(key = "plugins_registry") {
             SmallTitle(stringResource(R.string.plugins_downloads))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1895,7 +2043,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_import") {
+        if (pluginSettingsPage) item(key = "plugins_import") {
             SmallTitle(stringResource(R.string.plugins_import_title))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1919,7 +2067,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced && snapshot.invalidUnregisteredPackages.isNotEmpty()) {
+        if (pluginSettingsPage && snapshot.invalidUnregisteredPackages.isNotEmpty()) {
             item(key = "plugins_invalid_unregistered") {
                 SmallTitle(stringResource(R.string.plugins_unreadable_packages))
                 EtaPreferenceGroup {
@@ -1935,7 +2083,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) item(key = "plugins_status") {
+        if (pluginSettingsPage) item(key = "plugins_status") {
             SmallTitle(stringResource(R.string.plugins_status_title))
             if (snapshot.statuses.isEmpty()) {
                 Text(
@@ -1977,7 +2125,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced) snapshot.lastCrash?.let { crash ->
+        if (pluginSettingsPage) snapshot.lastCrash?.let { crash ->
             item(key = "plugins_last_crash") {
                 SmallTitle(stringResource(R.string.plugins_last_crash))
                 Text(
@@ -1987,7 +2135,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced && snapshot.pages.isNotEmpty()) {
+        if (pluginSettingsPage && snapshot.pages.isNotEmpty()) {
             item(key = "plugins_pages") {
                 SmallTitle(stringResource(R.string.plugins_pages_title))
                 EtaPreferenceGroup {
@@ -2002,7 +2150,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && showAdvanced && snapshot.features.isNotEmpty()) {
+        if (pluginSettingsPage && snapshot.features.isNotEmpty()) {
             item(key = "plugins_features") {
                 SmallTitle(stringResource(R.string.plugins_features_title))
                 EtaPreferenceGroup {
@@ -2013,6 +2161,88 @@ internal fun PluginSettingsScreen(
                             onClick = { scope.launch { runPluginFeatureWithFeedback(context, feature.id) } },
                         )
                     }
+                }
+            }
+        }
+        } else if (selectedPluginTab == 0) {
+        item(key = "plugins_simple_installed") {
+            val externalPlugins = snapshot.statuses.filter { it.isExternalUserPlugin() }
+            if (externalPlugins.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 72.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(72.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Glass.File,
+                                contentDescription = null,
+                                modifier = Modifier.size(34.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "还没有安装插件",
+                        style = MiuixTheme.textStyles.title3,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "点右上角「+」导入本地插件包或远程安装，内置插件已收进右上角设置。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    externalPlugins.forEach { status ->
+                        SimpleInstalledPluginCard(
+                            status = status,
+                            stateLabel = pluginStateLabel(status.state),
+                            permissionCount = snapshot.capabilities[status.id]?.declared?.size ?: 0,
+                            onOpen = { pluginDetailTarget = status },
+                            onToggle = { enabled ->
+                                val host = EtaKernel.pluginHost() ?: return@SimpleInstalledPluginCard
+                                scope.launch {
+                                    val failure = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            if (enabled) host.enable(status.id, manual = true) else host.disable(status.id)
+                                        }.exceptionOrNull()
+                                    }
+                                    failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
+                                    snapshot = readSnapshot()
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        } else {
+            item(key = "plugins_market_pane") {
+                Box(modifier = Modifier.fillParentMaxSize()) {
+                    PluginMarketPane(
+                        onOpenSettings = { pluginSettingsPage = true },
+                        onInstalled = { snapshot = readSnapshot() },
+                    )
                 }
             }
         }

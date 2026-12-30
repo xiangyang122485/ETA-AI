@@ -659,22 +659,10 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.McpServers) },
                 )
                 ArrowPreference(
-                    title = stringResource(R.string.plugins_market_eta_title),
-                    summary = stringResource(R.string.plugins_market_entry_summary),
-                    startAction = { SettingsIcon(Icons.Rounded.Extension) },
-                    onClick = { onNavigate(AppRoute.PluginMarket) },
-                )
-                ArrowPreference(
                     title = stringResource(R.string.route_plugins),
-                    summary = stringResource(R.string.route_plugins_summary),
+                    summary = "插件市场、已安装插件、镜像下载与 Node 兼容",
                     startAction = { SettingsIcon(Icons.Rounded.Extension) },
                     onClick = { onNavigate(AppRoute.PluginSettings) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.eta_sidecar_settings_title),
-                    summary = stringResource(R.string.eta_sidecar_settings_summary),
-                    startAction = { SettingsIcon(Icons.Rounded.Extension) },
-                    onClick = { onNavigate(AppRoute.SidecarSettings) },
                 )
                 pluginSettingsEntries.forEach { entry ->
                     ArrowPreference(

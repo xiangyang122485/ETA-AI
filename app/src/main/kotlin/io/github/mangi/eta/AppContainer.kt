@@ -99,6 +99,7 @@ internal class AppContainer(
             }
         }
         // 角色库依赖 TerminalRuntime 的工作区路径，必须在它初始化之后再补种。
+        runCatching { io.github.mangi.eta.plugin.GitHubDownloadMirror.initialize(appContext) }
         applicationScope.launch {
             RoleLibrarySeeder.seedIfNeeded(appContext)
         }

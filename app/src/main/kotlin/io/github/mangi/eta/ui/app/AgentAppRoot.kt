@@ -1233,6 +1233,7 @@ fun AgentAppRoot(
                             onOpenPage = { pageId -> pushRoute(AppRoute.PluginPage(pageId)) },
                             onOpenRuntimeMarket = { profileId -> pushRoute(AppRoute.RuntimeMarket(profileId)) },
                             onOpenMarket = { pushRoute(AppRoute.PluginMarket) },
+                            onOpenNodeCompat = { pushRoute(AppRoute.SidecarSettings) },
                         )
                     }
                     entry<AppRoute.PluginSettingsTarget>(swipeDismiss = activeSwipeDismiss) { route ->
@@ -1241,6 +1242,7 @@ fun AgentAppRoot(
                             onOpenPage = { pageId -> pushRoute(AppRoute.PluginPage(pageId)) },
                             onOpenRuntimeMarket = { profileId -> pushRoute(AppRoute.RuntimeMarket(profileId)) },
                             onOpenMarket = { pushRoute(AppRoute.PluginMarket) },
+                            onOpenNodeCompat = { pushRoute(AppRoute.SidecarSettings) },
                             initialSettingsTarget = route.pluginId,
                         )
                     }
@@ -1248,10 +1250,13 @@ fun AgentAppRoot(
                         SidecarSettingsScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.PluginMarket>(swipeDismiss = activeSwipeDismiss) {
-                        PluginMarketScreen(
+                        PluginSettingsScreen(
                             onBack = ::popRoute,
                             onOpenPage = { pageId -> pushRoute(AppRoute.PluginPage(pageId)) },
                             onOpenRuntimeMarket = { profileId -> pushRoute(AppRoute.RuntimeMarket(profileId)) },
+                            onOpenMarket = { pushRoute(AppRoute.PluginMarket) },
+                            onOpenNodeCompat = { pushRoute(AppRoute.SidecarSettings) },
+                            marketOnly = true,
                         )
                     }
                     entry<AppRoute.PluginPage>(swipeDismiss = activeSwipeDismiss) { route ->
