@@ -1800,10 +1800,10 @@ fun AgentAppRoot(
                     deleteParticleController.burst(
                         bounds = anchor,
                         seed = conversation.id.hashCode(),
-                        durationMillis = 980,
+                        durationMillis = 1200,
                     )
                     uiScope.launch {
-                        delay(430)
+                        delay(640)
                         agentState.deleteConversation(conversation.id)
                     }
                 }
@@ -1845,10 +1845,10 @@ fun AgentAppRoot(
                     deleteParticleController.burst(
                         seed = targets.map { it.id }.hashCode(),
                         expansive = true,
-                        durationMillis = 1040,
+                        durationMillis = 1380,
                     )
                     uiScope.launch {
-                        delay(460)
+                        delay(720)
                         targets.forEach { agentState.deleteConversation(it.id) }
                         onDone?.invoke()
                     }
@@ -1890,10 +1890,10 @@ fun AgentAppRoot(
                 retainedDeleteMessage?.let { target ->
                     deleteParticleController.burst(
                         seed = target.messageId.hashCode(),
-                        durationMillis = 940,
+                        durationMillis = 1160,
                     )
                     uiScope.launch {
-                        delay(390)
+                        delay(620)
                         agentState.deleteMessageTurn(target.messageId)
                     }
                 }
@@ -2057,10 +2057,10 @@ fun AgentAppRoot(
                 retainedProjectDelete?.let { project ->
                     deleteParticleController.burst(
                         seed = project.id.hashCode(),
-                        durationMillis = 940,
+                        durationMillis = 1160,
                     )
                     uiScope.launch {
-                        delay(390)
+                        delay(620)
                         agentState.deleteProject(project.id)
                     }
                 }
