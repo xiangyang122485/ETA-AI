@@ -68,6 +68,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -330,8 +331,7 @@ internal fun ConversationPanePanel(
                                                         onRename = { onConversationRename(conversation) },
                                                         onExport = { onConversationExport(conversation) },
                                                         onDelete = { onConversationDelete(conversation) },
-                                                        onQuickDelete = { onConversationQuickDelete(conversation) },
-selectionMode = selectionMode,
+                                                        selectionMode = selectionMode,
 selectedForBatch = conversation.id in batchSelectedIds,
 onToggleSelect = {
     batchSelectedIds = if (conversation.id in batchSelectedIds) {
@@ -390,8 +390,7 @@ onStartSelect = { batchSelectedIds = setOf(conversation.id) },
                                             onRename = { onConversationRename(conversation) },
                                             onExport = { onConversationExport(conversation) },
                                             onDelete = { onConversationDelete(conversation) },
-                                            onQuickDelete = { onConversationQuickDelete(conversation) },
-selectionMode = selectionMode,
+                                            selectionMode = selectionMode,
 selectedForBatch = conversation.id in batchSelectedIds,
 onToggleSelect = {
     batchSelectedIds = if (conversation.id in batchSelectedIds) {
@@ -956,7 +955,6 @@ private fun ConversationHistoryRow(
     onRename: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
-    onQuickDelete: () -> Unit,
     selectionMode: Boolean = false,
     selectedForBatch: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
@@ -971,43 +969,18 @@ private fun ConversationHistoryRow(
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val deleteController = LocalDeleteParticleController.current
-    val revealWidthPx = remember(density) { with(density) { 88.dp.toPx() } }
-    val snapOpenThresholdPx = revealWidthPx * 0.40f
     var dragOffset by remember { mutableFloatStateOf(0f) }
-    var isRevealed by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf(false) }
-    val removalProgress = remember { Animatable(0f) }
-    val settleTo: (Float, Boolean) -> Unit = { target, open ->
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    val deleteThresholdPx = rowWidthPx * 0.26f
+    val maxSwipePx = (rowWidthPx * 0.44f).coerceAtLeast(1f)
+    val settleBack: () -> Unit = {
         scope.launch {
             animate(
                 initialValue = dragOffset,
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
             ) { value, _ -> dragOffset = value }
-            dragOffset = target
-            isRevealed = open
-        }
-    }
-    val closeReveal: () -> Unit = {
-        if (!removing) settleTo(0f, false)
-    }
-    val startRemoval: () -> Unit = {
-        if (!removing) {
-            removing = true
-            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-            deleteController.burst(
-                bounds = rowBounds.takeIf { it.width > 0f && it.height > 0f },
-                seed = conversation.id.hashCode(),
-            )
-            scope.launch {
-                removalProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 360, easing = LinearEasing),
-                )
-                onQuickDelete()
-            }
+            dragOffset = 0f
         }
     }
 
@@ -1034,32 +1007,20 @@ private fun ConversationHistoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
+            .onSizeChanged { rowWidthPx = it.width }
             .clip(RoundedCornerShape(ConversationPanelMetrics.RowCornerRadius)),
     ) {
-        // 左滑露出删除底板：静止时完全隐藏，划开后点按红色删除键才会真正删除，避免误滑直接删掉。
-        val swipeProgress = if (revealWidthPx > 0f) {
-            (-dragOffset / revealWidthPx).coerceIn(0f, 1f)
+        // 左滑到底松手即触发既有删除确认弹窗；静止时底板完全透明。
+        val swipeProgress = if (deleteThresholdPx > 0f) {
+            (-dragOffset / deleteThresholdPx).coerceIn(0f, 1f)
         } else {
             0f
         }
-        val canTapDelete = (isRevealed || dragOffset < -1f) && !removing
         val deleteLabel = stringResource(R.string.action_delete)
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(colors.error.copy(alpha = swipeProgress))
-                .then(
-                    if (canTapDelete) {
-                        Modifier.clickable(
-                            interactionSource = null,
-                            indication = null,
-                            onClickLabel = deleteLabel,
-                            onClick = startRemoval,
-                        )
-                    } else {
-                        Modifier
-                    },
-                ),
+                .background(colors.error.copy(alpha = swipeProgress)),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Row(
@@ -1092,44 +1053,29 @@ private fun ConversationHistoryRow(
                 .fillMaxWidth()
                 .heightIn(min = ConversationPanelMetrics.RowMinHeight)
                 .onGloballyPositioned { rowBounds = it.boundsInWindow() }
-                .graphicsLayer {
-                    translationX = dragOffset
-                    val p = if (removing) removalProgress.value else 0f
-                    alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
-                    scaleX = 1f - p * 0.12f
-                    scaleY = 1f - p * 0.46f
-                }
-                .pointerInput(conversation.id, removing, selectionMode) {
-                    if (removing || selectionMode) return@pointerInput
+                .graphicsLayer { translationX = dragOffset }
+                .pointerInput(conversation.id, selectionMode) {
+                    if (selectionMode) return@pointerInput
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, dragAmount ->
-                            if (removing) return@detectHorizontalDragGestures
-                            val next = (dragOffset + dragAmount).coerceIn(-revealWidthPx, 0f)
+                            val next = (dragOffset + dragAmount).coerceIn(-maxSwipePx, 0f)
                             dragOffset = next
                             if (next < 0f) change.consume()
                         },
                         onDragEnd = {
-                            if (removing) return@detectHorizontalDragGestures
-                            if (revealWidthPx > 0f && -dragOffset >= snapOpenThresholdPx) {
+                            if (deleteThresholdPx > 0f && -dragOffset >= deleteThresholdPx) {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                settleTo(-revealWidthPx, true)
-                            } else {
-                                settleTo(0f, false)
+                                onDelete()
                             }
+                            settleBack()
                         },
-                        onDragCancel = {
-                            settleTo(if (isRevealed) -revealWidthPx else 0f, isRevealed)
-                        },
+                        onDragCancel = { settleBack() },
                     )
                 }
                 .then(rowModifier)
                 .combinedClickable(
                     onClick = {
-                        when {
-                            selectionMode -> onToggleSelect?.invoke()
-                            isRevealed || dragOffset < -1f -> closeReveal()
-                            else -> onClick()
-                        }
+                        if (selectionMode) onToggleSelect?.invoke() else onClick()
                     },
                     onLongClick = if (selectionMode) {
                         null
