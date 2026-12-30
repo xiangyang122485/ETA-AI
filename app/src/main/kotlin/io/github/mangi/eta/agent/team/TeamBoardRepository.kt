@@ -167,7 +167,10 @@ internal object TeamBoardRepository {
                 "release" -> board.release(taskId, revision, actor, now)
                 "complete" -> board.complete(taskId, revision, actor, arguments.optString("result"), now)
                 "reopen" -> board.reopen(taskId, revision, actor, now)
-                "delete" -> board.delete(taskId, revision, actor)
+                "delete" -> board.delete(
+                    taskId, revision, actor, now,
+                    reason = arguments.optString("reason"),
+                )
                 else -> return TeamActionResult(false, "UNKNOWN_ACTION", "未知的 agent_team 动作：$action")
             }
             if (result.ok) {
@@ -218,13 +221,28 @@ internal object TeamBoardRepository {
         }
     }
 
+    /** teammate 被中断时释放其进行中任务，返回被释放的任务列表。 */
+    fun releaseOwnedBy(context: Context, scopeKey: String, agent: String, now: Long): List<TeamTask> {
+        synchronized(lock) {
+            ensureLoaded(context)
+            val record = boards[scopeKey] ?: return emptyList()
+            val (nextBoard, released) = record.board.releaseOwnedBy(agent, now)
+            if (released.isNotEmpty()) {
+                record.board = nextBoard
+                record.updatedAt = now
+                persistLocked(context)
+            }
+            return released
+        }
+    }
+
     fun clearCompleted(context: Context, scopeKey: String, now: Long) {
         synchronized(lock) {
             ensureLoaded(context)
             val record = boards[scopeKey] ?: return
             val remaining = record.board.tasks.filterNot { it.status == TeamTaskStatus.COMPLETED }
             if (remaining.size == record.board.tasks.size) return
-            record.board = TeamTaskBoard(remaining)
+            record.board = TeamTaskBoard(remaining, record.board.tombstones)
             record.updatedAt = now
             persistLocked(context)
         }
@@ -255,7 +273,10 @@ internal object TeamBoardRepository {
                 val record = BoardRecord(
                     conversationId = entry.optString("conversation_id").takeIf { it.isNotBlank() },
                     updatedAt = entry.optLong("updated_at"),
-                    board = TeamTaskBoard(entry.optJSONArray("tasks").parseTasks()),
+                    board = TeamTaskBoard(
+                        tasks = entry.optJSONArray("tasks").parseTasks(),
+                        tombstones = entry.optJSONArray("tombstones").parseTombstones(),
+                    ),
                     messages = entry.optJSONArray("messages").parseMessages(),
                     invitedAgents = entry.optJSONArray("invited_agents").parseInvitedAgents(),
                 )
@@ -282,6 +303,7 @@ internal object TeamBoardRepository {
                         .put("conversation_id", record.conversationId ?: "")
                         .put("updated_at", record.updatedAt)
                         .put("tasks", record.board.tasks.tasksToJson())
+                        .put("tombstones", record.board.tombstones.tombstonesToJson())
                         .put("messages", record.messages.messagesToJson())
                         .put("invited_agents", record.invitedAgents.invitedAgentsToJson()),
                 )
@@ -331,6 +353,39 @@ internal object TeamBoardRepository {
                     .put("timestamp", message.timestamp),
             )
         }
+    }
+
+    private fun List<TeamTaskTombstone>.tombstonesToJson(): JSONArray = JSONArray().also { array ->
+        for (tombstone in this) {
+            array.put(
+                JSONObject()
+                    .put("id", tombstone.id)
+                    .put("subject", tombstone.subject)
+                    .put("deleted_by", tombstone.deletedBy)
+                    .put("deleted_at", tombstone.deletedAt)
+                    .put("reason", tombstone.reason),
+            )
+        }
+    }
+
+    private fun JSONArray?.parseTombstones(): List<TeamTaskTombstone> {
+        if (this == null) return emptyList()
+        return buildList {
+            for (index in 0 until length()) {
+                val item = optJSONObject(index) ?: continue
+                val id = item.optString("id").trim()
+                if (id.isEmpty()) continue
+                add(
+                    TeamTaskTombstone(
+                        id = id,
+                        subject = item.optString("subject"),
+                        deletedBy = item.optString("deleted_by").ifBlank { "lead" },
+                        deletedAt = item.optLong("deleted_at"),
+                        reason = item.optString("reason"),
+                    ),
+                )
+            }
+        }.takeLast(TeamTaskBoard.MAX_TOMBSTONES)
     }
 
     private fun JSONArray?.parseTasks(): List<TeamTask> {

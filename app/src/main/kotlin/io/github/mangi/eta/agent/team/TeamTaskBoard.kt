@@ -49,7 +49,18 @@ data class TeamActionResult(
     val warnings: List<String> = emptyList(),
 )
 
-data class TeamTaskBoard(val tasks: List<TeamTask> = emptyList()) {
+data class TeamTaskTombstone(
+    val id: String,
+    val subject: String,
+    val deletedBy: String,
+    val deletedAt: Long,
+    val reason: String = "",
+)
+
+data class TeamTaskBoard(
+    val tasks: List<TeamTask> = emptyList(),
+    val tombstones: List<TeamTaskTombstone> = emptyList(),
+) {
 
     fun task(id: String): TeamTask? = tasks.firstOrNull { it.id == id }
 
@@ -88,6 +99,9 @@ data class TeamTaskBoard(val tasks: List<TeamTask> = emptyList()) {
     ): Pair<TeamTaskBoard, TeamActionResult> {
         val cleanSubject = subject.trim().take(MAX_SUBJECT_CHARS)
         if (cleanSubject.isEmpty()) return this to failure("SUBJECT_REQUIRED", "任务标题 subject 不能为空。")
+        if (tasks.size >= MAX_TASKS) {
+            return this to failure("TASK_LIMIT_REACHED", "任务板已达上限 $MAX_TASKS 个任务；先完成并清理或删除不再需要的任务，再创建新任务。")
+        }
         val cleanDeps = dependencies.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val missing = cleanDeps.filter { dep -> tasks.none { it.id == dep } }
         if (missing.isNotEmpty()) {
@@ -324,6 +338,8 @@ data class TeamTaskBoard(val tasks: List<TeamTask> = emptyList()) {
         taskId: String,
         expectedRevision: Long?,
         actor: String,
+        now: Long = 0L,
+        reason: String = "",
     ): Pair<TeamTaskBoard, TeamActionResult> {
         val current = task(taskId) ?: return this to failure("TASK_NOT_FOUND", "任务 $taskId 不存在。")
         revisionConflict(current, expectedRevision)?.let { return this to it }
@@ -335,16 +351,46 @@ data class TeamTaskBoard(val tasks: List<TeamTask> = emptyList()) {
         if (dependents.isNotEmpty()) {
             return this to failure("TASK_HAS_DEPENDENTS", "这些任务依赖 ${current.id}：${dependents.joinToString { it.id }}；先更新它们的 dependencies。")
         }
-        val nextBoard = copy(tasks = tasks.filterNot { it.id == current.id })
+        val tombstone = TeamTaskTombstone(
+            id = current.id,
+            subject = current.subject,
+            deletedBy = actor,
+            deletedAt = now,
+            reason = reason.trim().take(200),
+        )
+        val nextBoard = copy(
+            tasks = tasks.filterNot { it.id == current.id },
+            tombstones = (tombstones + tombstone).takeLast(MAX_TOMBSTONES),
+        )
         return nextBoard to TeamActionResult(
             ok = true,
-            message = "已删除任务 ${current.id}",
+            message = "已删除任务 ${current.id}（保留删除墓碑，任务 ID 不会复用）",
             tasks = nextBoard.tasks,
         )
     }
 
     private fun replace(updated: TeamTask): TeamTaskBoard =
         copy(tasks = tasks.map { if (it.id == updated.id) updated else it })
+
+    /** teammate 被中断后，把它名下进行中的任务释放回待认领，避免任务板卡死。 */
+    fun releaseOwnedBy(agent: String, now: Long): Pair<TeamTaskBoard, List<TeamTask>> {
+        val cleanAgent = normalizeOwner(agent) ?: return this to emptyList()
+        var nextBoard = this
+        val released = mutableListOf<TeamTask>()
+        for (task in tasks) {
+            if (task.owner == cleanAgent && task.status == TeamTaskStatus.IN_PROGRESS) {
+                val updated = task.copy(
+                    status = TeamTaskStatus.PENDING,
+                    owner = null,
+                    revision = task.revision + 1,
+                    updatedAt = now,
+                )
+                nextBoard = nextBoard.replace(updated)
+                released += updated
+            }
+        }
+        return nextBoard to released
+    }
 
     private fun revisionConflict(current: TeamTask, expectedRevision: Long?): TeamActionResult? {
         if (expectedRevision == null || expectedRevision < 0) return null
@@ -388,9 +434,10 @@ data class TeamTaskBoard(val tasks: List<TeamTask> = emptyList()) {
     }
 
     private fun nextTaskId(): String {
-        val max = tasks.mapNotNull { it.id.removePrefix("task-").toIntOrNull() }.maxOrNull() ?: 0
+        val used = tasks + tombstones.map { TeamTask(id = it.id, subject = it.subject) }
+        val max = used.mapNotNull { it.id.removePrefix("task-").toIntOrNull() }.maxOrNull() ?: 0
         var candidate = max + 1
-        while (tasks.any { it.id == "task-$candidate" }) candidate += 1
+        while (used.any { it.id == "task-$candidate" }) candidate += 1
         return "task-$candidate"
     }
 
@@ -402,6 +449,8 @@ data class TeamTaskBoard(val tasks: List<TeamTask> = emptyList()) {
         const val MAX_DESCRIPTION_CHARS = 4_000
         const val MAX_RESULT_CHARS = 4_000
         private const val MAX_SCOPES = 24
+        const val MAX_TASKS = 48
+        const val MAX_TOMBSTONES = 40
 
         fun isLead(actor: String): Boolean = actor.trim() == "lead"
 

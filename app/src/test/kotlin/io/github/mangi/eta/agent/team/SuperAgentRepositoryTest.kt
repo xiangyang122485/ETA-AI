@@ -83,4 +83,49 @@ class SuperAgentRepositoryTest {
         )
         assertEquals("MISSION_NOT_FOUND", JSONObject(missing.content).getString("code"))
     }
+
+    @Test
+    fun ensureForConversationCreatesReusesAndDisablesMission() {
+        val created = SuperAgentRepository.ensureForConversation(
+            context, "conv-sa-3", "scope-sa-3", "把发布说明整理成清单", 20_000L,
+        )
+        assertNotNull(created)
+        assertEquals(SuperAgentStatus.RUNNING, created!!.status)
+        assertEquals("conv-sa-3", created.conversationId)
+
+        val reused = SuperAgentRepository.ensureForConversation(
+            context, "conv-sa-3", "scope-sa-3", "另一个目标不应覆盖现有任务", 20_100L,
+        )
+        assertEquals(created.id, reused!!.id)
+        assertEquals("把发布说明整理成清单", reused.objective)
+
+        val stopped = SuperAgentRepository.disableForConversation(context, "conv-sa-3", 20_200L)
+        assertNotNull(stopped)
+        assertEquals(SuperAgentStatus.STOPPED, stopped!!.status)
+        assertNull(SuperAgentRepository.findActiveByConversation(context, "conv-sa-3"))
+    }
+
+    @Test
+    fun missionExposesIsolatedWorkspaceDirectory() {
+        val mission = SuperAgentRepository.createQueued(context, "目录测试", "生成测试产物", 30_000L)!!
+        assertTrue(mission.workspacePath.isNotBlank())
+        val dir = java.io.File(mission.workspacePath)
+        assertTrue(dir.isDirectory)
+        assertTrue(dir.absolutePath.contains("super-agent/workspaces"))
+
+        val get = JSONObject(
+            SuperAgentToolCatalog.execute(
+                context, "conv-ws",
+                JSONObject().put("action", "get"),
+            ).content,
+        )
+        // 尚未绑定会话时不可用；绑定后 mission.workspace 应可直接返回。
+        assertEquals("MISSION_NOT_FOUND", get.getString("code"))
+        SuperAgentRepository.bindPendingLaunch(context, "conv-ws", "scope-ws", 30_100L)
+        val bound = JSONObject(
+            SuperAgentToolCatalog.execute(context, "conv-ws", JSONObject().put("action", "get")).content,
+        )
+        assertTrue(bound.getBoolean("ok"))
+        assertEquals(mission.workspacePath, bound.getJSONObject("mission").getString("workspace"))
+    }
 }

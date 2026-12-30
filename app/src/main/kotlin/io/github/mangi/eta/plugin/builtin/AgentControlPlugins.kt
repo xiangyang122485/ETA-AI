@@ -94,8 +94,10 @@ internal object CoreAgentTeamPlugin : EtaPlugin {
                     "dependencies and disjoint write_scopes, launches named subagents in the same round so they run in parallel, " +
                     "then tracks them with agent_team(list). Teammates run agent_team(list) first, claim a ready task with its " +
                     "expected_revision, do the work, then complete it with a concise result; use send_message to report blockers or " +
-                    "findings to lead and inbox to read messages. Respect dependencies and write_scopes; never overwrite another " +
-                    "teammate's files. Keep task updates short and factual, and make the final answer yours.",
+                    "findings to lead and inbox to read messages. Use wait_agent to wait for a named teammate (or all active teammates) " +
+                    "with a bounded timeout instead of busy polling, and interrupt_agent only when a teammate is stuck or its work " +
+                    "is no longer needed; interrupted tasks are released back to pending. Respect dependencies and write_scopes; " +
+                    "never overwrite another teammate's files. Keep task updates short and factual, and make the final answer yours.",
             ),
         )
     }
@@ -131,7 +133,8 @@ internal object CoreSuperAgentPlugin : EtaPlugin {
                     "workers as named subagents in parallel, review their results against evidence, resolve blockers and keep working " +
                     "until the objective is verified. Record the plan with super_agent(action=\"plan\") and progress with progress; " +
                     "only call request_user when a real decision or missing credential blocks you, and call " +
-                    "super_agent(action=\"complete\") with a verified final report. Do not stop at a plan or generic advice.",
+                    "super_agent(action=\"complete\") with a verified final report. super_agent(get) exposes mission.workspace, " +
+                    "an isolated per-mission directory for intermediate files. Do not stop at a plan or generic advice.",
             ),
         )
     }

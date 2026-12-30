@@ -111,4 +111,72 @@ class TeamBoardRepositoryTest {
         assertEquals("conv-persist", snapshot!!.conversationId)
         assertEquals(1, snapshot.board.tasks.size)
     }
+
+    @Test
+    fun invitedRoleIsRegisteredInMembersRoster() {
+        val invited = TeamBoardRepository.inviteAgent(context, scope, "conv-invite", "代码审查员", "reviewer", 10L)
+        assertNotNull(invited)
+        assertEquals("代码审查员", invited!!.name)
+        assertNotNull(TeamBoardRepository.inviteAgent(context, scope, "conv-invite", "代码审查员", "reviewer", 11L))
+        val snapshot = TeamBoardRepository.snapshot(context, scope)
+        assertEquals(1, snapshot!!.invitedAgents.size)
+        assertEquals("reviewer", snapshot.invitedAgents.first().roleId)
+
+        val members = JSONObject(AgentTeamToolCatalog.execute(context, scope, "conv-invite", JSONObject().put("action", "members")).content)
+        val array = members.getJSONArray("members")
+        val entry = (0 until array.length()).map { array.getJSONObject(it) }
+            .firstOrNull { it.optString("role_id") == "reviewer" }
+        assertNotNull(entry)
+        assertEquals("invited", entry!!.getString("status"))
+        assertEquals("invited-role", entry.getString("source"))
+    }
+
+    @Test
+    fun deletedTaskLeavesTombstoneAndWaitInterruptHandleIdleAgents() {
+        AgentTeamToolCatalog.execute(
+            context, scope, "conv-wait",
+            JSONObject().put("action", "create").put("subject", "待删除"),
+        )
+        val deleted = JSONObject(
+            AgentTeamToolCatalog.execute(
+                context, scope, "conv-wait",
+                JSONObject().put("action", "delete").put("task_id", "task-1")
+                    .put("expected_revision", 1).put("reason", "改方案"),
+            ).content,
+        )
+        assertTrue(deleted.getBoolean("ok"))
+        val snapshot = TeamBoardRepository.snapshot(context, scope)
+        assertEquals(0, snapshot!!.board.tasks.size)
+        assertEquals(1, snapshot.board.tombstones.size)
+        assertEquals("改方案", snapshot.board.tombstones.first().reason)
+
+        TeamBoardRepository.inviteAgent(context, scope, "conv-wait", "代码审查员", "reviewer", 10L)
+        val waited = JSONObject(
+            AgentTeamToolCatalog.execute(
+                context, scope, "conv-wait",
+                JSONObject().put("action", "wait_agent").put("name", "代码审查员").put("timeout_ms", 100),
+            ).content,
+        )
+        assertTrue(waited.getBoolean("ok"))
+        assertFalse(waited.getBoolean("timed_out"))
+        assertEquals("代码审查员", waited.getString("agent"))
+
+        val unknown = JSONObject(
+            AgentTeamToolCatalog.execute(
+                context, scope, "conv-wait",
+                JSONObject().put("action", "wait_agent").put("name", "nobody"),
+            ).content,
+        )
+        assertFalse(unknown.getBoolean("ok"))
+        assertEquals("AGENT_NOT_FOUND", unknown.getString("code"))
+
+        val interrupt = JSONObject(
+            AgentTeamToolCatalog.execute(
+                context, scope, "conv-wait",
+                JSONObject().put("action", "interrupt_agent").put("name", "代码审查员"),
+            ).content,
+        )
+        assertFalse(interrupt.getBoolean("ok"))
+        assertEquals("AGENT_NOT_RUNNING", interrupt.getString("code"))
+    }
 }

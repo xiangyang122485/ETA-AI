@@ -516,6 +516,20 @@ internal object SubagentSessionStore {
         return true
     }
 
+    /** Agent Team 的 interrupt_agent：按会话作用域精确中断指定运行中的子代理，不影响同轮其他子代理。 */
+    fun interruptActive(sessionScopeKey: String, subagentId: String): Boolean {
+        val target = synchronized(lock) {
+            activeHandles[composeKey(sessionScopeKey, subagentId)]
+        } ?: return false
+        target.userCancelled.set(true)
+        target.controller.cancel()
+        return true
+    }
+
+    fun isActive(sessionScopeKey: String, subagentId: String): Boolean = synchronized(lock) {
+        activeHandles.containsKey(composeKey(sessionScopeKey, subagentId))
+    }
+
     fun getInMemoryForTest(sessionScopeKey: String, subagentId: String): SessionRecord? = synchronized(lock) {
         memoryBuckets[sessionScopeKey]?.records?.get(subagentId)
     }

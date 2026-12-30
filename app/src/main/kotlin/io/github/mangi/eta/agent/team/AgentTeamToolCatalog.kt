@@ -69,13 +69,16 @@ internal object AgentTeamToolCatalog {
                                                 listOf(
                                                     "create", "update", "claim", "release", "complete",
                                                     "reopen", "delete", "list", "get", "send_message", "inbox", "members",
+                                                    "wait_agent", "interrupt_agent",
                                                 ),
                                             ),
                                         )
                                         .put(
                                             "description",
                                             "create/update/claim/release/complete/reopen/delete mutate tasks; " +
-                                                "list/get/inbox/members read; send_message sends a note to lead or a teammate.",
+                                                "list/get/inbox/members read; send_message sends a note to lead or a teammate; " +
+                                                "wait_agent waits for a named teammate (or all when lead omits name) to finish, bounded by timeout_ms; " +
+                                                "interrupt_agent cancels a running teammate and releases its in-progress tasks back to pending.",
                                         ),
                                 )
                                 .put("task_id", JSONObject().put("type", "string").put("description", "Target task id such as task-1."))
@@ -88,7 +91,10 @@ internal object AgentTeamToolCatalog {
                                 .put("result", JSONObject().put("type", "string").put("description", "Completion report for complete."))
                                 .put("to", JSONObject().put("type", "string").put("description", "Message recipient: lead, a teammate name, or all."))
                                 .put("message", JSONObject().put("type", "string").put("description", "Message body or question."))
-                                .put("limit", JSONObject().put("type", "integer").put("description", "Max inbox messages, default 20.")),
+                                .put("limit", JSONObject().put("type", "integer").put("description", "Max inbox messages, default 20."))
+                                .put("name", JSONObject().put("type", "string").put("description", "Teammate name / subagent id for wait_agent or interrupt_agent; omit name in wait_agent as lead to wait for all active teammates."))
+                                .put("timeout_ms", JSONObject().put("type", "integer").put("description", "wait_agent timeout in milliseconds, default 20000, max 60000."))
+                                .put("reason", JSONObject().put("type", "string").put("description", "Optional reason when deleting a task (kept in tombstone).")),
                         )
                         .put("required", JSONArray(listOf("action"))),
                 ),
@@ -124,6 +130,8 @@ internal object AgentTeamToolCatalog {
             }
             "inbox" -> inboxJson(context, scopeKey, member, arguments.optInt("limit", 20))
             "members" -> membersJson(context, scopeKey, conversationId)
+            "wait_agent" -> waitAgentJson(context, scopeKey, member, arguments)
+            "interrupt_agent" -> interruptAgentJson(context, scopeKey, arguments, now)
             else -> error("UNKNOWN_ACTION", "未知的 agent_team 动作：$action")
         }
     }
@@ -233,6 +241,118 @@ internal object AgentTeamToolCatalog {
         return AgentModelClient.ToolResult(json.toString())
     }
 
+    private fun targetAgentName(arguments: JSONObject): String =
+        arguments.optString("name").ifBlank { arguments.optString("agent") }.trim().take(64)
+
+    private fun activeSubagentIds(scopeKey: String, target: String = ""): List<String> = runCatching {
+        SubagentSessionStore.activeSummaries()
+            .filter { it.sessionScopeKey == scopeKey && (target.isEmpty() || it.subagentId == target) }
+            .map { it.subagentId }
+    }.getOrDefault(emptyList())
+
+    private fun waitAgentJson(
+        context: Context,
+        scopeKey: String,
+        member: String,
+        arguments: JSONObject,
+    ): AgentModelClient.ToolResult {
+        val target = targetAgentName(arguments)
+        if (target == "lead") return error("TARGET_IS_LEAD", "wait_agent 用于等待 teammate；lead 不需要等待自己。")
+        if (target.isEmpty() && member != "lead") {
+            return error("NAME_REQUIRED", "teammate 使用 wait_agent 需要填写 name。")
+        }
+        if (target.isNotEmpty()) {
+            val snapshot = TeamBoardRepository.snapshot(context, scopeKey)
+            val known = activeSubagentIds(scopeKey, target).isNotEmpty() ||
+                snapshot?.invitedAgents?.any { it.name == target } == true ||
+                snapshot?.board?.tasks?.any { it.owner == target } == true
+            if (!known) {
+                return error("AGENT_NOT_FOUND", "当前团队没有名为 $target 的成员；先用 members 查看成员名册。")
+            }
+        }
+        val timeoutMs = arguments.optLong("timeout_ms", 20_000L).coerceIn(100L, 60_000L)
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + timeoutMs
+        var timedOut = false
+        while (true) {
+            if (activeSubagentIds(scopeKey, target).isEmpty()) break
+            val nowMs = System.currentTimeMillis()
+            if (nowMs >= deadline) {
+                timedOut = true
+                break
+            }
+            try {
+                Thread.sleep(minOf(120L, deadline - nowMs).coerceAtLeast(1L))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+        }
+        val stillActive = activeSubagentIds(scopeKey, target)
+        val board = TeamBoardRepository.snapshot(context, scopeKey)?.board
+        val inProgressTasks = board?.tasks.orEmpty()
+            .filter { it.status == TeamTaskStatus.IN_PROGRESS && (target.isEmpty() || it.owner == target) }
+            .map { it.id }
+        val json = JSONObject()
+            .put("ok", true)
+            .put("scope", "team")
+            .put("agent", target.ifEmpty { "all" })
+            .put("timed_out", timedOut)
+            .put("waited_ms", System.currentTimeMillis() - startedAt)
+            .put("active", JSONArray(stillActive))
+            .put("in_progress_tasks", JSONArray(inProgressTasks))
+            .put(
+                "message",
+                if (timedOut) {
+                    "等待超时：${stillActive.joinToString()} 仍在运行，可继续工作或稍后再 wait_agent。"
+                } else {
+                    "目标已空闲，可以读取其任务结果或 inbox 消息。"
+                },
+            )
+        return AgentModelClient.ToolResult(json.toString())
+    }
+
+    private fun interruptAgentJson(
+        context: Context,
+        scopeKey: String,
+        arguments: JSONObject,
+        now: Long,
+    ): AgentModelClient.ToolResult {
+        val target = targetAgentName(arguments)
+        if (target.isEmpty()) return error("NAME_REQUIRED", "interrupt_agent 需要填写要中断的 teammate 名称。")
+        if (target == "lead") return error("TARGET_IS_LEAD", "不能中断 lead。")
+        val interrupted = runCatching { SubagentSessionStore.interruptActive(scopeKey, target) }.getOrDefault(false)
+        if (!interrupted) {
+            return AgentModelClient.ToolResult(
+                JSONObject()
+                    .put("ok", false)
+                    .put("scope", "team")
+                    .put("code", "AGENT_NOT_RUNNING")
+                    .put("message", "当前没有名为 $target 的运行中 teammate；可用 members 查看状态。")
+                    .put("active", JSONArray(activeSubagentIds(scopeKey)))
+                    .toString(),
+            )
+        }
+        val released = TeamBoardRepository.releaseOwnedBy(context, scopeKey, target, now)
+        return AgentModelClient.ToolResult(
+            JSONObject()
+                .put("ok", true)
+                .put("scope", "team")
+                .put("agent", target)
+                .put("interrupted", true)
+                .put("released_tasks", JSONArray(released.map { it.id }))
+                .put(
+                    "message",
+                    "已中断 $target" + if (released.isNotEmpty()) {
+                        "；已把它名下的进行中任务 ${released.joinToString { it.id }} 释放回待认领。"
+                    } else {
+                        "。"
+                    },
+                )
+                .toString(),
+        )
+    }
+
     private fun resultJson(result: TeamActionResult): AgentModelClient.ToolResult {
         val json = JSONObject()
             .put("ok", result.ok)
@@ -274,6 +394,7 @@ internal object AgentTeamToolCatalog {
         .put("pending", board.tasks.count { it.status == TeamTaskStatus.PENDING })
         .put("in_progress", board.tasks.count { it.status == TeamTaskStatus.IN_PROGRESS })
         .put("completed", board.tasks.count { it.status == TeamTaskStatus.COMPLETED })
+        .put("tombstones", board.tombstones.size)
 
     private fun error(code: String, message: String): AgentModelClient.ToolResult =
         AgentModelClient.ToolResult(

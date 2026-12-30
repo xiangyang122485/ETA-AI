@@ -129,4 +129,38 @@ class TeamTaskBoardTest {
         assertEquals("FORBIDDEN", workerDelete.second.code)
         assertNotNull(board.task("task-1"))
     }
+
+    @Test
+    fun deleteKeepsTombstoneAndNeverReusesTaskId() {
+        var board = TeamTaskBoard()
+        board = board.create("A", "", emptyList(), emptyList(), "lead", "lead", 1L).first
+        val deleted = board.delete("task-1", 1L, "lead", 2L, "不再需要")
+        assertTrue(deleted.second.ok)
+        assertNull(deleted.first.task("task-1"))
+        assertEquals(1, deleted.first.tombstones.size)
+        assertEquals("不再需要", deleted.first.tombstones.first().reason)
+
+        val created = deleted.first.create("B", "", emptyList(), emptyList(), null, "lead", 3L)
+        assertTrue(created.second.ok)
+        assertEquals("task-2", created.second.task!!.id)
+        assertEquals(1, created.first.tombstones.size)
+    }
+
+    @Test
+    fun taskLimitAndReleaseOwnedByWork() {
+        var board = TeamTaskBoard()
+        repeat(TeamTaskBoard.MAX_TASKS) { index ->
+            board = board.create("任务$index", "", emptyList(), emptyList(), null, "lead", index.toLong()).first
+        }
+        val overflow = board.create("超出", "", emptyList(), emptyList(), null, "lead", 99L)
+        assertFalse(overflow.second.ok)
+        assertEquals("TASK_LIMIT_REACHED", overflow.second.code)
+
+        board = board.claim("task-1", 1L, "worker-a", 100L).first
+        val (next, released) = board.releaseOwnedBy("worker-a", 101L)
+        assertEquals(listOf("task-1"), released.map { it.id })
+        assertEquals(TeamTaskStatus.PENDING, next.task("task-1")!!.status)
+        assertNull(next.task("task-1")!!.owner)
+        assertEquals(3L, next.task("task-1")!!.revision)
+    }
 }

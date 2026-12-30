@@ -37,6 +37,7 @@ data class SuperAgentMission(
     val report: String = "",
     val question: String = "",
     val pendingLaunch: Boolean = false,
+    val workspacePath: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
 )
@@ -66,12 +67,14 @@ internal object SuperAgentRepository {
         val cleanObjective = objective.trim().take(MAX_TEXT_CHARS)
         if (cleanObjective.isEmpty()) return null
         val cleanTitle = title.trim().take(80).ifEmpty { cleanObjective.lineSequence().first().take(28) }
+        val missionId = "sa-${UUID.randomUUID().toString().take(8)}"
         val mission = SuperAgentMission(
-            id = "sa-${UUID.randomUUID().toString().take(8)}",
+            id = missionId,
             title = cleanTitle,
             objective = cleanObjective,
             status = SuperAgentStatus.PLANNING,
             pendingLaunch = true,
+            workspacePath = workspaceDir(context, missionId).absolutePath,
             createdAt = now,
             updatedAt = now,
         )
@@ -122,14 +125,16 @@ internal object SuperAgentRepository {
             ensureLoaded(context)
             val cleanObjective = objective.trim().take(MAX_TEXT_CHARS)
                 .ifEmpty { "当前会话由 Super Agent 持续统筹，等待用户给出具体目标并分派团队推进。" }
+            val missionId = "sa-${UUID.randomUUID().toString().take(8)}"
             val mission = SuperAgentMission(
-                id = "sa-${UUID.randomUUID().toString().take(8)}",
+                id = missionId,
                 title = cleanObjective.lineSequence().first().take(28),
                 objective = cleanObjective,
                 status = SuperAgentStatus.RUNNING,
                 conversationId = conversationId,
                 scopeKey = scopeKey,
                 pendingLaunch = false,
+                workspacePath = workspaceDir(context, missionId).absolutePath,
                 createdAt = now,
                 updatedAt = now,
             )
@@ -263,6 +268,9 @@ internal object SuperAgentRepository {
                         report = item.optString("report"),
                         question = item.optString("question"),
                         pendingLaunch = item.optBoolean("pending_launch", false),
+                        workspacePath = item.optString("workspace_path").ifBlank {
+                            workspaceDir(appContext, id).absolutePath
+                        },
                         createdAt = item.optLong("created_at"),
                         updatedAt = item.optLong("updated_at"),
                     ),
@@ -291,6 +299,9 @@ internal object SuperAgentRepository {
                         .put("report", mission.report)
                         .put("question", mission.question)
                         .put("pending_launch", mission.pendingLaunch)
+                        .put("workspace_path", mission.workspacePath.ifBlank {
+                            workspaceDir(context.applicationContext, mission.id).absolutePath
+                        })
                         .put("created_at", mission.createdAt)
                         .put("updated_at", mission.updatedAt),
                 )
@@ -305,6 +316,13 @@ internal object SuperAgentRepository {
         }.onFailure { throwable ->
             AndroidAgentLogger.warn("Super Agent missions persist failed: type=${throwable.safeLogType()}")
         }
+    }
+
+    /** 每个 Super Agent 任务一个隔离工作目录，供 worker 落中间产物；不启动任何额外进程。 */
+    fun workspaceDir(context: Context, missionId: String): File {
+        val dir = File(context.applicationContext.filesDir, "super-agent/workspaces/${missionId.take(64)}")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
     }
 
     private fun missionFile(context: Context): File = File(context.filesDir, "super-agent/missions.json")

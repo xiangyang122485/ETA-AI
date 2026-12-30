@@ -130,6 +130,9 @@ internal object SuperAgentToolCatalog {
                 .put("plan", mission.planSummary)
                 .put("report", mission.report)
                 .put("question", mission.question)
+                .put("workspace", mission.workspacePath.ifBlank {
+                    SuperAgentRepository.workspaceDir(context, mission.id).absolutePath
+                })
                 .put("updated_at", mission.updatedAt))
             .put("team", JSONObject()
                 .put("pending", board?.tasks?.count { it.status == TeamTaskStatus.PENDING } ?: 0)
