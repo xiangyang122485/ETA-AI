@@ -339,7 +339,7 @@ class EtapMarketplaceRemoteClient(
         val packageName = match.groupValues[1]
         val versionHint = match.groupValues[2].takeIf(String::isNotEmpty)
         val encoded = if (packageName.startsWith("@")) "%40" + packageName.drop(1).replace("/", "%2f") else packageName
-        val metadata = JSONObject(fetchBytes("https://registry.npmjs.org/$encoded", 2 * 1024 * 1024L).toString(Charsets.UTF_8))
+        val metadata = fetchNpmMetadata(encoded)
         require(metadata.optString("name") == packageName) { "ETAP_NPM_PACKAGE_MISMATCH" }
         val version = versionHint ?: metadata.optJSONObject("dist-tags")?.optString("latest")?.takeIf(String::isNotBlank)
             ?: error("ETAP_NPM_LATEST_VERSION_MISSING")
@@ -347,9 +347,44 @@ class EtapMarketplaceRemoteClient(
         val dist = entry.optJSONObject("dist") ?: error("ETAP_NPM_DIST_MISSING")
         val tarballUrl = dist.optString("tarball").takeIf(String::isNotBlank) ?: error("ETAP_NPM_TARBALL_MISSING")
         val integrity = dist.optString("integrity").takeIf(String::isNotBlank) ?: error("ETAP_NPM_INTEGRITY_MISSING")
-        val tarball = fetchBytes(tarballUrl, DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)
-        requireNpmIntegrity(tarball, integrity)
+        val tarball = fetchNpmTarball(tarballUrl, integrity)
         return extractUniqueEtapFromTarGzip(tarball) ?: tarball
+    }
+
+    private suspend fun fetchNpmMetadata(encodedPackage: String): JSONObject {
+        val official = "https://registry.npmjs.org/$encodedPackage"
+        val mirror = "https://registry.npmmirror.com/$encodedPackage"
+        val candidates = if (GitHubDownloadMirror.isEnabled()) listOf(mirror, official) else listOf(official, mirror)
+        var lastFailure: Throwable? = null
+        for (url in candidates) {
+            try {
+                return JSONObject(fetchBytes(url, 4 * 1024 * 1024L).toString(Charsets.UTF_8))
+            } catch (failure: Throwable) {
+                if (failure is CancellationException) throw failure
+                lastFailure = failure
+            }
+        }
+        throw lastFailure ?: EtapMarketplaceDownloadException("ETAP_NPM_REGISTRY_UNAVAILABLE")
+    }
+
+    private suspend fun fetchNpmTarball(tarballUrl: String, integrity: String): ByteArray {
+        val mirrored = tarballUrl
+            .replace("https://registry.npmjs.org/", "https://registry.npmmirror.com/")
+            .replace("http://registry.npmjs.org/", "https://registry.npmmirror.com/")
+        val candidates = (if (GitHubDownloadMirror.isEnabled()) listOf(mirrored, tarballUrl) else listOf(tarballUrl, mirrored))
+            .distinct()
+        var lastFailure: Throwable? = null
+        for (url in candidates) {
+            try {
+                val bytes = fetchBytes(url, DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)
+                requireNpmIntegrity(bytes, integrity)
+                return bytes
+            } catch (failure: Throwable) {
+                if (failure is CancellationException) throw failure
+                lastFailure = failure
+            }
+        }
+        throw lastFailure ?: EtapMarketplaceDownloadException("ETAP_NPM_TARBALL_DOWNLOAD_FAILED")
     }
 
     private fun extractUniqueEtapFromTarGzip(bytes: ByteArray): ByteArray? {
@@ -362,11 +397,13 @@ class EtapMarketplaceRemoteClient(
                 val name = header.copyOfRange(0, 100).toString(Charsets.UTF_8).trimEnd('\u0000')
                 val size = parseTarSize(header, 124)
                 val type = header[156].toInt().toChar()
-                require(type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
+                val metadataHeader = type == 'x' || type == 'g' || type == 'L' || type == 'K'
+                require(metadataHeader || type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
                 require(size in 0..(DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
                 require(type != '5' || size == 0L) { "ETAP_NPM_ENTRY_INVALID" }
-                val isEntry = name == "package/eta.etap" || name == "eta.etap"
-                if (type != '5' && isEntry) matches += readExact(input, size.toInt()) else skipExact(input, size)
+                val isEntry = type == '\u0000' || type == '0'
+                val file = isEntry && (name == "package/eta.etap" || name == "eta.etap")
+                if (file) matches += readExact(input, size.toInt()) else skipExact(input, size)
                 skipExact(input, (512 - (size % 512)) % 512)
             }
         }
@@ -447,10 +484,11 @@ class EtapMarketplaceRemoteClient(
                 val name = header.copyOfRange(0, 100).toString(Charsets.UTF_8).trimEnd('\u0000')
                 val size = parseTarSize(header, 124)
                 val type = header[156].toInt().toChar()
-                require(type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
+                val metadataHeader = type == 'x' || type == 'g' || type == 'L' || type == 'K'
+                require(metadataHeader || type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
                 require(size in 0..(DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
                 require(type != '5' || size == 0L) { "ETAP_NPM_ENTRY_INVALID" }
-                val data = if (type != '5' && name == entryPath) readExact(input, size.toInt()) else null
+                val data = if ((type == '\u0000' || type == '0') && name == entryPath) readExact(input, size.toInt()) else null
                 if (data != null) {
                     require(found == null) { "ETAP_NPM_ENTRY_DUPLICATE" }
                     found = data
@@ -513,7 +551,12 @@ class EtapMarketplaceRemoteClient(
     }
 
     private fun parseTarSize(header: ByteArray, offset: Int): Long {
-        val text = header.copyOfRange(offset, offset + 12).toString(Charsets.US_ASCII).trim().trimStart('0').ifEmpty { "0" }
+        // 不同 npm 打包器会用 NUL 或空格补齐 tar 头里的八进制 size 字段；两者都要剥掉。
+        // 之前只 trim() 空白，带尾随 NUL 的合法 tarball 会被误判成 ETAP_NPM_TARBALL_INVALID。
+        val text = header.copyOfRange(offset, offset + 12).toString(Charsets.US_ASCII)
+            .trim { it == ' ' || it == '\u0000' || it.isWhitespace() }
+            .trimStart('0')
+            .ifEmpty { "0" }
         require(text.all { it in '0'..'7' }) { "ETAP_NPM_TARBALL_INVALID" }
         return text.toLong(8)
     }

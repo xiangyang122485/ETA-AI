@@ -5,6 +5,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -596,10 +597,22 @@ class DshGoMarketClient(
     ): DshGoMarketCatalog {
         val cached = readCache("community-${source.id}", null, refresh)
         if (cached != null) return DshGoMarketParser.parseCommunity(cached.first, source.id)
+        val orderedUrls = if (GitHubDownloadMirror.isEnabled()) {
+            source.urls.sortedBy { if (it.contains("jsdelivr.net", ignoreCase = true)) 0 else 1 }
+        } else {
+            source.urls
+        }
         var lastFailure: Throwable? = null
-        for (url in source.urls) {
+        for ((index, url) in orderedUrls.withIndex()) {
             try {
-                val raw = remote.fetchPublicBytes(url, MAX_MARKET_BYTES).toString(Charsets.UTF_8)
+                val bytes = if (index < orderedUrls.lastIndex) {
+                    // 镜像回退不能让第一个直连地址卡满 180 秒；中间候选最多等 25 秒就切换。
+                    withTimeoutOrNull(25_000L) { remote.fetchPublicBytes(url, MAX_MARKET_BYTES) }
+                        ?: throw EtapMarketplaceDownloadException("REGISTRY_TIMEOUT")
+                } else {
+                    remote.fetchPublicBytes(url, MAX_MARKET_BYTES)
+                }
+                val raw = bytes.toString(Charsets.UTF_8)
                 val catalog = DshGoMarketParser.parseCommunity(raw, source.id)
                 writeCache("community-${source.id}", raw)
                 return catalog

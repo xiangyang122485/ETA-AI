@@ -526,9 +526,18 @@ internal object AgentModelClient {
             toolBatchPreflight = toolBatchPreflight,
             sanitizeRevokedPluginSkillResults = ::discardRevokedPluginSkillReads,
             pluginToolIsCurrent = { name ->
-                runPluginBindings[name]?.let { binding ->
+                val cached = runPluginBindings[name]
+                val binding = if (cached != null &&
+                    io.github.mangi.eta.agent.model.AgentPluginPolicyAccess.isCurrentAgentToolBinding(cached)
+                ) {
+                    cached
+                } else {
+                    // 用户可能在运行中重新启用了刚崩溃停用的插件；按当前激活代际重新绑定，
+                    // 不要因为旧绑定代际过期就把新一轮可用工具当成已停用。
+                    io.github.mangi.eta.plugin.EtaKernel.agentToolBindings().firstOrNull { it.modelName == name }
+                }
+                binding != null &&
                     io.github.mangi.eta.agent.model.AgentPluginPolicyAccess.isCurrentAgentToolBinding(binding)
-                } ?: false
             },
             explicitContextReference = explicitContextReference,
             contextReferenceAccess = contextReferenceAccess,

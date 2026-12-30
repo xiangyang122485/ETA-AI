@@ -1156,11 +1156,11 @@ private fun AgentPresetChip(
                     val surfaceRevision by (EtaKernel.pluginHost()?.surfaceRevision ?: flowOf(0L))
                         .collectAsStateWithLifecycle(initialValue = 0L)
                     val presets = remember(surfaceRevision) { AgentPresetCatalog.all() }
+                    // GlassPopupSurface 外层已经带滚动容器，这里不能再套 verticalScroll：
+                    // 嵌套滚动会收到无限高度约束并在打开 Agent 预设弹层时直接崩溃。
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 300.dp)
-                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {

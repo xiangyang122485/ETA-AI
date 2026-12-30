@@ -39,6 +39,9 @@ object GitHubDownloadMirror {
         return enabled
     }
 
+    /** 进程内初始化后的当前开关，离线请求客户端不必每次都带 Context。 */
+    fun isEnabled(): Boolean = enabled
+
     fun currentPrefixes(context: Context): List<String> {
         initializeIfNeeded(context)
         return prefixes

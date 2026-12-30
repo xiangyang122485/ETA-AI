@@ -69,7 +69,7 @@ internal object IsolatedV8Protocol {
     const val HOST_CALL_RESULT_JSON = "host_call_result_json"
 
     const val EXECUTION_LIMIT_MS = 30_000L
-    const val PROCESS_RETIRE_MS = 1_000L
+    const val PROCESS_RETIRE_MS = 10_000L
     const val HOST_CALL_TIMEOUT_MS = 15_000L
     const val TTS_ACK_TIMEOUT_MS = 15_000L
     const val MAX_HOST_CALLS_PER_EXECUTION = 32
@@ -585,6 +585,33 @@ internal object IsolatedV8Runner {
         hostCallHandler: ((String, String) -> String)? = null,
         modules: Map<String, String> = emptyMap(),
     ): String {
+        var lastFailure: PluginException? = null
+        for (attempt in 0 until 2) {
+            try {
+                return evaluateOnce(context, pluginId, generation, script, argumentsJson, isCancelled, hostCallHandler, modules)
+            } catch (failure: PluginException) {
+                // 隔离进程可能被系统回收/回收竞争打断：换一个隔离实例重试一次，
+                // 不把这种瞬时基础设施失败记成插件崩溃而直接停用插件。
+                if (attempt == 0 && failure.code in setOf("SERVICE_DIED", "SERVICE_UNAVAILABLE") && !isCancelled()) {
+                    lastFailure = failure
+                } else {
+                    throw failure
+                }
+            }
+        }
+        throw lastFailure ?: PluginException("SERVICE_DIED", "isolated V8 service unavailable")
+    }
+
+    private fun evaluateOnce(
+        context: Context,
+        pluginId: String,
+        generation: Long,
+        script: String,
+        argumentsJson: String,
+        isCancelled: () -> Boolean = { false },
+        hostCallHandler: ((String, String) -> String)? = null,
+        modules: Map<String, String> = emptyMap(),
+    ): String {
         check(Looper.myLooper() != Looper.getMainLooper()) { "V8 execution must not block the main thread" }
         require(Regex("^[a-z0-9][a-z0-9._-]{1,63}$").matches(pluginId))
         val scriptBytes = script.toByteArray(Charsets.UTF_8)
@@ -756,7 +783,7 @@ internal object IsolatedV8Runner {
                 context.mainExecutor,
                 connection,
             )
-            check(bound) { "ISOLATED_SERVICE_BIND_FAILED" }
+            if (!bound) throw PluginException("SERVICE_UNAVAILABLE", "ISOLATED_SERVICE_BIND_FAILED")
             val deadline = System.nanoTime() +
                 TimeUnit.MILLISECONDS.toNanos(IsolatedV8Protocol.EXECUTION_LIMIT_MS + 5_000L)
             while (!completed.await(100L, TimeUnit.MILLISECONDS)) {

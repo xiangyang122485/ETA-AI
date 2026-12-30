@@ -849,7 +849,11 @@ internal fun PluginSettingsScreen(
                     raw.startsWith("github:") || raw.startsWith("git+") || raw.startsWith("ssh://") ||
                     Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw) ||
                     raw.startsWith("npm:") || raw.startsWith("npm+") -> raw
-                else -> "npm:$raw"
+                else -> {
+                    // 展示名常被用户写成 "DSH Market-Pro" 这类带空格/大写形式；npm 包名规范为小写连字符。
+                    val npmName = raw.lowercase().replace(Regex("\\s+"), "-")
+                    "npm:$npmName"
+                }
             }
 
             val result = withContext(Dispatchers.IO) {
@@ -1923,7 +1927,7 @@ internal fun PluginSettingsScreen(
                 EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
                     EtaSwitchPreference(
                         title = "启用下载加速",
-                        summary = "GitHub 仓库、GitHub 直链和 GitHub 索引优先走加速前缀，失败后自动回退直连",
+                        summary = "GitHub 与 npm 自动优先走加速/国内镜像，DSH Market Pro 优先 jsDelivr，失败自动回退直连",
                         checked = mirrorEnabled,
                         onCheckedChange = { enabled ->
                             GitHubDownloadMirror.setEnabled(context, enabled)

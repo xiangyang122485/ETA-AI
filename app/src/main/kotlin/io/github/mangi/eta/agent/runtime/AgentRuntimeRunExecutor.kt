@@ -517,8 +517,17 @@ internal class AgentRuntimeRunExecutor(
                 }
                 return false
             }
-            fun pluginToolBinding(name: String): EtaKernel.AgentToolBinding? =
-                pluginToolsByName[name]?.takeIf { pluginToolExposed(name) }
+            fun pluginToolBinding(name: String): EtaKernel.AgentToolBinding? {
+                if (!pluginToolExposed(name)) return null
+                val cached = pluginToolsByName[name]
+                if (cached != null && EtaKernel.isAgentToolAuthorized(cached)) return cached
+                // 运行中重新启用了插件时刷新绑定，避免继续拿旧代际把工具结果丢弃。
+                val refreshed = EtaKernel.agentToolBindings().firstOrNull {
+                    it.modelName == name && EtaKernel.isAgentToolAuthorized(it)
+                } ?: return cached?.takeIf { EtaKernel.isAgentToolAuthorized(it) }
+                pluginToolsByName[name] = refreshed
+                return refreshed
+            }
             fun pluginToolAllowed(binding: EtaKernel.AgentToolBinding): Boolean {
                 val required = binding.contribution.requiredCapabilities
                 val permissions = currentPermissions()

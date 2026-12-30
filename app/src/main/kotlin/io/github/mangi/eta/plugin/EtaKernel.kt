@@ -848,7 +848,10 @@ internal object EtaKernel {
             AgentModelClient.ToolResult(content = content)
         } catch (failure: Throwable) {
             if (failure is AgentRunCancelledException) throw failure
-            if (failure is PluginException && failure.code in setOf("PLUGIN_DISABLED", "CAPABILITY_DENIED", "RUNTIME_UNAVAILABLE")) {
+            if (failure is PluginException && failure.code in setOf(
+                    "PLUGIN_DISABLED", "CAPABILITY_DENIED", "RUNTIME_UNAVAILABLE",
+                    "SERVICE_DIED", "SERVICE_UNAVAILABLE",
+                )) {
                 return AgentModelClient.ToolResult(
                     content = JSONObject().put("ok", false).put("code", failure.code).toString(),
                 )
