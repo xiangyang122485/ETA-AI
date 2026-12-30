@@ -231,7 +231,10 @@ internal object SuperAgentRepository {
     fun delete(context: Context, missionId: String) {
         synchronized(lock) {
             ensureLoaded(context)
-            if (missions.removeAll { it.id == missionId }) persistLocked(context)
+            if (missions.removeAll { it.id == missionId }) {
+                persistLocked(context)
+                SuperAgentWorkItemRepository.deleteMission(context, missionId)
+            }
         }
     }
 

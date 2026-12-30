@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.team
 
 import android.app.Application
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -160,5 +161,84 @@ class SuperAgentRepositoryTest {
         }
         assertFalse(disabled.getBoolean("ok"))
         assertEquals("SUPER_AGENT_DISABLED", disabled.getString("code"))
+    }
+
+    @Test
+    fun workItemInboxImportsPlansAndTracksCompletion() {
+        SuperAgentRepository.ensureForConversation(context, "conv-wi", "scope-wi", "处理多源工作项", 50_000L)
+
+        val added = JSONObject(
+            SuperAgentToolCatalog.execute(
+                context, "conv-wi",
+                JSONObject().put("action", "add_work_item")
+                    .put("source", "manual")
+                    .put("title", "修复登录超时")
+                    .put("body", "复现步骤：弱网下登录超时"),
+            ).content,
+        )
+        assertTrue(added.getBoolean("ok"))
+        val itemId = added.getJSONObject("item").getString("id")
+        assertEquals("queued", added.getJSONObject("item").getString("status"))
+
+        val imported = JSONObject(
+            SuperAgentToolCatalog.execute(
+                context, "conv-wi",
+                JSONObject().put("action", "import_work_items")
+                    .put("urls", JSONArray(listOf("https://example.feishu.cn/docx/abc123")))
+                    .put(
+                        "items",
+                        JSONArray().put(
+                            JSONObject().put("source", "feishu")
+                                .put("title", "飞书需求：补充权限说明")
+                                .put("body", "来自飞书任务"),
+                        ),
+                    ),
+            ).content,
+        )
+        assertTrue(imported.getBoolean("ok"))
+        assertEquals(2, imported.getInt("processed"))
+        assertEquals(2, imported.getJSONArray("items").length())
+        assertTrue(imported.getJSONArray("items").toString().contains("飞书"))
+
+        val listed = JSONObject(
+            SuperAgentToolCatalog.execute(context, "conv-wi", JSONObject().put("action", "list_work_items")).content,
+        )
+        assertEquals(3, listed.getJSONObject("counts").getInt("queued"))
+
+        val planned = JSONObject(
+            SuperAgentToolCatalog.execute(
+                context, "conv-wi",
+                JSONObject().put("action", "plan_work_items").put("item_id", itemId),
+            ).content,
+        )
+        assertTrue(planned.getBoolean("ok"))
+        assertEquals(1, planned.getInt("planned"))
+        val taskId = planned.getJSONArray("tasks").getJSONObject(0).getString("task_id")
+        assertEquals("task-1", taskId)
+
+        val snapshot = TeamBoardRepository.snapshot(context, "scope-wi")
+        assertEquals("修复登录超时", snapshot!!.board.task(taskId)!!.subject)
+
+        val completed = JSONObject(
+            SuperAgentToolCatalog.execute(
+                context, "conv-wi",
+                JSONObject().put("action", "update_work_item")
+                    .put("item_id", itemId).put("status", "completed"),
+            ).content,
+        )
+        assertTrue(completed.getBoolean("ok"))
+        assertEquals("completed", completed.getJSONObject("item").getString("status"))
+
+        SuperAgentToolCatalog.execute(
+            context, "conv-wi",
+            JSONObject().put("action", "request_user").put("question", "是否合并？"),
+        )
+        val get = JSONObject(
+            SuperAgentToolCatalog.execute(context, "conv-wi", JSONObject().put("action", "get")).content,
+        )
+        assertTrue(get.getJSONObject("mission").getBoolean("pending_approval"))
+        assertEquals(0, get.getJSONObject("work_item_counts").getInt("planned"))
+        assertEquals(1, get.getJSONObject("work_item_counts").getInt("completed"))
+        assertEquals(3, get.getJSONArray("work_items").length())
     }
 }

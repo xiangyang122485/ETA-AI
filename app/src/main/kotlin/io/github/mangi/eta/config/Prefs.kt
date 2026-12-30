@@ -54,6 +54,7 @@ internal object Prefs {
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
         /** 智能体团队模式：开启后主代理获得共享任务板与团队协作工具。 */
         const val AGENT_TEAM_MODE = "agent_team_mode"
+        const val GITHUB_WORK_SOURCE_TOKEN = "github_work_source_token"
         const val AGENT_VIRTUAL_DISPLAY_ENABLED = "agent_virtual_display_enabled"
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
 

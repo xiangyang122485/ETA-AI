@@ -159,7 +159,10 @@ internal object CoreSuperAgentPlugin : EtaPlugin {
                     "until the objective is verified. Record the plan with super_agent(action=\"plan\") and progress with progress; " +
                     "only call request_user when a real decision or missing credential blocks you, and call " +
                     "super_agent(action=\"complete\") with a verified final report. super_agent(get) exposes mission.workspace, " +
-                    "an isolated per-mission directory for intermediate files. Do not stop at a plan or generic advice.",
+                    "an isolated per-mission directory for intermediate files. For multi-source tasks use " +
+                    "super_agent(action=\"add_work_item\") or import_work_items to ingest GitHub issue/PR links " +
+                    "(public REST, optional token), Feishu links or manual items, then plan_work_items to materialize " +
+                    "queued items as agent_team tasks and update_work_item to close them. Do not stop at a plan or generic advice.",
             ),
         )
     }
