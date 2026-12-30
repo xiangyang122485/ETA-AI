@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.components.pane.LocalDeleteParticleController
 import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
@@ -217,6 +218,13 @@ internal fun ChatMessageItem(
     onSelectReplyCandidate: (String, Int) -> Unit = { _, _ -> },
     onEditGeneratedImage: ((String) -> Unit)? = null,
 ) {
+    val deleteController = LocalDeleteParticleController.current
+    // 记录这条消息在窗口中的真实位置，删除星尘从这条消息卡片本身开始。
+    val anchoredModifier = modifier.onGloballyPositioned { coordinates ->
+        if (coordinates.size.width > 0 && coordinates.size.height > 0) {
+            deleteController.registerAnchor("message:${message.id}", coordinates.boundsInWindow())
+        }
+    }
     when (message) {
         is UserMessageUi -> UserMessageBubble(
             message = message,
@@ -225,7 +233,7 @@ internal fun ChatMessageItem(
             isEditing = isEditing,
             onEdit = { onEditMessage(message.id) },
             onDelete = { onDeleteMessage(message.id) },
-            modifier = modifier,
+            modifier = anchoredModifier,
         )
         is AgentMessageUi -> AgentMessageBlock(
             message = message,
@@ -241,40 +249,40 @@ internal fun ChatMessageItem(
             onRegenerate = { onRegenerateMessage(message.id) },
             onEdit = { onEditMessage(message.id) },
             onSelectCandidate = { onSelectReplyCandidate(message.id, it) },
-            modifier = modifier,
+            modifier = anchoredModifier,
         )
         is SystemNoticeMessageUi -> if (message.code == SystemNoticeCode.ContextCompaction) {
             ContextCompactionMarker(
                 message = message,
                 summary = contextSummary,
-                modifier = modifier,
+                modifier = anchoredModifier,
             )
         } else {
-            SystemNoticeRow(message = message, modifier = modifier)
+            SystemNoticeRow(message = message, modifier = anchoredModifier)
         }
         is ThinkingMessageUi -> ThinkingRow(
             message = message,
             retainedStreamingState = retainedStreamingState,
-            modifier = modifier,
+            modifier = anchoredModifier,
             compact = compact,
         )
-        is RunTraceMessageUi -> RunTraceRow(message = message, onClick = onRunTraceClick, modifier = modifier)
+        is RunTraceMessageUi -> RunTraceRow(message = message, onClick = onRunTraceClick, modifier = anchoredModifier)
         is ToolActivityMessageUi -> when (message.toolName) {
             ImageGenToolCatalog.TOOL_NAME -> GeneratedImageMessageCard(
                 message = message,
                 assistantOverlay = assistantOverlay,
                 onEditImage = onEditGeneratedImage,
-                modifier = modifier,
+                modifier = anchoredModifier,
             )
             VideoGenToolCatalog.TOOL_NAME -> GeneratedVideoMessageCard(
                 message = message,
                 assistantOverlay = assistantOverlay,
-                modifier = modifier,
+                modifier = anchoredModifier,
             )
             AudioGenToolCatalog.TOOL_NAME -> GeneratedAudioMessageCard(
                 message = message,
                 assistantOverlay = assistantOverlay,
-                modifier = modifier,
+                modifier = anchoredModifier,
             )
             else -> {
                 val mediaKind = remember(message.command) {
@@ -285,30 +293,30 @@ internal fun ChatMessageItem(
                         message = message,
                         assistantOverlay = assistantOverlay,
                         onEditImage = onEditGeneratedImage,
-                        modifier = modifier,
+                        modifier = anchoredModifier,
                     )
                     "video" -> GeneratedVideoMessageCard(
                         message = message,
                         assistantOverlay = assistantOverlay,
-                        modifier = modifier,
+                        modifier = anchoredModifier,
                     )
                     "audio" -> GeneratedAudioMessageCard(
                         message = message,
                         assistantOverlay = assistantOverlay,
-                        modifier = modifier,
+                        modifier = anchoredModifier,
                     )
                     else -> ToolActivityInline(
                         message = message,
                         onOpenBrowser = onOpenBrowser,
                         showBrowserShortcut = showBrowserShortcut,
-                        modifier = modifier,
+                        modifier = anchoredModifier,
                         compact = compact,
                     )
                 }
             }
         }
-        is ToolSummaryMessageUi -> ToolSummaryInline(message = message, modifier = modifier, compact = compact)
-        is SuggestionChipsMessageUi -> SuggestionChipsRow(message = message, onSuggestionClick = onSuggestionClick, modifier = modifier)
+        is ToolSummaryMessageUi -> ToolSummaryInline(message = message, modifier = anchoredModifier, compact = compact)
+        is SuggestionChipsMessageUi -> SuggestionChipsRow(message = message, onSuggestionClick = onSuggestionClick, modifier = anchoredModifier)
     }
 }
 
