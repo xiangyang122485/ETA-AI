@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -28,9 +31,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -41,11 +47,14 @@ import java.util.zip.ZipInputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.InputField
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.Close
+import top.yukonga.miuix.kmp.icon.glass.Search
 import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -727,6 +736,97 @@ internal fun installedPluginSourceLabel(context: Context, pluginId: String): Str
 }
 
 
+/**
+ * 受控文本输入框：直接持有 TextFieldValue，输入时光标位置完全跟随用户输入，
+ * 不会因为父级重组或逐字 trim 把光标弹回开头（修复远程安装输入倒序/光标前跳）。
+ */
+@Composable
+internal fun PluginInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onSearch: () -> Unit = {},
+) {
+    var textFieldValue by remember { mutableStateOf(TextFieldValue(value, selection = androidx.compose.ui.text.TextRange(value.length))) }
+    SideEffect {
+        if (textFieldValue.text != value) {
+            textFieldValue = TextFieldValue(value, selection = androidx.compose.ui.text.TextRange(value.length))
+        }
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = glassOverlayFieldBackgroundColor(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = MiuixIcons.Glass.Search,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(20.dp),
+            )
+            BasicTextField(
+                value = textFieldValue,
+                onValueChange = { updated ->
+                    if (enabled) {
+                        textFieldValue = updated
+                        if (updated.text != value) onValueChange(updated.text)
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                enabled = enabled,
+                singleLine = true,
+                textStyle = MiuixTheme.textStyles.body1.copy(color = MiuixTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { if (enabled) onSearch() }),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (textFieldValue.text.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (textFieldValue.text.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(enabled = enabled) {
+                            textFieldValue = TextFieldValue("")
+                            onValueChange("")
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Glass.Close,
+                        contentDescription = "清空",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 原生底部输入面板：用于添加索引源、远程安装等，避免自绘小弹窗与按钮挤在一起。 */
 @Composable
 internal fun PluginInputSheet(
@@ -763,14 +863,12 @@ internal fun PluginInputSheet(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 2.dp),
             )
-            InputField(
-                query = value,
-                onQueryChange = { if (!loading) onValueChange(it) },
+            PluginInputField(
+                value = value,
+                onValueChange = onValueChange,
+                placeholder = label,
+                enabled = !loading,
                 onSearch = { if (confirmEnabled && !loading) onConfirm() },
-                expanded = false,
-                onExpandedChange = {},
-                label = label,
-                color = glassOverlayFieldBackgroundColor(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),

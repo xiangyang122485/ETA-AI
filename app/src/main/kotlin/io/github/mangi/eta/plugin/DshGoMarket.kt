@@ -559,8 +559,9 @@ data class DshGoCommunitySource(
 class DshGoMarketClient(
     httpClient: OkHttpClient,
     private val cacheDir: File? = null,
+    callTimeoutSeconds: Long = 60,
 ) {
-    private val remote = EtapMarketplaceRemoteClient(httpClient)
+    private val remote = EtapMarketplaceRemoteClient(httpClient, callTimeoutSeconds = callTimeoutSeconds)
 
     suspend fun loadOfficial(refresh: Boolean = false): DshGoMarketCatalog {
         val cached = readCache("official-index", "official-sidecar", refresh)

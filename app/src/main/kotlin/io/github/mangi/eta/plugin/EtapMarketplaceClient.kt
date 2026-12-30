@@ -168,11 +168,12 @@ class EtapMarketplaceRemoteClient(
     private val httpClient: OkHttpClient,
     private val maxCatalogBytes: Long = EtapRegistryCatalogParser.MAX_INPUT_BYTES.toLong(),
     private val maxArchiveBytes: Long = EtapPackageLoader.MAX_ARCHIVE_BYTES,
+    callTimeoutSeconds: Long = 60,
 ) {
     private val safeClient = httpClient.newBuilder()
         .followRedirects(true)
         .followSslRedirects(false)
-        .callTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
         .dns(PublicOnlyDns(httpClient.dns))
         .build()
 

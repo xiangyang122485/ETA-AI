@@ -940,6 +940,37 @@ internal fun PluginSettingsScreen(
         }
     }
 
+    fun checkPluginUpdatesNow(notifyPluginId: String?) {
+        if (checkingPluginUpdates) {
+            Toast.makeText(context, "正在检查更新…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        checkingPluginUpdates = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manifests = EtaKernel.installedEtapManifests()
+                    PluginUpdateChecker.check(context, manifests, force = true)
+                }
+            }
+            checkingPluginUpdates = false
+            result.onSuccess { updates ->
+                installedUpdates = updates
+                if (notifyPluginId != null) {
+                    val update = updates[notifyPluginId]
+                    val message = if (update != null) {
+                        "发现新版本 ${update.latestVersion}"
+                    } else {
+                        "已是最新版本"
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { failure ->
+                Toast.makeText(context, "检查更新失败：${failure.message ?: failure.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     ScaffoldPage(
         title = when {
             mirrorPage -> "下载加速"
@@ -1049,7 +1080,7 @@ internal fun PluginSettingsScreen(
                 summary = "输入插件名或 npm 包名默认从 npm 安装；GitHub 仓库、仓库链接或直链走 GitHub；开启下载加速时自动套用镜像。也支持本地路径。",
                 label = "插件名 / npm 包名 / GitHub 仓库 / 链接 / 路径",
                 value = addPluginReference,
-                onValueChange = { addPluginReference = it.trim() },
+                onValueChange = { addPluginReference = it },
                 confirmText = if (addPluginLoading) "安装中…" else "安装",
                 confirmEnabled = addPluginReference.isNotBlank(),
                 loading = addPluginLoading,
@@ -1157,6 +1188,12 @@ internal fun PluginSettingsScreen(
                     managementContent = {
                         EtaPreferenceGroup(modifier = Modifier.fillMaxWidth()) {
                             if (detail.external) {
+                                EtaArrowPreference(
+                                    title = "检查更新",
+                                    summary = if (checkingPluginUpdates) "正在检查所有索引源…" else "检查这个插件在所有索引源中的新版本",
+                                    enabled = !checkingPluginUpdates && updatingPluginId == null,
+                                    onClick = { checkPluginUpdatesNow(detail.id) },
+                                )
                                 snapshot.settingsSchemas[detail.id]?.let { schema ->
                                     EtaArrowPreference(
                                         title = stringResource(R.string.plugins_configure_settings),

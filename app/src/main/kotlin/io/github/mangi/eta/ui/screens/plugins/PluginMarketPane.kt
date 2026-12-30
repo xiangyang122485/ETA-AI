@@ -60,7 +60,6 @@ import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,7 +71,6 @@ import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -209,7 +207,11 @@ internal fun PluginMarketPane(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember {
-        DshGoMarketClient(AgentHttpClient.client, java.io.File(context.filesDir, "dsh-go-market-cache"))
+        DshGoMarketClient(
+            AgentHttpClient.client,
+            java.io.File(context.filesDir, "dsh-go-market-cache"),
+            callTimeoutSeconds = 180,
+        )
     }
     val installer = remember { DshGoMarketInstaller(AgentHttpClient.client) }
 
@@ -266,17 +268,9 @@ internal fun PluginMarketPane(
                 when (selectedSource.kind) {
                     "eta" -> null to EtaPluginMarketDefaults.loadBundledCatalog(context)
                     "dshgo" -> {
-                        val official = runCatching { client.loadOfficial(refresh = force) }.getOrNull()
-                        val community = runCatching {
-                            client.loadCommunity(DshGoCommunitySource.DSH_MARKET_PRO, refresh = force)
-                        }.getOrNull()
-                        when {
-                            official != null && community != null ->
-                                DshGoMarketParser.mergeCommunityWithOfficial(community, official)
-                            community != null -> community
-                            official != null -> official
-                            else -> error("市场加载失败，请检查网络后重试")
-                        } to null
+                        // DSH Go 市场只展示官方精选索引，不再合并 DSH Market Pro，避免两个来源内容一模一样。
+                        runCatching { client.loadOfficial(refresh = force) }
+                            .getOrElse { error("DSH Go 官方市场加载失败：${it.message ?: "请检查网络后重试"}") } to null
                     }
                     "community" -> {
                         val preset = DshGoCommunitySource.presets.firstOrNull { it.id == selectedSource.id }
@@ -513,17 +507,13 @@ internal fun PluginMarketPane(
 
         item(key = "market_search") {
             Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                InputField(
-                    query = query,
-                    onQueryChange = {
+                PluginInputField(
+                    value = query,
+                    onValueChange = {
                         query = it
                         showCount = 80
                     },
-                    onSearch = {},
-                    expanded = false,
-                    onExpandedChange = {},
-                    label = "搜索插件",
-                    color = glassOverlayFieldBackgroundColor(),
+                    placeholder = "搜索插件",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -561,7 +551,11 @@ internal fun PluginMarketPane(
             item(key = "market_loading") {
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "正在加载插件市场…",
+                        text = if (selectedSource.id == DshGoCommunitySource.DSHFIND.id) {
+                            "正在加载 DSHFind 索引（首次约 1.8 MB，请稍候）…"
+                        } else {
+                            "正在加载插件市场…"
+                        },
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -1073,24 +1067,17 @@ private fun AddIndexSourceSheet(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             )
-            InputField(
-                query = name,
-                onQueryChange = onNameChange,
-                onSearch = {},
-                expanded = false,
-                onExpandedChange = {},
-                label = "名称",
-                color = glassOverlayFieldBackgroundColor(),
+            PluginInputField(
+                value = name,
+                onValueChange = onNameChange,
+                placeholder = "名称",
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
-            InputField(
-                query = url,
-                onQueryChange = onUrlChange,
+            PluginInputField(
+                value = url,
+                onValueChange = onUrlChange,
+                placeholder = "索引地址（https://…/index.json）",
                 onSearch = { if (valid) onConfirm() },
-                expanded = false,
-                onExpandedChange = {},
-                label = "索引地址（https://…/index.json）",
-                color = glassOverlayFieldBackgroundColor(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             TextButton(

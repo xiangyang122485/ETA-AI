@@ -18,6 +18,7 @@ import io.github.mangi.eta.plugin.PluginManifest
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal sealed interface PluginUpdateTarget {
     data class Dsh(val entry: DshGoMarketEntry) : PluginUpdateTarget
@@ -75,50 +76,77 @@ internal object PluginUpdateChecker {
         }
 
         val http = AgentHttpClient.client
-        val remote = EtapMarketplaceRemoteClient(http)
-        val etaCatalogs = buildList {
-            runCatching { EtaPluginMarketDefaults.loadBundledCatalog(context) }.getOrNull()?.let(::add)
-            runCatching {
-                EtaPluginMarketDefaults.loadRemoteCatalog(
-                    remote,
-                    EtapRegistryCatalogCache(File(context.filesDir, "plugins/registry-cache")),
-                ).catalog
-            }.getOrNull()?.let(::add)
-        }
-        for (catalog in etaCatalogs) {
-            for (candidate in catalog.candidates) {
-                consider(candidate.pluginId, candidate.version, "Eta 插件市场", PluginUpdateTarget.Eta(candidate))
+        // Eta 插件只查 Eta 官方目录（内置 + 远程），DSH 插件才查 DSH 索引，避免无关的大型索引拖慢更新检查。
+        val etaInstalledIds = installed.keys.filterNot { it.startsWith("dsh.") }.toSet()
+        if (etaInstalledIds.isNotEmpty()) {
+            val cache = EtapRegistryCatalogCache(File(context.filesDir, "plugins/registry-cache"))
+            val remote = EtapMarketplaceRemoteClient(http, callTimeoutSeconds = 5)
+            val remoteCatalog = cache.read(EtaPluginMarketDefaults.CATALOG_URL) ?: run {
+                // 远程目录只做快速刷新：GitHub 慢或不可达时不阻塞自动检查，直接用内置目录。
+                withTimeoutOrNull(3500L) {
+                    runCatching {
+                        EtaPluginMarketDefaults.loadRemoteCatalog(remote, cache).catalog
+                    }.getOrNull()
+                }
+            }
+            val etaCatalogs = listOfNotNull(
+                runCatching { EtaPluginMarketDefaults.loadBundledCatalog(context) }.getOrNull(),
+                remoteCatalog,
+            )
+            for (catalog in etaCatalogs) {
+                for (candidate in catalog.candidates) {
+                    if (candidate.pluginId !in etaInstalledIds) continue
+                    consider(candidate.pluginId, candidate.version, "Eta 插件市场", PluginUpdateTarget.Eta(candidate))
+                }
             }
         }
 
-        val dshClient = DshGoMarketClient(http, File(context.filesDir, "dsh-go-market-cache"))
-        fun considerDshCatalog(catalog: io.github.mangi.eta.plugin.DshGoMarketCatalog?, fallbackTitle: String) {
-            if (catalog == null) return
-            val title = catalog.title.resolve("zh").ifBlank { fallbackTitle }
-            for (entry in catalog.entries) {
-                val pluginId = DshPackageCompat.pluginIdForPackageName(entry.name)
-                consider(pluginId, entry.latest.version, title, PluginUpdateTarget.Dsh(entry))
-            }
-        }
-        // 逐个索引检查，避免同时把多个大型社区目录常驻内存。
-        considerDshCatalog(
-            runCatching { dshClient.loadOfficial(refresh = false) }.getOrNull(),
-            "DSH Go 市场",
-        )
-        considerDshCatalog(
-            runCatching { dshClient.loadCommunity(DshGoCommunitySource.DSH_MARKET_PRO, refresh = false) }.getOrNull(),
-            "DSH Market Pro",
-        )
-        considerDshCatalog(
-            runCatching { dshClient.loadCommunity(DshGoCommunitySource.DSHFIND, refresh = false) }.getOrNull(),
-            "DSHFind",
-        )
-        for (custom in readCustomSources(context)) {
-            val source = DshGoCommunitySource(custom.id, custom.title, listOfNotNull(custom.url))
-            considerDshCatalog(
-                runCatching { dshClient.loadCommunity(source, refresh = false) }.getOrNull(),
-                custom.title,
+        val remainingDshIds = installed.keys.filter { it.startsWith("dsh.") }.toMutableSet()
+        if (remainingDshIds.isNotEmpty()) {
+            val dshClient = DshGoMarketClient(
+                http,
+                File(context.filesDir, "dsh-go-market-cache"),
+                callTimeoutSeconds = 180,
             )
+            fun considerDshCatalog(catalog: io.github.mangi.eta.plugin.DshGoMarketCatalog?, fallbackTitle: String) {
+                if (catalog == null) return
+                val title = catalog.title.resolve("zh").ifBlank { fallbackTitle }
+                val matched = HashSet<String>()
+                for (entry in catalog.entries) {
+                    val pluginId = DshPackageCompat.pluginIdForPackageName(entry.name)
+                    if (pluginId !in remainingDshIds) continue
+                    matched += pluginId
+                    consider(pluginId, entry.latest.version, title, PluginUpdateTarget.Dsh(entry))
+                }
+                remainingDshIds.removeAll(matched)
+            }
+            // 按从小到大的索引逐个检查，已匹配到的插件不再触发后续大型社区索引。
+            considerDshCatalog(
+                runCatching { dshClient.loadOfficial(refresh = false) }.getOrNull(),
+                "DSH Go 市场",
+            )
+            if (remainingDshIds.isNotEmpty()) {
+                considerDshCatalog(
+                    runCatching { dshClient.loadCommunity(DshGoCommunitySource.DSH_MARKET_PRO, refresh = false) }.getOrNull(),
+                    "DSH Market Pro",
+                )
+            }
+            if (remainingDshIds.isNotEmpty()) {
+                considerDshCatalog(
+                    runCatching { dshClient.loadCommunity(DshGoCommunitySource.DSHFIND, refresh = false) }.getOrNull(),
+                    "DSHFind",
+                )
+            }
+            if (remainingDshIds.isNotEmpty()) {
+                for (custom in readCustomSources(context)) {
+                    if (remainingDshIds.isEmpty()) break
+                    val source = DshGoCommunitySource(custom.id, custom.title, listOfNotNull(custom.url))
+                    considerDshCatalog(
+                        runCatching { dshClient.loadCommunity(source, refresh = false) }.getOrNull(),
+                        custom.title,
+                    )
+                }
+            }
         }
         cached = result
         cachedAt = now
