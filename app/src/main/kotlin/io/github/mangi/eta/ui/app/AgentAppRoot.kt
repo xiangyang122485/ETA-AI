@@ -1180,6 +1180,8 @@ fun AgentAppRoot(
                     entry<AppRoute.PluginMarket>(swipeDismiss = activeSwipeDismiss) {
                         PluginMarketScreen(
                             onBack = ::popRoute,
+                            onOpenPage = { pageId -> pushRoute(AppRoute.PluginPage(pageId)) },
+                            onOpenRuntimeMarket = { profileId -> pushRoute(AppRoute.RuntimeMarket(profileId)) },
                         )
                     }
                     entry<AppRoute.PluginPage>(swipeDismiss = activeSwipeDismiss) { route ->
@@ -1196,6 +1198,7 @@ fun AgentAppRoot(
                         DeveloperOptionsScreen(
                             onBack = ::popRoute,
                             onOpenPrompt = { pushRoute(AppRoute.DeveloperPrompt) },
+                            onOpenDoctor = { pushRoute(AppRoute.Doctor) },
                         )
                     }
                     entry<AppRoute.DeveloperPrompt>(swipeDismiss = activeSwipeDismiss) {
@@ -1415,6 +1418,7 @@ fun AgentAppRoot(
                             onAction = { action ->
                                 when (action) {
                                     AgentEvolutionAction.NavigateBack -> popRoute()
+                                    AgentEvolutionAction.Refresh -> evolution.refresh()
                                     is AgentEvolutionAction.ToggleEnabled -> evolution.setEnabled(action.enabled)
                                     is AgentEvolutionAction.ToggleSuggestion ->
                                         evolution.setSuggestionEnabled(action.enabled)
@@ -1423,6 +1427,7 @@ fun AgentAppRoot(
                                         navigator.popToHome()
                                     }
                                     is AgentEvolutionAction.Dismiss -> evolution.dismiss(action.suggestionId)
+                                    is AgentEvolutionAction.RevokeLesson -> evolution.revokeLesson(action.lessonId)
                                     AgentEvolutionAction.DismissNotice -> evolution.dismissNotice()
                                 }
                             },

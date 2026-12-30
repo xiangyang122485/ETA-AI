@@ -106,9 +106,11 @@ internal sealed interface AgentMemoryAction {
 
 sealed interface AgentEvolutionAction {
     data object NavigateBack : AgentEvolutionAction
+    data object Refresh : AgentEvolutionAction
     data class ToggleEnabled(val enabled: Boolean) : AgentEvolutionAction
     data class ToggleSuggestion(val enabled: Boolean) : AgentEvolutionAction
     data class Adopt(val suggestionId: String) : AgentEvolutionAction
     data class Dismiss(val suggestionId: String) : AgentEvolutionAction
+    data class RevokeLesson(val lessonId: String) : AgentEvolutionAction
     data object DismissNotice : AgentEvolutionAction
 }

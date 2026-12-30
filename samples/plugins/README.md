@@ -35,3 +35,10 @@
 
 - `eta-connector-demo/`：贡献 MCP 连接器目录条目与推荐关键词。
 - `eta-chat-suggestions-demo/`：向空聊天页贡献快捷建议卡片（仅声明式文案，不执行脚本）。
+
+## Eta 精选插件市场目录
+
+- `registry.json` 是 Eta 插件市场默认使用的 ETAP 注册表（`schemaVersion: 1`），列出精选示例插件及其 `archiveDigest`（包文件 SHA-256）。
+- 市场内展示的 `.etap` 包由对应源码目录（如 `eta-pollinations-image/`、`eta-web-search-demo/` 等）重新打包为 V8 运行时，避免旧 JS 运行时包无法被当前内核加载。
+- App 内置 `app/src/main/assets/eta-plugin-market.json` 与 `eta-plugin-packages/<pluginId>.etap` 作为离线回退；打开市场后会后台刷新远程目录，安装前仍会校验摘要、清单与能力声明。
+- 更新目录中的包时，需要同步更新 `archiveDigest`、打包后的 `.etap` 以及 App 内置资产，保证远程目录、包摘要和内置回退三者一致。

@@ -73,6 +73,16 @@ internal object DiagnosticFileLog {
         }.getOrDefault("")
     }
 
+    fun sizeBytes(): Long = synchronized(lock) {
+        runCatching { file?.takeIf(File::isFile)?.length() ?: 0L }.getOrDefault(0L)
+    }
+
+    fun lineCount(): Int = synchronized(lock) {
+        runCatching {
+            file?.takeIf(File::isFile)?.useLines { lines -> lines.count { it.isNotBlank() } } ?: 0
+        }.getOrDefault(0)
+    }
+
     fun append(message: String, throwable: Throwable? = null, level: String = "I") {
         val target = file ?: return
         synchronized(lock) {

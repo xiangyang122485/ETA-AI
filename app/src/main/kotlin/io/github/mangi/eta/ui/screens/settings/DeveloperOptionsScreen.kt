@@ -22,6 +22,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 internal fun DeveloperOptionsScreen(
     onBack: () -> Unit,
     onOpenPrompt: () -> Unit,
+    onOpenDoctor: () -> Unit,
 ) {
     val context = LocalContext.current
     remember {
@@ -53,6 +54,16 @@ internal fun DeveloperOptionsScreen(
                         },
                     ),
                     onClick = onOpenPrompt,
+                )
+            }
+        }
+        item(key = "developer_diagnostics_entry") {
+            SmallTitle(stringResource(R.string.developer_diagnostics_title))
+            EtaPreferenceGroup {
+                EtaArrowPreference(
+                    title = stringResource(R.string.doctor_title),
+                    summary = stringResource(R.string.doctor_entry_summary),
+                    onClick = onOpenDoctor,
                 )
             }
         }

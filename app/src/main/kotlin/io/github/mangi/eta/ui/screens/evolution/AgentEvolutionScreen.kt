@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui.screens.evolution
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -51,7 +52,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private val CardHorizontalPadding = 16.dp
 
 @Composable
-private fun FailureLessonsGroup(lessons: List<EvolutionLesson>) {
+private fun FailureLessonsGroup(
+    lessons: List<EvolutionLesson>,
+    onOpen: (EvolutionLesson) -> Unit,
+) {
     EtaPreferenceGroup(
         modifier = Modifier
             .padding(horizontal = CardHorizontalPadding)
@@ -61,12 +65,65 @@ private fun FailureLessonsGroup(lessons: List<EvolutionLesson>) {
             if (index > 0) EtaPreferenceDivider()
             EtaPreference(
                 title = lesson.trigger,
-                summary = "${lesson.mistake}\n改进：${lesson.correction}",
+                summary = "${lesson.mistake}\n改进：${lesson.correction}\n${failureLessonMeta(lesson)}",
                 startAction = {
                     EtaPreferenceIcon(Icons.Rounded.ErrorOutline, tint = EtaPreferenceColors.Orange)
                 },
+                onClick = { onOpen(lesson) },
             )
         }
+    }
+}
+
+@Composable
+private fun EvolutionStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MiuixTheme.textStyles.title4,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun failureLessonMeta(lesson: EvolutionLesson): String {
+    val lastSeen = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(lesson.lastSeenMillis))
+    return stringResource(
+        R.string.evolution_lesson_meta,
+        lesson.hits,
+        (lesson.confidence.coerceIn(0.0, 1.0) * 100).toInt(),
+        lastSeen,
+    )
+}
+
+private fun failureLessonDetail(lesson: EvolutionLesson): String {
+    val lastSeen = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(lesson.lastSeenMillis))
+    val createdAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date(lesson.createdAtMillis))
+    val evidence = lesson.evidenceRefs.joinToString("\n").ifBlank { "-" }
+    return buildString {
+        appendLine("触发：${lesson.trigger}")
+        appendLine()
+        appendLine("问题：${lesson.mistake}")
+        appendLine()
+        appendLine("改进：${lesson.correction}")
+        appendLine()
+        appendLine("命中：${lesson.hits} 次 · 置信度：${(lesson.confidence.coerceIn(0.0, 1.0) * 100).toInt()}%")
+        appendLine("最近出现：$lastSeen · 创建：$createdAt")
+        appendLine()
+        append("证据：\n$evidence")
     }
 }
 
@@ -77,13 +134,23 @@ internal fun AgentEvolutionScreen(
     modifier: Modifier = Modifier,
 ) {
     var detailId by remember { mutableStateOf<String?>(null) }
+    var lessonDetailId by remember { mutableStateOf<String?>(null) }
+    var guideOpen by remember { mutableStateOf(false) }
     // 列表刷新后按 id 取最新一份：对话框开着时状态被别处改过，就不再显示旧状态对应的动作。
     val detail = detailId?.let { id -> state.suggestions.firstOrNull { it.id == id } }
+    val lessonDetail = lessonDetailId?.let { id -> state.failureLessons.firstOrNull { it.id == id } }
 
     ScaffoldPage(
         title = stringResource(R.string.route_evolution),
         onBack = { onAction(AgentEvolutionAction.NavigateBack) },
         modifier = modifier,
+        actions = {
+            EtaTextButton(
+                text = stringResource(R.string.evolution_refresh),
+                enabled = !state.isLoading,
+                onClick = { onAction(AgentEvolutionAction.Refresh) },
+            )
+        },
     ) {
         item(key = "switch") {
             EtaPreferenceGroup(
@@ -109,7 +176,69 @@ internal fun AgentEvolutionScreen(
             }
         }
 
-            item(key = "failure-title") {
+            item(key = "overview") {
+            val adopted = state.suggestions.count { it.status == EvolutionSuggestionStatus.Adopted }
+            val dismissed = state.suggestions.count { it.status == EvolutionSuggestionStatus.Dismissed }
+            EtaPreferenceGroup(
+                modifier = Modifier
+                    .padding(horizontal = CardHorizontalPadding)
+                    .padding(bottom = EtaPreferenceDefaults.GroupSpacing),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (state.enabled) R.string.evolution_overview_summary_on else R.string.evolution_overview_summary_off,
+                        ),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        EvolutionStat(
+                            modifier = Modifier.weight(1f),
+                            label = stringResource(R.string.evolution_suggestion_status_pending),
+                            value = state.pending.size.toString(),
+                        )
+                        EvolutionStat(
+                            modifier = Modifier.weight(1f),
+                            label = stringResource(R.string.evolution_suggestion_status_adopted),
+                            value = adopted.toString(),
+                        )
+                        EvolutionStat(
+                            modifier = Modifier.weight(1f),
+                            label = stringResource(R.string.evolution_suggestion_status_dismissed),
+                            value = dismissed.toString(),
+                        )
+                        EvolutionStat(
+                            modifier = Modifier.weight(1f),
+                            label = stringResource(R.string.evolution_failure_title),
+                            value = state.failureLessons.size.toString(),
+                        )
+                    }
+                }
+                EtaPreferenceDivider()
+                EtaPreference(
+                    title = stringResource(R.string.evolution_guide_entry),
+                    summary = stringResource(R.string.evolution_guide_entry_summary),
+                    startAction = { EtaPreferenceIcon(Icons.Rounded.AutoAwesome) },
+                    endActions = {
+                        Text(
+                            text = stringResource(R.string.evolution_guide_entry_action),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                    },
+                    onClick = { guideOpen = true },
+                )
+            }
+        }
+
+        item(key = "failure-title") {
                 EtaPreferenceGroupTitle(stringResource(R.string.evolution_failure_title))
             }
             if (state.failureLessons.isEmpty()) {
@@ -121,7 +250,10 @@ internal fun AgentEvolutionScreen(
                 }
             } else {
                 item(key = "failure-list") {
-                    FailureLessonsGroup(state.failureLessons)
+                    FailureLessonsGroup(
+                        lessons = state.failureLessons,
+                        onOpen = { lessonDetailId = it.id },
+                    )
                 }
             }
 
@@ -219,6 +351,68 @@ internal fun AgentEvolutionScreen(
                     )
                 }
             }
+        }
+    }
+
+    lessonDetail?.let { lesson ->
+        val close = { lessonDetailId = null }
+        EtaWindowDialog(
+            show = true,
+            title = lesson.trigger,
+            onDismissRequest = close,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = failureLessonDetail(lesson),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                )
+                Text(
+                    text = stringResource(R.string.evolution_lesson_revoke_note),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                DialogActions(
+                    confirmText = stringResource(R.string.evolution_lesson_revoke),
+                    cancelText = stringResource(R.string.action_close),
+                    onCancel = close,
+                    onConfirm = {
+                        close()
+                        onAction(AgentEvolutionAction.RevokeLesson(lesson.id))
+                    },
+                )
+            }
+        }
+    }
+
+    if (guideOpen) {
+        EtaWindowDialog(
+            show = true,
+            title = stringResource(R.string.evolution_guide_title),
+            onDismissRequest = { guideOpen = false },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.evolution_guide_summary),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            EtaTextButton(
+                text = stringResource(R.string.action_close),
+                onClick = { guideOpen = false },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 

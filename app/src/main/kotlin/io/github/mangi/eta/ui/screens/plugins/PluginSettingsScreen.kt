@@ -108,6 +108,11 @@ internal fun pluginCapabilityLabelRes(capability: String): Int = when (capabilit
     PluginCapability.NETWORK -> R.string.plugins_capability_network
     PluginCapability.IMAGE_GENERATION -> R.string.plugins_capability_image_generation
     PluginCapability.MULTIMODAL_GENERATION -> R.string.plugins_capability_multimodal_generation
+    PluginCapability.WEB_SEARCH -> R.string.plugins_capability_web_search
+    PluginCapability.WEB_FETCH -> R.string.plugins_capability_web_fetch
+    PluginCapability.ASR -> R.string.plugins_capability_asr
+    PluginCapability.COMPACTION -> R.string.plugins_capability_compaction
+    PluginCapability.CONNECTORS -> R.string.plugins_capability_connectors
     PluginCapability.EXECUTION_ENVIRONMENT -> R.string.plugins_capability_execution_environment
     PluginCapability.TERMINAL -> R.string.plugins_capability_terminal
     PluginCapability.STORAGE -> R.string.plugins_capability_storage
@@ -192,26 +197,6 @@ private fun readSnapshot(): PluginSnapshot {
 }
 
 @Composable
-internal fun PluginMarketScreen(
-    onBack: () -> Unit,
-) {
-    var showEtapRegistry by rememberSaveable { mutableStateOf(false) }
-    if (showEtapRegistry) {
-        PluginSettingsScreen(
-            onBack = onBack,
-            onOpenPage = {},
-            onOpenDshGoMarket = { showEtapRegistry = false },
-            marketOnly = true,
-        )
-    } else {
-        DshGoMarketScreen(
-            onBack = onBack,
-            onOpenEtapRegistry = { showEtapRegistry = true },
-        )
-    }
-}
-
-@Composable
 private fun pluginStateLabel(state: PluginHost.PluginState): String = stringResource(
     when (state) {
         PluginHost.PluginState.REGISTERED -> R.string.plugins_state_registered
@@ -252,6 +237,7 @@ internal fun PluginSettingsScreen(
     var importDependencyBindings by remember { mutableStateOf("{}") }
     var importInProgress by remember { mutableStateOf(false) }
     var addPluginDialog by remember { mutableStateOf(false) }
+    var showPluginGuide by remember { mutableStateOf(false) }
     var addPluginReference by remember { mutableStateOf("") }
     var addPluginLoading by remember { mutableStateOf(false) }
     var replacementPickerTarget by remember { mutableStateOf<String?>(null) }
@@ -809,6 +795,10 @@ internal fun PluginSettingsScreen(
             }
         },
         overlay = {
+            PluginGuideDialog(
+                show = showPluginGuide,
+                onDismiss = { showPluginGuide = false },
+            )
             if (addPluginDialog) {
                 EtaWindowDialog(
                     show = true,
@@ -1690,6 +1680,17 @@ internal fun PluginSettingsScreen(
                     searchQuery = registrySearchQuery,
                     onSearchQueryChange = { registrySearchQuery = it },
                     publisherStates = registryPublisherStates,
+                )
+            }
+        }
+
+        if (!marketOnly) item(key = "plugins_guide") {
+            SmallTitle(stringResource(R.string.plugin_guide_title))
+            EtaPreferenceGroup {
+                EtaArrowPreference(
+                    title = stringResource(R.string.plugins_market_guide_entry),
+                    summary = stringResource(R.string.plugins_market_guide_entry_summary),
+                    onClick = { showPluginGuide = true },
                 )
             }
         }

@@ -659,6 +659,12 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.McpServers) },
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.plugins_market_eta_title),
+                    summary = stringResource(R.string.plugins_market_entry_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Extension) },
+                    onClick = { onNavigate(AppRoute.PluginMarket) },
+                )
+                ArrowPreference(
                     title = stringResource(R.string.route_plugins),
                     summary = stringResource(R.string.route_plugins_summary),
                     startAction = { SettingsIcon(Icons.Rounded.Extension) },

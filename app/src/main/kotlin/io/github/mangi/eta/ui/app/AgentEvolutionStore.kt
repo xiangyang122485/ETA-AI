@@ -10,6 +10,7 @@ import io.github.mangi.eta.agent.evolution.AgentEvolutionNotification
 import io.github.mangi.eta.agent.evolution.EvolutionLesson
 import io.github.mangi.eta.agent.evolution.EvolutionLessonKind
 import io.github.mangi.eta.agent.evolution.EvolutionRuntime
+import io.github.mangi.eta.agent.evolution.EvolutionStatus
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -37,7 +38,7 @@ internal class AgentEvolutionStore(
                 Snapshot(
                     suggestions = EvolutionRuntime.createSuggestionStore(appContext).all(),
                     failureLessons = EvolutionRuntime.createLessonStore(appContext).all()
-                        .filter { it.kind == EvolutionLessonKind.Failure },
+                        .filter { it.kind == EvolutionLessonKind.Failure && it.status == EvolutionStatus.Active },
                     enabled = Prefs.isEnabled(Prefs.Keys.AGENT_EVOLUTION_ENABLED),
                     suggestionEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_EVOLUTION_SKILL_DRAFT_ENABLED),
                 )
@@ -131,6 +132,33 @@ internal class AgentEvolutionStore(
                     }
                     withContext(Dispatchers.Main) {
                         state = state.copy(notice = appContext.getString(R.string.evolution_notice_suggestion_failed))
+                    }
+                },
+            )
+        }
+    }
+
+    fun revokeLesson(id: String) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val store = EvolutionRuntime.createLessonStore(appContext)
+                checkNotNull(store.revoke(id)) { "lesson not found: $id" }
+                store.all().filter { it.kind == EvolutionLessonKind.Failure && it.status == EvolutionStatus.Active }
+            }.fold(
+                onSuccess = { lessons ->
+                    withContext(Dispatchers.Main) {
+                        state = state.copy(
+                            failureLessons = lessons,
+                            notice = appContext.getString(R.string.evolution_notice_lesson_revoked),
+                        )
+                    }
+                },
+                onFailure = { throwable ->
+                    AndroidAgentLogger.warnThrottled("evolution_ui_revoke_lesson_failed") {
+                        "Evolution lesson revoke failed: id=$id, type=${throwable.safeLogType()}"
+                    }
+                    withContext(Dispatchers.Main) {
+                        state = state.copy(notice = appContext.getString(R.string.evolution_notice_lesson_revoke_failed))
                     }
                 },
             )

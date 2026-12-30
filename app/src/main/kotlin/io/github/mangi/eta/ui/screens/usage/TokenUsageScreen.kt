@@ -109,10 +109,27 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
     val monthPrefix = todayDate.format(DateTimeFormatter.ofPattern("yyyy-MM"))
     val today = rows.filter { it.dayKey == todayKey }
     val month = rows.filter { it.dayKey.startsWith(monthPrefix) }
+    val rangeStartKey = todayDate.minusDays((rangeDays - 1).toLong()).toString()
+    val rangeRows = rows.filter { it.dayKey >= rangeStartKey && it.dayKey <= todayKey }
     val todayTotals = today.totals()
     val monthTotals = month.totals()
     val allTotals = rows.totals()
+    val rangeTotals = rangeRows.totals()
+    val daysInMonth = todayDate.lengthOfMonth()
+    val elapsedDaysInMonth = todayDate.dayOfMonth.coerceAtLeast(1)
+    val dailyAverage = rangeTotals.total / rangeDays.coerceAtLeast(1)
+    val monthForecast = (monthTotals.total.toDouble() * daysInMonth / elapsedDaysInMonth).toLong()
+    val rangeDaysData = remember(rows, todayDate, rangeDays) {
+        ((rangeDays - 1) downTo 0).map { offset ->
+            val date = todayDate.minusDays(offset.toLong())
+            val key = date.toString()
+            date to rows.filter { it.dayKey == key }.sumOf { it.totalTokens }
+        }
+    }
+    val activeRangeDays = rangeDaysData.count { it.second > 0 }
+    val peakDay = rangeDaysData.filter { it.second > 0 }.maxByOrNull { it.second }
     val numberFormat = remember { NumberFormat.getIntegerInstance() }
+    val dayFormatter = remember { DateTimeFormatter.ofPattern("M/d") }
 
     ScaffoldPage(
         title = stringResource(R.string.token_usage_title),
@@ -269,6 +286,77 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
             }
         }
 
+        item(key = "token_usage_range") {
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.token_usage_range_overview_title, rangeDays),
+                        style = MiuixTheme.textStyles.title4,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.token_usage_range_summary,
+                            rangeDays,
+                            rangeTotals.requests,
+                            formatCompactTokens(dailyAverage),
+                        ),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    if (peakDay != null) {
+                        Text(
+                            text = stringResource(
+                                R.string.token_usage_range_active,
+                                activeRangeDays,
+                                formatCompactTokens(peakDay.second),
+                                peakDay.first.format(dayFormatter),
+                            ),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.token_usage_range_breakdown,
+                            formatCompactTokens(rangeTotals.input),
+                            formatCompactTokens(rangeTotals.output),
+                            formatCompactTokens(rangeTotals.cached),
+                            formatCompactTokens(rangeTotals.reasoning),
+                        ),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    val rangeMetrics = buildList {
+                        rangeTotals.cacheHitRate?.let {
+                            add(stringResource(R.string.token_usage_cache_hit, it))
+                        }
+                        rangeTotals.speed?.let {
+                            add(stringResource(R.string.token_usage_avg_speed, it))
+                        }
+                        rangeTotals.averageTtftMs?.let {
+                            add(stringResource(R.string.token_usage_avg_ttft, it))
+                        }
+                    }
+                    if (rangeMetrics.isNotEmpty()) {
+                        Text(
+                            text = rangeMetrics.joinToString(" · "),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "token_usage_budget") {
             Card(
                 modifier = Modifier
@@ -331,6 +419,24 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                             limit = budget.monthlyTokens,
                             numberFormat = numberFormat,
                         )
+                        val forecastDelta = budget.monthlyTokens - monthForecast
+                        Text(
+                            text = if (forecastDelta >= 0L) {
+                                stringResource(
+                                    R.string.token_usage_budget_forecast_ok,
+                                    numberFormat.format(monthForecast),
+                                    numberFormat.format(forecastDelta),
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.token_usage_budget_forecast_over,
+                                    numberFormat.format(monthForecast),
+                                    numberFormat.format(-forecastDelta),
+                                )
+                            },
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = if (forecastDelta < 0L) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
                     }
                 }
             }
@@ -357,15 +463,8 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                         surfaceAlpha = 0f,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    val days = remember(rows, todayDate, rangeDays) {
-                        ((rangeDays - 1) downTo 0).map { offset ->
-                            val date = todayDate.minusDays(offset.toLong())
-                            val key = date.toString()
-                            date to rows.filter { it.dayKey == key }.sumOf { it.totalTokens }
-                        }
-                    }
+                    val days = rangeDaysData
                     val maxValue = days.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
-                    val dayFormatter = remember { DateTimeFormatter.ofPattern("M/d") }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -482,6 +581,17 @@ internal fun TokenUsageScreen(onBack: () -> Unit) {
                                 R.string.token_usage_model_summary,
                                 totals.requests,
                                 numberFormat.format(totals.total),
+                            ),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.token_usage_model_split,
+                                formatCompactTokens(totals.input),
+                                formatCompactTokens(totals.output),
+                                formatCompactTokens(totals.cached),
+                                totals.cacheHitRate ?: 0.0,
                             ),
                             style = MiuixTheme.textStyles.footnote2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
