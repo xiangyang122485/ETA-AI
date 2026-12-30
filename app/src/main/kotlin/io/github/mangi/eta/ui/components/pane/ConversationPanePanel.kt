@@ -11,7 +11,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1065,10 +1066,30 @@ private fun ConversationHistoryRow(
                 .drawWithContent {
                     val dissolve = deleteController.dissolveFor("conversation:${conversation.id}")
                     if (dissolve > 0f) {
-                        val raw = (dissolve / 0.36f).coerceIn(0f, 1f)
+                        val raw = (dissolve / 0.43f).coerceIn(0f, 1f)
                         val cleared = raw * raw * (3f - 2f * raw)
-                        clipRect(top = 0f, bottom = size.height * (1f - cleared)) {
-                            this@drawWithContent.drawContent()
+                        val keep = 1f - cleared
+                        if (keep > 0.004f) {
+                            val w = size.width
+                            val h = size.height
+                            val edgeY = h * keep
+                            val amp = (h * 0.10f * (0.30f + 0.70f * keep)).coerceAtMost(edgeY * 0.82f)
+                            val phase = dissolve * 23f
+                            val path = Path().apply {
+                                moveTo(0f, 0f)
+                                lineTo(w, 0f)
+                                lineTo(w, (edgeY + kotlin.math.sin(phase + 2.1f) * amp * 0.6f).coerceIn(0f, h))
+                                val steps = 14
+                                for (i in steps downTo 0) {
+                                    val fx = w * i / steps
+                                    val u = fx / w
+                                    val wave = kotlin.math.sin(u * 9.5f + phase) * amp +
+                                        kotlin.math.sin(u * 21f - phase * 1.4f + 0.8f) * amp * 0.45f
+                                    lineTo(fx, (edgeY + wave).coerceIn(0f, h))
+                                }
+                                close()
+                            }
+                            clipPath(path) { this@drawWithContent.drawContent() }
                         }
                     } else {
                         drawContent()

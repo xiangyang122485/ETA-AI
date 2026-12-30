@@ -1801,10 +1801,10 @@ fun AgentAppRoot(
                         bounds = anchor,
                         anchorKey = "conversation:${conversation.id}",
                         seed = conversation.id.hashCode(),
-                        durationMillis = 1250,
+                        durationMillis = 1400,
                     )
                     uiScope.launch {
-                        delay(520)
+                        delay(610)
                         agentState.deleteConversation(conversation.id)
                     }
                 }
@@ -1846,10 +1846,10 @@ fun AgentAppRoot(
                     deleteParticleController.burst(
                         seed = targets.map { it.id }.hashCode(),
                         expansive = true,
-                        durationMillis = 1400,
+                        durationMillis = 1500,
                     )
                     uiScope.launch {
-                        delay(560)
+                        delay(640)
                         targets.forEach { agentState.deleteConversation(it.id) }
                         onDone?.invoke()
                     }
@@ -1894,10 +1894,10 @@ fun AgentAppRoot(
                         bounds = messageAnchor,
                         anchorKey = "message:${target.messageId}",
                         seed = target.messageId.hashCode(),
-                        durationMillis = 1250,
+                        durationMillis = 1400,
                     )
                     uiScope.launch {
-                        delay(520)
+                        delay(610)
                         agentState.deleteMessageTurn(target.messageId)
                     }
                 }
@@ -2061,10 +2061,10 @@ fun AgentAppRoot(
                 retainedProjectDelete?.let { project ->
                     deleteParticleController.burst(
                         seed = project.id.hashCode(),
-                        durationMillis = 1250,
+                        durationMillis = 1400,
                     )
                     uiScope.launch {
-                        delay(520)
+                        delay(610)
                         agentState.deleteProject(project.id)
                     }
                 }
