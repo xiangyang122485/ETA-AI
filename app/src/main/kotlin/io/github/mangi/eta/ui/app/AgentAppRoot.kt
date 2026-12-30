@@ -152,6 +152,9 @@ import io.github.mangi.eta.ui.screens.subagent.ConversationRolePickerSheet
 import io.github.mangi.eta.ui.screens.subagent.RoleLibraryScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
 import io.github.mangi.eta.agent.team.SuperAgentRepository
+import io.github.mangi.eta.agent.team.TeamBoardRepository
+import io.github.mangi.eta.agent.model.AgentControlCatalog
+import io.github.mangi.eta.ui.screens.team.InviteAgentSheet
 import io.github.mangi.eta.ui.screens.team.AgentTeamScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxFilesScreen
@@ -934,6 +937,7 @@ fun AgentAppRoot(
                                     append("逐项核验结果后调用 super_agent(action=\"complete\") 提交最终报告。")
                                 }
                                 agentState.createConversation()
+                                agentState.toggleAgentControl(AgentControlCatalog.SUPER_AGENT_CONTROL_ID, true)
                                 agentState.sendCurrentMessage(prompt)
                                 navigator.popToHome()
                                 conversationPaneOpen = false
@@ -1657,16 +1661,54 @@ fun AgentAppRoot(
         }
     }
 
-    ConversationRolePickerSheet(
+    InviteAgentSheet(
         show = characterRoleInviteOpen,
         selectedRoleId = agentState.homeState.roleId,
-        onSelectRole = { roleId ->
+        onInviteToTeam = { profile ->
             characterRoleInviteOpen = false
-            // 邀请＝把角色带进当前会话（沿用 role_id 绑定），不另开会话。
-            agentState.selectRole(roleId)
+            val objective = agentState.homeState.input.trim()
+            if (agentState.conversationPaneState.selectedConversationId == null) {
+                agentState.createConversation()
+                if (objective.isNotEmpty()) agentState.insertDraftText(objective)
+            }
+            val conversationId = agentState.conversationPaneState.selectedConversationId
+            agentState.selectRole(profile.name)
+            if (conversationId != null) {
+                agentState.toggleAgentControl(AgentControlCatalog.TEAM_CONTROL_ID, true)
+                val now = System.currentTimeMillis()
+                TeamBoardRepository.bindConversation(context, conversationId, conversationId, now)
+                TeamBoardRepository.inviteAgent(
+                    context, conversationId, conversationId, profile.displayName, profile.name, now,
+                )
+            }
+            Toast.makeText(
+                context,
+                context.getString(R.string.agent_invite_team_done, profile.displayName),
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onInviteToSuperAgent = { profile ->
+            characterRoleInviteOpen = false
+            val objective = agentState.homeState.input.trim()
+            if (agentState.conversationPaneState.selectedConversationId == null) {
+                agentState.createConversation()
+                if (objective.isNotEmpty()) agentState.insertDraftText(objective)
+            }
+            val conversationId = agentState.conversationPaneState.selectedConversationId
+            agentState.selectRole(profile.name)
+            if (conversationId != null) {
+                agentState.toggleAgentControl(AgentControlCatalog.SUPER_AGENT_CONTROL_ID, true)
+                SuperAgentRepository.ensureForConversation(
+                    context, conversationId, conversationId, objective, System.currentTimeMillis(),
+                )
+            }
+            Toast.makeText(
+                context,
+                context.getString(R.string.agent_invite_super_done, profile.displayName),
+                Toast.LENGTH_SHORT,
+            ).show()
         },
         onDismissRequest = { characterRoleInviteOpen = false },
-        titleRes = R.string.role_invite_picker_title,
     )
 
     var retainedRename by remember { mutableStateOf<ConversationSummaryUi?>(null) }

@@ -203,7 +203,18 @@ internal object AgentTeamToolCatalog {
                 .put("status", "running")
                 .put("source", "active-subagent")
         }
-        TeamBoardRepository.snapshot(context, scopeKey)?.board?.tasks?.forEach { task ->
+        val snapshot = TeamBoardRepository.snapshot(context, scopeKey)
+        snapshot?.invitedAgents?.forEach { invited ->
+            if (invited.name !in ids) {
+                ids[invited.name] = JSONObject()
+                    .put("id", invited.name)
+                    .put("role", "teammate")
+                    .put("status", "invited")
+                    .put("source", "invited-role")
+                    .put("role_id", invited.roleId)
+            }
+        }
+        snapshot?.board?.tasks?.forEach { task ->
             val owner = task.owner ?: return@forEach
             if (owner !in ids) {
                 ids[owner] = JSONObject()
@@ -218,7 +229,7 @@ internal object AgentTeamToolCatalog {
             .put("scope", "team")
             .put("conversation_id", conversationId.orEmpty())
             .put("members", JSONArray().also { array -> ids.values.forEach(array::put) })
-            .put("hint", "lead 通过 subagent 工具在同一轮并行派发 teammate；teammate 名称需匹配 subagent 的 name 参数。")
+            .put("hint", "lead 通过 subagent 工具在同一轮并行派发 teammate；invited-role 条目是用户通过「邀请智能体」登记的角色，可直接按 name 作为 teammate 名称派发，名称需匹配 subagent 的 name 参数。")
         return AgentModelClient.ToolResult(json.toString())
     }
 

@@ -887,20 +887,30 @@ internal class AgentRuntimeRunExecutor(
             val subagentAllowed = {
                 request.config.subagentTools && currentPermissions().subagentTools
             }
-            // Super Agent：首次运行把待启动任务绑定到当前会话；后续同一会话的每一轮都凭绑定关系识别。
-            if (request.prompt.startsWith(SuperAgentRepository.PROMPT_PREFIX)) {
+            // Super Agent：模式开关由内置插件控制项贡献到 request.config；首次运行同时兼容旧的前缀启动方式。
+            val launchedByPrompt = request.prompt.startsWith(SuperAgentRepository.PROMPT_PREFIX)
+            if (launchedByPrompt) {
                 runCatching {
                     SuperAgentRepository.bindPendingLaunch(
                         appContext, conversationId, browserKey, System.currentTimeMillis(),
                     )
                 }
             }
-            val superAgentMode = runCatching {
-                SuperAgentRepository.findActiveByConversation(appContext, conversationId)?.status?.active == true
-            }.getOrDefault(false)
-            val teamToolsEnabled = subagentAllowed() &&
-                NativeFeatures.isEnabled(NativeSubagentFeature::class.java) &&
-                (superAgentMode || Prefs.isEnabled(Prefs.Keys.AGENT_TEAM_MODE))
+            val superAgentMode = request.config.superAgentMode || launchedByPrompt
+            if (superAgentMode) {
+                runCatching {
+                    SuperAgentRepository.ensureForConversation(
+                        context = appContext,
+                        conversationId = conversationId,
+                        scopeKey = browserKey,
+                        objective = if (launchedByPrompt) "" else request.prompt,
+                        now = System.currentTimeMillis(),
+                    )
+                }
+            }
+            val teamToolsEnabled = (request.config.teamTools || superAgentMode) &&
+                subagentAllowed() &&
+                NativeFeatures.isEnabled(NativeSubagentFeature::class.java)
             val runtimeConfig = request.config.copy(
                 teamTools = teamToolsEnabled,
                 superAgentMode = superAgentMode,

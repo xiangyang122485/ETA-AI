@@ -294,31 +294,6 @@ internal object AgentPromptBuilder {
                 )
             )
         }
-        if (config.teamTools) {
-            messages.put(
-                systemMessage(
-                    "Agent Team mode is on. Use agent_team as the shared task board: lead creates concrete tasks with " +
-                        "dependencies and disjoint write_scopes, launches named subagents in the same round so they run in parallel, " +
-                        "then tracks them with agent_team(list). Teammates run agent_team(list) first, claim a ready task with its " +
-                        "expected_revision, do the work, then complete it with a concise result; use send_message to report blockers or " +
-                        "findings to lead and inbox to read messages. Respect dependencies and write_scopes; never overwrite another " +
-                        "teammate's files. Keep task updates short and factual, and make the final answer yours."
-                )
-            )
-        }
-        if (config.superAgentMode) {
-            messages.put(
-                systemMessage(
-                    "SUPER AGENT MODE: you are the orchestrator for a persistent mission. Start with super_agent(action=\"get\") to " +
-                        "recover mission and team state after a restart, then decompose the objective into agent_team tasks with clear " +
-                        "owners, dependencies, write_scopes and acceptance criteria. Dispatch the ready workers as named subagents in " +
-                        "parallel, review their results against evidence, resolve blockers and keep working until the objective is " +
-                        "verified. Record the plan with super_agent(action=\"plan\") and progress with progress; only call " +
-                        "request_user when a real decision or missing credential blocks you, and call super_agent(action=\"complete\") " +
-                        "with a verified final report. Do not stop at a plan or generic advice."
-                )
-            )
-        }
         roleplayContext?.personaMessage()?.let(messages::put)
         buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(messages::put)
         buildKnowledgeSystemMessage(knowledgeEnabled, writable = roleplayContext == null)?.let(messages::put)

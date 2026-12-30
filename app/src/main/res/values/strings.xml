@@ -3976,7 +3976,7 @@
     <string name="agent_team_refresh">Refresh</string>
     <string name="agent_team_section_mode">Team collaboration</string>
     <string name="agent_team_mode_title">Enable Agent Team mode</string>
-    <string name="agent_team_mode_summary">When on, the main agent can use a shared task board with dependencies and write scopes, then dispatch named subagents in parallel. Boards are stored locally and survive restarts.</string>
+    <string name="agent_team_mode_summary">Default for new conversations: the main agent can split tasks with dependencies and write scopes, then dispatch named subagents in parallel. Each conversation can override this in the plus menu’s Agent mode page.</string>
     <string name="agent_team_section_boards">Team task boards</string>
     <string name="agent_team_boards_empty_title">No team tasks yet</string>
     <string name="agent_team_boards_empty_summary">Turn on team mode or start a Super Agent mission and its board will appear here.</string>
@@ -4011,4 +4011,16 @@
     <string name="agent_team_super_question">Needs your decision: %1$s</string>
     <string name="agent_team_super_report">Result: %1$s</string>
     <string name="agent_team_super_open">Open conversation</string>
+  <string name="agent_invite_sheet_title">Invite Agent</string>
+  <string name="agent_invite_sheet_summary">Pick a role, then choose whether it joins the Agent Team or takes over this conversation as the Super Agent orchestrator.</string>
+  <string name="agent_invite_mode_team">Join Agent Team</string>
+  <string name="agent_invite_mode_team_desc">Bind the role, turn on team mode for this conversation, and register it as a dispatchable teammate.</string>
+  <string name="agent_invite_mode_super">Hand to Super Agent</string>
+  <string name="agent_invite_mode_super_desc">Bind the role and enable Super Agent mode so it plans, dispatches the team and reports.</string>
+  <string name="agent_invite_confirm_team">Invite to team</string>
+  <string name="agent_invite_confirm_super">Hand to Super Agent</string>
+  <string name="agent_invite_team_done">Invited “%1$s” to the Agent Team</string>
+  <string name="agent_invite_super_done">“%1$s” now orchestrates in Super Agent mode</string>
+  <string name="attachment_agent_invite_summary">Invite a role to the team or hand it to Super Agent</string>
+  <string name="agent_team_super_status_stopped">Stopped</string>
 </resources>

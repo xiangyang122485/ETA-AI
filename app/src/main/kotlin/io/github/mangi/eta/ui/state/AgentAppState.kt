@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.ui.model.ComposerReferenceUi
 
+import io.github.mangi.eta.agent.team.SuperAgentRepository
 import io.github.mangi.eta.agent.model.AgentControlCatalog
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.AgentPresetProfile
@@ -248,6 +249,18 @@ internal class AgentAppState(
         val next = if (enabled) current + controlId else current - controlId
         if (next == current) return
         val turnedOffGoal = AgentControlCatalog.active(current).any { it.goalMode && it.id !in next }
+        if (controlId == AgentControlCatalog.SUPER_AGENT_CONTROL_ID) {
+            val conversationId = selectedConversationId
+            if (conversationId != null) {
+                if (enabled) {
+                    SuperAgentRepository.ensureForConversation(
+                        appContext, conversationId, conversationId, homeState.input, System.currentTimeMillis(),
+                    )
+                } else {
+                    SuperAgentRepository.disableForConversation(appContext, conversationId, System.currentTimeMillis())
+                }
+            }
+        }
         updateCurrentConversation(
             homeState.copy(
                 enabledAgentControlIds = next,
@@ -1637,7 +1650,12 @@ internal class AgentAppState(
         contextSourceSelection.select(null, emptyList())
         selectedConversationId = null
         draftProjectId = validProjectId
-        homeState = emptyChatState(defaultReasoningEffort())
+        val defaultControlIds = if (Prefs.isEnabled(Prefs.Keys.AGENT_TEAM_MODE)) {
+            setOf(AgentControlCatalog.TEAM_CONTROL_ID)
+        } else {
+            emptySet()
+        }
+        homeState = emptyChatState(defaultReasoningEffort()).copy(enabledAgentControlIds = defaultControlIds)
         refreshConversationModel()
         conversationPaneState = conversationPaneState.copy(
             selectedConversationId = null,
@@ -2927,7 +2945,12 @@ internal class AgentAppState(
             }
             // 绑定角色后，名字提示改用角色名，避免系统同时声明「你叫 Eta」和「你叫某角色」。
             val roleIdentityName = roleProfile?.takeUnless { it.builtin }?.displayName
+            val activeControlIds = activeControls.mapTo(mutableSetOf()) { it.id }
+            val superAgentControl = AgentControlCatalog.SUPER_AGENT_CONTROL_ID in activeControlIds
+            val teamControl = superAgentControl || AgentControlCatalog.TEAM_CONTROL_ID in activeControlIds
             val config = baseRuntimeConfig?.copy(
+                teamTools = teamControl && presetProfile.subagentTools != false && !disableSubagent,
+                superAgentMode = superAgentControl,
                 terminalTools = presetCapability("terminal", Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
                 browserTools = presetCapability("browser", Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
                 deviceDirectTools = presetCapability("device", Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),

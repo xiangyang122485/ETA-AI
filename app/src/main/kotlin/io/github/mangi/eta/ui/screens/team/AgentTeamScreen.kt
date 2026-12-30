@@ -388,6 +388,7 @@ internal fun AgentTeamScreen(
                         SuperAgentStatus.WAITING_USER -> stringResource(R.string.agent_team_super_status_waiting)
                         SuperAgentStatus.PAUSED -> stringResource(R.string.agent_team_super_status_paused)
                         SuperAgentStatus.COMPLETED -> stringResource(R.string.agent_team_super_status_completed)
+                        SuperAgentStatus.STOPPED -> stringResource(R.string.agent_team_super_status_stopped)
                         SuperAgentStatus.FAILED -> stringResource(R.string.agent_team_super_status_failed)
                     }
                     Card(

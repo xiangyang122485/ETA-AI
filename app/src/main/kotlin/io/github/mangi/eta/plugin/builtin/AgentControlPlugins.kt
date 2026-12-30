@@ -64,3 +64,75 @@ internal object CoreAgentControlsPlugin : EtaPlugin {
         )
     }
 }
+
+/**
+ * 内置插件「智能体团队」：向 Agent 模式页贡献团队协作开关与提示词。
+ * 工具 schema 与执行仍由宿主的 agent_team 通道承接；插件停用后开关、提示与工具一并撤回。
+ */
+internal object CoreAgentTeamPlugin : EtaPlugin {
+    const val ID = "core.agent_team"
+
+    val manifest = PluginManifest(
+        id = ID,
+        name = "智能体团队",
+        version = "1.0.0",
+        runtime = PluginRuntime.BUILTIN,
+        defaultEnabled = true,
+        capabilities = setOf(PluginCapability.AGENT_CONTROLS),
+    )
+
+    override fun enable(context: PluginContext) {
+        context.contribute(
+            ExtensionPoints.AGENT_CONTROLS,
+            AgentControlContribution(
+                id = "team_mode",
+                title = "智能体团队",
+                description = "共享任务板与具名 teammate：主代理拆分任务、依赖与写入范围，在同一轮并行派发子代理协作；“邀请智能体”可把角色登记为团队成员。",
+                order = 4,
+                promptGuidance = "Agent Team mode is on. Use agent_team as the shared task board: first call " +
+                    "agent_team(action=\"members\") to see invited roles and active teammates, then lead creates concrete tasks with " +
+                    "dependencies and disjoint write_scopes, launches named subagents in the same round so they run in parallel, " +
+                    "then tracks them with agent_team(list). Teammates run agent_team(list) first, claim a ready task with its " +
+                    "expected_revision, do the work, then complete it with a concise result; use send_message to report blockers or " +
+                    "findings to lead and inbox to read messages. Respect dependencies and write_scopes; never overwrite another " +
+                    "teammate's files. Keep task updates short and factual, and make the final answer yours.",
+            ),
+        )
+    }
+}
+
+/**
+ * 内置插件「Super Agent」：向 Agent 模式页贡献总控模式开关与提示词。
+ * 任务状态与团队任务板持久化由宿主保存；插件停用后不再出现该模式。
+ */
+internal object CoreSuperAgentPlugin : EtaPlugin {
+    const val ID = "core.super_agent"
+
+    val manifest = PluginManifest(
+        id = ID,
+        name = "Super Agent",
+        version = "1.0.0",
+        runtime = PluginRuntime.BUILTIN,
+        defaultEnabled = true,
+        capabilities = setOf(PluginCapability.AGENT_CONTROLS),
+    )
+
+    override fun enable(context: PluginContext) {
+        context.contribute(
+            ExtensionPoints.AGENT_CONTROLS,
+            AgentControlContribution(
+                id = "super_agent_mode",
+                title = "Super Agent",
+                description = "总控模式：把当前会话交给 Super Agent 统筹，自动拆解目标、调度智能体团队、核验结果并持续汇报；任务状态可跨重启恢复。",
+                order = 5,
+                promptGuidance = "SUPER AGENT MODE: you are the orchestrator for a persistent mission. Start with " +
+                    "super_agent(action=\"get\") to recover mission and team state after a restart, then decompose the objective " +
+                    "into agent_team tasks with clear owners, dependencies, write_scopes and acceptance criteria. Dispatch the ready " +
+                    "workers as named subagents in parallel, review their results against evidence, resolve blockers and keep working " +
+                    "until the objective is verified. Record the plan with super_agent(action=\"plan\") and progress with progress; " +
+                    "only call request_user when a real decision or missing credential blocks you, and call " +
+                    "super_agent(action=\"complete\") with a verified final report. Do not stop at a plan or generic advice.",
+            ),
+        )
+    }
+}

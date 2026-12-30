@@ -12,10 +12,10 @@
   <string name="role_editor_title">编辑配置</string>
   <string name="role_editor_field_denied">禁用工具</string>
   <string name="role_add_menu_title">添加角色</string>
-  <string name="role_add_menu_invite">邀请角色</string>
+  <string name="role_add_menu_invite">邀请智能体</string>
   <string name="role_add_menu_invite_summary">从角色广场挑一个专家，绑定到当前会话</string>
   <string name="character_add_create_summary">创建或导入一张人物卡，用于角色扮演</string>
-  <string name="role_invite_picker_title">邀请角色</string>
+  <string name="role_invite_picker_title">邀请智能体</string>
   <string name="role_picker_title">会话角色</string>
   <string name="role_picker_none">不绑定角色（默认助手）</string>
   <string name="scheduled_task_role_follow_none">不绑定角色</string>

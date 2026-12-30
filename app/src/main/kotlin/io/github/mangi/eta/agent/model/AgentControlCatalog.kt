@@ -19,6 +19,12 @@ data class AgentControlProfile(
 )
 
 object AgentControlCatalog {
+    /** 内置插件 core.agent_team 贡献的团队协作开关 id。 */
+    const val TEAM_CONTROL_ID = "plugin:core.agent_team:team_mode"
+
+    /** 内置插件 core.super_agent 贡献的 Super Agent 总控开关 id。 */
+    const val SUPER_AGENT_CONTROL_ID = "plugin:core.super_agent:super_agent_mode"
+
     fun pluginControlId(ownerId: String, controlId: String): String = "plugin:$ownerId:$controlId"
 
     fun all(): List<AgentControlProfile> =

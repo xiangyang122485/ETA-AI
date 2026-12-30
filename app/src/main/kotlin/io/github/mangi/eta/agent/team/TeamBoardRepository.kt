@@ -16,12 +16,20 @@ data class TeamMessage(
     val timestamp: Long,
 )
 
+data class InvitedAgent(
+    val id: String,
+    val name: String,
+    val roleId: String,
+    val invitedAt: Long,
+)
+
 data class TeamBoardSnapshot(
     val scopeKey: String,
     val conversationId: String?,
     val updatedAt: Long,
     val board: TeamTaskBoard,
     val messages: List<TeamMessage>,
+    val invitedAgents: List<InvitedAgent> = emptyList(),
 )
 
 /**
@@ -41,6 +49,7 @@ internal object TeamBoardRepository {
         var updatedAt: Long = 0L,
         var board: TeamTaskBoard = TeamTaskBoard(),
         var messages: List<TeamMessage> = emptyList(),
+        var invitedAgents: List<InvitedAgent> = emptyList(),
     )
 
     private val lock = Any()
@@ -58,6 +67,7 @@ internal object TeamBoardRepository {
                     updatedAt = record.updatedAt,
                     board = record.board,
                     messages = record.messages,
+                    invitedAgents = record.invitedAgents,
                 )
             }
     }
@@ -71,6 +81,7 @@ internal object TeamBoardRepository {
             updatedAt = record.updatedAt,
             board = record.board,
             messages = record.messages,
+            invitedAgents = record.invitedAgents,
         )
     }
 
@@ -83,6 +94,36 @@ internal object TeamBoardRepository {
             record.conversationId = conversationId
             record.updatedAt = now
             persistLocked(context)
+        }
+    }
+
+    /** 「邀请智能体」：把角色登记为当前会话团队的可派发成员，供 agent_team(members) 查看。 */
+    fun inviteAgent(
+        context: Context,
+        scopeKey: String,
+        conversationId: String?,
+        name: String,
+        roleId: String,
+        now: Long,
+    ): InvitedAgent? {
+        if (scopeKey.isBlank() || roleId.isBlank()) return null
+        val cleanName = name.trim().ifEmpty { roleId }.take(60)
+        synchronized(lock) {
+            ensureLoaded(context)
+            val record = boards.getOrPut(scopeKey) { BoardRecord() }
+            if (!conversationId.isNullOrBlank()) record.conversationId = conversationId
+            val existing = record.invitedAgents.firstOrNull { it.roleId == roleId }
+            if (existing != null) return existing
+            val invited = InvitedAgent(
+                id = "invited-${UUID.randomUUID().toString().take(8)}",
+                name = cleanName,
+                roleId = roleId,
+                invitedAt = now,
+            )
+            record.invitedAgents = record.invitedAgents + invited
+            record.updatedAt = now
+            persistLocked(context)
+            return invited
         }
     }
 
@@ -216,6 +257,7 @@ internal object TeamBoardRepository {
                     updatedAt = entry.optLong("updated_at"),
                     board = TeamTaskBoard(entry.optJSONArray("tasks").parseTasks()),
                     messages = entry.optJSONArray("messages").parseMessages(),
+                    invitedAgents = entry.optJSONArray("invited_agents").parseInvitedAgents(),
                 )
                 boards[scope] = record
             }
@@ -240,7 +282,8 @@ internal object TeamBoardRepository {
                         .put("conversation_id", record.conversationId ?: "")
                         .put("updated_at", record.updatedAt)
                         .put("tasks", record.board.tasks.tasksToJson())
-                        .put("messages", record.messages.messagesToJson()),
+                        .put("messages", record.messages.messagesToJson())
+                        .put("invited_agents", record.invitedAgents.invitedAgentsToJson()),
                 )
             }
             val root = JSONObject().put("version", FILE_VERSION).put("boards", array)
@@ -312,6 +355,37 @@ internal object TeamBoardRepository {
                         updatedAt = item.optLong("updated_at"),
                         result = item.optString("result"),
                         createdBy = item.optString("created_by").ifBlank { "lead" },
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun List<InvitedAgent>.invitedAgentsToJson(): JSONArray = JSONArray().also { array ->
+        for (agent in this) {
+            array.put(
+                JSONObject()
+                    .put("id", agent.id)
+                    .put("name", agent.name)
+                    .put("role_id", agent.roleId)
+                    .put("invited_at", agent.invitedAt),
+            )
+        }
+    }
+
+    private fun JSONArray?.parseInvitedAgents(): List<InvitedAgent> {
+        if (this == null) return emptyList()
+        return buildList {
+            for (index in 0 until length()) {
+                val item = optJSONObject(index) ?: continue
+                val roleId = item.optString("role_id").trim()
+                if (roleId.isEmpty()) continue
+                add(
+                    InvitedAgent(
+                        id = item.optString("id").ifBlank { "invited-$roleId" },
+                        name = item.optString("name").ifBlank { roleId },
+                        roleId = roleId,
+                        invitedAt = item.optLong("invited_at"),
                     ),
                 )
             }

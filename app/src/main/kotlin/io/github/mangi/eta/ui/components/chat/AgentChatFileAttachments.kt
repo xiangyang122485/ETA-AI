@@ -745,6 +745,7 @@ private fun PlusMenuMainPage(
                 PlusMenuRow(
                     icon = Icons.Rounded.Add,
                     title = stringResource(R.string.role_add_menu_invite),
+                    summary = stringResource(R.string.attachment_agent_invite_summary),
                     onClick = invite,
                 )
             }

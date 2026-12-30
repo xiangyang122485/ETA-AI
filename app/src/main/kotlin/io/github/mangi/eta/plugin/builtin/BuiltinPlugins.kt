@@ -102,6 +102,8 @@ internal object BuiltinPlugins {
         CorePromptPlugin.manifest,
         CoreAgentPresetsPlugin.manifest,
         CoreAgentControlsPlugin.manifest,
+        CoreAgentTeamPlugin.manifest,
+        CoreSuperAgentPlugin.manifest,
         CoreSystemPromptPlugin.manifest,
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
@@ -132,6 +134,8 @@ internal object BuiltinPlugins {
         CorePromptPlugin.manifest,
         CoreAgentPresetsPlugin.manifest,
         CoreAgentControlsPlugin.manifest,
+        CoreAgentTeamPlugin.manifest,
+        CoreSuperAgentPlugin.manifest,
         CoreAndroidExecutionEnvironment.manifest,
         CoreLinuxExecutionEnvironment.manifest,
         CoreMultimodalProvidersPlugin.manifest,
@@ -268,6 +272,8 @@ internal object BuiltinPlugins {
                 CorePromptPlugin.manifest.id -> CorePromptPlugin
                 CoreAgentPresetsPlugin.ID -> CoreAgentPresetsPlugin
                 CoreAgentControlsPlugin.ID -> CoreAgentControlsPlugin
+                CoreAgentTeamPlugin.ID -> CoreAgentTeamPlugin
+                CoreSuperAgentPlugin.ID -> CoreSuperAgentPlugin
                 CoreSystemPromptPlugin.manifest.id -> CoreSystemPromptPlugin.plugin()
                 CoreAndroidExecutionEnvironment.manifest.id -> CoreAndroidExecutionEnvironment(applicationContext)
                 CoreLinuxExecutionEnvironment.manifest.id -> CoreLinuxExecutionEnvironment(applicationContext)
@@ -291,6 +297,8 @@ internal object BuiltinPlugins {
         CorePromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAgentPresetsPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_PRESETS),
         CoreAgentControlsPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
+        CoreAgentTeamPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
+        CoreSuperAgentPlugin.ID to setOf(io.github.mangi.eta.plugin.PluginCapability.AGENT_CONTROLS),
         CoreSystemPromptPlugin.manifest.id to setOf(io.github.mangi.eta.plugin.PluginCapability.SERVICES),
         CoreAndroidExecutionEnvironment.ID to setOf(
             io.github.mangi.eta.plugin.PluginCapability.EXECUTION_ENVIRONMENT,

@@ -14,6 +14,7 @@ enum class SuperAgentStatus(val wire: String) {
     WAITING_USER("waiting_user"),
     PAUSED("paused"),
     COMPLETED("completed"),
+    STOPPED("stopped"),
     FAILED("failed");
 
     val active: Boolean
@@ -77,11 +78,7 @@ internal object SuperAgentRepository {
         synchronized(lock) {
             ensureLoaded(context)
             missions.add(0, mission)
-            while (missions.size > MAX_MISSIONS) {
-                val removable = missions.indexOfLast { !it.pendingLaunch && !it.status.active }
-                if (removable < 0) break
-                missions.removeAt(removable)
-            }
+            trimLocked()
             persistLocked(context)
         }
         return mission
@@ -106,6 +103,66 @@ internal object SuperAgentRepository {
         replace(updated)
         persistLocked(context)
         updated
+    }
+
+    /**
+     * 确保当前会话有一条进行中的 Super Agent 任务。
+     * 加号面板 / 插件控制项开启 Super Agent 模式后，首轮运行或邀请智能体时调用；已有任务直接复用。
+     */
+    fun ensureForConversation(
+        context: Context,
+        conversationId: String?,
+        scopeKey: String,
+        objective: String,
+        now: Long,
+    ): SuperAgentMission? {
+        if (conversationId.isNullOrBlank()) return null
+        findActiveByConversation(context, conversationId)?.let { return it }
+        synchronized(lock) {
+            ensureLoaded(context)
+            val cleanObjective = objective.trim().take(MAX_TEXT_CHARS)
+                .ifEmpty { "当前会话由 Super Agent 持续统筹，等待用户给出具体目标并分派团队推进。" }
+            val mission = SuperAgentMission(
+                id = "sa-${UUID.randomUUID().toString().take(8)}",
+                title = cleanObjective.lineSequence().first().take(28),
+                objective = cleanObjective,
+                status = SuperAgentStatus.RUNNING,
+                conversationId = conversationId,
+                scopeKey = scopeKey,
+                pendingLaunch = false,
+                createdAt = now,
+                updatedAt = now,
+            )
+            missions.add(0, mission)
+            trimLocked()
+            persistLocked(context)
+            return mission
+        }
+    }
+
+    /** 关闭当前会话的 Super Agent 模式：进行中的任务标记为已关闭并保留记录。 */
+    fun disableForConversation(context: Context, conversationId: String?, now: Long): SuperAgentMission? {
+        if (conversationId.isNullOrBlank()) return null
+        synchronized(lock) {
+            ensureLoaded(context)
+            val active = missions
+                .filter { it.conversationId == conversationId }
+                .sortedByDescending { it.updatedAt }
+                .firstOrNull { it.status.active }
+                ?: return null
+            val updated = active.copy(status = SuperAgentStatus.STOPPED, updatedAt = now)
+            replace(updated)
+            persistLocked(context)
+            return updated
+        }
+    }
+
+    private fun trimLocked() {
+        while (missions.size > MAX_MISSIONS) {
+            val removable = missions.indexOfLast { !it.pendingLaunch && !it.status.active }
+            if (removable < 0) break
+            missions.removeAt(removable)
+        }
     }
 
     fun findActiveByConversation(context: Context, conversationId: String?): SuperAgentMission? {

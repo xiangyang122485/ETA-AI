@@ -3948,7 +3948,7 @@
     <string name="agent_team_refresh">刷新</string>
     <string name="agent_team_section_mode">团队协作</string>
     <string name="agent_team_mode_title">启用智能体团队模式</string>
-    <string name="agent_team_mode_summary">开启后，主代理可用共享任务板拆分任务、设置依赖与写入范围，并在同一轮并行派发具名子代理协作；任务板保存在本地，重启后仍可查看。</string>
+    <string name="agent_team_mode_summary">新会话默认开启：主代理可用共享任务板拆分任务、设置依赖与写入范围，并在同一轮并行派发具名子代理协作；单个会话可在加号面板的「Agent 模式」里单独开关。</string>
     <string name="agent_team_section_boards">团队任务板</string>
     <string name="agent_team_boards_empty_title">还没有团队任务</string>
     <string name="agent_team_boards_empty_summary">打开团队模式或新建 Super Agent 任务后，任务板会出现在这里。</string>
@@ -3983,4 +3983,16 @@
     <string name="agent_team_super_question">待确认：%1$s</string>
     <string name="agent_team_super_report">结果：%1$s</string>
     <string name="agent_team_super_open">打开会话</string>
+  <string name="agent_invite_sheet_title">邀请智能体</string>
+  <string name="agent_invite_sheet_summary">选择角色，再决定它加入智能体团队，还是作为 Super Agent 的总控角色接管当前会话。</string>
+  <string name="agent_invite_mode_team">加入智能体团队</string>
+  <string name="agent_invite_mode_team_desc">绑定角色、开启当前会话团队模式，并把角色登记为可派发的 teammate。</string>
+  <string name="agent_invite_mode_super">交给 Super Agent 统筹</string>
+  <string name="agent_invite_mode_super_desc">绑定角色并开启 Super Agent 模式，由它拆分任务、调度团队并汇报。</string>
+  <string name="agent_invite_confirm_team">邀请加入团队</string>
+  <string name="agent_invite_confirm_super">交给 Super Agent</string>
+  <string name="agent_invite_team_done">已邀请「%1$s」加入智能体团队</string>
+  <string name="agent_invite_super_done">已交给「%1$s」以 Super Agent 模式统筹</string>
+  <string name="attachment_agent_invite_summary">邀请角色加入团队，或交给 Super Agent 统筹</string>
+  <string name="agent_team_super_status_stopped">已关闭</string>
 </resources>
