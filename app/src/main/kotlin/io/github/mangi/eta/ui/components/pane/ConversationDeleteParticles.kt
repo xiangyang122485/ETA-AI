@@ -455,7 +455,8 @@ private fun DeleteBurstLayer(
                 animationSpec = tween(durationMillis = request.durationMillis, easing = LinearEasing),
             ) { controller.setDissolve(request.anchorKey, value) }
         } finally {
-            controller.clearDissolve(request.anchorKey)
+            // 保留 dissolve=1（内容保持不可见），等条目真正从列表移除时由 DisposableEffect 释放，
+            // 避免“动画结束→删除数据”之间裁剪归零导致内容闪现一帧。
             controller.remove(request.id)
         }
     }

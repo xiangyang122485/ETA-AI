@@ -1897,7 +1897,9 @@ fun AgentAppRoot(
                         durationMillis = 1400,
                     )
                     uiScope.launch {
-                        delay(610)
+                        // 等星尘完全散完再提交删除与空会话背景切换，避免在粒子峰值瞬间
+                        // 同时做会话销毁、空态界面挂载和列表重排造成卡顿。
+                        delay(1450)
                         agentState.deleteMessageTurn(target.messageId)
                     }
                 }
