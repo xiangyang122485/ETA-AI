@@ -66,7 +66,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.DisposableEffect
@@ -392,10 +391,8 @@ internal fun AgentChatInputBar(
     }
     var wasEditingMessage by remember { mutableStateOf(isEditingMessage) }
     var syncedVersion by remember { mutableIntStateOf(inputSyncVersion) }
-    // 显式派生草稿文本：流式执行期间继续输入时，按钮状态要立刻跟随输入刷新。
-    val draftText by remember {
-        derivedStateOf { textFieldState.text.toString() }
-    }
+    // 直接读取草稿文本：流式执行期间继续输入时，按钮状态要立刻跟随输入刷新。
+    val draftText = textFieldState.text.toString()
     val canSend = draftText.isNotBlank() ||
         pendingImages.isNotEmpty() ||
         pendingFileReferences.isNotEmpty() ||

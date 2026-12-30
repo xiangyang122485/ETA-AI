@@ -210,12 +210,12 @@
             android:theme="@style/Theme.Eta"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- bindIsolatedService 会为每次执行创建独立的隔离进程；不要同时写 android:process，
-             部分系统会因此忽略隔离 UID，导致 onBind 校验失败、服务进程被判 SERVICE_DIED。 -->
+        <!-- 保留独立进程名以兼容 vivo 等 ROM 的 bindIsolatedService；隔离 UID 校验在服务内改为容错日志。 -->
         <service
             android:name=".plugin.IsolatedV8Service"
             android:exported="false"
-            android:isolatedProcess="true" />
+            android:isolatedProcess="true"
+            android:process=":plugin_v8" />
 
         <!-- 连接器网页登录取 Cookie：登录态只留在本机，点完成后回填到连接表单。 -->
         <activity
