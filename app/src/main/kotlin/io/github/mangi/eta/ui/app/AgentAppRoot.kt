@@ -183,6 +183,7 @@ import io.github.mangi.eta.ui.screens.voice.SpeechSettingsScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechSynthesisScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechTtsModelMarketScreen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
@@ -1795,8 +1796,16 @@ fun AgentAppRoot(
                     if ((backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey == conversation.id) {
                         navigator.popToHome()
                     }
-                    agentState.deleteConversation(conversation.id)
-                    deleteParticleController.burst(seed = conversation.id.hashCode())
+                    val anchor = deleteParticleController.anchorFor("conversation:${conversation.id}")
+                    deleteParticleController.burst(
+                        bounds = anchor,
+                        seed = conversation.id.hashCode(),
+                        durationMillis = 980,
+                    )
+                    uiScope.launch {
+                        delay(430)
+                        agentState.deleteConversation(conversation.id)
+                    }
                 }
                 conversationDeleteTarget = null
             },
@@ -1826,21 +1835,27 @@ fun AgentAppRoot(
             },
             onConfirm = {
                 val targets = retainedBatchDelete.orEmpty()
+                val onDone = batchConversationDeleteDone
                 targets.forEach { conversation ->
                     if ((backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey == conversation.id) {
                         navigator.popToHome()
                     }
-                    agentState.deleteConversation(conversation.id)
                 }
                 if (targets.isNotEmpty()) {
                     deleteParticleController.burst(
                         seed = targets.map { it.id }.hashCode(),
                         expansive = true,
-                        durationMillis = 920,
+                        durationMillis = 1040,
                     )
+                    uiScope.launch {
+                        delay(460)
+                        targets.forEach { agentState.deleteConversation(it.id) }
+                        onDone?.invoke()
+                    }
+                } else {
+                    onDone?.invoke()
                 }
                 batchConversationDeleteTarget = null
-                batchConversationDeleteDone?.invoke()
                 batchConversationDeleteDone = null
             },
         )
@@ -1873,8 +1888,14 @@ fun AgentAppRoot(
             onCancel = { messageDeleteTarget = null },
             onConfirm = {
                 retainedDeleteMessage?.let { target ->
-                    deleteParticleController.burst(seed = target.messageId.hashCode())
-                    agentState.deleteMessageTurn(target.messageId)
+                    deleteParticleController.burst(
+                        seed = target.messageId.hashCode(),
+                        durationMillis = 940,
+                    )
+                    uiScope.launch {
+                        delay(390)
+                        agentState.deleteMessageTurn(target.messageId)
+                    }
                 }
                 messageDeleteTarget = null
             },
@@ -2034,8 +2055,14 @@ fun AgentAppRoot(
             onCancel = { projectDeleteTarget = null },
             onConfirm = {
                 retainedProjectDelete?.let { project ->
-                    deleteParticleController.burst(seed = project.id.hashCode())
-                    agentState.deleteProject(project.id)
+                    deleteParticleController.burst(
+                        seed = project.id.hashCode(),
+                        durationMillis = 940,
+                    )
+                    uiScope.launch {
+                        delay(390)
+                        agentState.deleteProject(project.id)
+                    }
                 }
                 projectDeleteTarget = null
             },

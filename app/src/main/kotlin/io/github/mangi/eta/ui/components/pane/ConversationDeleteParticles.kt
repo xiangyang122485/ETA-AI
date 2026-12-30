@@ -30,27 +30,27 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 鸿蒙 7 通知中心同款「光感粒子环型消散」：
- * 卡片先淡出，随后沿卡片轮廓化成一圈密集的银白沙尘，一边绕中心旋转一边向外扩成光环，
- * 最后被风吹散。不是从中心炸开的烟花/鞭炮，而是贴着卡片边缘的环状尘化。
- * 所有删除入口共用同一个宿主，保证侧栏、聊天页、确认弹窗、批量删除都能看到。
+ * 鸿蒙 7 星尘湮灭式删除：
+ * 卡片从四周边缘开始碎成星空白 + 星空蓝的细密光粒，粒子先向卡片中心侵蚀把卡片吞没，
+ * 再整片向上飘起、旋转、拉散并渐隐。全程不含黑/红/黄，不使用放射爆点，避免鞭炮感。
+ * 所有删除入口共用同一个宿主。
  */
 internal data class ConversationDeleteParticle(
-    val angle: Float,
-    val radial: Float,
-    val endRadial: Float,
+    val startX: Float,
+    val startY: Float,
+    val inwardX: Float,
+    val inwardY: Float,
+    val driftX: Float,
+    val lift: Float,
     val swirl: Float,
-    val jitterX: Float,
-    val jitterY: Float,
     val radiusDp: Float,
     val delay: Float,
     val colorIndex: Int,
     val twinkle: Float,
-    val drift: Float,
+    val star: Boolean,
 )
 
 internal data class DeleteBurstRequest(
@@ -66,12 +66,13 @@ internal class DeleteParticleController {
     internal var bursts by mutableStateOf<List<DeleteBurstRequest>>(emptyList())
         private set
     private var nextId = 0L
+    private val anchors = LinkedHashMap<String, Rect>()
 
     fun burst(
         bounds: Rect? = null,
         seed: Int = 0,
         expansive: Boolean = false,
-        durationMillis: Int = 920,
+        durationMillis: Int = 980,
     ) {
         nextId += 1
         bursts = bursts + DeleteBurstRequest(
@@ -83,6 +84,25 @@ internal class DeleteParticleController {
         )
     }
 
+    fun registerAnchor(key: String, bounds: Rect) {
+        val previous = anchors[key]
+        if (previous != null &&
+            kotlin.math.abs(previous.left - bounds.left) < 1f &&
+            kotlin.math.abs(previous.top - bounds.top) < 1f &&
+            kotlin.math.abs(previous.right - bounds.right) < 1f &&
+            kotlin.math.abs(previous.bottom - bounds.bottom) < 1f
+        ) {
+            return
+        }
+        anchors.remove(key)
+        anchors[key] = bounds
+        if (anchors.size > 80) {
+            anchors.remove(anchors.keys.first())
+        }
+    }
+
+    fun anchorFor(key: String): Rect? = anchors[key]
+
     internal fun remove(id: Long) {
         bursts = bursts.filterNot { it.id == id }
     }
@@ -92,51 +112,71 @@ internal val LocalDeleteParticleController = staticCompositionLocalOf { DeletePa
 
 internal fun generateConversationDeleteParticles(
     seed: Int,
-    count: Int = 620,
+    count: Int = 680,
     expansive: Boolean = false,
 ): List<ConversationDeleteParticle> {
     val random = Random(seed.toLong() * 31L + 7L)
     return List(count) {
-        val angle = random.nextFloat() * (2f * PI.toFloat())
-        // 七成粒子贴着卡片轮廓排成环，三成从内部补充，保证既有清晰环形又有沙尘厚度。
-        val ringParticle = random.nextFloat() < 0.72f
-        val radial = if (ringParticle) {
-            0.86f + random.nextFloat() * 0.18f
+        // 约七成粒子贴着四边生成，保证“从边缘开始粒子化”；其余填充边缘内侧形成厚度。
+        val (sx, sy) = if (random.nextFloat() < 0.72f) {
+            val side = random.nextInt(4)
+            val along = random.nextFloat()
+            val inset = (random.nextFloat() - 0.5f) * 0.06f
+            when (side) {
+                0 -> along to (0f + inset).coerceIn(0f, 0.08f)
+                1 -> along to (1f + inset).coerceIn(0.92f, 1f)
+                2 -> (0f + inset).coerceIn(0f, 0.08f) to along
+                else -> (1f + inset).coerceIn(0.92f, 1f) to along
+            }
         } else {
-            0.18f + sqrt(random.nextFloat()) * 0.68f
+            val band = random.nextFloat() * 0.22f
+            when (random.nextInt(4)) {
+                0 -> random.nextFloat() to band
+                1 -> random.nextFloat() to (1f - band)
+                2 -> band to random.nextFloat()
+                else -> (1f - band) to random.nextFloat()
+            }
         }
-        val expansion = 0.34f + random.nextFloat() * 0.72f
-        val endRadial = radial + if (expansive) expansion * 1.55f else expansion
+        val centerDx = 0.5f - sx
+        val centerDy = 0.5f - sy
+        val centerLen = kotlin.math.sqrt(centerDx * centerDx + centerDy * centerDy).coerceAtLeast(0.01f)
+        val inwardAmount = 0.18f + random.nextFloat() * 0.26f
+        val star = random.nextFloat() < 0.11f
         ConversationDeleteParticle(
-            angle = angle,
-            radial = radial,
-            endRadial = endRadial,
-            // 同向绕中心旋转，形成被风卷起的光环；角度越大旋得越明显。
-            swirl = (0.55f + random.nextFloat() * 1.35f) * (if (random.nextFloat() < 0.08f) -1f else 1f),
-            jitterX = (random.nextFloat() - 0.5f) * 0.10f,
-            jitterY = (random.nextFloat() - 0.5f) * 0.45f,
-            radiusDp = 0.36f + random.nextFloat().pow(1.8f) * 1.25f,
-            delay = random.nextFloat().pow(1.5f) * 0.22f,
+            startX = sx,
+            startY = sy,
+            inwardX = centerDx / centerLen * inwardAmount,
+            inwardY = centerDy / centerLen * inwardAmount,
+            driftX = (random.nextFloat() - 0.34f) * (if (expansive) 0.55f else 0.32f),
+            lift = 0.22f + random.nextFloat() * 0.62f,
+            swirl = (random.nextFloat() - 0.5f) * 0.52f + (random.nextFloat() - 0.5f) * 0.25f,
+            radiusDp = if (star) {
+                1.25f + random.nextFloat() * 1.15f
+            } else {
+                0.32f + random.nextFloat().pow(1.7f) * 1.05f
+            },
+            delay = random.nextFloat().pow(2f) * 0.10f,
+            // 星空白/浅蓝为主，少量深空蓝提亮；没有黑色、红色或暖色。
             colorIndex = when {
-                random.nextFloat() < 0.30f -> 0
-                random.nextFloat() < 0.34f -> 1
-                random.nextFloat() < 0.22f -> 2
-                random.nextFloat() < 0.08f -> 3
+                random.nextFloat() < 0.24f -> 0
+                random.nextFloat() < 0.30f -> 1
+                random.nextFloat() < 0.24f -> 2
+                random.nextFloat() < 0.15f -> 3
                 else -> 4
             },
             twinkle = random.nextFloat() * (2f * PI.toFloat()),
-            drift = (random.nextFloat() - 0.5f) * 0.10f,
+            star = star,
         )
     }
 }
 
 internal fun deleteParticlePalette(primary: Color, onSurface: Color): List<Color> = listOf(
-    // 以银白、冷蓝和浅灰为主，只有一点主题色，模拟光感沙尘而不是彩纸烟花。
-    Color(0xFFF4F7FF),
-    Color(0xFFD5E6FF),
-    Color(0xFF9EC8FF),
-    primary.copy(alpha = 0.78f),
-    onSurface.copy(alpha = 0.55f),
+    // 星空蓝 + 星空白：白、月白、浅天蓝、星蓝、深空蓝，不掺黑灰与红色。
+    Color(0xFFFFFFFF),
+    Color(0xFFE4F2FF),
+    Color(0xFFA9D6FF),
+    Color(0xFF63A9FF),
+    Color(0xFF3E86FF),
 )
 
 @Composable
@@ -174,7 +214,7 @@ private fun DeleteBurstLayer(
     val particles = remember(request.id, request.seed) {
         generateConversationDeleteParticles(
             seed = request.seed,
-            count = if (request.expansive) 900 else 620,
+            count = if (request.expansive) 860 else 620,
             expansive = request.expansive,
         )
     }
@@ -210,9 +250,9 @@ private fun DeleteBurstLayer(
                 )
                 else -> Rect(
                     canvas.width * 0.10f,
-                    canvas.height * 0.36f,
+                    canvas.height * 0.34f,
                     canvas.width * 0.90f,
-                    canvas.height * 0.54f,
+                    canvas.height * 0.56f,
                 )
             }
             drawConversationDeleteBurst(
@@ -224,6 +264,11 @@ private fun DeleteBurstLayer(
             )
         }
     }
+}
+
+private fun smoothStep(edge0: Float, edge1: Float, value: Float): Float {
+    val t = ((value - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
 }
 
 internal fun DrawScope.drawConversationDeleteBurst(
@@ -238,36 +283,48 @@ internal fun DrawScope.drawConversationDeleteBurst(
     val height = canvas.height
     if (width <= 0f || height <= 0f || bounds.width <= 0f || bounds.height <= 0f) return
     val unit = 1f.dp.toPx()
-    val halfW = max(bounds.width * 0.5f, 12f.dp.toPx())
-    val halfH = max(bounds.height * 0.5f, 10f.dp.toPx())
-    val center = bounds.center
     val paletteSize = palette.size
+
+    // 侵蚀阶段：粒子从边缘向内覆盖卡片；约 45% 后整片星尘开始抬升飘走。
+    val erosion = smoothStep(0.02f, 0.46f, progress)
+    val lift = smoothStep(0.38f, 1f, progress)
+    val drift = smoothStep(0.46f, 1f, progress)
 
     particles.forEach { particle ->
         val local = ((progress - particle.delay) / (1f - particle.delay)).coerceIn(0f, 1f)
         if (local <= 0f) return@forEach
-        // 先快后慢地外扩，同时绕中心旋转，构成环形消散。
-        val ease = 1f - (1f - local).pow(2.15f)
-        val radial = particle.radial + (particle.endRadial - particle.radial) * ease
-        val angle = particle.angle + particle.swirl * ease
-        val x = center.x +
-            cos(angle) * halfW * radial +
-            particle.jitterX * bounds.width * ease +
-            particle.drift * width * ease
-        val y = center.y +
-            sin(angle) * halfH * radial * (1f + 0.35f * ease) -
-            height * 0.05f * particle.drift.coerceAtLeast(0f) * ease
-        val fadeIn = (local / 0.055f).coerceIn(0f, 1f)
-        val fadeOut = (1f - local).pow(1.18f)
-        val glint = 0.62f + 0.38f * sin(local * 18f + particle.twinkle)
+        val startX = bounds.left + particle.startX * bounds.width
+        val startY = bounds.top + particle.startY * bounds.height
+        val inwardX = particle.inwardX * bounds.width * erosion
+        val inwardY = particle.inwardY * bounds.height * erosion
+        val wobble = sin(local * 9f + particle.twinkle) * bounds.width * 0.035f * drift
+        val swirlY = cos(local * 7f + particle.twinkle) * bounds.height * 0.10f * drift
+        val x = startX + inwardX + particle.driftX * width * 0.22f * drift + particle.swirl * width * 0.04f * drift + wobble
+        val y = startY + inwardY - particle.lift * height * 0.30f * lift + swirlY
+        val fadeIn = (local / 0.05f).coerceIn(0f, 1f)
+        val fadeOut = (1f - lift * 0.96f).pow(1.25f)
+        val glint = 0.70f + 0.30f * sin(local * 22f + particle.twinkle)
         val alpha = (fadeIn * fadeOut * glint).coerceIn(0f, 1f)
         if (alpha <= 0.01f) return@forEach
         val color = palette[particle.colorIndex % paletteSize].copy(alpha = alpha)
-        val radius = particle.radiusDp * unit * (1f - 0.35f * local)
-        drawCircle(
-            color = color,
-            radius = radius.coerceAtLeast(0.55f),
-            center = Offset(x, y),
-        )
+        val radius = particle.radiusDp * unit * (1f - 0.30f * lift)
+        val center = Offset(x, y)
+        drawCircle(color = color, radius = radius.coerceAtLeast(0.5f), center = center)
+        if (particle.star) {
+            // 星点十字微光，控制在少量粒子上，保持“星尘”质感而不是烟花炸点。
+            val ray = radius * (2.2f + 1.4f * (1f - local))
+            drawLine(
+                color = color.copy(alpha = alpha * 0.45f),
+                start = Offset(x - ray, y),
+                end = Offset(x + ray, y),
+                strokeWidth = (radius * 0.30f).coerceAtLeast(0.4f),
+            )
+            drawLine(
+                color = color.copy(alpha = alpha * 0.45f),
+                start = Offset(x, y - ray),
+                end = Offset(x, y + ray),
+                strokeWidth = (radius * 0.30f).coerceAtLeast(0.4f),
+            )
+        }
     }
 }

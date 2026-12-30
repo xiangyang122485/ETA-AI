@@ -969,6 +969,7 @@ private fun ConversationHistoryRow(
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val scope = rememberCoroutineScope()
+    val deleteController = LocalDeleteParticleController.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var rowWidthPx by remember { mutableIntStateOf(0) }
     val deleteThresholdPx = rowWidthPx * 0.26f
@@ -1020,7 +1021,7 @@ private fun ConversationHistoryRow(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(colors.error.copy(alpha = swipeProgress)),
+                .background(Color(0xFF3E86FF).copy(alpha = swipeProgress)),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Row(
@@ -1052,7 +1053,12 @@ private fun ConversationHistoryRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ConversationPanelMetrics.RowMinHeight)
-                .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+                .onGloballyPositioned {
+                    rowBounds = it.boundsInWindow()
+                    if (rowBounds.width > 0f && rowBounds.height > 0f) {
+                        deleteController.registerAnchor("conversation:${conversation.id}", rowBounds)
+                    }
+                }
                 .graphicsLayer { translationX = dragOffset }
                 .pointerInput(conversation.id, selectionMode) {
                     if (selectionMode) return@pointerInput
