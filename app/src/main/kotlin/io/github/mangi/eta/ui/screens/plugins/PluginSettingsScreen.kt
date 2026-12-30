@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -356,12 +357,16 @@ internal fun PluginSettingsScreen(
     var pluginDetailVisible by remember { mutableStateOf(false) }
     var pluginDetailManifest by remember { mutableStateOf<io.github.mangi.eta.plugin.PluginManifest?>(null) }
     var pluginDetailBusy by remember { mutableStateOf(false) }
+    var installedUpdates by remember { mutableStateOf<Map<String, PluginUpdateInfo>>(emptyMap()) }
+    var checkingPluginUpdates by remember { mutableStateOf(false) }
+    var updatingPluginId by remember { mutableStateOf<String?>(null) }
+    var pluginDetailRefreshToken by remember { mutableStateOf(0) }
     var settingsDraft by remember { mutableStateOf<JSONObject?>(null) }
     var settingsSecrets by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var settingsClearSecrets by remember { mutableStateOf<Set<String>>(emptySet()) }
     var settingsSaving by remember { mutableStateOf(false) }
     val currentDetailPluginId = pluginDetailTarget?.id
-    androidx.compose.runtime.LaunchedEffect(currentDetailPluginId) {
+    androidx.compose.runtime.LaunchedEffect(currentDetailPluginId, pluginDetailRefreshToken) {
         pluginDetailManifest = if (currentDetailPluginId == null) null else withContext(Dispatchers.IO) {
             runCatching {
                 EtaKernel.installedEtapManifests().firstOrNull {
@@ -369,6 +374,23 @@ internal fun PluginSettingsScreen(
                 }
             }.getOrNull()
         }
+    }
+    val installedExternalSignature = snapshot.statuses.filter { it.isExternalUserPlugin() }.joinToString(",") { it.id }
+    androidx.compose.runtime.LaunchedEffect(selectedPluginTab, installedExternalSignature) {
+        if (selectedPluginTab != 0 || pluginSettingsPage || mirrorPage) return@LaunchedEffect
+        if (installedExternalSignature.isBlank()) {
+            installedUpdates = emptyMap()
+            return@LaunchedEffect
+        }
+        checkingPluginUpdates = true
+        val manifests = withContext(Dispatchers.IO) {
+            runCatching { EtaKernel.installedEtapManifests() }.getOrDefault(emptyList())
+        }
+        val updates = withContext(Dispatchers.IO) {
+            runCatching { PluginUpdateChecker.check(context, manifests) }.getOrDefault(emptyMap())
+        }
+        installedUpdates = updates
+        checkingPluginUpdates = false
     }
     androidx.compose.runtime.LaunchedEffect(initialSettingsTarget) {
         val pluginId = initialSettingsTarget ?: return@LaunchedEffect
@@ -889,6 +911,35 @@ internal fun PluginSettingsScreen(
         }
     }
 
+    fun updateInstalledPlugin(info: PluginUpdateInfo) {
+        if (updatingPluginId != null) return
+        updatingPluginId = info.pluginId
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { PluginUpdateChecker.installUpdate(context, info) }
+            }
+            updatingPluginId = null
+            result.onSuccess { manifest ->
+                Toast.makeText(context, "已更新 ${manifest.name} 到 ${manifest.version}", Toast.LENGTH_LONG).show()
+                PluginUpdateChecker.invalidate()
+                val fresh = readSnapshot()
+                snapshot = fresh
+                pluginDetailTarget = fresh.statuses.firstOrNull {
+                    it.id == info.pluginId || it.implementationId == info.pluginId || it.ownerId == info.pluginId
+                } ?: pluginDetailTarget
+                pluginDetailRefreshToken += 1
+                val manifests = withContext(Dispatchers.IO) {
+                    runCatching { EtaKernel.installedEtapManifests() }.getOrDefault(emptyList())
+                }
+                installedUpdates = withContext(Dispatchers.IO) {
+                    runCatching { PluginUpdateChecker.check(context, manifests, force = true) }.getOrDefault(emptyMap())
+                }
+            }.onFailure { failure ->
+                Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     ScaffoldPage(
         title = when {
             mirrorPage -> "下载加速"
@@ -1046,6 +1097,9 @@ internal fun PluginSettingsScreen(
                         "未声明需要宿主权限。"
                     },
                     infoRows = buildList {
+                        installedUpdates[detail.id]?.let { update ->
+                            add("可更新" to "${update.latestVersion}（${update.sourceTitle}）")
+                        }
                         add("版本" to (manifestForDetail?.version ?: "未知"))
                         add("来源" to sourceLabel)
                         add("类型" to if (detail.id.startsWith("dsh.")) "DSH 兼容插件" else "ETAP 插件包")
@@ -1054,17 +1108,28 @@ internal fun PluginSettingsScreen(
                         add("崩溃次数" to detail.crashCount.toString())
                     },
                 )
+                val detailUpdate = installedUpdates[detail.id]
                 PluginDetailSheet(
                     model = detailModel,
                     show = pluginDetailVisible,
                     onDismissFinished = { if (!pluginDetailVisible) pluginDetailTarget = null },
-                    onDismissRequest = { if (!pluginDetailBusy) pluginDetailVisible = false },
+                    onDismissRequest = { if (!pluginDetailBusy && updatingPluginId == null) pluginDetailVisible = false },
+                    secondaryActions = if (detailUpdate != null) {
+                        listOf(
+                            (if (updatingPluginId == detail.id) "更新中…" else "更新到 ${detailUpdate.latestVersion}") to {
+                                updateInstalledPlugin(detailUpdate)
+                            },
+                        )
+                    } else {
+                        emptyList()
+                    },
                     primaryText = when {
                         pluginDetailBusy -> if (isEnabled) "停用中…" else "启用中…"
+                        updatingPluginId == detail.id -> "更新中…"
                         isEnabled -> "停用"
                         else -> "启用"
                     },
-                    primaryEnabled = !pluginDetailBusy,
+                    primaryEnabled = !pluginDetailBusy && updatingPluginId == null,
                     primaryLoading = pluginDetailBusy,
                     onPrimary = {
                         if (!pluginDetailBusy && hostForDetail != null) {
@@ -1116,12 +1181,6 @@ internal fun PluginSettingsScreen(
                                         onClick = { rollbackTarget = retained; pluginDetailTarget = null },
                                     )
                                 }
-                                EtaArrowPreference(
-                                    title = stringResource(R.string.plugins_simple_check_update),
-                                    summary = stringResource(R.string.plugins_browse_install),
-                                    enabled = true,
-                                    onClick = { pluginDetailTarget = null; pluginSettingsPage = false; selectedPluginTab = 1 },
-                                )
                                 EtaArrowPreference(
                                     title = stringResource(R.string.plugins_simple_replace_update),
                                     summary = stringResource(R.string.plugins_replace_summary),
@@ -2154,6 +2213,9 @@ internal fun PluginSettingsScreen(
                     )
                 }
             } else {
+                val installedManifestMap = remember(snapshot, pluginDetailRefreshToken) {
+                    runCatching { EtaKernel.installedEtapManifests().associateBy { it.id } }.getOrDefault(emptyMap())
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2161,11 +2223,24 @@ internal fun PluginSettingsScreen(
                         .padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (checkingPluginUpdates) {
+                        Text(
+                            text = "正在检查插件更新…",
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
                     externalPlugins.forEach { status ->
+                        val updateInfo = installedUpdates[status.id]
                         SimpleInstalledPluginCard(
                             status = status,
+                            manifest = installedManifestMap[status.id],
                             stateLabel = pluginStateLabel(status.state),
                             permissionCount = snapshot.capabilities[status.id]?.declared?.size ?: 0,
+                            updateInfo = updateInfo,
+                            updating = updatingPluginId == status.id,
+                            onUpdate = { updateInfo?.let { updateInstalledPlugin(it) } },
                             onOpen = { pluginDetailTarget = status; pluginDetailVisible = true },
                             onToggle = { enabled ->
                                 val host = EtaKernel.pluginHost() ?: return@SimpleInstalledPluginCard
@@ -2454,11 +2529,16 @@ private fun SimplePluginActionButton(
 @Composable
 private fun SimpleInstalledPluginCard(
     status: PluginHost.PluginStatus,
+    manifest: io.github.mangi.eta.plugin.PluginManifest?,
     stateLabel: String,
     permissionCount: Int,
+    updateInfo: PluginUpdateInfo?,
+    updating: Boolean,
+    onUpdate: () -> Unit,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
+    val version = manifest?.version?.takeIf { it.isNotBlank() }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -2469,22 +2549,62 @@ private fun SimpleInstalledPluginCard(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = status.ownerId,
+                    text = manifest?.name?.takeIf { it.isNotBlank() } ?: status.ownerId,
                     style = MiuixTheme.textStyles.title4,
                     fontWeight = FontWeight.Medium,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = stringResource(R.string.plugins_simple_plugin_summary, stateLabel, permissionCount),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                )
+                if (updateInfo != null) {
+                    Text(
+                        text = "${version ?: updateInfo.currentVersion} → ${updateInfo.latestVersion} · ${updateInfo.sourceTitle}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "$stateLabel · $permissionCount 项权限",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                    )
+                } else {
+                    Text(
+                        text = buildString {
+                            if (!version.isNullOrBlank()) append(version).append(" · ")
+                            append(stateLabel).append(" · ").append(permissionCount).append(" 项权限")
+                        },
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (updateInfo != null) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(enabled = !updating, onClick = onUpdate),
+                    shape = RoundedCornerShape(999.dp),
+                    color = MiuixTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = if (updating) "更新中" else "更新",
+                        style = MiuixTheme.textStyles.footnote1,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    )
+                }
             }
             EtaSwitch(
                 checked = status.state == PluginHost.PluginState.ENABLED,

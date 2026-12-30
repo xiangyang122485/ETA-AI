@@ -142,12 +142,21 @@ internal fun PluginDetailSheet(
                     }
                     if (detail.description.isNotBlank()) {
                         item(key = "detail_description") {
-                            Text(
-                                text = detail.description,
-                                style = MiuixTheme.textStyles.body1,
-                                color = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "简介",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                                Text(
+                                    text = detail.description,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                     if (detail.tags.isNotEmpty()) {
@@ -167,7 +176,7 @@ internal fun PluginDetailSheet(
                     }
                     item(key = "detail_check") {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
@@ -198,25 +207,39 @@ internal fun PluginDetailSheet(
                                     }
                                 }
                             }
-                            if (detail.features.isNotEmpty()) {
+                        }
+                    }
+                    if (detail.features.isNotEmpty()) {
+                        item(key = "detail_features") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = detail.featuresTitle,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
                                 SectionCard {
-                                    Text(
-                                        text = detail.featuresTitle,
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    )
                                     detail.features.forEach { feature ->
                                         DetailBullet(feature)
                                     }
                                 }
                             }
-                            if (detail.flags.isNotEmpty()) {
+                        }
+                    }
+                    if (detail.flags.isNotEmpty()) {
+                        item(key = "detail_flags") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "风险标记",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = Color(0xFFC75B00),
+                                )
                                 SectionCard {
-                                    Text(
-                                        text = "风险标记",
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = Color(0xFFC75B00),
-                                    )
                                     detail.flags.forEach { flag ->
                                         DetailBullet(flag, Color(0xFFC75B00))
                                     }

@@ -50,6 +50,8 @@ import io.github.mangi.eta.plugin.DshGoMarketInstaller
 import io.github.mangi.eta.plugin.DshGoMarketParser
 import io.github.mangi.eta.plugin.DshGoMarketRisk
 import io.github.mangi.eta.plugin.DshGoMarketScope
+import io.github.mangi.eta.plugin.DshGoSemver
+import io.github.mangi.eta.plugin.EtapSourceProvenance
 import io.github.mangi.eta.plugin.DshGoPreparedInstall
 import io.github.mangi.eta.plugin.DshPackageCompat
 import io.github.mangi.eta.plugin.EtaKernel
@@ -76,9 +78,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private const val MARKET_SOURCE_PREFS = "eta_plugin_market_source"
+internal const val MARKET_SOURCE_PREFS = "eta_plugin_market_source"
 private const val KEY_SELECTED_SOURCE = "selected_source"
-private const val KEY_CUSTOM_SOURCES = "custom_sources"
+internal const val KEY_CUSTOM_SOURCES = "custom_sources"
 
 private val CardAccentColors = listOf(
     Color(0xFFDCE8FF),
@@ -88,7 +90,7 @@ private val CardAccentColors = listOf(
     Color(0xFFFCEFD9),
 )
 
-private data class PluginMarketSource(
+internal data class PluginMarketSource(
     val id: String,
     val title: String,
     val summary: String,
@@ -134,7 +136,7 @@ private fun saveSelectedSourceId(context: Context, id: String) {
         .edit().putString(KEY_SELECTED_SOURCE, id).apply()
 }
 
-private fun readCustomSources(context: Context): List<PluginMarketSource> {
+internal fun readCustomSources(context: Context): List<PluginMarketSource> {
     val raw = context.applicationContext.getSharedPreferences(MARKET_SOURCE_PREFS, Context.MODE_PRIVATE)
         .getString(KEY_CUSTOM_SOURCES, null) ?: return emptyList()
     return runCatching {
@@ -170,6 +172,23 @@ private fun riskLabel(risk: DshGoMarketRisk): String = when (risk) {
 
 private fun accentFor(name: String): Color =
     CardAccentColors[(name.hashCode() and Int.MAX_VALUE) % CardAccentColors.size]
+
+private fun etaSummary(candidate: EtapRegistryCandidate): String {
+    val lines = candidate.summary.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    return lines.firstOrNull { !it.startsWith("·") && !it.startsWith("-") }
+        ?: lines.firstOrNull().orEmpty()
+        ?: candidate.pluginId
+}
+
+private fun etaFeatureLines(candidate: EtapRegistryCandidate, guide: EtaPluginMarketDefaults.MarketGuide): List<String> {
+    if (guide.highlights.isNotEmpty()) return guide.highlights
+    return candidate.summary.lines()
+        .map { it.trim() }
+        .drop(1)
+        .filter { it.startsWith("·") || it.startsWith("-") }
+        .map { it.removePrefix("·").removePrefix("-").trim() }
+        .filter { it.isNotEmpty() }
+}
 
 private fun formatMarketDate(epochSeconds: Long): String {
     if (epochSeconds <= 0L) return "未知"
@@ -335,22 +354,28 @@ internal fun PluginMarketPane(
                     val prepared = dshPreparedCache[key] ?: installer.prepare(entry, entry.listing).also {
                         dshPreparedCache[key] = it
                     }
-                    val existing = EtaKernel.pluginHost()?.status()?.firstOrNull {
+                    val host = EtaKernel.pluginHost()
+                    val existing = host?.status()?.firstOrNull {
                         it.implementationId == prepared.pluginId || it.id == prepared.pluginId
                     }
+                    val wasEnabled = existing?.state == PluginHost.PluginState.ENABLED
                     if (existing != null) {
                         val review = installer.preflightUpdate(existing.ownerId, prepared)
                         EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
                     } else {
-                        val manifest = installer.install(prepared)
+                        installer.install(prepared)
+                    }.also { manifest ->
                         recordPluginInstallSource(context, manifest.id, "DSH Go 市场 · " + entry.latest.source.label)
-                        manifest
+                        if (wasEnabled) {
+                            runCatching { host?.let { enablePluginWithAllPermissions(it, manifest.id) } }
+                        }
                     }
                 }
             }
             installingId = null
             result.onSuccess { manifest ->
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
+                PluginUpdateChecker.invalidate()
                 refreshInstalled()
                 onInstalled()
             }.onFailure { failure ->
@@ -371,14 +396,32 @@ internal fun PluginMarketPane(
                         candidate,
                         EtapMarketplaceRemoteClient(AgentHttpClient.client),
                     ).also { etaArchiveCache[key] = it }
-                    val manifest = EtaKernel.installEtapPackage(java.io.ByteArrayInputStream(archive))
-                    recordPluginInstallSource(context, manifest.id, "Eta 插件市场")
-                    manifest
+                    val host = EtaKernel.pluginHost()
+                    val existing = host?.status()?.firstOrNull {
+                        it.implementationId == candidate.pluginId || it.id == candidate.pluginId
+                    }
+                    val wasEnabled = existing?.state == PluginHost.PluginState.ENABLED
+                    if (existing != null) {
+                        val review = EtaKernel.preflightEtapReplacement(
+                            existing.ownerId,
+                            archive,
+                            EtapSourceProvenance("registry:${candidate.effectiveArchiveSource.reference}"),
+                        )
+                        EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
+                    } else {
+                        EtaKernel.installEtapPackage(java.io.ByteArrayInputStream(archive))
+                    }.also { manifest ->
+                        recordPluginInstallSource(context, manifest.id, "Eta 插件市场")
+                        if (wasEnabled) {
+                            runCatching { host?.let { enablePluginWithAllPermissions(it, manifest.id) } }
+                        }
+                    }
                 }
             }
             installingId = null
             result.onSuccess { manifest ->
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
+                PluginUpdateChecker.invalidate()
                 refreshInstalled()
                 onInstalled()
             }.onFailure { failure ->
@@ -549,16 +592,34 @@ internal fun PluginMarketPane(
         if (selectedSource.kind == "eta") {
             val visible = etaFiltered.take(showCount)
             items(visible, key = { "eta:" + it.pluginId }) { candidate ->
-                val installedVersion = installedManifests[candidate.pluginId]?.version
+                val manifest = installedManifests[candidate.pluginId]
+                val status = hostStatuses.firstOrNull {
+                    it.id == candidate.pluginId || it.implementationId == candidate.pluginId || it.ownerId == candidate.pluginId
+                }
+                val enabled = status?.state == PluginHost.PluginState.ENABLED
+                val hasUpdate = manifest != null && DshGoSemver.compare(candidate.version, manifest.version) > 0
+                val installing = installingId == candidate.pluginId
+                val enabling = enablingId == candidate.pluginId
+                val actionEnabled = installingId == null && enablingId == null && !(manifest != null && !hasUpdate && enabled)
                 MarketPluginCard(
                     title = candidate.name,
-                    summary = candidate.summary.ifBlank { candidate.pluginId },
+                    summary = etaSummary(candidate),
                     meta = candidate.version + " · " + EtaPluginMarketDefaults.categoryOf(candidate.pluginId),
                     accent = accentFor(candidate.pluginId),
-                    statusText = when {
-                        installedVersion == candidate.version -> "已安装"
-                        installedVersion != null -> "可更新"
-                        else -> "查看详情"
+                    actionText = when {
+                        installing -> "安装中…"
+                        enabling -> "启用中…"
+                        manifest == null -> "获取"
+                        hasUpdate -> "更新"
+                        enabled -> "已启用"
+                        else -> "启用"
+                    },
+                    actionEnabled = actionEnabled,
+                    onAction = {
+                        when {
+                            manifest == null || hasUpdate -> installEta(candidate)
+                            !enabled -> enableInstalled(candidate.pluginId)
+                        }
                     },
                     onClick = { selectedCandidate = candidate; selectedEntry = null; etaDetailVisible = true; dshDetailVisible = false },
                 )
@@ -575,22 +636,38 @@ internal fun PluginMarketPane(
             val visible = dshFiltered.take(showCount)
             items(visible, key = { "dsh:" + it.name }) { entry ->
                 val pluginId = DshPackageCompat.pluginIdForPackageName(entry.name)
-                val installedVersion = installedManifests[pluginId]?.version
-                val category = entry.category?.title?.resolve("zh").orEmpty().ifBlank { "扩展" }
-                val meta = buildString {
-                    append(entry.latest.version)
-                    append(" · ").append(category)
-                    if (entry.risk != DshGoMarketRisk.LOW) append(" · ").append(riskLabel(entry.risk))
+                val manifest = installedManifests[pluginId]
+                val status = hostStatuses.firstOrNull {
+                    it.id == pluginId || it.implementationId == pluginId || it.ownerId == pluginId
                 }
+                val enabled = status?.state == PluginHost.PluginState.ENABLED
+                val hasUpdate = manifest != null && DshGoSemver.compare(entry.latest.version, manifest.version) > 0
+                val installing = installingId == entry.name
+                val enabling = enablingId == pluginId
+                val actionEnabled = installingId == null && enablingId == null && !(manifest != null && !hasUpdate && enabled)
+                val category = entry.category?.title?.resolve("zh").orEmpty().ifBlank { "扩展" }
+                val meta = entry.latest.version + " · " + category
                 MarketPluginCard(
                     title = entry.title(),
                     summary = entry.summary().ifBlank { entry.name },
                     meta = meta,
                     accent = accentFor(entry.name),
-                    statusText = when {
-                        installedVersion == entry.latest.version -> "已安装"
-                        installedVersion != null -> "可更新"
-                        else -> "查看详情"
+                    riskText = if (entry.risk != DshGoMarketRisk.LOW) riskLabel(entry.risk) else null,
+                    metricsText = entry.plugin.metricsText(),
+                    actionText = when {
+                        installing -> "安装中…"
+                        enabling -> "启用中…"
+                        manifest == null -> "获取"
+                        hasUpdate -> "更新"
+                        enabled -> "已启用"
+                        else -> "启用"
+                    },
+                    actionEnabled = actionEnabled,
+                    onAction = {
+                        when {
+                            manifest == null || hasUpdate -> installDsh(entry)
+                            !enabled -> enableInstalled(pluginId)
+                        }
                     },
                     onClick = { selectedEntry = entry; selectedCandidate = null; dshDetailVisible = true; etaDetailVisible = false },
                 )
@@ -666,7 +743,7 @@ internal fun PluginMarketPane(
             },
             checkWarning = dshEntry.risk != DshGoMarketRisk.LOW,
             features = featureLines,
-            featuresTitle = "将做什么 / 声明能力",
+            featuresTitle = "功能亮点",
             flags = dshEntry.flags,
             permissions = permissions,
             permissionsLoading = inspecting,
@@ -682,6 +759,7 @@ internal fun PluginMarketPane(
                 dshEntry.category?.title?.resolve("zh")?.takeIf { it.isNotBlank() }?.let { add("分类" to it) }
                 dshEntry.plugin.author?.takeIf { it.isNotBlank() }?.let { add("作者" to it) }
                 add("包名" to dshEntry.name)
+                dshEntry.plugin.metricsText()?.takeIf { it.isNotBlank() }?.let { add("热度" to it) }
                 if (dshEntry.latest.source.type == "npm") {
                     add("npm" to "https://www.npmjs.com/package/" + dshEntry.name)
                 }
@@ -748,24 +826,16 @@ internal fun PluginMarketPane(
             stats = listOf(
                 PluginDetailStat("版本", etaCandidate.version),
                 PluginDetailStat("分类", guide.category),
-                PluginDetailStat("发布者", etaCandidate.source.publisher.ifBlank { "Eta" }),
             ),
-            description = buildString {
-                if (etaCandidate.summary.isNotBlank()) append(etaCandidate.summary)
-                if (guide.highlights.isNotEmpty()) {
-                    if (isNotEmpty()) append("\n")
-                    append(guide.highlights.joinToString("\n") { "· $it" })
-                }
-            },
+            description = etaSummary(etaCandidate),
             tags = guide.tags,
             checkTitle = if (inspection != null && permissions.isEmpty()) "没有发现风险特征" else "安装包摘要与权限清单已核对",
             checkSummary = buildString {
                 append("SHA-256 与市场目录一致")
-                if (inspection != null) append(" · 已读取清单与脚本，不执行代码")
-                if (guide.setupHint.isNotBlank()) append(" · ").append(guide.setupHint)
+                if (inspection != null) append(" · 已静态读取清单与脚本，未执行代码")
             },
-            features = guide.highlights,
-            featuresTitle = "它能做什么",
+            features = etaFeatureLines(etaCandidate, guide),
+            featuresTitle = "功能亮点",
             permissions = permissions,
             permissionsLoading = inspecting,
             permissionsNote = if (permissions.isEmpty() && !inspecting) {
@@ -780,6 +850,7 @@ internal fun PluginMarketPane(
                 add("分类" to guide.category)
                 add("发布者" to etaCandidate.source.publisher.ifBlank { "Eta" })
                 add("摘要" to EtaPluginMarketDefaults.shortDigest(etaCandidate.archiveDigest))
+                guide.setupHint.takeIf { it.isNotBlank() }?.let { add("使用提示" to it) }
             },
             loadError = etaInspectError,
         )
@@ -1087,8 +1158,12 @@ private fun MarketPluginCard(
     summary: String,
     meta: String,
     accent: Color,
-    statusText: String,
+    actionText: String,
+    actionEnabled: Boolean,
+    onAction: () -> Unit,
     onClick: () -> Unit,
+    riskText: String? = null,
+    metricsText: String? = null,
 ) {
     Card(
         modifier = Modifier
@@ -1139,14 +1214,63 @@ private fun MarketPluginCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (riskText != null || metricsText != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        if (riskText != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFFFE7C2),
+                            ) {
+                                Text(
+                                    text = riskText,
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF9A5200),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (metricsText != null) {
+                            Text(
+                                text = metricsText,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = statusText,
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.primary,
-                maxLines = 1,
-            )
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = actionEnabled, onClick = onAction),
+                shape = RoundedCornerShape(999.dp),
+                color = if (actionEnabled) {
+                    MiuixTheme.colorScheme.primaryContainer
+                } else {
+                    MiuixTheme.colorScheme.surfaceContainerHigh
+                },
+            ) {
+                Text(
+                    text = actionText,
+                    style = MiuixTheme.textStyles.footnote1,
+                    fontWeight = FontWeight.Medium,
+                    color = if (actionEnabled) {
+                        MiuixTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    },
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
         }
     }
 }

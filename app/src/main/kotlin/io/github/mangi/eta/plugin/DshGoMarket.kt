@@ -67,8 +67,22 @@ data class DshGoMarketPlugin(
     val keywords: List<String> = emptyList(),
     val labels: List<String> = emptyList(),
     val versions: List<DshGoMarketVersion>,
+    val stars: Long? = null,
+    val weeklyDownloads: Long? = null,
 ) {
     val latest: DshGoMarketVersion get() = versions.first()
+
+    /** 社区索引自带的关注量/下载量（如 DSH Market Pro 的 sortKeys），没有则为空。 */
+    fun metricsText(): String? = buildList {
+        weeklyDownloads?.takeIf { it > 0 }?.let { add("下载 " + compactCount(it)) }
+        stars?.takeIf { it > 0 }?.let { add("★ " + compactCount(it)) }
+    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+    private fun compactCount(value: Long): String = when {
+        value >= 10_000 -> String.format(java.util.Locale.US, "%.1fw", value / 10_000.0)
+        value >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", value / 1_000.0)
+        else -> value.toString()
+    }
 }
 
 data class DshGoMarketListing(
@@ -345,6 +359,13 @@ object DshGoMarketParser {
         }
         versions.sortWith { left, right -> DshGoSemver.compare(right.version, left.version) }
         val metadata = item.optJSONObject("metadata") ?: JSONObject()
+        val sortKeys = metadata.optJSONObject("sortKeys")
+        val stars = sortKeys?.optLong("stars", -1L)?.takeIf { it > 0 }
+            ?: sortKeys?.optLong("likes", -1L)?.takeIf { it > 0 }
+            ?: sortKeys?.optLong("heartCount", -1L)?.takeIf { it > 0 }
+        val weeklyDownloads = sortKeys?.optLong("npm_weekly_downloads", -1L)?.takeIf { it > 0 }
+            ?: sortKeys?.optLong("downloads", -1L)?.takeIf { it > 0 }
+            ?: sortKeys?.optLong("downloadCount", -1L)?.takeIf { it > 0 }
         val homepage = httpsOrHttpUrl(item.optString("homepage"))
         return DshGoMarketPlugin(
             name = name,
@@ -357,6 +378,8 @@ object DshGoMarketParser {
             keywords = stringList(metadata.optJSONArray("keywords")?.let(::listFrom)),
             labels = stringList(metadata.optJSONArray("labels")?.let(::listFrom)),
             versions = versions,
+            stars = stars,
+            weeklyDownloads = weeklyDownloads,
         )
     }
 
