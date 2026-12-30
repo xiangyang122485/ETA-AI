@@ -83,6 +83,9 @@ import io.github.mangi.eta.ui.screens.plugins.PluginSettingsScreen
 import io.github.mangi.eta.ui.screens.plugins.runPluginFeatureWithFeedback
 import io.github.mangi.eta.ui.screens.skills.skillsWithActivePlugins
 import io.github.mangi.eta.ui.components.AgentApprovalRequestsDialog
+import io.github.mangi.eta.ui.components.pane.DeleteParticleController
+import io.github.mangi.eta.ui.components.pane.DeleteParticleHost
+import io.github.mangi.eta.ui.components.pane.LocalDeleteParticleController
 import io.github.mangi.eta.ui.components.AgentAskUserDialog
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
@@ -405,6 +408,8 @@ fun AgentAppRoot(
     var characterRoleInviteOpen by rememberSaveable { mutableStateOf(false) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+    var batchConversationDeleteTarget by remember { mutableStateOf<List<ConversationSummaryUi>?>(null) }
+    var batchConversationDeleteDone by remember { mutableStateOf<(() -> Unit)?>(null) }
     var conversationExportTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var projectEditorRequest by remember { mutableStateOf<ProjectEditorRequest?>(null) }
     var moveToProjectRequest by remember { mutableStateOf<MoveToProjectRequest?>(null) }
@@ -608,6 +613,12 @@ fun AgentAppRoot(
             onConversationQuickDelete = { conversation ->
                 agentState.deleteConversation(conversation.id)
             },
+            onConversationsDelete = { conversations, onCompleted ->
+                if (conversations.isNotEmpty()) {
+                    batchConversationDeleteTarget = conversations
+                    batchConversationDeleteDone = onCompleted
+                }
+            },
             onCreateProject = {
                 projectEditorRequest = ProjectEditorRequest(
                     editingProject = null,
@@ -722,6 +733,8 @@ fun AgentAppRoot(
             context.startActivity(AgentBrowserActivity.createIntent(context, pageKey))
         }
     }
+    val deleteParticleController = remember { DeleteParticleController() }
+    CompositionLocalProvider(LocalDeleteParticleController provides deleteParticleController) {
     ChatImagePreviewHost {
         val previewer = LocalChatImagePreviewer.current
         LaunchedEffect(previewer, navigationResetKey) {
@@ -1638,6 +1651,7 @@ fun AgentAppRoot(
             }
         }
     }
+    }
 
     val sceneBackdrop = currentGlassOverlayBackdrop()
     var retainedNotice by remember { mutableStateOf<String?>(null) }
@@ -1782,8 +1796,52 @@ fun AgentAppRoot(
                         navigator.popToHome()
                     }
                     agentState.deleteConversation(conversation.id)
+                    deleteParticleController.burst(seed = conversation.id.hashCode())
                 }
                 conversationDeleteTarget = null
+            },
+        )
+    }
+
+    var retainedBatchDelete by remember { mutableStateOf<List<ConversationSummaryUi>?>(null) }
+    batchConversationDeleteTarget?.let { retainedBatchDelete = it }
+    val batchDeleteCount = retainedBatchDelete?.size ?: 0
+    GlassDialog(
+        show = batchConversationDeleteTarget != null,
+        backdrop = sceneBackdrop,
+        title = stringResource(R.string.conversation_batch_delete_title),
+        summary = stringResource(R.string.conversation_batch_delete_message, batchDeleteCount),
+        onDismissRequest = {
+            batchConversationDeleteTarget = null
+            batchConversationDeleteDone = null
+        },
+        onDismissFinished = { if (batchConversationDeleteTarget == null) retainedBatchDelete = null },
+    ) {
+        DialogActions(
+            confirmText = stringResource(R.string.action_delete),
+            destructive = true,
+            onCancel = {
+                batchConversationDeleteTarget = null
+                batchConversationDeleteDone = null
+            },
+            onConfirm = {
+                val targets = retainedBatchDelete.orEmpty()
+                targets.forEach { conversation ->
+                    if ((backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey == conversation.id) {
+                        navigator.popToHome()
+                    }
+                    agentState.deleteConversation(conversation.id)
+                }
+                if (targets.isNotEmpty()) {
+                    deleteParticleController.burst(
+                        seed = targets.map { it.id }.hashCode(),
+                        expansive = true,
+                        durationMillis = 920,
+                    )
+                }
+                batchConversationDeleteTarget = null
+                batchConversationDeleteDone?.invoke()
+                batchConversationDeleteDone = null
             },
         )
     }
@@ -1815,6 +1873,7 @@ fun AgentAppRoot(
             onCancel = { messageDeleteTarget = null },
             onConfirm = {
                 retainedDeleteMessage?.let { target ->
+                    deleteParticleController.burst(seed = target.messageId.hashCode())
                     agentState.deleteMessageTurn(target.messageId)
                 }
                 messageDeleteTarget = null
@@ -1975,6 +2034,7 @@ fun AgentAppRoot(
             onCancel = { projectDeleteTarget = null },
             onConfirm = {
                 retainedProjectDelete?.let { project ->
+                    deleteParticleController.burst(seed = project.id.hashCode())
                     agentState.deleteProject(project.id)
                 }
                 projectDeleteTarget = null
@@ -1986,6 +2046,10 @@ fun AgentAppRoot(
     AgentApprovalRequestsDialog()
     // 提问同样阻塞运行，也挂在根节点：用户切到设置页、观看页时问题仍然看得见。
     AgentAskUserDialog()
+    DeleteParticleHost(
+        controller = deleteParticleController,
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 private val CorePermissionAttentionIds = setOf(

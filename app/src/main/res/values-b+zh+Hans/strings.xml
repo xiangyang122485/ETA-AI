@@ -228,6 +228,10 @@
   <string name="conversation_rename_title">重命名对话</string>
   <string name="conversation_rename_hint">对话名称</string>
   <string name="conversation_delete_title">删除对话？</string>
+  <string name="pane_select_conversations">多选</string>
+  <string name="pane_selection_delete_count">删除（%1$d）</string>
+  <string name="conversation_batch_delete_title">删除所选对话？</string>
+  <string name="conversation_batch_delete_message">选中的 %1$d 个对话及其中的消息将被永久删除。</string>
   <string name="conversation_delete_message">该对话及其中的消息将被永久删除。</string>
   <string name="conversation_delete_message_title">删除消息？</string>
   <string name="conversation_delete_message_body">这条消息将被删除。</string>

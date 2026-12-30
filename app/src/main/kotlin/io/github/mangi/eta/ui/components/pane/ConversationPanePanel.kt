@@ -12,10 +12,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +68,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -98,6 +100,7 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.ChevronForward
+import top.yukonga.miuix.kmp.icon.glass.GridView
 import top.yukonga.miuix.kmp.icon.glass.ClockOutline
 import top.yukonga.miuix.kmp.icon.glass.Delete
 import top.yukonga.miuix.kmp.icon.glass.Download
@@ -181,6 +184,15 @@ internal fun ConversationPanePanel(
     }
     var expandedProjectIds by remember { mutableStateOf(setOfNotNull(state.activeProjectId)) }
     var showAllProjectIds by remember { mutableStateOf(emptySet<String>()) }
+    var batchSelectedIds by remember { mutableStateOf(emptySet<String>()) }
+    val selectionMode = batchSelectedIds.isNotEmpty()
+    LaunchedEffect(state.conversations) {
+        if (batchSelectedIds.isNotEmpty()) {
+            val aliveIds = state.conversations.mapTo(mutableSetOf()) { it.id }
+            val pruned = batchSelectedIds.intersect(aliveIds)
+            if (pruned != batchSelectedIds) batchSelectedIds = pruned
+        }
+    }
     LaunchedEffect(state.activeProjectId) {
         val activeId = state.activeProjectId ?: return@LaunchedEffect
         if (activeId !in expandedProjectIds) {
@@ -319,6 +331,16 @@ internal fun ConversationPanePanel(
                                                         onExport = { onConversationExport(conversation) },
                                                         onDelete = { onConversationDelete(conversation) },
                                                         onQuickDelete = { onConversationQuickDelete(conversation) },
+selectionMode = selectionMode,
+selectedForBatch = conversation.id in batchSelectedIds,
+onToggleSelect = {
+    batchSelectedIds = if (conversation.id in batchSelectedIds) {
+        batchSelectedIds - conversation.id
+    } else {
+        batchSelectedIds + conversation.id
+    }
+},
+onStartSelect = { batchSelectedIds = setOf(conversation.id) },
                                                         onMoveToProject = { onConversationMoveToProject(conversation) },
                                                         onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                                     )
@@ -369,6 +391,16 @@ internal fun ConversationPanePanel(
                                             onExport = { onConversationExport(conversation) },
                                             onDelete = { onConversationDelete(conversation) },
                                             onQuickDelete = { onConversationQuickDelete(conversation) },
+selectionMode = selectionMode,
+selectedForBatch = conversation.id in batchSelectedIds,
+onToggleSelect = {
+    batchSelectedIds = if (conversation.id in batchSelectedIds) {
+        batchSelectedIds - conversation.id
+    } else {
+        batchSelectedIds + conversation.id
+    }
+},
+onStartSelect = { batchSelectedIds = setOf(conversation.id) },
                                             onMoveToProject = { onConversationMoveToProject(conversation) },
                                             onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
                                         )
@@ -387,16 +419,29 @@ internal fun ConversationPanePanel(
                         onNewConversation = onNewConversation,
                         onInviteRole = onInviteRole,
                     )
-                    ConversationPaneBottomDock(
-                        query = state.searchQuery,
-                        isRevealed = isRevealed,
-                        hasPermissionAttention = hasPermissionAttention,
-                        containerColor = containerColor,
-                        backdrop = paneBackdrop,
-                        onSearchChange = onSearchChange,
-                        onOpenPermissions = onOpenPermissions,
-                        onOpenSettings = onOpenSettings,
-                    )
+                    if (selectionMode) {
+                        PaneSelectionBar(
+                            count = batchSelectedIds.size,
+                            onCancel = { batchSelectedIds = emptySet() },
+                            onDelete = {
+                                val items = state.conversations.filter { it.id in batchSelectedIds }
+                                if (items.isNotEmpty()) {
+                                    onConversationsDelete(items) { batchSelectedIds = emptySet() }
+                                }
+                            },
+                        )
+                    } else {
+                        ConversationPaneBottomDock(
+                            query = state.searchQuery,
+                            isRevealed = isRevealed,
+                            hasPermissionAttention = hasPermissionAttention,
+                            containerColor = containerColor,
+                            backdrop = paneBackdrop,
+                            onSearchChange = onSearchChange,
+                            onOpenPermissions = onOpenPermissions,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
                 },
             ) { measurables, constraints ->
                 val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
@@ -912,6 +957,10 @@ private fun ConversationHistoryRow(
     onExport: () -> Unit,
     onDelete: () -> Unit,
     onQuickDelete: () -> Unit,
+    selectionMode: Boolean = false,
+    selectedForBatch: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onStartSelect: (() -> Unit)? = null,
     onMoveToProject: (() -> Unit)? = null,
     onRemoveFromProject: (() -> Unit)? = null,
 ) {
@@ -922,24 +971,43 @@ private fun ConversationHistoryRow(
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val deleteController = LocalDeleteParticleController.current
+    val revealWidthPx = remember(density) { with(density) { 88.dp.toPx() } }
+    val snapOpenThresholdPx = revealWidthPx * 0.40f
     var dragOffset by remember { mutableFloatStateOf(0f) }
-    var rowWidthPx by remember { mutableIntStateOf(0) }
-    var deleteArmed by remember { mutableStateOf(false) }
+    var isRevealed by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     val removalProgress = remember { Animatable(0f) }
-    val particles = remember(conversation.id) {
-        generateConversationDeleteParticles(conversation.id.hashCode())
-    }
-    val particlePalette = previewDeleteParticlePalette(colors.primary, colors.onSurface)
-    val deleteThresholdPx = rowWidthPx * 0.26f
-    val maxSwipePx = (rowWidthPx * 0.44f).coerceAtLeast(1f)
-    val settleBack: () -> Unit = {
+    val settleTo: (Float, Boolean) -> Unit = { target, open ->
         scope.launch {
             animate(
                 initialValue = dragOffset,
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
             ) { value, _ -> dragOffset = value }
+            dragOffset = target
+            isRevealed = open
+        }
+    }
+    val closeReveal: () -> Unit = {
+        if (!removing) settleTo(0f, false)
+    }
+    val startRemoval: () -> Unit = {
+        if (!removing) {
+            removing = true
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+            deleteController.burst(
+                bounds = rowBounds.takeIf { it.width > 0f && it.height > 0f },
+                seed = conversation.id.hashCode(),
+            )
+            scope.launch {
+                removalProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 360, easing = LinearEasing),
+                )
+                onQuickDelete()
+            }
         }
     }
 
@@ -966,41 +1034,54 @@ private fun ConversationHistoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .onSizeChanged { rowWidthPx = it.width }
             .clip(RoundedCornerShape(ConversationPanelMetrics.RowCornerRadius)),
     ) {
-        // 左滑露出的删除底板：越过阈值后变实并轻微放大，提示松手即删。
-        val swipeProgress = if (deleteThresholdPx > 0f) {
-            (-dragOffset / deleteThresholdPx).coerceIn(0f, 1f)
+        // 左滑露出删除底板：静止时完全隐藏，划开后点按红色删除键才会真正删除，避免误滑直接删掉。
+        val swipeProgress = if (revealWidthPx > 0f) {
+            (-dragOffset / revealWidthPx).coerceIn(0f, 1f)
         } else {
             0f
         }
+        val canTapDelete = (isRevealed || dragOffset < -1f) && !removing
+        val deleteLabel = stringResource(R.string.action_delete)
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(colors.error.copy(alpha = 0.35f + 0.65f * swipeProgress)),
+                .background(colors.error.copy(alpha = swipeProgress))
+                .then(
+                    if (canTapDelete) {
+                        Modifier.clickable(
+                            interactionSource = null,
+                            indication = null,
+                            onClickLabel = deleteLabel,
+                            onClick = startRemoval,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Row(
                 modifier = Modifier
-                    .padding(end = 18.dp)
+                    .padding(end = 16.dp)
                     .graphicsLayer {
                         alpha = swipeProgress
-                        scaleX = 0.82f + 0.18f * swipeProgress
-                        scaleY = 0.82f + 0.18f * swipeProgress
+                        scaleX = 0.84f + 0.16f * swipeProgress
+                        scaleY = 0.84f + 0.16f * swipeProgress
                     },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(
                     imageVector = MiuixIcons.Glass.Delete,
                     contentDescription = null,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(18.dp),
                     tint = Color.White,
                 )
                 Text(
-                    text = stringResource(R.string.action_delete),
-                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    text = deleteLabel,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                     maxLines = 1,
                 )
@@ -1012,58 +1093,51 @@ private fun ConversationHistoryRow(
                 .heightIn(min = ConversationPanelMetrics.RowMinHeight)
                 .onGloballyPositioned { rowBounds = it.boundsInWindow() }
                 .graphicsLayer {
-                    translationX = dragOffset -
-                        if (removing) removalProgress.value * rowWidthPx * 0.30f else 0f
+                    translationX = dragOffset
                     val p = if (removing) removalProgress.value else 0f
-                    alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
-                    scaleX = 1f - p * 0.10f
-                    scaleY = 1f - p * 0.42f
+                    alpha = (1f - p * 1.35f).coerceIn(0f, 1f)
+                    scaleX = 1f - p * 0.12f
+                    scaleY = 1f - p * 0.46f
                 }
-                .pointerInput(conversation.id, removing) {
-                    if (removing) return@pointerInput
+                .pointerInput(conversation.id, removing, selectionMode) {
+                    if (removing || selectionMode) return@pointerInput
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, dragAmount ->
                             if (removing) return@detectHorizontalDragGestures
-                            val next = (dragOffset + dragAmount).coerceIn(-maxSwipePx, 0f)
+                            val next = (dragOffset + dragAmount).coerceIn(-revealWidthPx, 0f)
                             dragOffset = next
                             if (next < 0f) change.consume()
-                            val armedNow = deleteThresholdPx > 0f && -next >= deleteThresholdPx
-                            if (armedNow != deleteArmed) {
-                                deleteArmed = armedNow
-                                if (armedNow) {
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
-                            }
                         },
                         onDragEnd = {
                             if (removing) return@detectHorizontalDragGestures
-                            if (deleteThresholdPx > 0f && -dragOffset >= deleteThresholdPx) {
-                                removing = true
+                            if (revealWidthPx > 0f && -dragOffset >= snapOpenThresholdPx) {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scope.launch {
-                                    removalProgress.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = tween(durationMillis = 620, easing = LinearEasing),
-                                    )
-                                    onQuickDelete()
-                                }
+                                settleTo(-revealWidthPx, true)
                             } else {
-                                deleteArmed = false
-                                settleBack()
+                                settleTo(0f, false)
                             }
                         },
                         onDragCancel = {
-                            deleteArmed = false
-                            settleBack()
+                            settleTo(if (isRevealed) -revealWidthPx else 0f, isRevealed)
                         },
                     )
                 }
                 .then(rowModifier)
                 .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                        showActionMenu = true
+                    onClick = {
+                        when {
+                            selectionMode -> onToggleSelect?.invoke()
+                            isRevealed || dragOffset < -1f -> closeReveal()
+                            else -> onClick()
+                        }
+                    },
+                    onLongClick = if (selectionMode) {
+                        null
+                    } else {
+                        {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showActionMenu = true
+                        }
                     },
                 )
                 .padding(
@@ -1074,6 +1148,10 @@ private fun ConversationHistoryRow(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (selectionMode) {
+                BatchSelectionMark(selected = selectedForBatch)
+                Spacer(Modifier.width(8.dp))
+            }
             if (conversation.isRoleConversation) {
                 val roleEmoji = conversation.roleEmoji
                 if (roleEmoji != null && conversation.characterAvatarPath == null) {
@@ -1140,7 +1218,7 @@ private fun ConversationHistoryRow(
             }
 
             // 列表不再按日期分节，改为行尾时间，保留"今天/昨天"的时序判断。
-            if (!selected && !conversation.isActiveRun) {
+            if (!selected && !conversation.isActiveRun && !selectionMode) {
                 Text(
                     text = conversation.timeLabel,
                     style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp),
@@ -1200,15 +1278,6 @@ private fun ConversationHistoryRow(
             }
         }
 
-        if (removing) {
-            ConversationDeleteParticleOverlay(
-                particles = particles,
-                progress = removalProgress.value,
-                palette = particlePalette,
-                horizontalOffsetPx = dragOffset,
-                modifier = Modifier.matchParentSize(),
-            )
-        }
 
         // 将选中指示条放在左内边距留白区，普通与角色会话共用同一套选中反馈语言与左对齐节奏。
         if (selected) {
@@ -1254,6 +1323,16 @@ private fun ConversationHistoryRow(
                     onClick = {
                         showActionMenu = false
                         onRemoveFromProject()
+                    },
+                )
+            }
+            if (onStartSelect != null && !selectionMode) {
+                GlassPopupItem(
+                    text = stringResource(R.string.pane_select_conversations),
+                    icon = MiuixIcons.Glass.GridView,
+                    onClick = {
+                        showActionMenu = false
+                        onStartSelect()
                     },
                 )
             }
@@ -1322,6 +1401,87 @@ private fun ConversationHistoryRow(
                     anchorBounds = rowBounds,
                     backdrop = overlayBackdrop,
                     content = menuContent,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchSelectionMark(selected: Boolean) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .then(
+                if (selected) {
+                    Modifier.background(colors.primary)
+                } else {
+                    Modifier.border(1.5.dp, colors.onSurfaceVariantSummary.copy(alpha = 0.65f), CircleShape)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = colors.onPrimary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PaneSelectionBar(
+    count: Int,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .squircleSurface(color = conversationPaneCardColor(), cornerRadius = 22.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.action_cancel),
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp),
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onCancel)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, enabled = count > 0, onClick = onDelete)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = colors.error,
+                )
+                Text(
+                    text = stringResource(R.string.pane_selection_delete_count, count),
+                    style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                    color = colors.error,
                 )
             }
         }

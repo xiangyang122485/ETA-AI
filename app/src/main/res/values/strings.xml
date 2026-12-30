@@ -227,6 +227,10 @@
   <string name="conversation_rename_title">Rename conversation</string>
   <string name="conversation_rename_hint">Conversation name</string>
   <string name="conversation_delete_title">Delete conversation?</string>
+  <string name="pane_select_conversations">Select</string>
+  <string name="pane_selection_delete_count">Delete (%1$d)</string>
+  <string name="conversation_batch_delete_title">Delete selected conversations?</string>
+  <string name="conversation_batch_delete_message">%1$d selected conversations and their messages will be permanently deleted.</string>
   <string name="conversation_delete_message">This conversation and its messages will be permanently deleted.</string>
   <string name="conversation_delete_message_title">Delete message?</string>
   <string name="conversation_delete_message_body">This message will be deleted.</string>
