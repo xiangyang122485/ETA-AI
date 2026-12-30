@@ -1,8 +1,5 @@
 package io.github.mangi.eta.ui.screens.plugins
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
@@ -49,8 +45,6 @@ import io.github.mangi.eta.plugin.EtapVersionRelation
 import io.github.mangi.eta.plugin.PersistentEtapPublisherTrustStore
 import io.github.mangi.eta.plugin.PluginManifest
 import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.EtaArrowPreference
-import io.github.mangi.eta.ui.components.EtaPreferenceGroup
 import io.github.mangi.eta.ui.components.EtaTextButton
 import io.github.mangi.eta.ui.components.EtaWindowDialog
 import io.github.mangi.eta.ui.components.ListEmptyState
@@ -81,21 +75,20 @@ private sealed interface MarketInstallFlow {
         val request: EtapRegistryImportRequest?,
         val replacement: EtapReplacementReview?,
     ) : MarketInstallFlow
-    data class Installed(
-        val candidate: EtapRegistryCandidate,
-        val manifest: PluginManifest,
-    ) : MarketInstallFlow
     data class Failed(
         val candidate: EtapRegistryCandidate,
         val message: String,
     ) : MarketInstallFlow
 }
 
+private const val MarketTabMarket = "market"
+private const val MarketTabInstalled = "installed"
+private const val MarketTabCompat = "compat"
+
 private val MarketCardHorizontalPadding = 12.dp
 
 /**
- * 插件市场入口：默认进入 Eta 精选插件市场；高级入口按需切换到
- * 插件管理、ETAP 注册表/本地导入和 DSH Go 兼容市场，避免常驻额外进程。
+ * 插件市场：一个入口完成浏览、安装、更新与管理，不再把注册表、兼容市场和高级设置堆在首页。
  */
 @Composable
 internal fun PluginMarketScreen(
@@ -103,37 +96,23 @@ internal fun PluginMarketScreen(
     onOpenPage: (String) -> Unit = {},
     onOpenRuntimeMarket: (String) -> Unit = {},
 ) {
-    var showDshGo by rememberSaveable { mutableStateOf(false) }
-    var showRegistry by rememberSaveable { mutableStateOf(false) }
-    var showManager by rememberSaveable { mutableStateOf(false) }
-    when {
-        showDshGo -> DshGoMarketScreen(
-            onBack = { showDshGo = false },
-            onOpenEtapRegistry = {
-                showDshGo = false
-                showRegistry = true
-            },
+    var tab by rememberSaveable { mutableStateOf(MarketTabMarket) }
+    when (tab) {
+        MarketTabCompat -> DshGoMarketScreen(
+            onBack = { tab = MarketTabMarket },
+            onOpenEtapRegistry = { tab = MarketTabMarket },
         )
-        showRegistry -> PluginSettingsScreen(
-            onBack = { showRegistry = false },
-            onOpenPage = {},
-            onOpenDshGoMarket = {
-                showRegistry = false
-                showDshGo = true
-            },
-            marketOnly = true,
-        )
-        showManager -> PluginSettingsScreen(
-            onBack = { showManager = false },
+        MarketTabInstalled -> PluginSettingsScreen(
+            onBack = { tab = MarketTabMarket },
             onOpenPage = onOpenPage,
             onOpenRuntimeMarket = onOpenRuntimeMarket,
-            onOpenMarket = { showManager = false },
+            onOpenMarket = { tab = MarketTabMarket },
         )
         else -> EtaPluginMarketHome(
             onBack = onBack,
-            onOpenDshGo = { showDshGo = true },
-            onOpenRegistry = { showRegistry = true },
-            onOpenManager = { showManager = true },
+            selectedTab = MarketTabMarket,
+            onSelectTab = { tab = it },
+            onOpenManager = { tab = MarketTabInstalled },
         )
     }
 }
@@ -141,8 +120,8 @@ internal fun PluginMarketScreen(
 @Composable
 private fun EtaPluginMarketHome(
     onBack: () -> Unit,
-    onOpenDshGo: () -> Unit,
-    onOpenRegistry: () -> Unit,
+    selectedTab: String,
+    onSelectTab: (String) -> Unit,
     onOpenManager: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -194,21 +173,12 @@ private fun EtaPluginMarketHome(
         }
     }
 
-    LaunchedEffect(Unit) {
-        refresh(initial = true)
-    }
+    LaunchedEffect(Unit) { refresh(initial = true) }
 
     val statuses = remember(installedToken) { EtaKernel.pluginHost()?.status().orEmpty() }
     val installedManifests = remember(installedToken) { EtaKernel.installedEtapManifests() }
     val filtered = remember(catalog, query, category) {
         EtaPluginMarketDefaults.filterCandidates(catalog, query, category)
-    }
-    val installedCount = remember(catalog, statuses, installedManifests) {
-        catalog?.candidates.orEmpty().count { candidate ->
-            statuses.any {
-                it.external && (it.implementationId == candidate.pluginId || it.ownerId == candidate.pluginId)
-            } || installedManifests.any { it.id == candidate.pluginId }
-        }
     }
     val busy = installFlow is MarketInstallFlow.Preparing || installFlow is MarketInstallFlow.Installing
 
@@ -254,16 +224,24 @@ private fun EtaPluginMarketHome(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (flow.replacement != null) {
+                    val manifest = if (flow.replacement != null) {
                         EtaKernel.replaceEtapPackage(flow.replacement, explicitlyConfirmed = true)
                     } else {
                         confirmEtapRegistryImport(flow.request, flow.request) { installEtapBytes(it) }
                     }
+                    // 一键安装并启用：失败时仍保留已安装状态，用户可在管理页手动开启。
+                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
+                    manifest
                 }
             }
             result.onSuccess { manifest ->
                 installedToken += 1
-                installFlow = MarketInstallFlow.Installed(flow.candidate, manifest)
+                installFlow = MarketInstallFlow.Idle
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.plugins_market_installed_enabled, manifest.name),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }.onFailure { failure ->
                 if (failure is CancellationException) throw failure
                 installFlow = MarketInstallFlow.Failed(
@@ -275,65 +253,35 @@ private fun EtaPluginMarketHome(
     }
 
     ScaffoldPage(
-        title = stringResource(R.string.plugins_market_eta_title),
+        title = stringResource(R.string.plugins_market_title),
         onBack = onBack,
+        actions = {
+            EtaTextButton(
+                text = stringResource(if (refreshing) R.string.plugins_market_refreshing else R.string.plugins_market_refresh),
+                enabled = !refreshing,
+                onClick = { if (!refreshing) refresh(initial = false) },
+            )
+        },
+        itemSpacing = 10.dp,
     ) {
-        item(key = "market_launchpad") {
-            EtaPreferenceGroup(
-                modifier = Modifier.padding(horizontal = MarketCardHorizontalPadding).padding(bottom = 12.dp),
-            ) {
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_market_refresh),
-                    summary = if (refreshing) {
-                        stringResource(R.string.plugins_market_refreshing)
-                    } else {
-                        sourceNote
-                    },
-                    enabled = !refreshing,
-                    onClick = { if (!refreshing) refresh(initial = false) },
-                )
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_market_manage),
-                    summary = stringResource(R.string.plugins_market_manage_summary),
-                    onClick = onOpenManager,
-                )
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_market_registry),
-                    summary = stringResource(R.string.plugins_market_registry_summary),
-                    onClick = onOpenRegistry,
-                )
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_market_dshgo),
-                    summary = stringResource(R.string.plugins_market_dshgo_summary),
-                    onClick = onOpenDshGo,
-                )
-                EtaArrowPreference(
-                    title = stringResource(R.string.plugins_market_guide_entry),
-                    summary = stringResource(R.string.plugins_market_guide_entry_summary),
-                    onClick = { showGuide = true },
-                )
-            }
+        item(key = "market_tabs") {
+            MarketTabBar(
+                selected = selectedTab,
+                onSelect = onSelectTab,
+            )
         }
-
         item(key = "market_search") {
-            EtaPreferenceGroup(
-                modifier = Modifier.padding(horizontal = MarketCardHorizontalPadding).padding(bottom = 8.dp),
-            ) {
-                SettingsTextField(
-                    label = stringResource(R.string.plugins_market_search_hint),
-                    value = query,
-                    singleLine = true,
-                    onChange = { query = it },
-                )
-            }
+            EtaPluginMarketDefaultsSearch(
+                query = query,
+                onQueryChange = { query = it },
+            )
         }
-
         item(key = "market_categories") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = MarketCardHorizontalPadding, vertical = 4.dp),
+                    .padding(horizontal = MarketCardHorizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 EtaPluginMarketDefaults.CATEGORIES.forEach { item ->
@@ -347,7 +295,7 @@ private fun EtaPluginMarketHome(
                     ) {
                         Text(
                             text = item,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             style = MiuixTheme.textStyles.footnote1,
                             color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -355,22 +303,32 @@ private fun EtaPluginMarketHome(
                 }
             }
         }
-
-        item(key = "market_featured_title") {
-            SmallTitle(stringResource(R.string.plugins_market_featured))
-        }
         item(key = "market_count") {
-            Text(
-                text = stringResource(
-                    R.string.plugins_market_count,
-                    catalog?.candidates?.size ?: 0,
-                    filtered.size,
-                    installedCount,
-                ),
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.plugins_market_count,
+                        catalog?.candidates?.size ?: 0,
+                        filtered.size,
+                        installedManifests.size,
+                    ),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (refreshing) stringResource(R.string.plugins_market_refreshing) else sourceNote,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         if (filtered.isEmpty()) {
@@ -407,6 +365,19 @@ private fun EtaPluginMarketHome(
                 }
             }
         }
+        item(key = "market_footer") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MarketCardHorizontalPadding, vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                EtaTextButton(
+                    text = stringResource(R.string.plugins_market_guide_entry),
+                    onClick = { showGuide = true },
+                )
+            }
+        }
     }
 
     detailCandidate?.let { candidate ->
@@ -428,13 +399,13 @@ private fun EtaPluginMarketHome(
             summary = stringResource(
                 R.string.plugins_market_package_info,
                 candidate.version,
-                EtaPluginMarketDefaults.categoryOf(candidate.pluginId),
+                guide.category,
                 candidate.source.publisher,
             ),
             onDismissRequest = { detailCandidate = null },
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -442,27 +413,12 @@ private fun EtaPluginMarketHome(
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurface,
                 )
+                MarketSecuritySummary(
+                    publisher = candidate.source.publisher,
+                    signatureVerified = signatureVerified,
+                    capabilityLabels = emptyList(),
+                )
                 MarketGuideHighlights(guide)
-                Text(
-                    text = stringResource(
-                        R.string.plugins_market_detail_summary_source,
-                        candidate.source.publisher,
-                        EtaPluginMarketDefaults.shortDigest(candidate.archiveDigest),
-                    ),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Text(
-                    text = stringResource(
-                        if (signatureVerified) {
-                            R.string.plugins_market_signature_verified
-                        } else {
-                            R.string.plugins_market_signature_unsigned
-                        },
-                    ),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = if (signatureVerified) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
             }
             DialogActions(
                 confirmText = stringResource(
@@ -492,18 +448,12 @@ private fun EtaPluginMarketHome(
                 summary = stringResource(R.string.plugins_market_prepare_summary),
                 onDismissRequest = null,
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    MarketStepRow(currentStep = 1)
-                    InfiniteProgressIndicator(size = 28.dp)
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                    InfiniteProgressIndicator(size = 30.dp)
                 }
             }
         }
         is MarketInstallFlow.Review -> {
-            val guide = EtaPluginMarketDefaults.guideFor(flow.candidate.pluginId)
             val signatureVerified = remember(catalog, flow.candidate.pluginId, flow.candidate.version) {
                 val current = catalog ?: return@remember false
                 runCatching {
@@ -512,77 +462,47 @@ private fun EtaPluginMarketHome(
                 }.getOrDefault(false)
             }
             val updating = flow.replacement != null
+            val capabilityLabels = flow.request.manifest.capabilities.sorted().map {
+                stringResource(pluginCapabilityLabelRes(it))
+            }
             EtaWindowDialog(
                 show = true,
-                title = stringResource(
-                    if (updating) R.string.plugins_market_review_update_title else R.string.plugins_market_review_title,
-                    flow.candidate.name,
-                ),
+                title = stringResource(R.string.plugins_market_security_title),
                 summary = stringResource(
-                    if (updating) R.string.plugins_market_update_review_summary else R.string.plugins_market_review_summary,
+                    R.string.plugins_market_package_info,
+                    flow.request.manifest.name,
+                    flow.request.manifest.version,
+                    flow.candidate.source.publisher,
                 ),
                 onDismissRequest = { if (!busy) installFlow = MarketInstallFlow.Idle },
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MarketStepRow(currentStep = 2)
-                    Text(
-                        text = stringResource(
-                            R.string.plugins_market_package_info,
-                            flow.request.manifest.name,
-                            flow.request.manifest.version,
-                            flow.request.manifest.runtime.name,
-                        ),
-                        style = MiuixTheme.textStyles.body1,
-                        color = MiuixTheme.colorScheme.onSurface,
+                    MarketSecuritySummary(
+                        publisher = flow.candidate.source.publisher,
+                        signatureVerified = signatureVerified,
+                        capabilityLabels = capabilityLabels,
                     )
-                    Text(
-                        text = stringResource(
-                            R.string.plugins_market_detail_summary_source,
-                            flow.request.manifest.id,
-                            EtaPluginMarketDefaults.shortDigest(flow.request.candidate.archiveDigest),
-                        ),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Text(
-                        text = stringResource(R.string.plugins_market_capabilities),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    val capabilities = flow.request.manifest.capabilities.sorted()
-                    val capabilityLabels = capabilities.map { stringResource(pluginCapabilityLabelRes(it)) }
-                    if (capabilities.isEmpty()) {
+                    if (!signatureVerified) {
                         Text(
-                            text = stringResource(R.string.plugins_market_no_capabilities),
+                            text = stringResource(R.string.plugins_market_security_unsigned_warn),
                             style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = MiuixTheme.colorScheme.error,
                         )
-                    } else {
+                    }
+                    if (updating) {
                         Text(
-                            text = capabilityLabels.joinToString(" · "),
+                            text = stringResource(R.string.plugins_market_update_review_summary),
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                     }
-                    Text(
-                        text = stringResource(
-                            if (signatureVerified) {
-                                R.string.plugins_market_signature_verified
-                            } else {
-                                R.string.plugins_market_signature_unsigned
-                            },
-                        ),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = if (signatureVerified) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    MarketGuideHighlights(guide)
                 }
                 DialogActions(
                     confirmText = stringResource(
-                        if (updating) R.string.plugins_market_confirm_update else R.string.plugins_market_confirm_install,
+                        if (updating) R.string.plugins_market_update_enable else R.string.plugins_market_install_enable,
                     ),
                     cancelText = stringResource(R.string.action_cancel),
                     cancelEnabled = !busy,
@@ -599,104 +519,9 @@ private fun EtaPluginMarketHome(
                 summary = stringResource(R.string.plugins_market_installing_summary),
                 onDismissRequest = null,
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    MarketStepRow(currentStep = 3)
-                    InfiniteProgressIndicator(size = 28.dp)
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                    InfiniteProgressIndicator(size = 30.dp)
                 }
-            }
-        }
-        is MarketInstallFlow.Installed -> {
-            val guide = EtaPluginMarketDefaults.guideFor(flow.candidate.pluginId)
-            EtaWindowDialog(
-                show = true,
-                title = stringResource(R.string.plugins_market_installed_title),
-                summary = stringResource(
-                    R.string.plugins_market_installed_summary,
-                    flow.manifest.name,
-                    flow.manifest.version,
-                ),
-                onDismissRequest = { installFlow = MarketInstallFlow.Idle },
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    MarketStepRow(currentStep = 4)
-                    Text(
-                        text = stringResource(R.string.plugins_market_guide_highlights),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    MarketGuideHighlights(guide, includeTitle = false)
-                    Text(
-                        text = stringResource(R.string.plugins_market_guide_permissions),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    val capabilities = flow.manifest.capabilities.sorted()
-                    val capabilityLabels = capabilities.map { stringResource(pluginCapabilityLabelRes(it)) }
-                    Text(
-                        text = if (capabilities.isEmpty()) {
-                            stringResource(R.string.plugins_market_no_capabilities)
-                        } else {
-                            capabilityLabels.joinToString(" · ")
-                        },
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    Text(
-                        text = stringResource(R.string.plugins_market_guide_next),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = guide.setupHint,
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    guide.tryPrompt?.takeIf { it.isNotBlank() }?.let { prompt ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MiuixTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = prompt,
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                )
-                                EtaTextButton(
-                                    text = stringResource(R.string.plugins_market_copy_prompt),
-                                    onClick = {
-                                        copyText(context, prompt)
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.plugins_market_prompt_copied),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-                    }
-                }
-                DialogActions(
-                    confirmText = stringResource(R.string.plugins_market_done),
-                    cancelText = stringResource(R.string.plugins_market_open_manager),
-                    onCancel = {
-                        installFlow = MarketInstallFlow.Idle
-                        onOpenManager()
-                    },
-                    onConfirm = { installFlow = MarketInstallFlow.Idle },
-                )
             }
         }
         is MarketInstallFlow.Failed -> {
@@ -720,6 +545,121 @@ private fun EtaPluginMarketHome(
 }
 
 @Composable
+private fun MarketTabBar(
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    val tabs = listOf(
+        MarketTabMarket to stringResource(R.string.plugins_market_tab_market),
+        MarketTabInstalled to stringResource(R.string.plugins_market_tab_installed),
+        MarketTabCompat to stringResource(R.string.plugins_market_tab_compat),
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MarketCardHorizontalPadding),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tabs.forEach { (key, label) ->
+            val active = key == selected
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelect(key) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = label,
+                        style = MiuixTheme.textStyles.button,
+                        color = if (active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EtaPluginMarketDefaultsSearch(
+    query: String,
+    onQueryChange: (String) -> Unit,
+) {
+    Box(modifier = Modifier.padding(horizontal = MarketCardHorizontalPadding)) {
+        SettingsTextField(
+            label = stringResource(R.string.plugins_market_search_hint),
+            value = query,
+            singleLine = true,
+            onChange = onQueryChange,
+        )
+    }
+}
+
+@Composable
+private fun MarketSecuritySummary(
+    publisher: String,
+    signatureVerified: Boolean,
+    capabilityLabels: List<String>,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.plugins_market_security_title),
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            SecurityRow(
+                label = stringResource(R.string.plugins_market_security_source),
+                value = publisher,
+                ok = true,
+            )
+            SecurityRow(
+                label = stringResource(R.string.plugins_market_security_signature),
+                value = stringResource(
+                    if (signatureVerified) R.string.plugins_market_signature_verified_short
+                    else R.string.plugins_market_signature_unsigned_short,
+                ),
+                ok = signatureVerified,
+            )
+            SecurityRow(
+                label = stringResource(R.string.plugins_market_security_scope),
+                value = if (capabilityLabels.isEmpty()) {
+                    stringResource(R.string.plugins_market_security_scope_pending)
+                } else {
+                    capabilityLabels.joinToString(" · ")
+                },
+                ok = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecurityRow(label: String, value: String, ok: Boolean) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(end = 10.dp),
+        )
+        Text(
+            text = value,
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (ok) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
 private fun MarketPluginCard(
     candidate: EtapRegistryCandidate,
     installed: Boolean,
@@ -734,11 +674,10 @@ private fun MarketPluginCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = MarketCardHorizontalPadding)
-            .padding(bottom = 10.dp)
             .clickable(onClick = onOpen),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -770,16 +709,16 @@ private fun MarketPluginCard(
                 }
                 if (installed) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(999.dp),
                         color = MiuixTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Text(
                             text = stringResource(
-                                if (upToDate) R.string.plugins_market_installed else R.string.plugins_market_update,
+                                if (upToDate) R.string.plugins_market_installed else R.string.plugins_market_can_update,
                             ),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             style = MiuixTheme.textStyles.footnote2,
-                            color = if (upToDate) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            color = if (upToDate) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.error,
                         )
                     }
                 }
@@ -788,31 +727,15 @@ private fun MarketPluginCard(
                 text = candidate.summary,
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                guide.tags.forEach { tag ->
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = tag,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = MiuixTheme.textStyles.footnote2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                }
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.plugins_market_publisher, candidate.source.publisher),
+                    text = guide.tags.joinToString(" · "),
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
@@ -822,7 +745,7 @@ private fun MarketPluginCard(
                 EtaTextButton(
                     text = stringResource(
                         when {
-                            upToDate -> R.string.plugins_market_installed
+                            upToDate -> R.string.plugins_market_manage_short
                             installed -> R.string.plugins_market_update
                             else -> R.string.plugins_market_install
                         },
@@ -859,42 +782,4 @@ private fun MarketGuideHighlights(
             )
         }
     }
-}
-
-@Composable
-private fun MarketStepRow(currentStep: Int) {
-    val steps = listOf(
-        stringResource(R.string.plugins_market_install_step_source),
-        stringResource(R.string.plugins_market_install_step_review),
-        stringResource(R.string.plugins_market_install_step_install),
-        stringResource(R.string.plugins_market_install_step_guide),
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        steps.forEachIndexed { index, label ->
-            val active = index < currentStep
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(8.dp),
-                color = if (active) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Text(
-                    text = "${index + 1} $label",
-                    modifier = Modifier.padding(vertical = 6.dp),
-                    style = MiuixTheme.textStyles.footnote2,
-                    textAlign = TextAlign.Center,
-                    color = if (active) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                )
-            }
-        }
-    }
-}
-
-private fun copyText(context: Context, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("Eta plugin prompt", text))
 }

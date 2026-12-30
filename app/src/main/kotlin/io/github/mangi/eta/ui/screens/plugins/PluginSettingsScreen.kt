@@ -7,11 +7,19 @@ import java.io.ByteArrayOutputStream
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -70,8 +78,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class PluginSnapshot(
     val safeMode: Boolean,
@@ -227,6 +238,7 @@ internal fun PluginSettingsScreen(
     val surfaceRevision by (pluginHost?.surfaceRevision ?: kotlinx.coroutines.flow.flowOf(0L)).collectAsState(initial = 0L)
     val runtimeRevision by RuntimeInstaller.changes.collectAsState()
     var snapshot by remember { mutableStateOf(readSnapshot()) }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(surfaceRevision, runtimeRevision) { snapshot = readSnapshot() }
     var uninstallTarget by remember { mutableStateOf<PluginHost.PluginStatus?>(null) }
     var uninstallInProgress by remember { mutableStateOf(false) }
@@ -831,9 +843,8 @@ internal fun PluginSettingsScreen(
             if (detail != null) {
                 EtaWindowDialog(
                     show = true,
-                    title = if (detail.ownerId == detail.implementationId) detail.ownerId
-                        else "${detail.ownerId} (${detail.implementationId})",
-                    summary = stringResource(R.string.plugins_summary, pluginStateLabel(detail.state), detail.crashCount),
+                    title = detail.ownerId,
+                    summary = stringResource(R.string.plugins_simple_plugin_summary, pluginStateLabel(detail.state), snapshot.capabilities[detail.id]?.declared?.size ?: 0),
                     onDismissRequest = { pluginDetailTarget = null },
                 ) {
                     Column(
@@ -862,33 +873,11 @@ internal fun PluginSettingsScreen(
                             },
                         )
                         if (detail.external) {
-                            val allQuotas = snapshot.quotas[detail.id].orEmpty()
-                            val usedQuotas = allQuotas.filter { it.used > 0 }
-                            if (allQuotas.isNotEmpty()) {
-                                var showAllQuotas by remember(detail.id) { mutableStateOf(false) }
-                                SmallTitle(stringResource(R.string.plugins_quota_title))
-                                EtaArrowPreference(
-                                    title = stringResource(
-                                        if (showAllQuotas) R.string.plugins_quota_toggle_collapse else R.string.plugins_quota_toggle_expand,
-                                    ),
-                                    summary = stringResource(R.string.plugins_quota_summary, usedQuotas.size, allQuotas.size),
-                                    enabled = true,
-                                    onClick = { showAllQuotas = !showAllQuotas },
-                                )
-                                (if (showAllQuotas) allQuotas else usedQuotas).forEach { quota ->
-                                    EtaArrowPreference(
-                                        title = stringResource(pluginQuotaLabelRes(quota.kind)),
-                                        summary = stringResource(R.string.plugins_quota_usage, quota.used, quota.limit),
-                                        enabled = false,
-                                        onClick = {},
-                                    )
-                                }
-                            }
                             snapshot.settingsSchemas[detail.id]?.let { schema ->
                                 EtaArrowPreference(
                                     title = stringResource(R.string.plugins_configure_settings),
                                     summary = stringResource(R.string.plugins_settings_count, schema.fields.size),
-                                    enabled = detail.state != PluginHost.PluginState.ENABLED,
+                                    enabled = true,
                                     onClick = {
                                         val host = EtaKernel.pluginHost() ?: return@EtaArrowPreference
                                         settingsTarget = detail.id
@@ -900,15 +889,6 @@ internal fun PluginSettingsScreen(
                                     },
                                 )
                             }
-                            snapshot.runtimeRequirements[detail.id].orEmpty().forEach { result ->
-                                val requirement = result.requirement
-                                EtaArrowPreference(
-                                    title = "${requirement.id}${requirement.version?.let { " $it" }.orEmpty()}",
-                                    summary = stringResource(R.string.plugins_runtime_requirement, result.state.name.lowercase().replace('_', ' ')),
-                                    enabled = false,
-                                    onClick = {},
-                                )
-                            }
                             snapshot.rollback[detail.id]?.retained?.let { retained ->
                                 EtaArrowPreference(
                                     title = stringResource(R.string.plugins_roll_back_to, retained.version),
@@ -918,7 +898,13 @@ internal fun PluginSettingsScreen(
                                 )
                             }
                             EtaArrowPreference(
-                                title = stringResource(R.string.plugins_replace_package),
+                                title = stringResource(R.string.plugins_simple_check_update),
+                                summary = stringResource(R.string.plugins_browse_install),
+                                enabled = true,
+                                onClick = { pluginDetailTarget = null; onOpenMarket() },
+                            )
+                            EtaArrowPreference(
+                                title = stringResource(R.string.plugins_simple_replace_update),
                                 summary = stringResource(R.string.plugins_replace_summary),
                                 enabled = !replacementInProgress && snapshot.rollback[detail.id]?.replacementState == io.github.mangi.eta.plugin.EtapReplacementState.IDLE,
                                 onClick = {
@@ -929,33 +915,45 @@ internal fun PluginSettingsScreen(
                                 },
                             )
                             EtaArrowPreference(
-                                title = stringResource(R.string.plugins_uninstall_action),
+                                title = stringResource(R.string.plugins_simple_uninstall),
                                 summary = stringResource(R.string.plugins_uninstall_row_summary),
                                 enabled = !uninstallInProgress,
                                 onClick = { uninstallTarget = detail; pluginDetailTarget = null },
                             )
                         }
-                        snapshot.capabilities[detail.id]?.declared?.forEach { capability ->
-                            EtaSwitchPreference(
-                                title = stringResource(pluginCapabilityLabelRes(capability)),
-                                summary = stringResource(R.string.plugins_capability_summary),
-                                checked = capability in snapshot.capabilities[detail.id]?.explicitlyGranted.orEmpty(),
-                                enabled = capability in snapshot.capabilities[detail.id]?.explicitlyGranted.orEmpty() ||
-                                    EtaKernel.pluginHost()?.canGrantCapability(detail.id, capability) == true,
-                                onCheckedChange = { granted ->
-                                    val host = EtaKernel.pluginHost() ?: return@EtaSwitchPreference
-                                    scope.launch {
-                                        val failure = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                if (granted) host.grantCapabilities(detail.id, setOf(capability))
-                                                else host.revokeCapabilities(detail.id, setOf(capability))
-                                            }.exceptionOrNull()
-                                        }
-                                        failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
-                                        snapshot = readSnapshot()
-                                    }
-                                },
+                        val declaredCapabilities = snapshot.capabilities[detail.id]?.declared.orEmpty()
+                        if (declaredCapabilities.isNotEmpty()) {
+                            var showPermissions by remember(detail.id) { mutableStateOf(false) }
+                            EtaArrowPreference(
+                                title = stringResource(R.string.plugins_simple_security),
+                                summary = stringResource(R.string.plugins_simple_plugin_summary, stringResource(R.string.plugins_simple_enable), declaredCapabilities.size),
+                                enabled = true,
+                                onClick = { showPermissions = !showPermissions },
                             )
+                            if (showPermissions) {
+                                declaredCapabilities.forEach { capability ->
+                                    EtaSwitchPreference(
+                                        title = stringResource(pluginCapabilityLabelRes(capability)),
+                                        summary = stringResource(R.string.plugins_capability_summary),
+                                        checked = capability in snapshot.capabilities[detail.id]?.explicitlyGranted.orEmpty(),
+                                        enabled = capability in snapshot.capabilities[detail.id]?.explicitlyGranted.orEmpty() ||
+                                            EtaKernel.pluginHost()?.canGrantCapability(detail.id, capability) == true,
+                                        onCheckedChange = { granted ->
+                                            val host = EtaKernel.pluginHost() ?: return@EtaSwitchPreference
+                                            scope.launch {
+                                                val failure = withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        if (granted) host.grantCapabilities(detail.id, setOf(capability))
+                                                        else host.revokeCapabilities(detail.id, setOf(capability))
+                                                    }.exceptionOrNull()
+                                                }
+                                                failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
+                                                snapshot = readSnapshot()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                     DialogActions(
@@ -1684,7 +1682,119 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_guide") {
+        if (!marketOnly) item(key = "plugins_quick_actions") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.plugins_simple_subtitle),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SimplePluginActionButton(
+                            text = stringResource(R.string.plugins_simple_open_market),
+                            primary = true,
+                            onClick = onOpenMarket,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SimplePluginActionButton(
+                            text = stringResource(R.string.plugins_simple_local_install),
+                            primary = false,
+                            onClick = {
+                                registryRequestSequence++
+                                registryPickerRequest = null
+                                registryImportRequest = null
+                                packagePicker.launch(arrayOf("application/zip", "application/gzip", "application/x-gzip", "application/octet-stream"))
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!marketOnly) item(key = "plugins_simple_installed") {
+            val externalPlugins = snapshot.statuses.filter { it.external }
+            SmallTitle(stringResource(R.string.plugins_simple_installed))
+            if (externalPlugins.isEmpty()) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.plugins_simple_empty_title),
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.plugins_simple_empty_summary),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    externalPlugins.forEach { status ->
+                        SimpleInstalledPluginCard(
+                            status = status,
+                            stateLabel = pluginStateLabel(status.state),
+                            permissionCount = snapshot.capabilities[status.id]?.declared?.size ?: 0,
+                            onOpen = { pluginDetailTarget = status },
+                            onToggle = { enabled ->
+                                val host = EtaKernel.pluginHost() ?: return@SimpleInstalledPluginCard
+                                scope.launch {
+                                    val failure = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            if (enabled) host.enable(status.id, manual = true) else host.disable(status.id)
+                                        }.exceptionOrNull()
+                                    }
+                                    failure?.let { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_LONG).show() }
+                                    snapshot = readSnapshot()
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!marketOnly) item(key = "plugins_advanced_toggle") {
+            EtaPreferenceGroup(modifier = Modifier.padding(horizontal = 12.dp)) {
+                EtaArrowPreference(
+                    title = stringResource(R.string.plugins_simple_advanced),
+                    summary = stringResource(
+                        if (showAdvanced) R.string.plugins_simple_advanced_expanded
+                        else R.string.plugins_simple_advanced_summary,
+                    ),
+                    onClick = { showAdvanced = !showAdvanced },
+                )
+            }
+        }
+
+        if (!marketOnly && showAdvanced) item(key = "plugins_guide") {
             SmallTitle(stringResource(R.string.plugin_guide_title))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1695,7 +1805,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_builtin_catalog") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_builtin_catalog") {
             SmallTitle(stringResource(R.string.plugins_builtin_catalog))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1730,7 +1840,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_composition") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_composition") {
             SmallTitle(stringResource(R.string.plugins_builtin_composition))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1746,7 +1856,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_safe_mode") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_safe_mode") {
             SmallTitle(stringResource(R.string.plugins_safe_mode_title))
             EtaPreferenceGroup {
                 EtaSwitchPreference(
@@ -1770,11 +1880,11 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_provider_hub") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_provider_hub") {
             PluginProviderHubSection(surfaceRevision)
         }
 
-        if (!marketOnly) item(key = "plugins_registry") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_registry") {
             SmallTitle(stringResource(R.string.plugins_downloads))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1785,7 +1895,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_import") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_import") {
             SmallTitle(stringResource(R.string.plugins_import_title))
             EtaPreferenceGroup {
                 EtaArrowPreference(
@@ -1809,7 +1919,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && snapshot.invalidUnregisteredPackages.isNotEmpty()) {
+        if (!marketOnly && showAdvanced && snapshot.invalidUnregisteredPackages.isNotEmpty()) {
             item(key = "plugins_invalid_unregistered") {
                 SmallTitle(stringResource(R.string.plugins_unreadable_packages))
                 EtaPreferenceGroup {
@@ -1825,7 +1935,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) item(key = "plugins_status") {
+        if (!marketOnly && showAdvanced) item(key = "plugins_status") {
             SmallTitle(stringResource(R.string.plugins_status_title))
             if (snapshot.statuses.isEmpty()) {
                 Text(
@@ -1867,7 +1977,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly) snapshot.lastCrash?.let { crash ->
+        if (!marketOnly && showAdvanced) snapshot.lastCrash?.let { crash ->
             item(key = "plugins_last_crash") {
                 SmallTitle(stringResource(R.string.plugins_last_crash))
                 Text(
@@ -1877,7 +1987,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && snapshot.pages.isNotEmpty()) {
+        if (!marketOnly && showAdvanced && snapshot.pages.isNotEmpty()) {
             item(key = "plugins_pages") {
                 SmallTitle(stringResource(R.string.plugins_pages_title))
                 EtaPreferenceGroup {
@@ -1892,7 +2002,7 @@ internal fun PluginSettingsScreen(
             }
         }
 
-        if (!marketOnly && snapshot.features.isNotEmpty()) {
+        if (!marketOnly && showAdvanced && snapshot.features.isNotEmpty()) {
             item(key = "plugins_features") {
                 SmallTitle(stringResource(R.string.plugins_features_title))
                 EtaPreferenceGroup {
@@ -2131,6 +2241,76 @@ private fun PluginPageSection(section: JSONObject?, onRunFeature: (String) -> Un
             EtaTextButton(
                 text = section.optString("label").ifBlank { featureId },
                 onClick = { onRunFeature(featureId) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimplePluginActionButton(
+    text: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier = modifier
+            .height(44.dp)
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                style = MiuixTheme.textStyles.button,
+                color = if (primary) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimpleInstalledPluginCard(
+    status: PluginHost.PluginStatus,
+    stateLabel: String,
+    permissionCount: Int,
+    onOpen: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = status.ownerId,
+                    style = MiuixTheme.textStyles.title4,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = stringResource(R.string.plugins_simple_plugin_summary, stateLabel, permissionCount),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                )
+            }
+            EtaSwitch(
+                checked = status.state == PluginHost.PluginState.ENABLED,
+                onCheckedChange = onToggle,
             )
         }
     }
