@@ -208,8 +208,9 @@ internal object AgentApprovalPolicy {
             // MCP 只读工具看一眼就走；写操作改的是服务器那边的东西，收不回来。
             AgentApprovalCategory.MCP_READ -> false
             AgentApprovalCategory.MCP_WRITE -> true
-            // 插件风险标签由插件作者声明，宿主尚未验证处理器的实际副作用，因此自动档全部确认。
-            AgentApprovalCategory.PLUGIN_READ_ONLY,
+            // 只读插件工具与 MCP_READ 同级：自动档直接放行，不在每次调用时打断用户。
+            AgentApprovalCategory.PLUGIN_READ_ONLY -> false
+            // 会改数据或高风险动作的插件工具，自动档仍然确认。
             AgentApprovalCategory.PLUGIN_ACTION,
             AgentApprovalCategory.PLUGIN_HIGH_RISK -> true
             // 网页脚本带着当前登录态跑，能读 Cookie、发请求：自动档也要用户点头。

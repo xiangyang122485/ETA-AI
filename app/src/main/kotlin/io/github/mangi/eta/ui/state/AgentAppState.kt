@@ -2321,7 +2321,8 @@ internal class AgentAppState(
         immediateInterrupt: Boolean,
         draftWasCleared: Boolean,
     ) {
-        if (!homeState.isConversationLoaded || homeState.isCompacting ||
+        if (!homeState.isConversationLoaded ||
+            (homeState.isCompacting && !homeState.isStreaming) ||
             selectedConversationId in pendingConversationDeletes) {
             keepRejectedDraft(submittedText, draftWasCleared)
             return
@@ -2387,15 +2388,17 @@ internal class AgentAppState(
 
         if (homeState.isStreaming) {
             contextSourceSelection.select(null, emptyList())
+            // 上下文压缩期间不强行打断，先把消息排进队列，压缩结束后自动发出。
+            val interruptNow = immediateInterrupt && !homeState.isCompacting
             val queued = QueuedMessageUi(
                 id = "queue-${UUID.randomUUID()}",
                 content = prompt,
                 pendingImages = pendingImages,
                 pendingFileReferences = pendingFileReferences,
                 composerReferences = pendingComposerReferences,
-                immediateInterrupt = immediateInterrupt && pendingImages.isEmpty(),
+                immediateInterrupt = interruptNow && pendingImages.isEmpty(),
             )
-            if (immediateInterrupt && pendingImages.isNotEmpty()) {
+            if (interruptNow && pendingImages.isNotEmpty()) {
                 updateCurrentConversation(
                     state = AgentMessageQueueReducer.enqueueAtHead(homeState, queued).copy(composerReferences = emptyList()),
                     updateTimestamp = false,
@@ -2411,7 +2414,7 @@ internal class AgentAppState(
                 state = AgentMessageQueueReducer.enqueue(homeState, queued).copy(composerReferences = emptyList()),
                 updateTimestamp = false,
             )
-            if (immediateInterrupt) {
+            if (interruptNow) {
                 steerToActiveRun(selectedConversationId, queued)
             }
             return

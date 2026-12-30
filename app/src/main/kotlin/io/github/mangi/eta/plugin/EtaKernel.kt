@@ -856,12 +856,13 @@ internal object EtaKernel {
                     content = JSONObject().put("ok", false).put("code", failure.code).toString(),
                 )
             }
-            pluginHost.recordCrash(binding.ownerId, binding.activationGeneration, failure)
+            // 模型调用工具时的脚本异常/参数错误属于单次调用失败，不是插件宿主崩溃：
+            // 只把错误结果交还给模型，绝不能因此累加 crashCount 并自动停用插件。
             AgentModelClient.ToolResult(
                 content = JSONObject()
                     .put("ok", false)
                     .put("code", "PLUGIN_TOOL_FAILED")
-                    .put("message", "插件工具 ${call.name} 执行失败，插件 ${binding.ownerId} 已记录：${failure.message.orEmpty().take(200)}")
+                    .put("message", "插件工具 ${call.name} 本次执行失败（插件仍保持启用）：${failure.message.orEmpty().take(240)}")
                     .toString(),
             )
         }

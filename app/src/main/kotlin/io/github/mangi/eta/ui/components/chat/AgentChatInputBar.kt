@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.DisposableEffect
@@ -391,7 +392,11 @@ internal fun AgentChatInputBar(
     }
     var wasEditingMessage by remember { mutableStateOf(isEditingMessage) }
     var syncedVersion by remember { mutableIntStateOf(inputSyncVersion) }
-    val canSend = textFieldState.text.isNotBlank() ||
+    // 显式派生草稿文本：流式执行期间继续输入时，按钮状态要立刻跟随输入刷新。
+    val draftText by remember {
+        derivedStateOf { textFieldState.text.toString() }
+    }
+    val canSend = draftText.isNotBlank() ||
         pendingImages.isNotEmpty() ||
         pendingFileReferences.isNotEmpty() ||
         hasComposerReferences
@@ -882,11 +887,12 @@ internal fun AgentChatInputBar(
                             Spacer(modifier = Modifier.width(2.dp))
                         }
 
-                        val showStreamingSend = isStreaming && !isCompacting && canSend
+                        // 运行中只要有草稿就显示发送键：普通点击按发送模式排队/引导，长按立即打断并发送。
+                        val showStreamingSend = isStreaming && canSend
                         val submitCurrentDraft: (Boolean) -> Unit = { interrupt ->
                             if (canSend) {
                                 dictation.cancel()
-                                val submittedText = textFieldState.text.toString()
+                                val submittedText = draftText
                                 textFieldState.clearText()
                                 if (interrupt) {
                                     onInterruptAndSubmit(submittedText)

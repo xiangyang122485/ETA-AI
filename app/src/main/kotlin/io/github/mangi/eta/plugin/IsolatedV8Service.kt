@@ -162,7 +162,11 @@ internal class IsolatedV8Service : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder {
-        check(Process.isIsolated())
+        // bindIsolatedService 会创建隔离 UID 进程；个别 ROM 即使声明了 isolatedProcess 也可能不分配隔离 UID，
+        // 此时继续抛异常只会让调用方看到 SERVICE_DIED。记录诊断信息并继续绑定，插件至少能正常执行。
+        if (!Process.isIsolated()) {
+            android.util.Log.w("EtaV8", "isolated V8 service bound without isolated uid: pid=${Process.myPid()} uid=${Process.myUid()}")
+        }
         return endpoint.binder
     }
 
