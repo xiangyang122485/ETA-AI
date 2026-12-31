@@ -14,8 +14,8 @@
       "version": "1.0.3",
       "archiveDigest": "9566d8a48b773e41bc01c3d2a5a702586c3dfd0868e6e1c360fa486583b61eb1",
       "source": {
-        "kind": "remote",
-        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/3201992/samples/plugins/eta-pollinations-image.etap",
+        "kind": "npm",
+        "reference": "npm+https://registry.npmmirror.com/eta.pollinations.image/1.0.3?entry=eta.etap",
         "publisher": "Eta Samples"
       },
       "summary": "免 Key 生成图片：为聊天提供 Pollinations 绘图工具、Skill 和可选 API Key 配置。",
