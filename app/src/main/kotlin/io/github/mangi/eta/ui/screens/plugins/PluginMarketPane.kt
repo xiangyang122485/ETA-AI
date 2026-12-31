@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui.screens.plugins
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,13 +15,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -66,13 +72,13 @@ import io.github.mangi.eta.plugin.EtapRegistryCatalog
 import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
 import io.github.mangi.eta.plugin.EtapRegistrySource
 import io.github.mangi.eta.plugin.PluginHost
+import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorAuth
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorCatalog
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorCategory
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorEntry
-import io.github.mangi.eta.ui.screens.mcp.McpConnectorRemoteCatalog
 import io.github.mangi.eta.ui.screens.mcp.displayCategory
 import io.github.mangi.eta.ui.screens.mcp.displayDescription
 import io.github.mangi.eta.ui.screens.mcp.displayName
@@ -88,7 +94,11 @@ import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Surface
@@ -256,7 +266,6 @@ internal fun PluginMarketPane(
 
     var sourceSheet by remember { mutableStateOf(false) }
     var skillSourceSheet by remember { mutableStateOf(false) }
-    var mcpSourceSheet by remember { mutableStateOf(false) }
     var addSourceDialog by remember { mutableStateOf(false) }
     var dshDetailVisible by remember { mutableStateOf(false) }
     var etaDetailVisible by remember { mutableStateOf(false) }
@@ -274,12 +283,11 @@ internal fun PluginMarketPane(
     var installedManifests by remember { mutableStateOf(EtaKernel.installedEtapManifests().associateBy { it.id }) }
     var hostStatuses by remember { mutableStateOf(EtaKernel.pluginHost()?.status().orEmpty()) }
     var showCount by remember { mutableStateOf(80) }
-    // 市场类型：插件 / Skill / MCP。搜索栏右侧的切换控件读写它。
+    // 市场类型：插件 / Skill。搜索栏右侧的锚点形变选择器读写它。
     var marketKindKey by rememberSaveable { mutableStateOf("plugin") }
     val marketKind = marketKindKey.lowercase().let { key ->
         when (key) {
             "skill" -> MarketKind.SKILL
-            "mcp" -> MarketKind.MCP
             else -> MarketKind.PLUGIN
         }
     }
@@ -411,35 +419,6 @@ internal fun PluginMarketPane(
             skillWarning = warning
             installedSkillKeys = installed
         }.onFailure { skillError = it.message ?: it.javaClass.simpleName }
-    }
-
-    LaunchedEffect(marketKind, mcpReloadToken) {
-        if (marketKind != MarketKind.MCP) return@LaunchedEffect
-        mcpLoading = true
-        mcpError = null
-        mcpWarning = null
-        val outcome = withContext(Dispatchers.IO) {
-            runCatching {
-                McpConnectorRemoteCatalog.loadCached(context)
-                val refresh = McpConnectorRemoteCatalog.refresh(context, force = mcpReloadToken > 0)
-                val entries = McpConnectorCatalog.ALL.filter {
-                    it.id != "custom" && it.category != McpConnectorCategory.EMAIL
-                }
-                val servers = runCatching { McpServerRepository.servers() }.getOrDefault(emptyList())
-                val endpoints = McpConnectorCatalog.normalizedEndpoints(servers.map { it.url })
-                Triple(entries, endpoints, refresh.exceptionOrNull())
-            }
-        }
-        mcpLoading = false
-        outcome.onSuccess { (entries, endpoints, refreshFailure) ->
-            mcpEntries = entries
-            mcpConnectedEndpoints = endpoints
-            if (refreshFailure != null && entries.isEmpty()) {
-                mcpError = refreshFailure.message ?: "连接器目录加载失败"
-            } else if (refreshFailure != null) {
-                mcpWarning = "远程目录刷新失败，正在使用本地缓存/内置目录：${refreshFailure.message ?: "网络异常"}"
-            }
-        }.onFailure { mcpError = it.message ?: it.javaClass.simpleName }
     }
 
     // 打开详情面板时预取并静态审查插件包，不执行任何代码
@@ -738,19 +717,13 @@ internal fun PluginMarketPane(
                         query = it
                         showCount = 80
                     },
-                    placeholder = when (marketKind) {
-                        MarketKind.PLUGIN -> "搜索插件"
-                        MarketKind.SKILL -> "搜索 Skill"
-                        MarketKind.MCP -> "搜索 MCP"
-                    },
+                    placeholder = if (marketKind == MarketKind.PLUGIN) "搜索插件" else "搜索 Skill",
                     modifier = Modifier.weight(1f),
                     compact = true,
                 )
-                GlassSegmentedTabRow(
-                    tabs = MarketKind.entries.map { it.label },
-                    selectedIndex = marketKind.ordinal,
-                    onSelect = { index ->
-                        val kind = MarketKind.entries.getOrNull(index) ?: return@GlassSegmentedTabRow
+                MarketKindSelector(
+                    selected = marketKind,
+                    onSelect = { kind ->
                         if (kind != marketKind) {
                             marketKindKey = kind.key
                             categoryId = null
@@ -758,52 +731,29 @@ internal fun PluginMarketPane(
                             showCount = 80
                         }
                     },
-                    backdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop(),
-                    surfaceAlpha = 0f,
-                    modifier = Modifier.width(158.dp),
                 )
             }
         }
 
         item(key = "market_source") {
-            val sourceLabel = when (marketKind) {
-                MarketKind.PLUGIN -> "插件索引来源"
-                MarketKind.SKILL -> "Skill 索引来源"
-                MarketKind.MCP -> "MCP 目录来源"
-            }
-            val sourceTitle = when (marketKind) {
-                MarketKind.PLUGIN -> selectedSource.title
-                MarketKind.SKILL -> "Maple Skills"
-                MarketKind.MCP -> "ETA AI 连接器目录"
-            }
-            val sourceSummary = when (marketKind) {
-                MarketKind.PLUGIN -> null
-                MarketKind.SKILL -> skillCatalog?.repository
+            val sourceLabel = if (marketKind == MarketKind.PLUGIN) "插件索引来源" else "Skill 索引来源"
+            val sourceTitle = if (marketKind == MarketKind.PLUGIN) selectedSource.title else "Maple Skills"
+            val sourceSummary = if (marketKind == MarketKind.PLUGIN) {
+                null
+            } else {
+                skillCatalog?.repository
                     ?.takeIf { it.isNotBlank() }
                     ?.let { "GitHub 公开索引 · $it" }
                     ?: "GitHub 公开索引 · 逐文件 SHA-256 校验"
-                MarketKind.MCP -> if (mcpEntries.isNotEmpty()) {
-                    "远程托管目录 · ${mcpEntries.size} 个 MCP 连接器"
-                } else {
-                    "远程托管目录"
-                }
             }
-            val sourceBusy = when (marketKind) {
-                MarketKind.PLUGIN -> loading
-                MarketKind.SKILL -> skillLoading
-                MarketKind.MCP -> mcpLoading
-            }
+            val sourceBusy = if (marketKind == MarketKind.PLUGIN) loading else skillLoading
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .clickable {
-                        when (marketKind) {
-                            MarketKind.PLUGIN -> sourceSheet = true
-                            MarketKind.SKILL -> skillSourceSheet = true
-                            MarketKind.MCP -> mcpSourceSheet = true
-                        }
+                        if (marketKind == MarketKind.PLUGIN) sourceSheet = true else skillSourceSheet = true
                     },
             ) {
                 Row(
@@ -848,8 +798,8 @@ internal fun PluginMarketPane(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
-                when (marketKind) {
-                    MarketKind.PLUGIN -> if (isRegistrySource) {
+                if (marketKind == MarketKind.PLUGIN) {
+                    if (isRegistrySource) {
                         EtaPluginMarketDefaults.categoriesFor(etaCatalog).forEach { category ->
                             val label = category.title.ifBlank { category.id }
                             MarketCategoryChip(label, categoryId == category.id) {
@@ -866,15 +816,10 @@ internal fun PluginMarketPane(
                             }
                         }
                     }
-                    MarketKind.SKILL -> skillScenarioOptions.forEach { scenario ->
+                } else {
+                    skillScenarioOptions.forEach { scenario ->
                         MarketCategoryChip(skillScenarioLabel(scenario), categoryId == scenario) {
                             categoryId = if (categoryId == scenario) null else scenario
-                            showCount = 80
-                        }
-                    }
-                    MarketKind.MCP -> mcpCategoryOptions.forEach { category ->
-                        MarketCategoryChip(mcpCategoryLabel(category), categoryId == category.name) {
-                            categoryId = if (categoryId == category.name) null else category.name
                             showCount = 80
                         }
                     }
@@ -1021,7 +966,7 @@ internal fun PluginMarketPane(
                     item(key = "market_empty_dsh") { MarketEmptyHint("没有找到匹配的插件") }
                 }
             }
-        } else if (marketKind == MarketKind.SKILL) {
+        } else {
             if (skillLoading) {
                 item(key = "skill_loading") { MarketLoadingHint("正在加载 Skill 市场…") }
             }
@@ -1058,63 +1003,6 @@ internal fun PluginMarketPane(
             }
             if (!skillLoading && skillError == null && skillCatalog != null && visible.isEmpty()) {
                 item(key = "skill_empty") { MarketEmptyHint("没有找到匹配的 Skill") }
-            }
-        } else {
-            if (mcpLoading) {
-                item(key = "mcp_loading") { MarketLoadingHint("正在加载 MCP 市场…") }
-            }
-            if (mcpWarning != null && mcpError == null) {
-                item(key = "mcp_warning") { MarketWarningText(mcpWarning.orEmpty()) }
-            }
-            if (mcpError != null) {
-                item(key = "mcp_error") { MarketErrorBlock("MCP 市场加载失败：${mcpError.orEmpty()}") { mcpReloadToken += 1 } }
-            }
-            val visible = mcpFiltered.take(showCount)
-            items(visible, key = { "mcp:" + it.id }) { entry ->
-                val connected = McpConnectorCatalog.isConnected(entry, mcpConnectedEndpoints)
-                val adding = mcpAddingId == entry.id
-                val simple = entry.auth == McpConnectorAuth.PUBLIC ||
-                    entry.auth == McpConnectorAuth.BEARER ||
-                    entry.auth == McpConnectorAuth.URL_KEY
-                MarketPluginCard(
-                    title = entry.displayName(context),
-                    summary = entry.displayDescription(context).ifBlank { entry.endpoint.ifBlank { entry.command } },
-                    meta = entry.displayCategory(context) + " · " + mcpAuthLabel(entry.auth),
-                    accent = accentFor(entry.id),
-                    actionText = when {
-                        adding -> "连接中…"
-                        connected -> "已连接"
-                        simple -> "添加"
-                        else -> "查看"
-                    },
-                    actionEnabled = !connected && mcpAddingId == null,
-                    onAction = {
-                        when {
-                            connected -> Unit
-                            entry.auth == McpConnectorAuth.PUBLIC -> connectMcp(entry)
-                            entry.auth == McpConnectorAuth.BEARER || entry.auth == McpConnectorAuth.URL_KEY -> {
-                                mcpAuthSecret = ""
-                                mcpAuthEntry = entry
-                            }
-                            else -> {
-                                mcpDetailMessage = ""
-                                mcpDetailEntry = entry
-                            }
-                        }
-                    },
-                    onClick = {
-                        mcpDetailMessage = ""
-                        mcpDetailEntry = entry
-                    },
-                )
-            }
-            if (mcpFiltered.size > showCount) {
-                item(key = "mcp_more") {
-                    MarketMoreButton("显示更多（剩余 ${mcpFiltered.size - showCount} 个）") { showCount += 80 }
-                }
-            }
-            if (!mcpLoading && mcpError == null && mcpEntries.isNotEmpty() && visible.isEmpty()) {
-                item(key = "mcp_empty") { MarketEmptyHint("没有找到匹配的 MCP 服务") }
             }
         }
     }
@@ -1366,30 +1254,6 @@ internal fun PluginMarketPane(
         onAddSource = null,
         onDismissRequest = { skillSourceSheet = false },
     )
-    val mcpSourceOptions = remember(mcpEntries.size) {
-        listOf(
-            PluginMarketSource(
-                id = "eta_mcp_remote",
-                title = "ETA AI 连接器目录",
-                summary = if (mcpEntries.isNotEmpty()) {
-                    "远程托管目录 · ${mcpEntries.size} 个 MCP 连接器"
-                } else {
-                    "远程托管目录 · 支持 PUBLIC / BEARER / URL Key 快速连接"
-                },
-                url = "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/mcp/connectors.json",
-                kind = "mcp",
-            )
-        )
-    }
-    MarketSourceSheet(
-        show = mcpSourceSheet,
-        title = "MCP 目录源选择",
-        sources = mcpSourceOptions,
-        selectedId = "eta_mcp_remote",
-        onSelect = { mcpSourceSheet = false },
-        onAddSource = null,
-        onDismissRequest = { mcpSourceSheet = false },
-    )
 
     AddIndexSourceSheet(
         show = addSourceDialog,
@@ -1532,6 +1396,131 @@ internal fun PluginMarketPane(
                         onClick = { mcpDetailEntry = null },
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketKindSelector(
+    selected: MarketKind,
+    onSelect: (MarketKind) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showPopup by remember { mutableStateOf(false) }
+    val anchor = rememberGlassPopupAnchor()
+    val overlayBackdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop()
+    val pillColor = MiuixTheme.colorScheme.surfaceContainerHigh
+    val textColor = MiuixTheme.colorScheme.onSurface
+    val chipContent: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = selected.label,
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = textColor,
+            )
+        }
+    }
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .glassPopupAnchor(anchor = anchor, cornerRadius = 22.dp)
+                .heightIn(min = 44.dp)
+                .clip(CircleShape)
+                .background(pillColor, CircleShape)
+                .border(
+                    width = 0.5.dp,
+                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    shape = CircleShape,
+                )
+                .clickable(role = Role.Button) { showPopup = true }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = selected.label,
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = textColor,
+            )
+        }
+        TopLayer {
+            GlassTransformPopup(
+                show = showPopup,
+                onDismissRequest = { showPopup = false },
+                anchor = anchor,
+                backdrop = overlayBackdrop,
+                horizontalAlignment = Alignment.End,
+                sizing = GlassPopupSizing(
+                    minWidth = 180.dp,
+                    maxWidth = 240.dp,
+                    maxHeight = 220.dp,
+                ),
+                anchorContent = { chipContent() },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    MarketKind.entries.forEach { kind ->
+                        val isSelected = kind == selected
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    else Color.Transparent,
+                                )
+                                .clickable(role = Role.Button) {
+                                    showPopup = false
+                                    onSelect(kind)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = kind.label,
+                                style = MiuixTheme.textStyles.body1,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isSelected) {
+                                Text(
+                                    text = "✓",
+                                    style = MiuixTheme.textStyles.title4,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MiuixTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1717,7 +1706,6 @@ private fun AddIndexSourceSheet(
 internal enum class MarketKind(val key: String, val label: String) {
     PLUGIN("plugin", "插件"),
     SKILL("skill", "Skill"),
-    MCP("mcp", "MCP"),
 }
 
 private fun skillScenarioLabel(scenario: String): String = when (scenario) {

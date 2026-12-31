@@ -95,8 +95,6 @@ internal data class McpConnectorEntry(
     val tokenUrl: String = "",
     /** 直达按钮的文案；邮箱这类是「去获取授权码」，默认「去获取令牌」。 */
     @StringRes val tokenLabelRes: Int? = null,
-    /** 远程目录携带的已本地化按钮文案；与 tokenLabelRes 二选一。 */
-    val tokenLabel: String = "",
     /** 邮箱支持的登录方式；非邮箱条目为空。 */
     val emailLoginMethods: List<EmailLoginMethod> = emptyList(),
     /** 国内服务；「国内」标签与「全部」里的置顶都按它筛。 */
@@ -2686,16 +2684,6 @@ internal object McpConnectorCatalog {
         ),
     )
 
-    /** 从远程目录下载成功后整份替换内置静态目录；为空表示尚未加载过远程目录。 */
-    @Volatile
-    private var remoteEntries: List<McpConnectorEntry>? = null
-
-    internal fun installRemoteCatalog(entries: List<McpConnectorEntry>) {
-        if (entries.isNotEmpty()) remoteEntries = entries
-    }
-
-    internal fun activeBaseEntries(): List<McpConnectorEntry> = remoteEntries ?: BUILTIN
-
     @Volatile
     private var providerCacheKey: String = ""
     @Volatile
@@ -2737,11 +2725,10 @@ internal object McpConnectorCatalog {
                 }
                 .map { it.toContribution().toCatalogEntry() }
         }.getOrDefault(emptyList())
-        val activeBase = activeBaseEntries()
         val base = if (providerContributions != null) {
-            providerContributions.map { it.toCatalogEntry() } + activeBase.filter { it.id == "custom" }
+            providerContributions.map { it.toCatalogEntry() } + BUILTIN.filter { it.id == "custom" }
         } else {
-            activeBase
+            BUILTIN
         }
         return (base + external + sidecar).distinctBy { it.id }
     }

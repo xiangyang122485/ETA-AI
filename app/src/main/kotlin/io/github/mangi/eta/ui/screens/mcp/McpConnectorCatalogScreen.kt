@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,15 +76,6 @@ internal fun McpConnectorCatalogPage(
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<McpConnectorCategory?>(null) }
     var domesticOnly by remember { mutableStateOf(false) }
-
-    val context = LocalContext.current
-    var remoteRevision by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        val cached = withContext(Dispatchers.IO) { McpConnectorRemoteCatalog.loadCached(context) }
-        if (cached > 0) remoteRevision++
-        withContext(Dispatchers.IO) { McpConnectorRemoteCatalog.refresh(context, force = false) }
-        remoteRevision++
-    }
 
     val host = remember { EtaKernel.pluginHost() }
     val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
@@ -135,12 +125,10 @@ internal fun McpConnectorCatalogPage(
     }
     val selectedProviderIndex = providers.indexOfFirst { it.key == selectedProviderKey }
         .let { if (it >= 0) it + 1 else 0 }
-    val catalogEntries = remember(selectedProviderKey, providerEntries, remoteRevision, revision) {
-        if (selectedProviderKey.isNotBlank() && providerEntries != null) {
-            McpConnectorCatalog.catalogWith(providerEntries)
-        } else {
-            McpConnectorCatalog.ALL
-        }
+    val catalogEntries = if (selectedProviderKey.isNotBlank() && providerEntries != null) {
+        McpConnectorCatalog.catalogWith(providerEntries)
+    } else {
+        McpConnectorCatalog.ALL
     }
     val rows = catalogEntries.map { entry ->
         CatalogRowData(
