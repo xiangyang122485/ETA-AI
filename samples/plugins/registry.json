@@ -10,7 +10,7 @@
   "candidates": [
     {
       "pluginId": "eta.pollinations.image",
-      "name": "Pollinations 图像生成",
+      "name": "免费生图",
       "version": "1.0.0",
       "archiveDigest": "48ce55b41af33cbbc015194a023135e87c443c51ea1a5d931e19c3017f990928",
       "source": {
@@ -94,9 +94,9 @@
     },
     {
       "pluginId": "dsh.port.calculator",
-      "name": "DSH 移植 · 计算器",
+      "name": "计算器",
       "version": "1.0.0",
-      "archiveDigest": "4693e32be1de66d489d12ab17021c22ce4ff770d6361de575a8c177c2164c8ca",
+      "archiveDigest": "40c30d61ad843be8a296cc0e8711b813a6ec9753f11b035e38cb7c997adebc04",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.calculator-1.0.0.etap",
@@ -106,9 +106,9 @@
     },
     {
       "pluginId": "dsh.port.fff_search",
-      "name": "DSH 移植 · 学术与网页检索",
+      "name": "学术与网页检索",
       "version": "1.0.0",
-      "archiveDigest": "928b7ef7b206fbc071b352d01852dbaef155877d47702f3e629240bba4d7c8cf",
+      "archiveDigest": "4a224f27ca809b0c6cfbfb83612169ea0dced03fbfc27bfa6e761a8bbf071082",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.fff_search-1.0.0.etap",
@@ -118,9 +118,9 @@
     },
     {
       "pluginId": "dsh.port.find_plugin",
-      "name": "DSH 移植 · 插件发现",
+      "name": "插件发现",
       "version": "1.0.0",
-      "archiveDigest": "df32ce46b124a46610d9acadbf17c8ba7be07cdebf7c6bbb25d28b0bb4ee4530",
+      "archiveDigest": "9b97378891a13ce71e455b2db3ae2f2e05b04aa8438c5b0b9bbe6ef2ba1cf570",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.find_plugin-1.0.0.etap",
@@ -130,9 +130,9 @@
     },
     {
       "pluginId": "dsh.port.github_trending",
-      "name": "DSH 移植 · GitHub 趋势",
+      "name": "GitHub 趋势",
       "version": "1.0.0",
-      "archiveDigest": "3209f47c6accad93af7f78d8074a6883a4c6d1dda17380040c545c5e6d58a8cd",
+      "archiveDigest": "8ce7728da1a06c8cc0b2099acd441fd6a644318d1ed58058a2d0ee89e7d1fe1a",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.github_trending-1.0.0.etap",
@@ -142,9 +142,9 @@
     },
     {
       "pluginId": "dsh.port.glass_weather",
-      "name": "DSH 移植 · 空气质量",
+      "name": "空气质量",
       "version": "1.0.0",
-      "archiveDigest": "c4fc3f58ffb75880483db82f9dd72cedaded93bd70da91084017ac813ef55a34",
+      "archiveDigest": "29036eae448d162f7763db0c5d51d7fb509ff4bae42f8b88fa698df5fae72492",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.glass_weather-1.0.0.etap",
@@ -154,9 +154,9 @@
     },
     {
       "pluginId": "dsh.port.hackertube",
-      "name": "DSH 移植 · HackerTube",
+      "name": "HackerTube",
       "version": "1.0.0",
-      "archiveDigest": "9e2eb06bdf04f3ac7276fe54d6fb570c385d87cf77fe71d47f4be01f02fca70d",
+      "archiveDigest": "7a2ea5e8b04d18a50544058f7a28474cd1f7dc6a9c6b0fafa6fb26e97db8df6b",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.hackertube-1.0.0.etap",
@@ -166,9 +166,9 @@
     },
     {
       "pluginId": "dsh.port.kuaixun",
-      "name": "DSH 移植 · 快讯",
+      "name": "快讯",
       "version": "1.0.0",
-      "archiveDigest": "0acc984f56e3f173f765761c8271dd4e743e79fb7c9382151c3d917493721c85",
+      "archiveDigest": "7829740b6240390d7d14926fa9efb981d3d8c24f2e20bdd11336ac9d4cd14c52",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.kuaixun-1.0.0.etap",
@@ -178,9 +178,9 @@
     },
     {
       "pluginId": "dsh.port.live_data",
-      "name": "DSH 移植 · 实时数据",
+      "name": "实时数据",
       "version": "1.0.0",
-      "archiveDigest": "512c61d9cd7070c0ea796aa2d009eefd80cf621db55bdf8ba6f33222e4bd7790",
+      "archiveDigest": "26ce2ac7359eece120b2738ec0011b342dfa5b45007ffb051853181484cd222a",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.live_data-1.0.0.etap",
@@ -190,9 +190,9 @@
     },
     {
       "pluginId": "dsh.port.market_watching",
-      "name": "DSH 移植 · 行情",
+      "name": "行情",
       "version": "1.0.0",
-      "archiveDigest": "9cc879d3bfb60cd3cb6ae1accb8b41fd0dc8e5077416dd92ba089c203798b821",
+      "archiveDigest": "1fa0a79f4a8d5b715a1ae08f249756b9bfb463b9358ff9219f43b5a21ab0838a",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.market_watching-1.0.0.etap",
@@ -202,9 +202,9 @@
     },
     {
       "pluginId": "dsh.port.memewiki",
-      "name": "DSH 移植 · 梗百科",
+      "name": "梗百科",
       "version": "1.0.0",
-      "archiveDigest": "c1ce89fa6bc9dcbe0ffa94c9d647c6211e05f1bbd6bda9c11e9175ab5752e088",
+      "archiveDigest": "1e2b5bc63d18d9b0f5f54135414d37b9ed513f5eb49e105bc61162752fabbba9",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.memewiki-1.0.0.etap",
@@ -214,9 +214,9 @@
     },
     {
       "pluginId": "dsh.port.mimir",
-      "name": "DSH 移植 · 学术检索",
+      "name": "学术检索",
       "version": "1.0.0",
-      "archiveDigest": "e5807af699782e40fc42c1c9f4238d906094889094bb52ca1d1ee7e59d9481e2",
+      "archiveDigest": "78b815efb264cf1b4dd7caba27521c37289c11ac17379ea625c45a5a3a6d3d62",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.mimir-1.0.0.etap",
@@ -226,9 +226,9 @@
     },
     {
       "pluginId": "dsh.port.modsearch",
-      "name": "DSH 移植 · npm 模块搜索",
+      "name": "npm 模块搜索",
       "version": "1.0.0",
-      "archiveDigest": "93ce582cd1d23e30ade5ba3c12faec66ab72ed2f7926f9f55a503db753cd4daa",
+      "archiveDigest": "557c179c71e6619bc7cc3d12df211b0187ea6d67c7d0023813a20efc9153a596",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.modsearch-1.0.0.etap",
@@ -238,9 +238,9 @@
     },
     {
       "pluginId": "dsh.port.net_doctor",
-      "name": "DSH 移植 · 网络诊断",
+      "name": "网络诊断",
       "version": "1.0.0",
-      "archiveDigest": "64dbc68d03967ed903d7a6140f705a2ed7616d0ee17432ebc601dfacd02dfc49",
+      "archiveDigest": "b08207ab62b5d735e88b97d7a4284e08ff0ddffd9e33dceaccbf76759cb01b74",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.net_doctor-1.0.0.etap",
@@ -250,9 +250,9 @@
     },
     {
       "pluginId": "dsh.port.netassist",
-      "name": "DSH 移植 · 网络助手",
+      "name": "网络助手",
       "version": "1.0.0",
-      "archiveDigest": "fce586f24b16c7a3a812f0408f8857fd0aebca29b9ee7d1c522134f6fe4593e4",
+      "archiveDigest": "cfcbbb8c62d0456f835c89ffccddcfd7cd1c91300cc1d3ddf2dcd40a57f8dbf9",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.netassist-1.0.0.etap",
@@ -262,9 +262,9 @@
     },
     {
       "pluginId": "dsh.port.paper_reader",
-      "name": "DSH 移植 · 论文网页阅读",
+      "name": "论文网页阅读",
       "version": "1.0.0",
-      "archiveDigest": "a83b985e636754229bcab3bde7703d4e59585beed66f7d0df8173a89b56de14f",
+      "archiveDigest": "bdffb5416f46bceb144bbf52b1806799c71b0900f4a4a6733efef354484100b2",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.paper_reader-1.0.0.etap",
@@ -274,9 +274,9 @@
     },
     {
       "pluginId": "dsh.port.quickref",
-      "name": "DSH 移植 · 程序员速查",
+      "name": "程序员速查",
       "version": "1.0.0",
-      "archiveDigest": "6926725d0b7cfd4f2ad0ab1b12c3daccf64ab25519f3915845e5473dd46b529a",
+      "archiveDigest": "2252fef43d1a6117f869a9c114d392c8726fa44b5bc3e0b068301f1d2dfcd870",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.quickref-1.0.0.etap",
@@ -286,9 +286,9 @@
     },
     {
       "pluginId": "dsh.port.read_url",
-      "name": "DSH 移植 · 网页读取",
+      "name": "网页读取",
       "version": "1.0.0",
-      "archiveDigest": "98f32acc024583e249ca0f944282e9914967db08632e3f9fc600a39956b2e2f6",
+      "archiveDigest": "bc9732fb5d01e35e6a1dd0cde33219ab2bdd50209a7be40a4c8e83c9d85f9415",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.read_url-1.0.0.etap",
@@ -298,9 +298,9 @@
     },
     {
       "pluginId": "dsh.port.reference_checker",
-      "name": "DSH 移植 · 参考文献核验",
+      "name": "参考文献核验",
       "version": "1.0.0",
-      "archiveDigest": "6ffc8139a821fa4d0c66d3d80a17ad3def49cb4c76890ff30536c501b819c796",
+      "archiveDigest": "c9eef87f70a58eb9c89310e628534600640f43304d0483ba0deac155f9b1735e",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.reference_checker-1.0.0.etap",
@@ -310,9 +310,9 @@
     },
     {
       "pluginId": "dsh.port.regex_explain",
-      "name": "DSH 移植 · 正则解释",
+      "name": "正则解释",
       "version": "1.0.0",
-      "archiveDigest": "3595dc035ffb84f8fdb83eeadfda6bf71bd83f561b606204ee2f3d93a98e8180",
+      "archiveDigest": "d22d1351591c2e9bcb79ca90b073272d614e9747263b38bce9233fdee15aa5dd",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.regex_explain-1.0.0.etap",
@@ -322,9 +322,9 @@
     },
     {
       "pluginId": "dsh.port.rss",
-      "name": "DSH 移植 · RSS 阅读器",
+      "name": "RSS 阅读器",
       "version": "1.0.0",
-      "archiveDigest": "6258c5883226677181a838c5e43bb555a02d36cc8894b990b0adcdf2164335dc",
+      "archiveDigest": "3cb3344eaf5194d49228aeedd187a485678af18a9a8e29a903ccd93d795c542d",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.rss-1.0.0.etap",
@@ -334,9 +334,9 @@
     },
     {
       "pluginId": "dsh.port.rss_daily",
-      "name": "DSH 移植 · RSS 日报",
+      "name": "RSS 日报",
       "version": "1.0.0",
-      "archiveDigest": "4797247ad2d17fbbd75613a3f755f018a6d46054ae2daac19fe80b8f7e446b11",
+      "archiveDigest": "19bf403c5e430d5c4e06c06958c3a80f66154f5d8fc89bb8d0f23f39360a4f71",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.rss_daily-1.0.0.etap",
@@ -346,9 +346,9 @@
     },
     {
       "pluginId": "dsh.port.rss_news_daily",
-      "name": "DSH 移植 · 新闻日报",
+      "name": "新闻日报",
       "version": "1.0.0",
-      "archiveDigest": "ba7d0a5ca6e25ffe5f3c419bf60b5b5cf6ec87191f6a904c5be8f895c8d13cac",
+      "archiveDigest": "f30561fe640e24ad2fe963fefc173a549c780bb43210a43b7a41a60bf8659eb9",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.rss_news_daily-1.0.0.etap",
@@ -358,9 +358,9 @@
     },
     {
       "pluginId": "dsh.port.secret_scrub",
-      "name": "DSH 移植 · 密钥脱敏",
+      "name": "密钥脱敏",
       "version": "1.0.0",
-      "archiveDigest": "8b84ca0057770ae00369c30e38757d7daee17927c845274089eed7b3df8caa00",
+      "archiveDigest": "2685b5c3d062331d1effad2ed85ef1731afebf7d344a2f675328b2012ae55c9f",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.secret_scrub-1.0.0.etap",
@@ -370,9 +370,9 @@
     },
     {
       "pluginId": "dsh.port.secure_audit",
-      "name": "DSH 移植 · 提示词安全审计",
+      "name": "提示词安全审计",
       "version": "1.0.0",
-      "archiveDigest": "33643765caf1497e65498d0053cdb8d388c7c442251de63321c473b1de436710",
+      "archiveDigest": "7795eedbcf8fc16e94d16a0e0bd95fb372f4eb03623b862f97c2874b0aa806e3",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.secure_audit-1.0.0.etap",
@@ -382,9 +382,9 @@
     },
     {
       "pluginId": "dsh.port.stock_analysis",
-      "name": "DSH 移植 · 股票均线分析",
+      "name": "股票均线分析",
       "version": "1.0.0",
-      "archiveDigest": "f736d34d25d822a19061066d392368a86e0546e9b1961867fdb3cbf810860672",
+      "archiveDigest": "78c1cd987c32314691ff27b2fb994d08fd5b5bf3a8762efd0005afcfbc1a99fa",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.stock_analysis-1.0.0.etap",
@@ -394,9 +394,9 @@
     },
     {
       "pluginId": "dsh.port.translate",
-      "name": "DSH 移植 · 翻译与词典",
+      "name": "翻译与词典",
       "version": "1.0.0",
-      "archiveDigest": "553c787775310f450d4e217ad3bb7317701c4d786c1da1afc05d78d3fc140ddd",
+      "archiveDigest": "1df50a4523e86df313ea52bcbc743491c95763976ebd40ca7b3eb301d279611c",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.translate-1.0.0.etap",
@@ -406,9 +406,9 @@
     },
     {
       "pluginId": "dsh.port.union_search",
-      "name": "DSH 移植 · 联合搜索",
+      "name": "联合搜索",
       "version": "1.0.0",
-      "archiveDigest": "b24f70e6d22ad4e0115c761118352750cc42dccbfe0f9d6c2aa64fa6984d543a",
+      "archiveDigest": "6efdd70e45cc29af14c5fa2eec08bfa07de3923a28f610e2d682b18aacbe73fe",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.union_search-1.0.0.etap",
@@ -418,9 +418,9 @@
     },
     {
       "pluginId": "dsh.port.weather",
-      "name": "DSH 移植 · 天气",
+      "name": "天气",
       "version": "1.0.0",
-      "archiveDigest": "c3902f7baec7572a366a6930d32ef920ca98cc9ed9b3544df5668ea3e085bb4f",
+      "archiveDigest": "83da29e0afb1befc7e4b193e02cff304da68293130717189f0c6282289292f48",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.weather-1.0.0.etap",
@@ -430,9 +430,9 @@
     },
     {
       "pluginId": "dsh.port.weather_panel",
-      "name": "DSH 移植 · 台风监测",
+      "name": "台风监测",
       "version": "1.0.0",
-      "archiveDigest": "9cae82a6a0631fbb45ddbc5dbc9b5cfaaf0c4335437a7cf0b12fdcc4c55a5dca",
+      "archiveDigest": "92f584d9fac84f286745fb8eccd9f272994723e66785f54512c219d7fcda92a7",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.weather_panel-1.0.0.etap",
@@ -442,9 +442,9 @@
     },
     {
       "pluginId": "dsh.port.web_search",
-      "name": "DSH 移植 · 网页搜索",
+      "name": "网页搜索",
       "version": "1.0.0",
-      "archiveDigest": "244b6de643aaa07672afe4b1076685ecf557cb7ad227650c93dc288241d1b046",
+      "archiveDigest": "5b915977fa8286bf0ebeb8fb059c387a3ef4bf30f9484e9bdebd39a7be38fb7a",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.web_search-1.0.0.etap",
@@ -454,9 +454,9 @@
     },
     {
       "pluginId": "dsh.port.web_search_multi",
-      "name": "DSH 移植 · 多引擎搜索",
+      "name": "多引擎搜索",
       "version": "1.0.0",
-      "archiveDigest": "171561f8050e823133225b81abd13fd716914b12cd811bf16cb9cd4a04d7b811",
+      "archiveDigest": "3b9d013731db69c5e1d3f654d41bb11efcb5cccf8b3907400cfcb08333218009",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.web_search_multi-1.0.0.etap",
@@ -466,9 +466,9 @@
     },
     {
       "pluginId": "dsh.port.web_search_pro",
-      "name": "DSH 移植 · 专业搜索",
+      "name": "专业搜索",
       "version": "1.0.0",
-      "archiveDigest": "0ee2a7faf29312686dd203977844fee3bb892b9ae25b033eb415db5235cd1ba1",
+      "archiveDigest": "ae19564c0712b80b84def292142bc39287fa42c6ead57e28722b57f01a75d95f",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.web_search_pro-1.0.0.etap",
@@ -478,9 +478,9 @@
     },
     {
       "pluginId": "dsh.port.drawio",
-      "name": "DSH 移植 · Draw.io 制图",
+      "name": "Draw.io 制图",
       "version": "1.0.0",
-      "archiveDigest": "7c552fcf581920622220df4362415ae6f3ffc2b4613bd9cb11ee9d704f1b24b0",
+      "archiveDigest": "6fe01bd33ad5d976736efad979d72ecebafa96c8b9d8847f34a965e2e4b576ab",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.drawio-1.0.0.etap",
@@ -490,9 +490,9 @@
     },
     {
       "pluginId": "dsh.port.safety_net",
-      "name": "DSH 移植 · 命令安全护栏",
+      "name": "命令安全护栏",
       "version": "1.0.0",
-      "archiveDigest": "fab8e9361206515a73bd08f939f7aa81faee7ed6c13e036759b8ed9392ae2e1c",
+      "archiveDigest": "9afeabff4cc0e8555b46bf305e3c12251a66a73412f8aa32ea9b12e1aa890e6a",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.safety_net-1.0.0.etap",
@@ -502,9 +502,9 @@
     },
     {
       "pluginId": "dsh.port.last30days",
-      "name": "DSH 移植 · 近 30 天研究",
+      "name": "近 30 天研究",
       "version": "1.0.0",
-      "archiveDigest": "02ebcc8559bdb5c7f153c9a5453d93be97324cea5334c831088b30c51c2abd41",
+      "archiveDigest": "fc3cab4c264bc5e3e46bc3d14b7408f250c8390ec616ea4e9aac9ab831d7c6e1",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.last30days-1.0.0.etap",
@@ -514,9 +514,9 @@
     },
     {
       "pluginId": "dsh.port.anysearch",
-      "name": "DSH 移植 · AnySearch 搜索",
+      "name": "AnySearch 搜索",
       "version": "1.0.0",
-      "archiveDigest": "7a6603c47eba52be9cbce4554a8a13dc816df70f788ec06b3ea63d0f0319c0cf",
+      "archiveDigest": "06cc0d9cd773fa5be681c213527ac4de9b70c74b730aaf4a0d4688e8c9d6309c",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.anysearch-1.0.0.etap",
@@ -526,9 +526,9 @@
     },
     {
       "pluginId": "dsh.port.bili_scroll",
-      "name": "DSH 移植 · B 站浏览",
+      "name": "B 站浏览",
       "version": "1.0.0",
-      "archiveDigest": "be7bcb3f2f7088e129b291d1325045d8d4be1aaf56ec13d03327b6c0c38eb6e9",
+      "archiveDigest": "b9395af6c9a7c2769b07791ff8cab2553cba4d91096ea1bd0e288893a59904c8",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.bili_scroll-1.0.0.etap",
@@ -538,9 +538,9 @@
     },
     {
       "pluginId": "dsh.port.cost_meter",
-      "name": "DSH 移植 · 模型费用",
+      "name": "模型费用",
       "version": "1.0.0",
-      "archiveDigest": "c8b1a67248855334e87324d642288eade101a27e32391abb65d9670663269907",
+      "archiveDigest": "3843dcb11871015a976294e530093448af9f43aa0a3ca5a038f79c6fcfa95b83",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.cost_meter-1.0.0.etap",
@@ -550,9 +550,9 @@
     },
     {
       "pluginId": "dsh.port.anime_find",
-      "name": "DSH 移植 · 番剧搜索",
+      "name": "番剧搜索",
       "version": "1.0.0",
-      "archiveDigest": "2b6dfa0f6ab9a65453179a42024fa498e447d983d22ca4e480f629339e3b49bc",
+      "archiveDigest": "0d175f9c1daddebc21a520bb3fc25c7bbaa3eccd2e9c925c9a0b491c6a54730c",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.anime_find-1.0.0.etap",
@@ -562,9 +562,9 @@
     },
     {
       "pluginId": "dsh.port.data_quality",
-      "name": "DSH 移植 · 数据质量",
+      "name": "数据质量",
       "version": "1.0.0",
-      "archiveDigest": "ccd776fb49424fab15116dd5bb300d85259e8a362297faf9a335ec3d423f5c7a",
+      "archiveDigest": "fff6cc7ebec63673fc608640249c1dd4a9a3bfe7cbcbdec99778e8d9d97d3e5a",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.data_quality-1.0.0.etap",
@@ -574,9 +574,9 @@
     },
     {
       "pluginId": "dsh.port.fund_research",
-      "name": "DSH 移植 · 基金研究",
+      "name": "基金研究",
       "version": "1.0.0",
-      "archiveDigest": "ca73101ca9d495c3855b3751f349cb1ab2ef3e6c5e27dddedf454c8546138a2b",
+      "archiveDigest": "514d5a3745dda4764e8629c5c4a43496867a7d209759ae92e3909197adc4c314",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.fund_research-1.0.0.etap",
@@ -586,9 +586,9 @@
     },
     {
       "pluginId": "dsh.port.answer_html",
-      "name": "DSH 移植 · HTML 可视化解答",
+      "name": "HTML 可视化解答",
       "version": "1.0.0",
-      "archiveDigest": "c8929cb4a577bd9b4177e2ccd20da35a23cbe2bccf10109d5830fedb18806384",
+      "archiveDigest": "fc4d2aca532aeaae13c3a1a0368e13a0e35bef376267df5ab6fe484f721f352e",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.answer_html-1.0.0.etap",
@@ -598,9 +598,9 @@
     },
     {
       "pluginId": "dsh.port.skills_100x",
-      "name": "DSH 移植 · 100x 交付工作流",
+      "name": "100x 交付工作流",
       "version": "1.0.0",
-      "archiveDigest": "24b3e4000a764cdd6e7f649b6e313aa71987f4544c92b6a11d545e0e257bea33",
+      "archiveDigest": "6132135d6d644fc4f2c521b2022bba911fe8678a4a555dee43f92a0426569bbb",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.skills_100x-1.0.0.etap",
@@ -610,9 +610,9 @@
     },
     {
       "pluginId": "dsh.port.studymate",
-      "name": "DSH 移植 · StudyMate 教学法",
+      "name": "StudyMate 教学法",
       "version": "1.0.0",
-      "archiveDigest": "bcb82dbf16b453cb721148c61530c7afe2d79a3fcbfa41baa5484dd764afb132",
+      "archiveDigest": "dc3e82387cf9763daf3264568e0498ab08d32d03d1989f4c1a7c005d4ee08ef3",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.studymate-1.0.0.etap",
@@ -622,9 +622,9 @@
     },
     {
       "pluginId": "dsh.port.brooks_lint",
-      "name": "DSH 移植 · Brooks-Lint 代码体检",
+      "name": "Brooks-Lint 代码体检",
       "version": "1.0.0",
-      "archiveDigest": "7c54f6bc2ce4ac710a7f57464c6158f0deab5f97bc1b9086c97847a1591d42b7",
+      "archiveDigest": "8d85f9b869abbb3a0f3bb1d766408a9b9d665c140923316a86dbb2111acf2f8f",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.brooks_lint-1.0.0.etap",
@@ -634,9 +634,9 @@
     },
     {
       "pluginId": "dsh.port.bloom_learning",
-      "name": "DSH 移植 · Bloom 学习法",
+      "name": "Bloom 学习法",
       "version": "1.0.0",
-      "archiveDigest": "3730cfb79b01cf40f689bff8f1d4ae8c1c1bdf533da7b8161cad316bcfce9dac",
+      "archiveDigest": "858c775d72dea8acc6164d1ead1db3fcdc3a8ba3acd6397135f42bfc3480744f",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.bloom_learning-1.0.0.etap",
@@ -646,9 +646,9 @@
     },
     {
       "pluginId": "dsh.port.mattpocock",
-      "name": "DSH 移植 · 工程实践技能组",
+      "name": "工程实践技能组",
       "version": "1.0.0",
-      "archiveDigest": "07254158b03f5810c8d41dcd0af4a7c659ddec99c6b5a48d575fcb5bd7fea4c0",
+      "archiveDigest": "05d2b977cb2f22dd1e042f8e97bae389dfb93eb62abb3952e1de398f96bb7088",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.mattpocock-1.0.0.etap",
@@ -658,9 +658,9 @@
     },
     {
       "pluginId": "dsh.port.prompt_rewriter",
-      "name": "DSH 移植 · 提示词改写",
+      "name": "提示词改写",
       "version": "1.0.0",
-      "archiveDigest": "7aefc5f55d57832329d8e4f7328eedb6e64d068e4b0e515b871d519c957e9ec7",
+      "archiveDigest": "328b06a5921ed63b5c621a2dad2da0defcd46c5ad798bd27e1f7ccc3695e6e09",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.prompt_rewriter-1.0.0.etap",
@@ -670,9 +670,9 @@
     },
     {
       "pluginId": "dsh.port.deepread",
-      "name": "DSH 移植 · 深度阅读",
+      "name": "深度阅读",
       "version": "1.0.0",
-      "archiveDigest": "4ea018e1dc21c2ecb80ef6cb3b23f350320a7c7d89a34f4adbe5a2c8d3e7613c",
+      "archiveDigest": "84fc2474ebdbe3d22cbda7f43a2624595a2a57396d88144c7afe41c823778342",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.deepread-1.0.0.etap",
@@ -682,9 +682,9 @@
     },
     {
       "pluginId": "dsh.port.doublecheck",
-      "name": "DSH 移植 · 交付质检",
+      "name": "交付质检",
       "version": "1.0.0",
-      "archiveDigest": "d5e973f13bc3ecc81a825b63ea463a16286eedec711e1192d21175c47e39d3f9",
+      "archiveDigest": "44ac974ad8655db1788035fe9e447e2334871202973d2848e82b1bcb56eb6200",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.doublecheck-1.0.0.etap",
@@ -694,9 +694,9 @@
     },
     {
       "pluginId": "dsh.port.huashu_excel",
-      "name": "DSH 移植 · 数据分析大师",
+      "name": "数据分析大师",
       "version": "1.0.0",
-      "archiveDigest": "4639171bc59b8c42a1826796cee0712268afc00a76efd3b3dc555ec84f06ee8e",
+      "archiveDigest": "6d09fdb072cc19a39cc78f165606acd7ac4f2f6f9afa8d2322164a4a955f7ade",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.huashu_excel-1.0.0.etap",
@@ -706,9 +706,9 @@
     },
     {
       "pluginId": "dsh.port.superpowers",
-      "name": "DSH 移植 · Superpowers 工程纪律",
+      "name": "Superpowers 工程纪律",
       "version": "1.0.0",
-      "archiveDigest": "f9b25d285854ae8f9d81a8bd0e61a08bdac41c6c830c5cf2c9486572cb3006a2",
+      "archiveDigest": "eefd0306a178ed9c725d29fcc4a1ba0875378b1439eddf4d5c794c6103ca61d2",
       "source": {
         "kind": "remote",
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.superpowers-1.0.0.etap",
