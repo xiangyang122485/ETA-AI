@@ -462,7 +462,7 @@ class EtapMarketplaceRemoteClient(
         val dist = version.optJSONObject("dist") ?: error("ETAP_NPM_DIST_MISSING")
         val tarballUrl = dist.optString("tarball").takeIf { it.isNotBlank() } ?: error("ETAP_NPM_TARBALL_MISSING")
         val integrity = dist.optString("integrity").takeIf { it.isNotBlank() } ?: error("ETAP_NPM_INTEGRITY_MISSING")
-        val tarball = fetchNpmTarball(tarballUrl, integrity, maxBytes = 8 * 1024 * 1024L)
+        val tarball = fetchNpmTarball(tarballUrl, integrity, maxBytes = 64L * 1024 * 1024)
         return extractEtapFromTarGzip(tarball, reference.entryPath)
     }
 

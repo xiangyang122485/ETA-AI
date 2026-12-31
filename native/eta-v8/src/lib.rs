@@ -94,7 +94,7 @@ impl Engine {
                 v8::V8::initialize();
             });
             let params = v8::CreateParams::default()
-                .heap_limits(16 * 1024 * 1024, 128 * 1024 * 1024);
+                .heap_limits(32 * 1024 * 1024, 256 * 1024 * 1024);
             let mut isolate = v8::Isolate::new(params);
             isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
             if let Ok(mut slot) = active_isolate_slot().lock() {
