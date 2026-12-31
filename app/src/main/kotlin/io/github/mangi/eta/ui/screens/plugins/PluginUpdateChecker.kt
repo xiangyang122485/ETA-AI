@@ -57,8 +57,6 @@ internal object PluginUpdateChecker {
         force: Boolean = false,
     ): Map<String, PluginUpdateInfo> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val snapshot = cached
-        if (!force && snapshot != null && now - cachedAt < CACHE_TTL_MS) return@withContext snapshot
         val installed = manifests.associateBy { it.id }
         if (installed.isEmpty()) {
             cached = emptyMap()
