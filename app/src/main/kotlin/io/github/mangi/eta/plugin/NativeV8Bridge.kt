@@ -26,6 +26,7 @@ internal object NativeV8Bridge {
     ): String
 
     private external fun nativeDispose()
+    private external fun nativeTerminate()
 
     fun execute(
         contextKey: String,
@@ -43,5 +44,10 @@ internal object NativeV8Bridge {
 
     fun dispose() {
         if (loaded) runCatching { nativeDispose() }
+    }
+
+    /** 从 watchdog/取消线程中断当前 V8 脚本执行，由 native 层调用 terminate_execution。 */
+    fun terminate() {
+        if (loaded) runCatching { nativeTerminate() }
     }
 }

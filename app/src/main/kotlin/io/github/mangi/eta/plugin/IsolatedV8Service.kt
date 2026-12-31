@@ -202,7 +202,10 @@ internal class IsolatedV8Service : Service() {
                 IsolatedV8Protocol.HOST_CALL_RESULT -> activeHostBridge.get()?.acknowledge(message)
                 // ACK 只表示客户端收到结果，可继续复用当前隔离进程；取消才立即回收。
                 IsolatedV8Protocol.ACK -> Unit
-                IsolatedV8Protocol.CANCEL -> retireNow()
+                IsolatedV8Protocol.CANCEL -> {
+                    NativeV8Bridge.terminate()
+                    retireNow()
+                }
                 else -> super.handleMessage(message)
             }
         }
@@ -241,6 +244,7 @@ internal class IsolatedV8Service : Service() {
                 return
             }
             val executionWatchdog = Runnable {
+                NativeV8Bridge.terminate()
                 sendResult(replyTo, false, "PLUGIN_EXECUTION_TIMEOUT")
             }
             mainHandler.postDelayed(executionWatchdog, IsolatedV8Protocol.EXECUTION_LIMIT_MS)
@@ -316,6 +320,7 @@ internal class IsolatedV8Service : Service() {
             if (!activeTts.compareAndSet(null, stream)) return retireNow()
             val watchdog = Runnable {
                 stream.cancelled.set(true)
+                NativeV8Bridge.terminate()
                 stream.pending.get()?.second?.countDown()
                 sendTtsTerminal(replyTo, token, owner, generation, "PLUGIN_EXECUTION_TIMEOUT")
             }

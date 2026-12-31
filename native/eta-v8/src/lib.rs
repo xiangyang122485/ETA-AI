@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
-use std::sync::Once;
+use std::sync::{Mutex, Once, OnceLock};
 
 thread_local! {
     static VM: RefCell<Option<usize>> = RefCell::new(None);
@@ -14,15 +14,32 @@ thread_local! {
     static ENGINE: RefCell<Option<Rc<Engine>>> = RefCell::new(None);
 }
 
+struct ContextEntry {
+    // 每个插件 Context 拥有独立 MicrotaskQueue，句柄必须与 Context 一起存活并在 Context 之前释放。
+    context: v8::Global<v8::Context>,
+    _microtasks: v8::MicrotaskQueueHandle,
+}
+
 struct Engine {
     // 全局句柄必须在所属 Isolate 销毁前释放：字段按声明顺序 drop，Isolate 放最后。
-    contexts: RefCell<HashMap<String, v8::Global<v8::Context>>>,
+    // bootstrap 只编译一次，后续每个插件 Context 绑定同一份 UnboundScript。
+    bootstrap: RefCell<Option<(String, v8::Global<v8::UnboundScript>)>>,
+    contexts: RefCell<HashMap<String, ContextEntry>>,
     order: RefCell<Vec<String>>,
     isolate: RefCell<v8::OwnedIsolate>,
 }
 
+static ACTIVE_ISOLATE: OnceLock<Mutex<Option<v8::IsolateHandle>>> = OnceLock::new();
+
+fn active_isolate_slot() -> &'static Mutex<Option<v8::IsolateHandle>> {
+    ACTIVE_ISOLATE.get_or_init(|| Mutex::new(None))
+}
+
 impl Drop for Engine {
     fn drop(&mut self) {
+        if let Ok(mut slot) = active_isolate_slot().lock() {
+            *slot = None;
+        }
         // 每次执行后 isolate 会 exit；释放 contexts 前重新进入，避免持久句柄在未进入的 isolate 上销毁。
         unsafe { self.isolate.get_mut().enter(); }
     }
@@ -53,14 +70,17 @@ impl Engine {
             }
             static INITIALIZE: Once = Once::new();
             INITIALIZE.call_once(|| {
-                v8::V8::set_flags_from_string("--max-old-space-size=128");
                 v8::V8::initialize_platform(v8::new_default_platform(0, false).make_shared());
                 v8::V8::initialize();
             });
             let mut isolate = v8::Isolate::new(v8::CreateParams::default());
             isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
+            if let Ok(mut slot) = active_isolate_slot().lock() {
+                *slot = Some(isolate.thread_safe_handle());
+            }
             unsafe { isolate.exit(); }
             let engine = Rc::new(Self {
+                bootstrap: RefCell::new(None),
                 contexts: RefCell::new(HashMap::new()),
                 order: RefCell::new(Vec::new()),
                 isolate: RefCell::new(isolate),
@@ -248,21 +268,44 @@ fn install_host_functions(scope: &mut v8::PinScope<'_, '_>) -> Result<(), String
     Ok(())
 }
 
+fn drain_microtasks(scope: &mut v8::PinScope<'_, '_>) {
+    let context = scope.get_current_context();
+    if let Some(queue) = context.get_microtask_queue() {
+        queue.perform_checkpoint(scope);
+    }
+}
+
 fn run_source_in_current_context(scope: &mut v8::PinScope<'_, '_>, source: &str) -> Result<String, String> {
     v8::tc_scope!(let scope, scope);
     let code = v8::String::new(scope, source).ok_or_else(|| "SCRIPT_TOO_LARGE".to_string())?;
     let script = match v8::Script::compile(scope, code, None) {
         Some(script) => script,
-        None => return Err(scope.exception()
-            .map(|exception| exception.to_rust_string_lossy(scope))
-            .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string())),
+        None => {
+            if scope.has_terminated() || scope.is_execution_terminating() {
+                scope.cancel_terminate_execution();
+                return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+            }
+            return Err(scope.exception()
+                .map(|exception| exception.to_rust_string_lossy(scope))
+                .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string()));
+        }
     };
     let value = match script.run(scope) {
         Some(value) => value,
-        None => return Err(scope.exception()
-            .map(|exception| exception.to_rust_string_lossy(scope))
-            .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string())),
+        None => {
+            if scope.has_terminated() || scope.is_execution_terminating() {
+                scope.cancel_terminate_execution();
+                return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+            }
+            return Err(scope.exception()
+                .map(|exception| exception.to_rust_string_lossy(scope))
+                .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string()));
+        }
     };
+    if scope.has_terminated() || scope.is_execution_terminating() {
+        scope.cancel_terminate_execution();
+        return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+    }
     if let Some(exception) = scope.exception() {
         return Err(exception.to_rust_string_lossy(scope));
     }
@@ -280,22 +323,83 @@ fn run_source_in_current_context(scope: &mut v8::PinScope<'_, '_>, source: &str)
     Ok(if text.trim().is_empty() { "null".to_string() } else { text })
 }
 
+/**
+ * V8 bootstrap 只编译一次并缓存为 UnboundScript；每个插件 Context 直接绑定同一份字节码，
+ * 避免每次新建 Context 都重新解析并编译大型 V8NodeCompat prelude。
+ */
+fn run_bootstrap(engine: &Rc<Engine>, scope: &mut v8::PinScope<'_, '_>, bootstrap: &str) -> Result<(), String> {
+    v8::tc_scope!(let scope, scope);
+    let mut cached = None;
+    {
+        let cache = engine.bootstrap.borrow();
+        if let Some((source, script)) = cache.as_ref() {
+            if source == bootstrap {
+                cached = Some(v8::Local::new(scope, script));
+            }
+        }
+    }
+    let script = if let Some(unbound) = cached {
+        unbound.bind_to_current_context(scope)
+    } else {
+        let code = v8::String::new(scope, bootstrap).ok_or_else(|| "SCRIPT_TOO_LARGE".to_string())?;
+        let compiled = match v8::Script::compile(scope, code, None) {
+            Some(script) => script,
+            None => {
+                if scope.has_terminated() || scope.is_execution_terminating() {
+                    scope.cancel_terminate_execution();
+                    return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+                }
+                return Err(scope.exception()
+                    .map(|exception| exception.to_rust_string_lossy(scope))
+                    .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string()));
+            }
+        };
+        let unbound = compiled.get_unbound_script(scope);
+        let global = v8::Global::new(scope, unbound);
+        *engine.bootstrap.borrow_mut() = Some((bootstrap.to_string(), global));
+        unbound.bind_to_current_context(scope)
+    };
+    let _value = match script.run(scope) {
+        Some(value) => value,
+        None => {
+            if scope.has_terminated() || scope.is_execution_terminating() {
+                scope.cancel_terminate_execution();
+                return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+            }
+            return Err(scope.exception()
+                .map(|exception| exception.to_rust_string_lossy(scope))
+                .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string()));
+        }
+    };
+    if scope.has_terminated() || scope.is_execution_terminating() {
+        scope.cancel_terminate_execution();
+        return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+    }
+    if let Some(exception) = scope.exception() {
+        return Err(exception.to_rust_string_lossy(scope));
+    }
+    Ok(())
+}
+
 fn create_context(engine: &Rc<Engine>, key: &str, bootstrap: &str) -> Result<(), String> {
     let mut guard = engine.isolate.borrow_mut();
     let isolate = &mut *guard;
     let _entry = IsolateEntry::new(isolate);
+    let microtasks = v8::MicrotaskQueue::new(isolate, v8::MicrotasksPolicy::Explicit);
     let outcome = {
         v8::scope!(let scope, isolate);
         let context = v8::Context::new(scope, Default::default());
+        context.set_microtask_queue(&microtasks);
         let scope = &mut v8::ContextScope::new(scope, context);
         let result = (|| -> Result<(), String> {
             install_host_functions(scope)?;
             if !bootstrap.is_empty() {
-                run_source_in_current_context(scope, bootstrap)?;
+                run_bootstrap(engine, scope, bootstrap)?;
             }
             Ok(())
         })();
         if result.is_ok() {
+            drain_microtasks(scope);
             let global = v8::Global::new(scope, context);
             {
                 let mut contexts = engine.contexts.borrow_mut();
@@ -306,16 +410,13 @@ fn create_context(engine: &Rc<Engine>, key: &str, bootstrap: &str) -> Result<(),
                         contexts.remove(&oldest);
                     }
                 }
-                contexts.insert(key.to_string(), global);
+                contexts.insert(key.to_string(), ContextEntry { context: global, _microtasks: microtasks });
                 order.retain(|item| item != key);
                 order.push(key.to_string());
             }
         }
         result
     };
-    if outcome.is_ok() {
-        isolate.perform_microtask_checkpoint();
-    }
     outcome
 }
 
@@ -327,18 +428,27 @@ fn ensure_and_run(engine: &Rc<Engine>, key: &str, bootstrap: &str, source: &str)
     let mut guard = engine.isolate.borrow_mut();
     let isolate = &mut *guard;
     let _entry = IsolateEntry::new(isolate);
+    // 清掉上一次超时终止残留的标志，防止上下文被 V8 永久视为 terminating。
+    isolate.cancel_terminate_execution();
     let outcome = {
         v8::scope!(let scope, isolate);
         let context_local = {
             let contexts = engine.contexts.borrow();
-            let context = contexts.get(key).ok_or_else(|| "CONTEXT_MISSING".to_string())?;
-            v8::Local::new(scope, context)
+            let entry = contexts.get(key).ok_or_else(|| "CONTEXT_MISSING".to_string())?;
+            v8::Local::new(scope, &entry.context)
         };
         let scope = &mut v8::ContextScope::new(scope, context_local);
-        run_source_in_current_context(scope, source)
+        let result = run_source_in_current_context(scope, source);
+        if result.is_ok() {
+            drain_microtasks(scope);
+        }
+        result
     };
-    if outcome.is_ok() {
-        isolate.perform_microtask_checkpoint();
+    isolate.cancel_terminate_execution();
+    if matches!(&outcome, Err(error) if error == "PLUGIN_EXECUTION_TIMEOUT") {
+        // 被超时中断的 Context 可能停留在半执行状态，直接丢弃，下一次请求用干净的 Context。
+        engine.contexts.borrow_mut().remove(key);
+        engine.order.borrow_mut().retain(|item| item != key);
     }
     outcome
 }
@@ -390,6 +500,19 @@ pub extern "system" fn Java_io_github_mangi_eta_plugin_NativeV8Bridge_nativeDisp
         *slot.borrow_mut() = None;
     });
     HOST.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// 供 Kotlin 超时/取消路径从其他线程中断当前 V8 执行，等价于 Operit2 的 terminate_execution。
+#[no_mangle]
+pub extern "system" fn Java_io_github_mangi_eta_plugin_NativeV8Bridge_nativeTerminate(
+    _env: JNIEnv,
+    _this: JObject,
+) {
+    if let Ok(slot) = active_isolate_slot().lock() {
+        if let Some(handle) = slot.as_ref() {
+            handle.terminate_execution();
+        }
+    }
 }
 
 /// Android 17（API 37）的 libc 已不再导出 `__clear_cache`，而 V8 的 arm64 静态库仍引用该符号。
