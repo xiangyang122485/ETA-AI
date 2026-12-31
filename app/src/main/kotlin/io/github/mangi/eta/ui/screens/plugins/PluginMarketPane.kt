@@ -108,6 +108,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal const val MARKET_SOURCE_PREFS = "eta_plugin_market_source"
 private const val KEY_SELECTED_SOURCE = "selected_source"
+private const val KEY_SELECTED_SKILL_SOURCE = "selected_skill_source"
 internal const val KEY_CUSTOM_SOURCES = "custom_sources"
 
 private val CardAccentColors = listOf(
@@ -162,6 +163,16 @@ private fun readSelectedSourceId(context: Context): String =
 private fun saveSelectedSourceId(context: Context, id: String) {
     context.applicationContext.getSharedPreferences(MARKET_SOURCE_PREFS, Context.MODE_PRIVATE)
         .edit().putString(KEY_SELECTED_SOURCE, id).apply()
+}
+
+private fun readSelectedSkillSourceId(context: Context): String =
+    context.applicationContext.getSharedPreferences(MARKET_SOURCE_PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_SELECTED_SKILL_SOURCE, SkillMarketSources.ETA_OFFICIAL.id)
+        ?: SkillMarketSources.ETA_OFFICIAL.id
+
+private fun saveSelectedSkillSourceId(context: Context, id: String) {
+    context.applicationContext.getSharedPreferences(MARKET_SOURCE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(KEY_SELECTED_SKILL_SOURCE, id).apply()
 }
 
 internal fun readCustomSources(context: Context): List<PluginMarketSource> {
@@ -263,6 +274,10 @@ internal fun PluginMarketPane(
     val sources = remember(customSources, pluginSources) { builtinMarketSources() + pluginSources + customSources }
     val selectedSource = sources.firstOrNull { it.id == selectedSourceId } ?: sources.first()
     val isRegistrySource = selectedSource.kind == "eta" || selectedSource.kind == "plugin_registry"
+    var selectedSkillSourceId by rememberSaveable { mutableStateOf(readSelectedSkillSourceId(context)) }
+    val selectedSkillSource = remember(selectedSkillSourceId) {
+        SkillMarketSources.byId(selectedSkillSourceId)
+    }
 
     var sourceSheet by remember { mutableStateOf(false) }
     var skillSourceSheet by remember { mutableStateOf(false) }
@@ -398,12 +413,16 @@ internal fun PluginMarketPane(
         }.onFailure { loadError = it.message ?: it.javaClass.simpleName }
     }
 
-    LaunchedEffect(marketKind, skillReloadToken) {
+    LaunchedEffect(marketKind, selectedSkillSource.id, skillReloadToken) {
         if (marketKind != MarketKind.SKILL) return@LaunchedEffect
         skillLoading = true
         skillError = null
         skillWarning = null
-        val result = SkillMarketRepository.load(context, force = skillReloadToken > 0)
+        val result = SkillMarketRepository.load(
+            context = context,
+            source = selectedSkillSource,
+            force = skillReloadToken > 0,
+        )
         val installed = withContext(Dispatchers.IO) {
             runCatching {
                 SkillRuntime.createIndexService(context).listSkillsForManagement(forceRefresh = true)
@@ -592,7 +611,9 @@ internal fun PluginMarketPane(
         if (skillInstallingId != null) return
         skillInstallingId = item.id
         scope.launch {
-            val result = withContext(Dispatchers.IO) { SkillMarketRepository.install(context, item) }
+            val result = withContext(Dispatchers.IO) {
+                SkillMarketRepository.install(context, selectedSkillSource, item)
+            }
             skillInstallingId = null
             result.onSuccess { name ->
                 Toast.makeText(context, "已安装 Skill：$name", Toast.LENGTH_LONG).show()
@@ -737,14 +758,13 @@ internal fun PluginMarketPane(
 
         item(key = "market_source") {
             val sourceLabel = if (marketKind == MarketKind.PLUGIN) "插件索引来源" else "Skill 索引来源"
-            val sourceTitle = if (marketKind == MarketKind.PLUGIN) selectedSource.title else "Maple Skills"
+            val sourceTitle = if (marketKind == MarketKind.PLUGIN) selectedSource.title else selectedSkillSource.title
             val sourceSummary = if (marketKind == MarketKind.PLUGIN) {
                 null
             } else {
-                skillCatalog?.repository
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { "GitHub 公开索引 · $it" }
-                    ?: "GitHub 公开索引 · 逐文件 SHA-256 校验"
+                skillCatalog?.let { catalog ->
+                    "${catalog.items.size} 个 Skill · ${catalog.repository} · 逐文件 SHA-256 校验"
+                } ?: selectedSkillSource.summary
             }
             val sourceBusy = if (marketKind == MarketKind.PLUGIN) loading else skillLoading
             Card(
@@ -1232,25 +1252,41 @@ internal fun PluginMarketPane(
         },
         onDismissRequest = { sourceSheet = false },
     )
-    val skillSourceOptions = remember(skillCatalog) {
-        listOf(
+    val skillSourceOptions = remember(skillCatalog, selectedSkillSource.id) {
+        SkillMarketSources.ALL.map { source ->
+            val catalogInfo = if (source.id == selectedSkillSource.id && skillCatalog != null) {
+                "当前索引 ${skillCatalog!!.items.size} 个 Skill"
+            } else {
+                null
+            }
             PluginMarketSource(
-                id = "maple_skills",
-                title = "Maple Skills",
-                summary = skillCatalog?.repository?.takeIf { it.isNotBlank() }
-                    ?.let { "GitHub 公开索引 · $it" }
-                    ?: "FengQiuFQ/Maple_Skills · GitHub 公开索引",
-                url = "https://github.com/FengQiuFQ/Maple_Skills",
+                id = source.id,
+                title = source.title,
+                summary = listOfNotNull(catalogInfo, source.summary).joinToString(" · "),
+                url = source.url,
                 kind = "skill",
             )
-        )
+        }
     }
     MarketSourceSheet(
         show = skillSourceSheet,
         title = "Skill 索引源选择",
         sources = skillSourceOptions,
-        selectedId = "maple_skills",
-        onSelect = { skillSourceSheet = false },
+        selectedId = selectedSkillSource.id,
+        onSelect = { source ->
+            val picked = SkillMarketSources.byId(source.id)
+            if (picked.id != selectedSkillSourceId) {
+                selectedSkillSourceId = picked.id
+                saveSelectedSkillSourceId(context, picked.id)
+                skillCatalog = null
+                skillError = null
+                skillWarning = null
+                categoryId = null
+                query = ""
+                showCount = 80
+            }
+            skillSourceSheet = false
+        },
         onAddSource = null,
         onDismissRequest = { skillSourceSheet = false },
     )
@@ -1717,6 +1753,10 @@ private fun skillScenarioLabel(scenario: String): String = when (scenario) {
     "phone" -> "手机"
     "productivity" -> "效率"
     "roleplay" -> "角色扮演"
+    "design" -> "设计"
+    "office" -> "办公"
+    "data" -> "数据"
+    "research" -> "研究"
     else -> "其他"
 }
 
