@@ -574,9 +574,10 @@ internal fun PluginMarketPane(
             ) {
                 MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
                 if (isRegistrySource) {
-                    EtaPluginMarketDefaults.CATEGORIES.filter { it != "全部" }.forEach { category ->
-                        MarketCategoryChip(category, categoryId == category) {
-                            categoryId = if (categoryId == category) null else category
+                    EtaPluginMarketDefaults.categoriesFor(etaCatalog).forEach { category ->
+                        val label = category.title.ifBlank { category.id }
+                        MarketCategoryChip(label, categoryId == category.id) {
+                            categoryId = if (categoryId == category.id) null else category.id
                             showCount = 80
                         }
                     }
@@ -653,7 +654,7 @@ internal fun PluginMarketPane(
                 MarketPluginCard(
                     title = candidate.name,
                     summary = etaSummary(candidate),
-                    meta = candidate.version + " · " + EtaPluginMarketDefaults.categoryOf(candidate.pluginId),
+                    meta = candidate.version + " · " + EtaPluginMarketDefaults.categoryTitle(etaCatalog, candidate.category),
                     accent = accentFor(candidate.pluginId),
                     actionText = when {
                         installing -> "安装中…"
@@ -860,7 +861,7 @@ internal fun PluginMarketPane(
         val busy = installingId != null || enablingId != null
         val inspecting = etaInspecting
         val inspection = etaInspection
-        val guide = EtaPluginMarketDefaults.guideFor(etaCandidate.pluginId)
+        val guide = EtaPluginMarketDefaults.guideFor(etaCandidate, etaCatalog)
         val permissions = inspection?.let { info ->
             buildList {
                 addAll(permissionItemsForCapabilities(info.capabilities))
@@ -877,7 +878,7 @@ internal fun PluginMarketPane(
             accent = accentFor(etaCandidate.pluginId),
             stats = listOf(
                 PluginDetailStat("版本", etaCandidate.version),
-                PluginDetailStat("分类", guide.category),
+                PluginDetailStat("分类", guide.categoryTitle),
             ),
             description = etaSummary(etaCandidate),
             tags = guide.tags,
@@ -902,7 +903,7 @@ internal fun PluginMarketPane(
                 add("锁定版本" to etaCandidate.version)
                 add("来源" to "Eta 插件市场")
                 add("包名" to etaCandidate.pluginId)
-                add("分类" to guide.category)
+                add("分类" to guide.categoryTitle)
                 add("发布者" to etaCandidate.source.publisher.ifBlank { "Eta" })
                 add("摘要" to EtaPluginMarketDefaults.shortDigest(etaCandidate.archiveDigest))
                 guide.setupHint.takeIf { it.isNotBlank() }?.let { add("使用提示" to it) }

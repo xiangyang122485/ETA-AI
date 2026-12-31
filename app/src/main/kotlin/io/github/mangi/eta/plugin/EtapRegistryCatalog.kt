@@ -30,6 +30,11 @@ internal fun isEtapRegistrySourceReference(kind: String, reference: String): Boo
 }
 
 /** Versioned, metadata-only ETAP registry catalog. It never installs, executes, or grants a package. */
+data class EtapRegistryCategory(
+    val id: String,
+    val title: String,
+)
+
 data class EtapRegistrySource(
     val kind: String,
     val reference: String,
@@ -48,13 +53,19 @@ data class EtapRegistryCandidate(
     val archiveDigest: String,
     val source: EtapRegistrySource,
     val summary: String = "",
+    /** 由索引源声明的分类、标签与详情文案；宿主不再按插件 ID 硬编码。 */
+    val category: String = "",
+    val tags: List<String> = emptyList(),
+    val highlights: List<String> = emptyList(),
+    val tryPrompt: String? = null,
+    val setupHint: String = "",
     val archiveSource: EtapRegistrySource? = null,
     val publisherProof: EtapPublisherProof? = null,
 ) {
     val effectiveArchiveSource: EtapRegistrySource get() = archiveSource ?: source
 
     fun signedPayload(catalog: EtapRegistryCatalog): ByteArray {
-        val fields = listOf(
+        val baseFields = listOf(
             "ETA-ETAP-PUBLISHER-PROOF",
             "1",
             catalog.schemaVersion.toString(),
@@ -72,7 +83,23 @@ data class EtapRegistryCandidate(
             effectiveArchiveSource.kind,
             effectiveArchiveSource.reference,
             summary,
-        ).map { it.toByteArray(Charsets.UTF_8) }
+        )
+        // 保持旧签名载荷不变；只有索引实际携带展示元数据时才追加到签名范围。
+        val metadataFields = if (category.isNotEmpty() || tags.isNotEmpty() || highlights.isNotEmpty() ||
+            tryPrompt != null || setupHint.isNotEmpty()
+        ) {
+            listOf(
+                "META-1",
+                category,
+                tags.joinToString("\n"),
+                highlights.joinToString("\n"),
+                tryPrompt.orEmpty(),
+                setupHint,
+            )
+        } else {
+            emptyList()
+        }
+        val fields = (baseFields + metadataFields).map { it.toByteArray(Charsets.UTF_8) }
         val output = java.io.ByteArrayOutputStream()
         java.io.DataOutputStream(output).use { data ->
             fields.forEach { field ->
@@ -90,6 +117,8 @@ data class EtapRegistryCatalog(
     val name: String,
     val source: EtapRegistrySource,
     val candidates: List<EtapRegistryCandidate>,
+    val categories: List<EtapRegistryCategory> = emptyList(),
+    val description: String = "",
 )
 
 class EtapRegistryCatalogException(message: String) : IllegalArgumentException(message)
@@ -120,12 +149,14 @@ object EtapRegistryCatalogParser {
         val root = runCatching { JSONObject(json) }.getOrElse {
             throw EtapRegistryCatalogException("REGISTRY_CATALOG_INVALID_JSON")
         }
-        requireFields(root, setOf("schemaVersion", "id", "name", "source", "candidates"), "catalog")
+        requireFields(root, setOf("schemaVersion", "id", "name", "source", "candidates", "categories", "description"), "catalog")
         val schemaVersion = requiredInt(root, "schemaVersion")
         requireCatalog(schemaVersion == CURRENT_SCHEMA_VERSION, "REGISTRY_CATALOG_UNSUPPORTED_SCHEMA")
         val id = requiredId(root, "id")
         val name = requiredText(root, "name")
         val source = parseSource(root.requiredObject("source"), "catalog.source")
+        val description = optionalText(root, "description", "catalog")
+        val categories = parseCategories(root.optJSONArray("categories"))
         val rawCandidates = root.optJSONArray("candidates")
             ?: throw EtapRegistryCatalogException("REGISTRY_CATALOG_CANDIDATES_REQUIRED")
         requireCatalog(rawCandidates.length() <= MAX_CANDIDATES, "REGISTRY_CATALOG_TOO_MANY_CANDIDATES")
@@ -133,17 +164,17 @@ object EtapRegistryCatalogParser {
             for (index in 0 until rawCandidates.length()) {
                 val item = rawCandidates.optJSONObject(index)
                     ?: throw EtapRegistryCatalogException("REGISTRY_CATALOG_CANDIDATE_INVALID_$index")
-                add(parseCandidate(item, index))
+                add(parseCandidate(item, index, categories))
             }
         }
         requireCatalog(candidates.map { it.pluginId to it.version }.toSet().size == candidates.size,
             "REGISTRY_CATALOG_DUPLICATE_CANDIDATE")
-        return EtapRegistryCatalog(schemaVersion, id, name, source, candidates)
+        return EtapRegistryCatalog(schemaVersion, id, name, source, candidates, categories, description)
     }
 
-    private fun parseCandidate(item: JSONObject, index: Int): EtapRegistryCandidate {
+    private fun parseCandidate(item: JSONObject, index: Int, categories: List<EtapRegistryCategory>): EtapRegistryCandidate {
         val prefix = "candidates[$index]"
-        requireFields(item, setOf("pluginId", "name", "version", "archiveDigest", "source", "summary", "archiveSource", "publisherProof"), prefix)
+        requireFields(item, setOf("pluginId", "name", "version", "archiveDigest", "source", "summary", "category", "tags", "highlights", "tryPrompt", "setupHint", "archiveSource", "publisherProof"), prefix)
         val source = parseSource(item.requiredObject("source"), "$prefix.source")
         val archiveSource = item.optJSONObject("archiveSource")?.let {
             parseSource(it, "$prefix.archiveSource")
@@ -158,6 +189,14 @@ object EtapRegistryCatalogParser {
             requireCatalog(decoded.size == 64, "REGISTRY_PUBLISHER_SIGNATURE_INVALID")
             EtapPublisherProof(keyId, signature)
         }
+        val category = optionalText(item, "category", prefix)
+        if (category.isNotEmpty() && categories.isNotEmpty()) {
+            requireCatalog(categories.any { it.id == category || it.title == category }, "$prefix.category_invalid")
+        }
+        val tags = optionalStringArray(item, "tags", prefix, maxItems = 16, maxLength = 64)
+        val highlights = optionalStringArray(item, "highlights", prefix, maxItems = 12, maxLength = 500)
+        val tryPrompt = optionalText(item, "tryPrompt", prefix).takeIf(String::isNotEmpty)
+        val setupHint = optionalText(item, "setupHint", prefix)
         return EtapRegistryCandidate(
             pluginId = requiredId(item, "pluginId", prefix),
             name = requiredText(item, "name", prefix),
@@ -165,6 +204,11 @@ object EtapRegistryCatalogParser {
             archiveDigest = requiredDigest(item, "archiveDigest", prefix),
             source = source,
             summary = optionalText(item, "summary", prefix),
+            category = category,
+            tags = tags,
+            highlights = highlights,
+            tryPrompt = tryPrompt,
+            setupHint = setupHint,
             archiveSource = archiveSource,
             publisherProof = proof,
         )
@@ -177,6 +221,40 @@ object EtapRegistryCatalogParser {
         val reference = requiredText(item, "reference", path)
         requireCatalog(isEtapRegistrySourceReference(kind, reference), "$path.reference_invalid")
         return EtapRegistrySource(kind, reference, requiredText(item, "publisher", path))
+    }
+
+    private fun parseCategories(raw: org.json.JSONArray?): List<EtapRegistryCategory> {
+        if (raw == null) return emptyList()
+        requireCatalog(raw.length() <= 64, "REGISTRY_CATEGORIES_TOO_MANY")
+        val seen = mutableSetOf<String>()
+        return (0 until raw.length()).map { index ->
+            val item = raw.optJSONObject(index) ?: throw EtapRegistryCatalogException("REGISTRY_CATEGORY_INVALID")
+            requireFields(item, setOf("id", "title"), "categories[$index]")
+            val id = requiredId(item, "id", "categories[$index]")
+            val title = requiredText(item, "title", "categories[$index]")
+            requireCatalog(title.length <= 80 && seen.add(id), "REGISTRY_CATEGORY_INVALID")
+            EtapRegistryCategory(id, title)
+        }
+    }
+
+    private fun optionalStringArray(
+        item: JSONObject,
+        key: String,
+        path: String,
+        maxItems: Int,
+        maxLength: Int,
+    ): List<String> {
+        if (!item.has(key)) return emptyList()
+        val array = item.optJSONArray(key) ?: throw EtapRegistryCatalogException("REGISTRY_FIELD_INVALID:$path.$key")
+        requireCatalog(array.length() <= maxItems, "REGISTRY_FIELD_INVALID:$path.$key")
+        val result = (0 until array.length()).map { index ->
+            val value = array.opt(index)
+            requireCatalog(value is String && value.isNotBlank() && value.length <= maxLength,
+                "REGISTRY_FIELD_INVALID:$path.$key")
+            value.trim()
+        }
+        requireCatalog(result.distinct().size == result.size, "REGISTRY_FIELD_INVALID:$path.$key")
+        return result
     }
 
     private fun requiredText(item: JSONObject, key: String, path: String = key): String {

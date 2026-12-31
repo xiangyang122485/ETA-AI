@@ -180,6 +180,9 @@ private fun EtaPluginMarketHome(
     val filtered = remember(catalog, query, category) {
         EtaPluginMarketDefaults.filterCandidates(catalog, query, category)
     }
+    val categories = remember(catalog) {
+        EtaPluginMarketDefaults.categoriesFor(catalog)
+    }
     val busy = installFlow is MarketInstallFlow.Preparing || installFlow is MarketInstallFlow.Installing
 
     fun prepareInstall(candidate: EtapRegistryCandidate) {
@@ -284,17 +287,17 @@ private fun EtaPluginMarketHome(
                     .padding(horizontal = MarketCardHorizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                EtaPluginMarketDefaults.CATEGORIES.forEach { item ->
-                    val selected = category == item
+                (listOf(io.github.mangi.eta.plugin.EtapRegistryCategory("全部", "全部")) + categories).forEach { item ->
+                    val selected = category == item.id
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { category = item },
+                            .clickable { category = item.id },
                         shape = RoundedCornerShape(16.dp),
                         color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Text(
-                            text = item,
+                            text = item.title,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             style = MiuixTheme.textStyles.footnote1,
                             color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -355,6 +358,7 @@ private fun EtaPluginMarketHome(
                 item(key = "market_${candidate.pluginId}_${candidate.version}") {
                     MarketPluginCard(
                         candidate = candidate,
+                        catalog = catalog,
                         installed = installed,
                         upToDate = upToDate,
                         busy = busy,
@@ -381,7 +385,7 @@ private fun EtaPluginMarketHome(
     }
 
     detailCandidate?.let { candidate ->
-        val guide = EtaPluginMarketDefaults.guideFor(candidate.pluginId)
+        val guide = EtaPluginMarketDefaults.guideFor(candidate, catalog)
         val installed = statuses.any {
             it.external && (it.implementationId == candidate.pluginId || it.ownerId == candidate.pluginId)
         } || installedManifests.any { it.id == candidate.pluginId }
@@ -399,7 +403,7 @@ private fun EtaPluginMarketHome(
             summary = stringResource(
                 R.string.plugins_market_package_info,
                 candidate.version,
-                guide.category,
+                guide.categoryTitle,
                 candidate.source.publisher,
             ),
             onDismissRequest = { detailCandidate = null },
@@ -662,6 +666,7 @@ private fun SecurityRow(label: String, value: String, ok: Boolean) {
 @Composable
 private fun MarketPluginCard(
     candidate: EtapRegistryCandidate,
+    catalog: EtapRegistryCatalog? = null,
     installed: Boolean,
     upToDate: Boolean,
     busy: Boolean,
@@ -669,7 +674,7 @@ private fun MarketPluginCard(
     onInstall: () -> Unit,
     onOpenManager: () -> Unit,
 ) {
-    val guide = EtaPluginMarketDefaults.guideFor(candidate.pluginId)
+    val guide = EtaPluginMarketDefaults.guideFor(candidate, catalog)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -698,7 +703,7 @@ private fun MarketPluginCard(
                         text = stringResource(
                             R.string.plugins_market_package_info,
                             candidate.version,
-                            guide.category,
+                            guide.categoryTitle,
                             candidate.source.publisher,
                         ),
                         style = MiuixTheme.textStyles.footnote2,
