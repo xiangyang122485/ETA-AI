@@ -8,10 +8,10 @@ import org.json.JSONObject
  */
 internal object EtaPluginWebGateway {
     const val PREFIX = "/plugins/"
-    const val MAX_REQUEST_BODY = 256 * 1024
-    const val MAX_RESPONSE_BODY = 512 * 1024
-    private const val MAX_RESPONSE_HEADERS = 16
-    private const val MAX_HEADER_VALUE = 256
+    const val MAX_REQUEST_BODY = 1024 * 1024
+    const val MAX_RESPONSE_BODY = 2 * 1024 * 1024
+    private const val MAX_RESPONSE_HEADERS = 32
+    private const val MAX_HEADER_VALUE = 2048
     private const val DEFAULT_CONTENT_TYPE = "application/json; charset=utf-8"
 
     data class Request(

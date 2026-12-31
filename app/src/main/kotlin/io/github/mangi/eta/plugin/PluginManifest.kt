@@ -176,11 +176,14 @@ data class PluginManifest(
     val maxCrashes: Int = DEFAULT_MAX_CRASHES,
     /** ETAP v2 声明面；未声明的旧插件保持 null，不参与静态描述符装配校验。 */
     val descriptor: EtaPluginDescriptor? = null,
+    /** 执行运行时档位：v8 纯沙箱、node 走 Node 侧车、linux-python 走 Linux 环境 Python。 */
+    val runtimeProfile: String = "v8",
 ) {
     init {
         require(ID_PATTERN.matches(id)) { "invalid plugin id: $id" }
         require(version.isNotBlank()) { "plugin $id: version is blank" }
         require(maxCrashes >= 1) { "plugin $id: maxCrashes must be >= 1" }
+        require(runtimeProfile in setOf("v8", "node", "linux-python")) { "plugin $id: invalid runtimeProfile $runtimeProfile" }
         val unknown = capabilities - PluginCapability.all
         require(unknown.isEmpty()) { "plugin $id: unknown capabilities $unknown" }
         require(id !in requires) { "plugin $id: requires itself" }
@@ -191,6 +194,7 @@ data class PluginManifest(
         .put("name", name)
         .put("version", version)
         .put("runtime", runtime.name)
+        .put("runtimeProfile", runtimeProfile)
         .put("entry", entry)
         .put("defaultEnabled", defaultEnabled)
         .put("essential", essential)
@@ -258,6 +262,7 @@ data class PluginManifest(
                 runtimeRequirements = runtimeRequirements,
                 maxCrashes = json.optInt("maxCrashes", DEFAULT_MAX_CRASHES),
                 descriptor = json.optJSONObject("descriptor")?.let(::descriptorFromJson),
+                runtimeProfile = json.optString("runtimeProfile", "v8").ifBlank { "v8" },
             )
         }
     }

@@ -2,6 +2,8 @@ package io.github.mangi.eta.plugin
 
 import android.content.Context
 import io.github.mangi.eta.agent.skill.SkillRuntime
+import io.github.mangi.eta.agent.terminal.shellQuote
+
 import io.github.mangi.eta.kernel.EtaCoreKernel
 import io.github.mangi.eta.kernel.EtaHostInfo
 import io.github.mangi.eta.kernel.EtaHostInfoService
@@ -73,7 +75,7 @@ internal class AndroidPluginSettingsCatalog : EtaPluginSettingsCatalog {
 }
 
 /** 暴露已装配的辅内核，并作为插件访问侧车的受控入口；不泄露 endpoint 与 token。 */
-internal class AndroidSidecarCatalog : EtaSidecarCatalog {
+internal class AndroidSidecarCatalog(private val context: Context) : EtaSidecarCatalog {
     override fun list(): List<EtaSidecarDescriptor> = EtaCoreKernel.sidecars.list().map { kernel ->
         EtaSidecarDescriptor(kernel.id, kernel.displayName, kernel.kind)
     }
@@ -86,6 +88,28 @@ internal class AndroidSidecarCatalog : EtaSidecarCatalog {
     override fun call(ownerId: String, method: String, paramsJson: String): String {
         requireSidecarGrant(ownerId)
         return EtaSidecarManager.call(ownerId, method, paramsJson)
+    }
+
+    override fun executeRuntime(ownerId: String, runtime: String, script: String, argsJson: String, timeoutMs: Long): String {
+        requireSidecarGrant(ownerId)
+        val host = EtaKernel.pluginHost()
+            ?: throw EtaSidecarException("SIDECAR_UNAVAILABLE", "plugin host is not ready")
+        if (PluginCapability.SIDECAR_PLUGIN !in host.grantedCapabilities(ownerId)) {
+            throw EtaSidecarException("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SIDECAR_PLUGIN}")
+        }
+        val executable = when (runtime) {
+            "python", "python3" -> "python3"
+            "node", "nodejs" -> "node"
+            else -> throw EtaSidecarException("RUNTIME_UNSUPPORTED", "unsupported runtime: $runtime")
+        }
+        if (script.isBlank() || script.length > 64 * 1024) {
+            throw EtaSidecarException("RUNTIME_SCRIPT_INVALID", "runtime script is blank or too large")
+        }
+        val env = mapOf("ETA_ARGS" to argsJson.take(64 * 1024))
+        val command = "$executable -c ${shellQuote(script)}"
+        val result = AndroidSidecarHostCatalog(context).executeLinuxShell(command, timeoutMs.coerceIn(1000L, 120000L), env, null)
+            ?: throw EtaSidecarException("RUNTIME_UNAVAILABLE", "Linux 环境尚未安装或未就绪")
+        return result.toString()
     }
 
     override fun invokePluginTool(ownerId: String, pluginId: String, tool: String, argsJson: String): String {
@@ -158,7 +182,7 @@ internal object EtaHostServiceInstaller {
             services.provide(EtaHostServiceKeys.SETTINGS, AndroidPluginSettingsCatalog())
         }
         if (!services.isRegistered(EtaHostServiceKeys.SIDECARS)) {
-            services.provide(EtaHostServiceKeys.SIDECARS, AndroidSidecarCatalog())
+            services.provide(EtaHostServiceKeys.SIDECARS, AndroidSidecarCatalog(context.applicationContext))
         }
         if (!services.isRegistered(EtaHostServiceKeys.PLUGIN_SERVICES)) {
             services.provide(EtaHostServiceKeys.PLUGIN_SERVICES, AndroidPluginServiceBus())

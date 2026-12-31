@@ -1741,7 +1741,7 @@ internal fun PluginSettingsScreen(
                     ),
                     summary = buildString {
                         appendLine("Verified package ID: ${registryRequest.manifest.id}")
-                        appendLine("Runtime: ${registryRequest.manifest.runtime}")
+                        appendLine("Runtime: ${registryRequest.manifest.runtime} · ${registryRequest.manifest.runtimeProfile}")
                         appendLine("Capabilities: ${registryRequest.manifest.capabilities.sorted().joinToString().ifEmpty { "none" }}")
                         appendLine("Dependencies: ${registryRequest.manifest.requires.sorted().joinToString().ifEmpty { "none" }}")
                         appendLine("Runtime requirements: ${registryRequest.manifest.runtimeRequirements.joinToString { requirement ->

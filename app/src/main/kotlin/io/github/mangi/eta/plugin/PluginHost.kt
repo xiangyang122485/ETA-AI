@@ -52,7 +52,7 @@ internal object PluginCrashGuard {
  * 2. 安全模式跳过全部插件，宿主回落到内置默认实现，行为与没有插件时完全一致。
  * 3. 未就绪的运行时（V8/PROCESS/WEB 在加载器落地前）明确拒绝启用，不静默降级。
  */
-private const val MAX_EXTERNAL_SERVICE_CALL_DEPTH = 4
+private const val MAX_EXTERNAL_SERVICE_CALL_DEPTH = 8
 
 private data class ExternalServiceTarget(val providerId: String, val generation: Long, val script: String)
 private data class AudioUploadGrant(val ownerId: String, val generation: Long, val bytes: ByteArray)
@@ -1163,6 +1163,18 @@ class PluginHost internal constructor(
             if (entry.manifest.runtime != PluginRuntime.V8) {
                 return EtaHostRpc.failure("RUNTIME_MISMATCH", "plugin $ownerId is not a JS plugin")
             }
+            if (method == "plugin.resource.read") {
+                if (!isActive(ownerId, generation)) {
+                    return EtaHostRpc.failure("PLUGIN_DISABLED", "plugin $ownerId is no longer active")
+                }
+                val path = runCatching { org.json.JSONObject(payloadJson).optString("path") }.getOrNull()
+                val content = path?.takeIf { it.length <= 512 }?.let { entry.externalDefinition?.resources?.get(it) }
+                return if (content != null) {
+                    EtaHostRpc.success(org.json.JSONObject().put("path", path).put("content", content))
+                } else {
+                    EtaHostRpc.failure("RESOURCE_NOT_FOUND", "plugin resource is missing: ${path?.take(200)}")
+                }
+            }
             if (method == MultimodalHttpBroker.METHOD_NAME) {
                 val capabilities = entry.manifest.capabilities
                 val grants = effectiveGrants(ownerId)
@@ -1203,7 +1215,12 @@ class PluginHost internal constructor(
                     PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId) &&
                     PluginCapability.AGENT_TOOLS in entry.manifest.capabilities &&
                     PluginCapability.AGENT_TOOLS in effectiveGrants(ownerId)
-                if (!servicesGranted && !sidecarToolBridge) {
+                val runtimeExecBridge = method == "runtime.exec" &&
+                    PluginCapability.SIDECAR_PLUGIN in entry.manifest.capabilities &&
+                    PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId) &&
+                    PluginCapability.AGENT_TOOLS in entry.manifest.capabilities &&
+                    PluginCapability.AGENT_TOOLS in effectiveGrants(ownerId)
+                if (!servicesGranted && !sidecarToolBridge && !runtimeExecBridge) {
                     return EtaHostRpc.failure("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SERVICES}")
                 }
                 if (!isActive(ownerId, generation)) {

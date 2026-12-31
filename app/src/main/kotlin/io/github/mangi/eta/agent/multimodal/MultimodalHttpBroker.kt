@@ -52,25 +52,25 @@ internal class BrokerHttpResponseTooLargeException : IOException("response too l
  * - DNS 解析结果必须全部是公网单播地址，阻断 localhost、私网、链路本地、云元数据等目标；
  * - 不跟随重定向，禁止覆盖 Host/Content-Length/Connection 等传输层请求头；
  * - 请求体、请求头、响应体、等待时间都有上限；
- * - 返回给脚本的正文最多 192 KiB，保证不超过隔离进程 512 KiB 的 hostCall 结果上限。
+ * - 返回给脚本的正文最多 1 MiB，隔离进程 hostCall 结果上限已同步放宽到 4 MiB。
  *
  * 返回与宿主 RPC 一致的 JSON 信封：成功为 `{"ok":true,"result":{"status":..,"contentType":..,"body":".."}}`，
  * 失败为 `{"ok":false,"error":{"code":..,"message":..}}`。HTTP 4xx/5xx 仍算传输成功，由脚本按 `status` 处理。
  */
 internal object MultimodalHttpBroker {
     const val METHOD_NAME = "http.request"
-    const val MAX_PAYLOAD_BYTES = 256 * 1024
-    const val MAX_URL_LENGTH = 4096
-    const val MAX_HEADERS = 24
+    const val MAX_PAYLOAD_BYTES = 1024 * 1024
+    const val MAX_URL_LENGTH = 8192
+    const val MAX_HEADERS = 48
     const val MAX_HEADER_NAME_CHARS = 64
-    const val MAX_HEADER_VALUE_BYTES = 2048
-    const val MAX_HEADER_TOTAL_BYTES = 8192
-    const val MAX_REQUEST_BODY_BYTES = 128 * 1024
+    const val MAX_HEADER_VALUE_BYTES = 4096
+    const val MAX_HEADER_TOTAL_BYTES = 16384
+    const val MAX_REQUEST_BODY_BYTES = 1024 * 1024
     const val MAX_AUDIO_UPLOAD_BYTES = 16 * 1024 * 1024
     const val MAX_DOCUMENT_UPLOAD_BYTES = 32 * 1024 * 1024
-    const val MAX_RESPONSE_BYTES = 192 * 1024
-    const val MAX_RESULT_BYTES = 512 * 1024
-    const val MAX_DELAY_MS = 10_000
+    const val MAX_RESPONSE_BYTES = 1024 * 1024
+    const val MAX_RESULT_BYTES = 4 * 1024 * 1024
+    const val MAX_DELAY_MS = 30_000
     const val MAX_RESPONSE_PREVIEW = 300
 
     private val ALLOWED_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE")

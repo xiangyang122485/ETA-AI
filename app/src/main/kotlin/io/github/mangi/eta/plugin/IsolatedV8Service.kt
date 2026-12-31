@@ -62,24 +62,24 @@ internal object IsolatedV8Protocol {
     const val HOST_CALL_RESULT_JSON = "host_call_result_json"
     const val PLUGIN_ID = "plugin_id"
 
-    const val EXECUTION_LIMIT_MS = 30_000L
+    const val EXECUTION_LIMIT_MS = 60_000L
     /** 隔离进程空闲回收时间；与 Operit2 的按需 worker 策略对齐，活跃期保持热 isolate，空闲后释放。 */
     const val PROCESS_RETIRE_MS = 45_000L
     /** 客户端空闲连接回收时间，必须早于服务端兜底回收，避免回收后系统又拉起绑定。 */
     const val WORKER_IDLE_MS = 30_000L
-    const val HOST_CALL_TIMEOUT_MS = 15_000L
+    const val HOST_CALL_TIMEOUT_MS = 55_000L
     const val TTS_ACK_TIMEOUT_MS = 15_000L
-    const val MAX_HOST_CALLS_PER_EXECUTION = 32
-    const val MAX_HOST_CALL_PAYLOAD_BYTES = 256 * 1024
-    const val MAX_HOST_CALL_RESULT_BYTES = 512 * 1024
-    const val MAX_ARGUMENT_BYTES = 512 * 1024
-    const val MAX_RESULT_BYTES = 2 * 1024 * 1024
-    const val MAX_MODULES_BYTES = 4 * 1024 * 1024
+    const val MAX_HOST_CALLS_PER_EXECUTION = 128
+    const val MAX_HOST_CALL_PAYLOAD_BYTES = 1024 * 1024
+    const val MAX_HOST_CALL_RESULT_BYTES = 4 * 1024 * 1024
+    const val MAX_ARGUMENT_BYTES = 2 * 1024 * 1024
+    const val MAX_RESULT_BYTES = 4 * 1024 * 1024
+    const val MAX_MODULES_BYTES = 16 * 1024 * 1024
     const val ASYNC_PENDING_SENTINEL = "__ETA_ASYNC_PENDING__"
-    const val ASYNC_PUMP_BUDGET_MS = 25_000L
+    const val ASYNC_PUMP_BUDGET_MS = 58_000L
     const val MAX_ASYNC_STEPS = 200_000
     const val MAX_ASYNC_IDLE_STEPS = 32
-    const val HEAP_LIMIT_MB = 128
+    const val HEAP_LIMIT_MB = 256
 
     fun validateRequest(scriptBytes: ByteArray, arguments: String): String? = when {
         scriptBytes.size > EtapRuntimeQuotas.V8.maxScriptBytes -> "SCRIPT_TOO_LARGE"

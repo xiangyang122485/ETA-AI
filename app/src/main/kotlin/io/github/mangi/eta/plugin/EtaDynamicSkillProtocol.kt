@@ -12,13 +12,13 @@ import org.json.JSONTokener
  * 宿主负责命名空间化、大小限制与失败隔离，脚本本身不能写入宿主技能索引。
  */
 object EtaDynamicSkillProtocol {
-    const val MAX_SKILLS_PER_PROVIDER = 32
+    const val MAX_SKILLS_PER_PROVIDER = 128
     const val MAX_NAME_CHARS = 120
     const val MAX_DESCRIPTION_CHARS = 600
-    const val MAX_BODY_BYTES = 64 * 1024
+    const val MAX_BODY_BYTES = 128 * 1024
     const val MAX_REFERENCES = 32
     const val MAX_REFERENCE_CHARS = 500
-    const val MAX_LIST_OUTPUT_CHARS = 256 * 1024
+    const val MAX_LIST_OUTPUT_CHARS = 1024 * 1024
 
     private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
 

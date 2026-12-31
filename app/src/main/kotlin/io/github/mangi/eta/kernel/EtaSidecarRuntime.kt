@@ -34,7 +34,7 @@ data class EtaSidecarConfig(
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:17890"
         const val DEFAULT_TIMEOUT_MS = 15000
         const val MIN_TIMEOUT_MS = 500
-        const val MAX_TIMEOUT_MS = 15000
+        const val MAX_TIMEOUT_MS = 60000
     }
 }
 
@@ -383,9 +383,9 @@ class EtaSidecarRuntime(
         const val FAILURE_THRESHOLD = 3
         const val CIRCUIT_COOLDOWN_MS = 30_000L
         const val RATE_LIMIT_WINDOW_MS = 60_000L
-        const val RATE_LIMIT_MAX = 60
-        const val MAX_SIDECAR_PROMPT_SECTIONS = 16
-        const val MAX_SIDECAR_RUNTIME_TOOLS = 64
+        const val RATE_LIMIT_MAX = 240
+        const val MAX_SIDECAR_PROMPT_SECTIONS = 64
+        const val MAX_SIDECAR_RUNTIME_TOOLS = 128
         private const val MAX_SIDECAR_TOOL_PARAMS_BYTES = 32 * 1024
         private val SIDECAR_TOOL_NAME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$")
         val PUBLIC_METHODS = setOf("node.info", "node.diagnostics", "node.logs", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload", "llm.providers", "llm.models", "llm.stream", "dshgo.contributions", "dshgo.view", "dshgo.invoke", "dshgo.hooks", "dshgo.data", "dshgo.pending", "dshgo.client", "dshgo.media", "dshgo.mcpServers")

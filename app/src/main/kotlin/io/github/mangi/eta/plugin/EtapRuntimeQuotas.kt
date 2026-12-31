@@ -16,10 +16,10 @@ internal data class EtapRuntimeQuota(
 internal object EtapRuntimeQuotas {
     val V8 = EtapRuntimeQuota(
         runtime = PluginRuntime.V8,
-        maxArchiveBytes = 64L * 1024 * 1024,
-        maxExpandedBytes = 128 * 1024 * 1024,
-        maxScriptBytes = 8 * 1024 * 1024,
-        maxEntries = 1024,
+        maxArchiveBytes = 128L * 1024 * 1024,
+        maxExpandedBytes = 256 * 1024 * 1024,
+        maxScriptBytes = 16 * 1024 * 1024,
+        maxEntries = 16384,
     )
 
     fun forRuntime(runtime: PluginRuntime): EtapRuntimeQuota = when (runtime) {

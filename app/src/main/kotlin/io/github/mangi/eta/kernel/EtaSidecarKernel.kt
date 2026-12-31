@@ -44,6 +44,10 @@ interface EtaSidecarCatalog {
     fun health(ownerId: String): EtaSidecarHealth
     fun call(ownerId: String, method: String, paramsJson: String): String
 
+    /** 在受控 Linux 环境中执行一段 Python/Node 脚本；需 sidecar_plugin 能力。 */
+    fun executeRuntime(ownerId: String, runtime: String, script: String, argsJson: String, timeoutMs: Long): String =
+        throw EtaSidecarException("SIDECAR_METHOD_NOT_ALLOWED", "plugin runtime execution is unavailable")
+
     /** 已获授 sidecar_plugin 与 agent_tools 的插件通过工具桥接调用自身侧车模块的工具。 */
     fun invokePluginTool(ownerId: String, pluginId: String, tool: String, argsJson: String): String =
         throw EtaSidecarException("SIDECAR_METHOD_NOT_ALLOWED", "plugin tool bridge is unavailable")
@@ -72,7 +76,7 @@ fun interface EtaSidecarHttpTransport {
 
 /** 只允许访问本机回环地址的 HTTP 传输，避免辅内核 token 被发往局域网。 */
 object EtaJdkSidecarTransport : EtaSidecarHttpTransport {
-    const val MAX_RESPONSE_BYTES = 512 * 1024
+    const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
     override fun post(url: String, headers: Map<String, String>, body: String, timeoutMs: Int): EtaSidecarHttpResult {
         val connection = URL(url).openConnection() as HttpURLConnection
@@ -231,7 +235,7 @@ class EtaNodeSidecarKernel(
     }
 
     companion object {
-        const val MAX_REQUEST_BYTES = 256 * 1024
+        const val MAX_REQUEST_BYTES = 1024 * 1024
         const val MAX_LLM_REQUEST_BYTES = 4 * 1024 * 1024
         const val MAX_STREAM_LINE_CHARS = 16 * 1024 * 1024
         const val LLM_STREAM_READ_TIMEOUT_MS = 600_000

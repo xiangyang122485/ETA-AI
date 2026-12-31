@@ -18,12 +18,12 @@ import org.json.JSONObject
 internal object DshPackageCompat {
     private const val MAX_SOURCE_BYTES = 48 * 1024 * 1024
     private const val MAX_ENTRIES = 4096
-    private const val MAX_SKILL_BYTES = 64 * 1024
-    private const val MAX_SKILLS = 16
+    private const val MAX_SKILL_BYTES = 128 * 1024
+    private const val MAX_SKILLS = 64
     private const val MAX_PROMPTS = 16
-    private const val MAX_PROMPT_CHARS = 4_000
+    private const val MAX_PROMPT_CHARS = 16_000
     private const val MAX_ID_LENGTH = 64
-    private const val MAX_PATCH_CONFIG_BYTES = 8 * 1024
+    private const val MAX_PATCH_CONFIG_BYTES = 32 * 1024
     private val CORDIS_BUILTIN_SERVICES = setOf("tools", "systemPrompt", "logger", "sessions", "agents", "subagents", "skills", "attachments", "connectors", "sessionProjections", "commands", "workingDirectory", "userInteraction", "tokenMeter", "bash", "bashEnv", "fs", "compact", "jobs", "tasks", "subprocess", "web", "workspaceRegistry", "sessionQuery", "sessionController", "pty", "goals", "terminals", "agentTeams", "llm")
 
     data class Conversion(
@@ -264,6 +264,7 @@ internal object DshPackageCompat {
             .put("name", packageName.take(120))
             .put("version", version.take(64))
             .put("runtime", PluginRuntime.V8.name)
+            .put("runtimeProfile", if (cordisEntry != null) "node" else "v8")
             .put("defaultEnabled", false)
             .put("essential", false)
             .put("capabilities", capabilities)
@@ -281,7 +282,7 @@ internal object DshPackageCompat {
                 .map { it.groupValues[1] }
                 .filterNot { it in CORDIS_BUILTIN_SERVICES }
                 .distinct()
-                .take(8)
+                .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
                 .toList()
             val requires = extractInjectRequires(ownSourceText)
             val pluginJson = JSONObject()

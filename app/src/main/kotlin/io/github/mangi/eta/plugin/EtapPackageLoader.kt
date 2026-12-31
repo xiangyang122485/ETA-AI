@@ -212,6 +212,8 @@ internal data class LoadedEtapPackage(
     val executionBackends: List<EtapExecutionBackendDefinition> = emptyList(),
     val settingsSchema: EtapPluginSettingsSchema? = null,
     val v8Modules: Map<String, String> = emptyMap(),
+    /** 只读文本资源（skills/、resources/、assets/docs/），供技能提供脚本通过 hostCall 读取。 */
+    val resources: Map<String, String> = emptyMap(),
 ) {
     fun asPlugin(): EtaPlugin = object : EtaPlugin {
         override fun enable(context: PluginContext) {
@@ -565,65 +567,65 @@ private class EtapBrowserProviderSession(
 
 internal object EtapPackageLoader {
     /** 公共安全上限：覆盖 V8 大包档，不代表所有运行时都能用到这个额度。 */
-    const val MAX_ARCHIVE_BYTES = 64 * 1024 * 1024L
-    const val MAX_EXPANDED_BYTES = 128 * 1024 * 1024
-    const val MAX_MANIFEST_BYTES = 128 * 1024
+    const val MAX_ARCHIVE_BYTES = 128 * 1024 * 1024L
+    const val MAX_EXPANDED_BYTES = 256 * 1024 * 1024
+    const val MAX_MANIFEST_BYTES = 512 * 1024
     /** 单个标准脚本的 V8 档上限。 */
-    const val MAX_SCRIPT_BYTES = 4 * 1024 * 1024
-    const val MAX_SKILL_INSTRUCTIONS_BYTES = 64 * 1024
-    const val MAX_ENTRIES = 4096
-    const val MAX_TOOLS = 16
-    const val MAX_HOOKS = 32
-    const val MAX_PROVIDER_ADAPTERS = 8
-    const val MAX_MULTIMODAL_PROVIDERS = 8
-    const val MAX_WEB_SEARCH_PROVIDERS = 4
-    const val MAX_WEB_FETCH_PROVIDERS = 4
-    const val MAX_ASR_PROVIDERS = 4
-    const val MAX_KNOWLEDGE_PARSERS = 4
-    const val MAX_MEMORY_PROVIDERS = 4
-    const val MAX_CONNECTOR_CATALOG_PROVIDERS = 4
-    const val MAX_COMPACTION_PROVIDERS = 4
+    const val MAX_SCRIPT_BYTES = 16 * 1024 * 1024
+    const val MAX_SKILL_INSTRUCTIONS_BYTES = 128 * 1024
+    const val MAX_ENTRIES = 16384
+    const val MAX_TOOLS = 64
+    const val MAX_HOOKS = 64
+    const val MAX_PROVIDER_ADAPTERS = 16
+    const val MAX_MULTIMODAL_PROVIDERS = 16
+    const val MAX_WEB_SEARCH_PROVIDERS = 16
+    const val MAX_WEB_FETCH_PROVIDERS = 16
+    const val MAX_ASR_PROVIDERS = 16
+    const val MAX_KNOWLEDGE_PARSERS = 16
+    const val MAX_MEMORY_PROVIDERS = 16
+    const val MAX_CONNECTOR_CATALOG_PROVIDERS = 16
+    const val MAX_COMPACTION_PROVIDERS = 16
     const val MAX_CONNECTOR_PROVIDER_ENTRIES = 64
-    const val MAX_SKILLS = 16
-    const val MAX_SKILL_PROVIDERS = 4
-    const val MAX_WEB_ROUTES = 16
-    const val MAX_PROMPT_SEGMENTS = 16
-    const val MAX_AGENT_PRESETS = 16
-    const val MAX_AGENT_CONTROLS = 12
-    const val MAX_PROMPT_TEXT_LENGTH = 4_000
-    const val MAX_UI_PAGES = 8
-    const val MAX_FEATURES = 16
-    const val MAX_COMPOSER_MENU = 12
-    const val MAX_CHAT_SLOTS = 8
-    const val MAX_CHAT_SUGGESTIONS = 8
-    const val MAX_UI_SECTIONS = 32
-    const val MAX_LIST_ITEMS = 32
-    const val MAX_UI_TEXT_LENGTH = 2_000
-    const val MAX_JSON_DEPTH = 32
-    const val MAX_FEATURE_RESPONSE_LENGTH = 2_000
-    const val MAX_MCP_SERVERS = 8
-    const val MAX_MCP_TEXT_LENGTH = 2_000
-    const val MAX_CONTEXT_SOURCES = 16
-    const val MAX_SIDECAR_PLUGINS = 8
-    const val MAX_SIDECAR_SERVICES = 8
-    const val MAX_SIDECAR_SCRIPT_BYTES = 2 * 1024 * 1024
-    const val MAX_SIDECAR_BINARY_BYTES = 8 * 1024 * 1024
-    const val MAX_SIDECAR_BUNDLE_FILES = 1024
-    const val MAX_SIDECAR_BUNDLE_BYTES = 48 * 1024 * 1024
-    const val MAX_SIDECAR_TOTAL_BYTES = 56 * 1024 * 1024
-    const val MAX_SIDECAR_CONFIG_BYTES = 8 * 1024
-    const val MAX_SIDECAR_TOOLS = 8
+    const val MAX_SKILLS = 64
+    const val MAX_SKILL_PROVIDERS = 8
+    const val MAX_WEB_ROUTES = 64
+    const val MAX_PROMPT_SEGMENTS = 64
+    const val MAX_AGENT_PRESETS = 32
+    const val MAX_AGENT_CONTROLS = 24
+    const val MAX_PROMPT_TEXT_LENGTH = 16_000
+    const val MAX_UI_PAGES = 16
+    const val MAX_FEATURES = 32
+    const val MAX_COMPOSER_MENU = 24
+    const val MAX_CHAT_SLOTS = 16
+    const val MAX_CHAT_SUGGESTIONS = 16
+    const val MAX_UI_SECTIONS = 64
+    const val MAX_LIST_ITEMS = 64
+    const val MAX_UI_TEXT_LENGTH = 8_000
+    const val MAX_JSON_DEPTH = 64
+    const val MAX_FEATURE_RESPONSE_LENGTH = 8_000
+    const val MAX_MCP_SERVERS = 16
+    const val MAX_MCP_TEXT_LENGTH = 8_000
+    const val MAX_CONTEXT_SOURCES = 64
+    const val MAX_SIDECAR_PLUGINS = 16
+    const val MAX_SIDECAR_SERVICES = 16
+    const val MAX_SIDECAR_SCRIPT_BYTES = 8 * 1024 * 1024
+    const val MAX_SIDECAR_BINARY_BYTES = 32 * 1024 * 1024
+    const val MAX_SIDECAR_BUNDLE_FILES = 4096
+    const val MAX_SIDECAR_BUNDLE_BYTES = 96 * 1024 * 1024
+    const val MAX_SIDECAR_TOTAL_BYTES = 160 * 1024 * 1024
+    const val MAX_SIDECAR_CONFIG_BYTES = 32 * 1024
+    const val MAX_SIDECAR_TOOLS = 32
     const val MAX_SIDECAR_TIMEOUT_MS = 300_000
-    const val MAX_EXECUTION_BACKENDS = 8
+    const val MAX_EXECUTION_BACKENDS = 16
     const val MAX_EXECUTION_BACKEND_ALIASES = 16
     const val MAX_EXECUTION_BACKEND_LABEL_CHARS = 128
     const val MAX_SESSION_PAGES = 8
-    const val MAX_SERVICE_PROVIDERS = 8
-    const val MAX_SERVICE_METHODS = 16
-    const val MAX_RUNTIME_FAMILIES = 4
-    const val MAX_RUNTIME_VERSIONS = 8
-    const val MAX_RUNTIME_ARTIFACTS = 4
-    const val MAX_RUNTIME_COMMANDS = 16
+    const val MAX_SERVICE_PROVIDERS = 16
+    const val MAX_SERVICE_METHODS = 32
+    const val MAX_RUNTIME_FAMILIES = 8
+    const val MAX_RUNTIME_VERSIONS = 16
+    const val MAX_RUNTIME_ARTIFACTS = 8
+    const val MAX_RUNTIME_COMMANDS = 32
     const val MAX_RUNTIME_ARTIFACT_BYTES = 1536L * 1024L * 1024L
     const val MAX_RUNTIME_INSTALL_BYTES = 6L * 1024L * 1024L * 1024L
     const val MAX_CONNECTOR_CATALOG = 16
@@ -633,9 +635,12 @@ internal object EtapPackageLoader {
     const val MAX_THEME_ASSETS_BYTES = 3 * 1024 * 1024
     const val MAX_THEME_ASSET_DIMENSION = 2048
     const val MAX_V8_MODULE_ROOTS = 4
-    const val MAX_V8_MODULES = 64
-    const val MAX_V8_MODULE_BYTES = 512 * 1024
-    const val MAX_V8_MODULES_TOTAL_BYTES = 2 * 1024 * 1024
+    const val MAX_V8_MODULES = 256
+    const val MAX_V8_MODULE_BYTES = 2 * 1024 * 1024
+    const val MAX_V8_MODULES_TOTAL_BYTES = 16 * 1024 * 1024
+    const val MAX_RESOURCES = 512
+    const val MAX_RESOURCE_BYTES = 512 * 1024
+    const val MAX_RESOURCES_TOTAL_BYTES = 8 * 1024 * 1024
     val V8_MODULE_ROOTS = setOf("lib", "modules", "node_modules")
 
     private const val MANIFEST_ENTRY = "manifest.json"
@@ -655,6 +660,8 @@ internal object EtapPackageLoader {
     private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|mjs|json)$")
+    private val RESOURCE_FILE_PATH = Regex("^((resources|skills)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|txt|json|ya?ml)$", RegexOption.IGNORE_CASE)
+    private val RESOURCE_DIRECTORY_PATH = Regex("^((resources|skills)/|assets/docs/)([A-Za-z0-9@._+-]{1,80}/)*$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_DIRECTORY_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*$")
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
@@ -692,6 +699,7 @@ internal object EtapPackageLoader {
                     require(entry.name == "tools/" || entry.name == "hooks/" || entry.name == "events/" || entry.name == "providers/" ||
                         (SIDECAR_DIRECTORY_PATH.matches(entry.name) && isSafeSidecarRelativePath(entry.name.removePrefix("sidecar/").removeSuffix("/"))) ||
                         entry.name == "assets/" || entry.name == "assets/theme/" || entry.name == "assets/startup/" ||
+                        (RESOURCE_DIRECTORY_PATH.matches(entry.name) && isSafeResourcePath(entry.name.trimEnd('/'))) ||
                         isSafeV8ModuleDirectory(entry.name)
                     ) { "ETAP_ENTRY_PATH_INVALID" }
                     continue
@@ -699,7 +707,8 @@ internal object EtapPackageLoader {
                 require(entry.name == MANIFEST_ENTRY || SCRIPT_PATH.matches(entry.name) || MULTIMODAL_PROVIDER_SCRIPT_PATH.matches(entry.name) ||
                     ((SIDECAR_SCRIPT_PATH.matches(entry.name) || SIDECAR_ANY_FILE.matches(entry.name) || SIDECAR_ANY_BINARY.matches(entry.name)) &&
                         isSafeSidecarRelativePath(entry.name.removePrefix("sidecar/"))) ||
-                    THEME_ASSET_PATH.matches(entry.name) || isSafeV8ModuleFile(entry.name)) {
+                    THEME_ASSET_PATH.matches(entry.name) || isSafeV8ModuleFile(entry.name) ||
+                    (RESOURCE_FILE_PATH.matches(entry.name) && isSafeResourcePath(entry.name))) {
                     "ETAP_ENTRY_PATH_INVALID"
                 }
                 entries[entry.name] = entry
@@ -775,6 +784,16 @@ internal object EtapPackageLoader {
                     }
                     v8Modules[name] = text
                 }
+            }
+            val resources = LinkedHashMap<String, String>()
+            var resourceBytes = 0
+            for ((name, entry) in entries) {
+                if (!RESOURCE_FILE_PATH.matches(name)) continue
+                require(resources.size < MAX_RESOURCES) { "ETAP_RESOURCES_TOO_MANY" }
+                val bytes = readBounded(zip.getInputStream(entry), MAX_RESOURCE_BYTES, expanded)
+                resourceBytes += bytes.size
+                require(resourceBytes <= MAX_RESOURCES_TOTAL_BYTES) { "ETAP_RESOURCES_TOO_LARGE" }
+                resources[name] = decodeUtf8(bytes)
             }
             val packageCapabilities = PluginCapability.etapExternal
             require(manifest.capabilities.isNotEmpty() && manifest.capabilities.all { it in packageCapabilities } &&
@@ -1959,6 +1978,14 @@ internal object EtapPackageLoader {
             require((PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) == sidecarPlugins.isNotEmpty()) {
                 "ETAP_CAPABILITY_PAYLOAD_MISMATCH"
             }
+            when (manifest.runtimeProfile) {
+                "node" -> require(PluginCapability.SIDECAR_PLUGIN in manifest.capabilities && sidecarPlugins.isNotEmpty()) {
+                    "ETAP_RUNTIME_PROFILE_INVALID"
+                }
+                "linux-python" -> require(PluginCapability.SIDECAR_PLUGIN in manifest.capabilities) {
+                    "ETAP_RUNTIME_PROFILE_INVALID"
+                }
+            }
             val sidecarTools = (0 until sidecarToolsJson.length()).map { index ->
                 val descriptor = sidecarToolsJson.getJSONObject(index)
                 requireKeys(
@@ -2764,6 +2791,7 @@ internal object EtapPackageLoader {
                 )
             }
             usedEntries += v8Modules.keys
+            usedEntries += resources.keys
             require(usedEntries == entries.keys) { "ETAP_UNREFERENCED_ENTRY" }
             return LoadedEtapPackage(
                 manifest = manifest,
@@ -2812,6 +2840,7 @@ internal object EtapPackageLoader {
                 executionBackends = executionBackends,
                 settingsSchema = settingsSchema,
                 v8Modules = v8Modules,
+                resources = resources,
             )
         }
     }
@@ -3540,6 +3569,9 @@ internal object EtapPackageLoader {
                 plugin.timeoutMs in 100..MAX_SIDECAR_TIMEOUT_MS && plugin.compat in setOf("eta", "cordis")
             ) { "ETAP_SIDECAR_PLUGIN_INVALID" }
         }
+        require(packageDefinition.resources.size <= MAX_RESOURCES &&
+            packageDefinition.resources.values.sumOf { it.toByteArray(Charsets.UTF_8).size } <= MAX_RESOURCES_TOTAL_BYTES
+        ) { "ETAP_RESOURCES_TOO_LARGE" }
         require(packageDefinition.sidecarTools.size <= MAX_SIDECAR_TOOLS) { "ETAP_SIDECAR_TOOL_COUNT_INVALID" }
         require(packageDefinition.sidecarTools.isEmpty() || (
             PluginCapability.AGENT_TOOLS in manifest.capabilities &&
@@ -3916,6 +3948,9 @@ internal object EtapPackageLoader {
   return parsed.result;
 })()"""
     }
+
+    private fun isSafeResourcePath(path: String): Boolean = path.isNotBlank() && path.length <= 512 &&
+        path.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
 
     private fun isSafeV8ModuleDirectory(name: String): Boolean {
         if (!V8_MODULE_DIRECTORY_PATH.matches(name) || name.length > 200) return false

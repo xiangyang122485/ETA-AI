@@ -448,8 +448,8 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
-                        if (total < 131072) {
-                            val keep = minOf(read, 131072 - total)
+                        if (total < 1024 * 1024) {
+                            val keep = minOf(read, 1024 * 1024 - total)
                             stdout.write(buffer, 0, keep)
                             total += keep
                         }
@@ -707,16 +707,16 @@ internal class AndroidSidecarHostCatalog(context: Context) : EtaSidecarHostCatal
  * 条目按 owner + 侧车插件 id 归属，随插件卸载或侧车停止清理，不落盘。
  */
 internal object EtaSidecarHostRegistry {
-    private const val MAX_SKILLS_PER_PLUGIN = 32
+    private const val MAX_SKILLS_PER_PLUGIN = 128
     private const val MAX_AGENTS_PER_PLUGIN = 32
-    private const val MAX_TOTAL_SKILLS = 128
+    private const val MAX_TOTAL_SKILLS = 512
     private const val MAX_TOTAL_AGENTS = 128
-    private const val MAX_SKILL_BODY_BYTES = 64 * 1024
+    private const val MAX_SKILL_BODY_BYTES = 256 * 1024
     private const val MAX_DESCRIPTION_CHARS = 600
     private const val MAX_SKILL_NAME_CHARS = 120
-    private const val MAX_REFERENCES = 32
+    private const val MAX_REFERENCES = 64
     private const val MAX_REFERENCE_CHARS = 500
-    private const val MAX_AGENT_PROMPT_CHARS = 24_000
+    private const val MAX_AGENT_PROMPT_CHARS = 64_000
     private const val MAX_AGENT_TOOLS = 64
     private const val MAX_CONNECTORS_PER_PLUGIN = 16
     private const val MAX_TOTAL_CONNECTORS = 64
@@ -1188,7 +1188,7 @@ internal class EtaSidecarHostBridgeDispatcher(
             }
             "shell.execute" -> {
                 requireAuthorized(ownerId, pluginId, PluginCapability.SIDECAR_PLUGIN)
-                val command = requireParam(params, "command").take(16000)
+                val command = requireParam(params, "command").take(131072)
                 val timeoutMs = params.optLong("timeoutMs", 120000L).coerceIn(1000L, 600000L)
                 val inputEnv = params.optJSONObject("env")
                 val environment = linkedMapOf<String, String>()
@@ -1347,8 +1347,8 @@ internal class EtaSidecarHostBridgeDispatcher(
     }
 
     companion object {
-        const val MAX_PAYLOAD_BYTES = 256 * 1024
-        const val MAX_RESULT_BYTES = 512 * 1024
+        const val MAX_PAYLOAD_BYTES = 1024 * 1024
+        const val MAX_RESULT_BYTES = 4 * 1024 * 1024
         private const val MAX_SNAPSHOT_SKILLS = 24
         private const val MAX_SNAPSHOT_SKILL_BODY = 16_000
         private const val MAX_SNAPSHOT_AGENTS = 32
@@ -1545,8 +1545,8 @@ internal class EtaSidecarHostBridgeServer(
 
     private companion object {
         const val MAX_HEADER_BYTES = 16 * 1024
-        const val MAX_REQUEST_BYTES = 256 * 1024
-        const val SOCKET_TIMEOUT_MS = 5_000
+        const val MAX_REQUEST_BYTES = 1024 * 1024
+        const val SOCKET_TIMEOUT_MS = 15_000
     }
 }
 

@@ -48,7 +48,7 @@ data class EtapExecutionBackendRequest(
         require(workspaceId.matches(Regex("^[a-zA-Z0-9._-]{1,128}$"))) { "invalid workspace id" }
         require(relativePath == null || relativePath.length <= 4096) { "workspace path is too long" }
         require(command == null || command.length <= 131072) { "command is too long" }
-        require(payload == null || payload.length <= 524288) { "backend payload is too large" }
+        require(payload == null || payload.length <= 2 * 1024 * 1024) { "backend payload is too large" }
         require(relativePath == null || !File(relativePath).isAbsolute &&
             !relativePath.matches(Regex("^[A-Za-z]:[/\\\\].*")) &&
             !relativePath.startsWith("\\\\\\\\") && !relativePath.startsWith("//")

@@ -17,9 +17,9 @@ import org.json.JSONTokener
  */
 object EtaHostRpc {
     const val MAX_METHOD_CHARS = 64
-    const val MAX_PAYLOAD_BYTES = 256 * 1024
-    const val MAX_RESULT_BYTES = 512 * 1024
-    const val MAX_CALLS_PER_EXECUTION = 32
+    const val MAX_PAYLOAD_BYTES = 1024 * 1024
+    const val MAX_RESULT_BYTES = 4 * 1024 * 1024
+    const val MAX_CALLS_PER_EXECUTION = 128
 
     private val METHOD_PATTERN = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_METHOD_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
@@ -117,6 +117,22 @@ object EtaHostRpc {
                         .put("capabilities", JSONArray(health.capabilities.sorted()))
                         .put("detail", health.detail ?: JSONObject.NULL),
                 )
+            }
+
+            "runtime.exec" -> sidecarEnvelope {
+                val runtime = payload.optString("runtime").trim().lowercase()
+                val script = payload.optString("script")
+                if (runtime !in setOf("python", "python3", "node", "nodejs")) {
+                    return@sidecarEnvelope failure("RUNTIME_UNSUPPORTED", "unsupported runtime: $runtime")
+                }
+                if (script.isBlank() || script.length > 64 * 1024) {
+                    return@sidecarEnvelope failure("RUNTIME_SCRIPT_INVALID", "runtime script is blank or too large")
+                }
+                val args = payload.opt("args")?.let { JSONTokener(it.toString()).nextValue() }
+                val timeoutMs = payload.optLong("timeoutMs", 60_000L).coerceIn(1000L, 120_000L)
+                val raw = services.get(EtaHostServiceKeys.SIDECARS).executeRuntime(ownerId, runtime, script, args?.toString() ?: "{}", timeoutMs)
+                val parsed = runCatching { JSONTokener(raw).nextValue() }.getOrDefault(raw)
+                success(parsed)
             }
 
             "sidecar.invokePluginTool" -> sidecarEnvelope {
