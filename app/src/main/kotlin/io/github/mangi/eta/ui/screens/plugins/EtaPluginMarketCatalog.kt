@@ -118,7 +118,9 @@ internal object EtaPluginMarketDefaults {
     ): EtapRegistryCatalogDocument = withContext(Dispatchers.IO) {
         var lastFailure: Throwable? = null
         val jsdelivrCatalog = "https://cdn.jsdelivr.net/gh/xiangyang122485/ETA-AI@market/samples/plugins/registry.json"
-        for (reference in registryIndexFetchOrder(jsdelivrCatalog, listOf(CATALOG_URL))) {
+        // GitHub raw 分支缓存偶尔滞后，带时间参数的地址可强制回源；CDN 作为后备。
+        val freshRaw = "$CATALOG_URL?t=${System.currentTimeMillis() / 60_000L}"
+        for (reference in listOf(freshRaw, CATALOG_URL, jsdelivrCatalog).distinct()) {
             val document = runCatching {
                 client.fetchCatalogDocument(catalogSource, reference)
             }.getOrElse {
