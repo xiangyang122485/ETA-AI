@@ -660,7 +660,7 @@ private fun SettingsPageContent(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.route_plugins),
-                    summary = "插件市场、已安装插件、镜像下载与 Node 兼容",
+                    summary = "市场（插件 / Skill / MCP）、已安装插件、镜像下载与 Node 兼容",
                     startAction = { SettingsIcon(Icons.Rounded.Extension) },
                     onClick = { onNavigate(AppRoute.PluginSettings) },
                 )

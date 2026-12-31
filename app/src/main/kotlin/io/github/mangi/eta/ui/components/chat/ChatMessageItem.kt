@@ -83,7 +83,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
@@ -1364,6 +1366,30 @@ internal fun ThinkingRow(
     // 自动模式下高度上限覆盖到收起动画结束，退出过程不会先撑开再收拢。
     val tailWindow = manualExpanded == null
 
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val targetLocale = configuration.locales[0]
+    val targetLanguage = remember(targetLocale) { ThinkingTranslationStore.languageFor(targetLocale) }
+    var showOriginal by rememberSaveable(message.id, message.content) { mutableStateOf(false) }
+    val autoTranslate = remember { ThinkingTranslationStore.autoEnabled(context) }
+    val translationKey = remember(message.id, message.content) {
+        ThinkingTranslationStore.stateKey(message.id, message.content)
+    }
+    val translatable = remember(message.content, message.isStreaming, targetLanguage.tag) {
+        !message.isStreaming && message.content.isNotBlank() &&
+            ThinkingTranslationStore.needsTranslation(message.content, targetLanguage)
+    }
+    LaunchedEffect(translationKey, message.isStreaming, autoTranslate) {
+        if (autoTranslate && translatable) {
+            ThinkingTranslationStore.ensure(translationKey, message.content, targetLanguage)
+        }
+    }
+    val translationState = ThinkingTranslationStore.states[translationKey]
+    val translated = (translationState as? ThinkingTranslationState.Done)?.text?.takeIf {
+        !message.isStreaming && it.isNotBlank()
+    }
+    val useTranslation = translated != null && !showOriginal
+
     val pulseAlpha = rememberActivePulse(
         active = message.isStreaming,
         label = "thinking_pulse",
@@ -1476,7 +1502,13 @@ internal fun ThinkingRow(
                         top = if (compact) 3.dp else 8.dp,
                         bottom = if (compact) 10.dp else 12.dp,
                     )
-                if (streamingState != null && (message.isStreaming || completedDocument == null)) {
+                if (useTranslation) {
+                    StaticMarkdown(
+                        content = translated.orEmpty(),
+                        tone = MarkdownTone.Thinking,
+                        modifier = contentModifier,
+                    )
+                } else if (streamingState != null && (message.isStreaming || completedDocument == null)) {
                     ThinkingTailWindow(
                         enabled = tailWindow,
                         modifier = contentModifier,
@@ -1494,6 +1526,51 @@ internal fun ThinkingRow(
                         tone = MarkdownTone.Thinking,
                         parsed = completedDocument,
                         modifier = contentModifier,
+                    )
+                }
+                if (autoTranslate && translatable && !message.isStreaming) {
+                    val footerText = when (translationState) {
+                        is ThinkingTranslationState.Loading -> stringResource(R.string.thinking_translation_loading)
+                        is ThinkingTranslationState.Done -> buildString {
+                            append(stringResource(R.string.thinking_translation_auto))
+                            append(" · ")
+                            append(
+                                stringResource(
+                                    if (showOriginal) R.string.thinking_translation_show_translation
+                                    else R.string.thinking_translation_show_original
+                                )
+                            )
+                        }
+                        is ThinkingTranslationState.Failed -> stringResource(R.string.thinking_translation_failed)
+                        null -> stringResource(R.string.thinking_translation_loading)
+                    }
+                    val footerEnabled = translationState !is ThinkingTranslationState.Loading
+                    Text(
+                        text = footerText,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (translationState is ThinkingTranslationState.Failed) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                        modifier = Modifier
+                            .padding(
+                                start = if (compact) 0.dp else 12.dp,
+                                end = if (compact) 4.dp else 12.dp,
+                                bottom = if (compact) 4.dp else 10.dp,
+                            )
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = footerEnabled) {
+                                when (translationState) {
+                                    is ThinkingTranslationState.Done -> showOriginal = !showOriginal
+                                    is ThinkingTranslationState.Failed -> ThinkingTranslationStore.retry(
+                                        translationKey,
+                                        message.content,
+                                        targetLanguage,
+                                    )
+                                    else -> Unit
+                                }
+                            },
                     )
                 }
             }

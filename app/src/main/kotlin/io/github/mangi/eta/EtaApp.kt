@@ -36,6 +36,7 @@ import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.ui.screens.mcp.McpConnectorRemoteCatalog
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -94,6 +95,9 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         AgentTaskCompletionNotification.ensureChannel(this)
         appContainer.applicationScope.launch(Dispatchers.IO) {
             EvolutionRuntime.retireLegacyPromptEntries(this@EtaApp)
+        }
+        appContainer.applicationScope.launch(Dispatchers.IO) {
+            McpConnectorRemoteCatalog.loadCachedAndRefresh(this@EtaApp)
         }
         appContainer.applicationScope.launch {
             AgentApprovalCenter.pending.collect {

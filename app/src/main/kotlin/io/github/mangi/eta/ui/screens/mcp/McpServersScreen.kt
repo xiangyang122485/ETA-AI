@@ -1,4 +1,4 @@
-package io.github.mangi.eta.ui.screens.mcp
+﻿package io.github.mangi.eta.ui.screens.mcp
 
 import android.app.Activity
 import android.content.Intent
@@ -232,6 +232,7 @@ internal fun McpServersScreen(
     var oauthFailureEntry by remember { mutableStateOf<McpConnectorEntry?>(null) }
     var formTokenUrl by remember { mutableStateOf<String?>(null) }
     var formTokenLabelRes by remember { mutableStateOf<Int?>(null) }
+    var formTokenLabelText by remember { mutableStateOf("") }
     // 邮箱条目走专用表单：只问地址和授权码，服务器/端口/TLS 全在预设里。
     var emailEntry by remember { mutableStateOf<McpConnectorEntry?>(null) }
     // QQ 机器人与邮箱同一套做法：连接弹窗只问协议和凭据，目标去管理页配置。
@@ -333,6 +334,7 @@ internal fun McpServersScreen(
         catalogHintText = null
         formTokenUrl = null
         formTokenLabelRes = null
+        formTokenLabelText = ""
     }
 
     val onConfirmAdd: () -> Unit = {
@@ -622,6 +624,7 @@ internal fun McpServersScreen(
         catalogHintText = null
         formTokenUrl = null
         formTokenLabelRes = null
+        formTokenLabelText = ""
         val template = McpConnectorTemplates.ALL[index]
         if (template.id != McpConnectorTemplates.CUSTOM_ID) {
             name = resources.getString(template.nameRes)
@@ -693,6 +696,7 @@ internal fun McpServersScreen(
         catalogHintText = entry.hint.takeIf { it.isNotBlank() }
         formTokenUrl = entry.tokenUrl.takeIf { it.isNotBlank() }
         formTokenLabelRes = entry.tokenLabelRes
+        formTokenLabelText = entry.tokenLabel
         showAdd = true
     }
 
@@ -1029,7 +1033,8 @@ internal fun McpServersScreen(
                     }
                     formTokenUrl?.let { link ->
                         TextButton(
-                            text = stringResource(formTokenLabelRes ?: R.string.mcp_catalog_get_token),
+                            text = formTokenLabelText.takeIf { it.isNotBlank() }
+                                ?: stringResource(formTokenLabelRes ?: R.string.mcp_catalog_get_token),
                             onClick = { openBrowser(link) },
                             modifier = Modifier.fillMaxWidth(),
                         )

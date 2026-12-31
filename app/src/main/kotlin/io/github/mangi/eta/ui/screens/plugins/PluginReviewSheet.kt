@@ -799,6 +799,7 @@ internal fun PluginInputField(
     placeholder: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    compact: Boolean = false,
     onSearch: () -> Unit = {},
 ) {
     var textFieldValue by remember { mutableStateOf(TextFieldValue(value, selection = androidx.compose.ui.text.TextRange(value.length))) }
@@ -815,8 +816,8 @@ internal fun PluginInputField(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 16.dp),
+                .height(if (compact) 44.dp else 54.dp)
+                .padding(horizontal = if (compact) 12.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -824,7 +825,7 @@ internal fun PluginInputField(
                 imageVector = MiuixIcons.Glass.Search,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(if (compact) 17.dp else 20.dp),
             )
             BasicTextField(
                 value = textFieldValue,
@@ -837,7 +838,11 @@ internal fun PluginInputField(
                 modifier = Modifier.weight(1f),
                 enabled = enabled,
                 singleLine = true,
-                textStyle = MiuixTheme.textStyles.body1.copy(color = MiuixTheme.colorScheme.onSurface),
+                textStyle = if (compact) {
+                    MiuixTheme.textStyles.body2.copy(color = MiuixTheme.colorScheme.onSurface)
+                } else {
+                    MiuixTheme.textStyles.body1.copy(color = MiuixTheme.colorScheme.onSurface)
+                },
                 cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (enabled) onSearch() }),

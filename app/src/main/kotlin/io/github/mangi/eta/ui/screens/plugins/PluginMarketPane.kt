@@ -40,7 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.agent.mcp.McpServerManager
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
+import io.github.mangi.eta.agent.skill.SkillRuntime
+import io.github.mangi.eta.data.model.McpAuthorizationType
+import io.github.mangi.eta.data.model.McpServerSetting
+import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.plugin.DshGoCommunitySource
 import io.github.mangi.eta.plugin.DshGoMarketCatalog
 import io.github.mangi.eta.plugin.DshGoMarketClient
@@ -62,6 +67,15 @@ import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
 import io.github.mangi.eta.plugin.EtapRegistrySource
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
+import io.github.mangi.eta.ui.screens.mcp.McpConnectorAuth
+import io.github.mangi.eta.ui.screens.mcp.McpConnectorCatalog
+import io.github.mangi.eta.ui.screens.mcp.McpConnectorCategory
+import io.github.mangi.eta.ui.screens.mcp.McpConnectorEntry
+import io.github.mangi.eta.ui.screens.mcp.McpConnectorRemoteCatalog
+import io.github.mangi.eta.ui.screens.mcp.displayCategory
+import io.github.mangi.eta.ui.screens.mcp.displayDescription
+import io.github.mangi.eta.ui.screens.mcp.displayName
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -73,6 +87,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
@@ -238,6 +255,8 @@ internal fun PluginMarketPane(
     val isRegistrySource = selectedSource.kind == "eta" || selectedSource.kind == "plugin_registry"
 
     var sourceSheet by remember { mutableStateOf(false) }
+    var skillSourceSheet by remember { mutableStateOf(false) }
+    var mcpSourceSheet by remember { mutableStateOf(false) }
     var addSourceDialog by remember { mutableStateOf(false) }
     var dshDetailVisible by remember { mutableStateOf(false) }
     var etaDetailVisible by remember { mutableStateOf(false) }
@@ -255,6 +274,33 @@ internal fun PluginMarketPane(
     var installedManifests by remember { mutableStateOf(EtaKernel.installedEtapManifests().associateBy { it.id }) }
     var hostStatuses by remember { mutableStateOf(EtaKernel.pluginHost()?.status().orEmpty()) }
     var showCount by remember { mutableStateOf(80) }
+    // 市场类型：插件 / Skill / MCP。搜索栏右侧的切换控件读写它。
+    var marketKindKey by rememberSaveable { mutableStateOf("plugin") }
+    val marketKind = marketKindKey.lowercase().let { key ->
+        when (key) {
+            "skill" -> MarketKind.SKILL
+            "mcp" -> MarketKind.MCP
+            else -> MarketKind.PLUGIN
+        }
+    }
+    var skillCatalog by remember { mutableStateOf<SkillMarketCatalog?>(null) }
+    var skillLoading by remember { mutableStateOf(false) }
+    var skillError by remember { mutableStateOf<String?>(null) }
+    var skillWarning by remember { mutableStateOf<String?>(null) }
+    var skillReloadToken by remember { mutableStateOf(0) }
+    var installedSkillKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var skillInstallingId by remember { mutableStateOf<String?>(null) }
+    var mcpEntries by remember { mutableStateOf<List<McpConnectorEntry>>(emptyList()) }
+    var mcpLoading by remember { mutableStateOf(false) }
+    var mcpError by remember { mutableStateOf<String?>(null) }
+    var mcpWarning by remember { mutableStateOf<String?>(null) }
+    var mcpReloadToken by remember { mutableStateOf(0) }
+    var mcpConnectedEndpoints by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var mcpAddingId by remember { mutableStateOf<String?>(null) }
+    var mcpAuthEntry by remember { mutableStateOf<McpConnectorEntry?>(null) }
+    var mcpAuthSecret by remember { mutableStateOf("") }
+    var mcpDetailEntry by remember { mutableStateOf<McpConnectorEntry?>(null) }
+    var mcpDetailMessage by remember { mutableStateOf("") }
 
     // 选中的市场条目
     var selectedEntry by remember { mutableStateOf<DshGoMarketEntry?>(null) }
@@ -275,7 +321,8 @@ internal fun PluginMarketPane(
         installedToken += 1
     }
 
-    LaunchedEffect(selectedSource.id, reloadToken) {
+    LaunchedEffect(marketKind, selectedSource.id, reloadToken) {
+        if (marketKind != MarketKind.PLUGIN) return@LaunchedEffect
         loading = true
         loadError = null
         loadWarning = null
@@ -341,6 +388,58 @@ internal fun PluginMarketPane(
             dshCatalog = dsh
             etaCatalog = eta
         }.onFailure { loadError = it.message ?: it.javaClass.simpleName }
+    }
+
+    LaunchedEffect(marketKind, skillReloadToken) {
+        if (marketKind != MarketKind.SKILL) return@LaunchedEffect
+        skillLoading = true
+        skillError = null
+        skillWarning = null
+        val result = SkillMarketRepository.load(context, force = skillReloadToken > 0)
+        val installed = withContext(Dispatchers.IO) {
+            runCatching {
+                SkillRuntime.createIndexService(context).listSkillsForManagement(forceRefresh = true)
+                    .filter { it.installed }
+                    .flatMap { listOf(it.id, it.name) }
+                    .map { it.lowercase() }
+                    .toSet()
+            }.getOrDefault(emptySet())
+        }
+        skillLoading = false
+        result.onSuccess { (catalog, warning) ->
+            skillCatalog = catalog
+            skillWarning = warning
+            installedSkillKeys = installed
+        }.onFailure { skillError = it.message ?: it.javaClass.simpleName }
+    }
+
+    LaunchedEffect(marketKind, mcpReloadToken) {
+        if (marketKind != MarketKind.MCP) return@LaunchedEffect
+        mcpLoading = true
+        mcpError = null
+        mcpWarning = null
+        val outcome = withContext(Dispatchers.IO) {
+            runCatching {
+                McpConnectorRemoteCatalog.loadCached(context)
+                val refresh = McpConnectorRemoteCatalog.refresh(context, force = mcpReloadToken > 0)
+                val entries = McpConnectorCatalog.ALL.filter {
+                    it.id != "custom" && it.category != McpConnectorCategory.EMAIL
+                }
+                val servers = runCatching { McpServerRepository.servers() }.getOrDefault(emptyList())
+                val endpoints = McpConnectorCatalog.normalizedEndpoints(servers.map { it.url })
+                Triple(entries, endpoints, refresh.exceptionOrNull())
+            }
+        }
+        mcpLoading = false
+        outcome.onSuccess { (entries, endpoints, refreshFailure) ->
+            mcpEntries = entries
+            mcpConnectedEndpoints = endpoints
+            if (refreshFailure != null && entries.isEmpty()) {
+                mcpError = refreshFailure.message ?: "连接器目录加载失败"
+            } else if (refreshFailure != null) {
+                mcpWarning = "远程目录刷新失败，正在使用本地缓存/内置目录：${refreshFailure.message ?: "网络异常"}"
+            }
+        }.onFailure { mcpError = it.message ?: it.javaClass.simpleName }
     }
 
     // 打开详情面板时预取并静态审查插件包，不执行任何代码
@@ -490,6 +589,86 @@ internal fun PluginMarketPane(
         }
     }
 
+    fun refreshInstalledSkills() {
+        scope.launch {
+            val keys = withContext(Dispatchers.IO) {
+                runCatching {
+                    SkillRuntime.createIndexService(context).listSkillsForManagement(forceRefresh = true)
+                        .filter { it.installed }
+                        .flatMap { listOf(it.id, it.name) }
+                        .map { it.lowercase() }
+                        .toSet()
+                }.getOrDefault(emptySet())
+            }
+            installedSkillKeys = keys
+        }
+    }
+
+    fun skillItemInstalled(item: SkillMarketItem): Boolean {
+        val candidates = listOf(item.skill, item.slug, item.name).map { it.lowercase() }
+        return candidates.any { it in installedSkillKeys }
+    }
+
+    fun installSkill(item: SkillMarketItem) {
+        if (skillInstallingId != null) return
+        skillInstallingId = item.id
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { SkillMarketRepository.install(context, item) }
+            skillInstallingId = null
+            result.onSuccess { name ->
+                Toast.makeText(context, "已安装 Skill：$name", Toast.LENGTH_LONG).show()
+                refreshInstalledSkills()
+            }.onFailure { failure ->
+                Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun connectMcp(entry: McpConnectorEntry, secret: String = "") {
+        if (mcpAddingId != null) return
+        mcpAddingId = entry.id
+        val token = secret.trim()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val authorization = when (entry.auth) {
+                        McpConnectorAuth.BEARER -> McpAuthorizationType.BEARER
+                        McpConnectorAuth.URL_KEY -> McpAuthorizationType.URL_KEY
+                        else -> McpAuthorizationType.NONE
+                    }
+                    val draft = McpServerSetting(
+                        id = "",
+                        name = entry.name.ifBlank { entry.id },
+                        url = entry.endpoint,
+                        authorizationType = authorization,
+                        urlKeyParam = if (entry.auth == McpConnectorAuth.URL_KEY) entry.keyParam else "",
+                    )
+                    val discovered = McpServerManager.discover(
+                        draft,
+                        bearerToken = if (entry.auth == McpConnectorAuth.BEARER) token else "",
+                        urlKeyValue = if (entry.auth == McpConnectorAuth.URL_KEY) token else null,
+                    )
+                    McpServerRepository.add(
+                        discovered,
+                        bearerToken = if (entry.auth == McpConnectorAuth.BEARER) token else "",
+                        urlKey = if (entry.auth == McpConnectorAuth.URL_KEY) token else "",
+                    )
+                }
+            }
+            mcpAddingId = null
+            result.onSuccess { added ->
+                mcpAuthEntry = null
+                mcpAuthSecret = ""
+                mcpConnectedEndpoints = runCatching {
+                    McpConnectorCatalog.normalizedEndpoints(McpServerRepository.servers().map { it.url })
+                }.getOrDefault(mcpConnectedEndpoints)
+                Toast.makeText(context, "已连接 ${added.name}（${added.tools.size} 个工具）", Toast.LENGTH_LONG).show()
+            }.onFailure { failure ->
+                Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     val filter = DshGoMarketFilter(
         query = query,
         category = categoryId,
@@ -510,57 +689,153 @@ internal fun PluginMarketPane(
             emptyList()
         }
     }
+    val skillFiltered = remember(skillCatalog, query, categoryId) {
+        val needle = query.trim()
+        skillCatalog?.items.orEmpty().filter { item ->
+            (categoryId == null || item.scenario == categoryId) &&
+                (needle.isEmpty() ||
+                    item.name.contains(needle, ignoreCase = true) ||
+                    item.description.contains(needle, ignoreCase = true) ||
+                    item.author.contains(needle, ignoreCase = true) ||
+                    item.tags.any { it.contains(needle, ignoreCase = true) })
+        }
+    }
+    val skillScenarioOptions = remember(skillCatalog, skillFiltered) {
+        val declared = skillCatalog?.scenarios.orEmpty()
+        if (declared.isNotEmpty()) declared else skillFiltered.map { it.scenario }.distinct()
+    }
+    val mcpFiltered = remember(mcpEntries, query, categoryId) {
+        val needle = query.trim()
+        mcpEntries.filter { entry ->
+            (categoryId == null || entry.category.name == categoryId) &&
+                (needle.isEmpty() ||
+                    entry.displayName(context).contains(needle, ignoreCase = true) ||
+                    entry.displayDescription(context).contains(needle, ignoreCase = true) ||
+                    entry.id.contains(needle, ignoreCase = true) ||
+                    entry.keywords.any { it.contains(needle, ignoreCase = true) })
+        }
+    }
+    val mcpCategoryOptions = remember(mcpEntries) {
+        mcpEntries.map { it.category }.distinct()
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "market_source") {
-            Card(
+        item(key = "market_header") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable { sourceSheet = true },
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "市场来源",
-                            style = MiuixTheme.textStyles.title4,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MiuixTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = selectedSource.title,
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                    Text(
-                        text = if (loading) "…" else "›",
-                        style = MiuixTheme.textStyles.title3,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                }
-            }
-        }
-
-        item(key = "market_search") {
-            Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                 PluginInputField(
                     value = query,
                     onValueChange = {
                         query = it
                         showCount = 80
                     },
-                    placeholder = "搜索插件",
-                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = when (marketKind) {
+                        MarketKind.PLUGIN -> "搜索插件"
+                        MarketKind.SKILL -> "搜索 Skill"
+                        MarketKind.MCP -> "搜索 MCP"
+                    },
+                    modifier = Modifier.weight(1f),
+                    compact = true,
                 )
+                GlassSegmentedTabRow(
+                    tabs = MarketKind.entries.map { it.label },
+                    selectedIndex = marketKind.ordinal,
+                    onSelect = { index ->
+                        val kind = MarketKind.entries.getOrNull(index) ?: return@GlassSegmentedTabRow
+                        if (kind != marketKind) {
+                            marketKindKey = kind.key
+                            categoryId = null
+                            query = ""
+                            showCount = 80
+                        }
+                    },
+                    backdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop(),
+                    surfaceAlpha = 0f,
+                    modifier = Modifier.width(158.dp),
+                )
+            }
+        }
+
+        item(key = "market_source") {
+            val sourceLabel = when (marketKind) {
+                MarketKind.PLUGIN -> "插件索引来源"
+                MarketKind.SKILL -> "Skill 索引来源"
+                MarketKind.MCP -> "MCP 目录来源"
+            }
+            val sourceTitle = when (marketKind) {
+                MarketKind.PLUGIN -> selectedSource.title
+                MarketKind.SKILL -> "Maple Skills"
+                MarketKind.MCP -> "ETA AI 连接器目录"
+            }
+            val sourceSummary = when (marketKind) {
+                MarketKind.PLUGIN -> null
+                MarketKind.SKILL -> skillCatalog?.repository
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "GitHub 公开索引 · $it" }
+                    ?: "GitHub 公开索引 · 逐文件 SHA-256 校验"
+                MarketKind.MCP -> if (mcpEntries.isNotEmpty()) {
+                    "远程托管目录 · ${mcpEntries.size} 个 MCP 连接器"
+                } else {
+                    "远程托管目录"
+                }
+            }
+            val sourceBusy = when (marketKind) {
+                MarketKind.PLUGIN -> loading
+                MarketKind.SKILL -> skillLoading
+                MarketKind.MCP -> mcpLoading
+            }
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable {
+                        when (marketKind) {
+                            MarketKind.PLUGIN -> sourceSheet = true
+                            MarketKind.SKILL -> skillSourceSheet = true
+                            MarketKind.MCP -> mcpSourceSheet = true
+                        }
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = sourceLabel,
+                            style = MiuixTheme.textStyles.title4,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = sourceTitle,
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        if (sourceSummary != null) {
+                            Text(
+                                text = sourceSummary,
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (sourceBusy) "…" else "›",
+                        style = MiuixTheme.textStyles.title3,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
             }
         }
 
@@ -573,19 +848,33 @@ internal fun PluginMarketPane(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
-                if (isRegistrySource) {
-                    EtaPluginMarketDefaults.categoriesFor(etaCatalog).forEach { category ->
-                        val label = category.title.ifBlank { category.id }
-                        MarketCategoryChip(label, categoryId == category.id) {
-                            categoryId = if (categoryId == category.id) null else category.id
+                when (marketKind) {
+                    MarketKind.PLUGIN -> if (isRegistrySource) {
+                        EtaPluginMarketDefaults.categoriesFor(etaCatalog).forEach { category ->
+                            val label = category.title.ifBlank { category.id }
+                            MarketCategoryChip(label, categoryId == category.id) {
+                                categoryId = if (categoryId == category.id) null else category.id
+                                showCount = 80
+                            }
+                        }
+                    } else {
+                        dshCategories.forEach { category ->
+                            val label = category.title.resolve("zh").ifBlank { category.id }
+                            MarketCategoryChip(label, categoryId == category.id) {
+                                categoryId = if (categoryId == category.id) null else category.id
+                                showCount = 80
+                            }
+                        }
+                    }
+                    MarketKind.SKILL -> skillScenarioOptions.forEach { scenario ->
+                        MarketCategoryChip(skillScenarioLabel(scenario), categoryId == scenario) {
+                            categoryId = if (categoryId == scenario) null else scenario
                             showCount = 80
                         }
                     }
-                } else {
-                    dshCategories.forEach { category ->
-                        val label = category.title.resolve("zh").ifBlank { category.id }
-                        MarketCategoryChip(label, categoryId == category.id) {
-                            categoryId = if (categoryId == category.id) null else category.id
+                    MarketKind.MCP -> mcpCategoryOptions.forEach { category ->
+                        MarketCategoryChip(mcpCategoryLabel(category), categoryId == category.name) {
+                            categoryId = if (categoryId == category.name) null else category.name
                             showCount = 80
                         }
                     }
@@ -593,142 +882,239 @@ internal fun PluginMarketPane(
             }
         }
 
-        if (loading) {
-            item(key = "market_loading") {
-                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+        if (marketKind == MarketKind.PLUGIN) {
+            if (loading) {
+                item(key = "market_loading") {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (selectedSource.id == DshGoCommunitySource.DSHFIND.id) {
+                                "正在加载 DSHFind 索引（首次约 1.8 MB，请稍候）…"
+                            } else {
+                                "正在加载插件市场…"
+                            },
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+            if (loadWarning != null && loadError == null) {
+                item(key = "market_warning") {
                     Text(
-                        text = if (selectedSource.id == DshGoCommunitySource.DSHFIND.id) {
-                            "正在加载 DSHFind 索引（首次约 1.8 MB，请稍候）…"
-                        } else {
-                            "正在加载插件市场…"
+                        text = loadWarning.orEmpty(),
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = Color(0xFFC75B00),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            if (loadError != null) {
+                item(key = "market_error") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "加载失败：$loadError",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        TextButton(
+                            text = "重试",
+                            onClick = { reloadToken += 1 },
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
+                }
+            }
+
+            if (isRegistrySource) {
+                val visible = etaFiltered.take(showCount)
+                items(visible, key = { "eta:" + it.pluginId }) { candidate ->
+                    val manifest = installedManifests[candidate.pluginId]
+                    val status = hostStatuses.firstOrNull {
+                        it.id == candidate.pluginId || it.implementationId == candidate.pluginId || it.ownerId == candidate.pluginId
+                    }
+                    val enabled = status?.state == PluginHost.PluginState.ENABLED
+                    val hasUpdate = manifest != null && DshGoSemver.compare(candidate.version, manifest.version) > 0
+                    val installing = installingId == candidate.pluginId
+                    val enabling = enablingId == candidate.pluginId
+                    val actionEnabled = installingId == null && enablingId == null && !(manifest != null && !hasUpdate && enabled)
+                    MarketPluginCard(
+                        title = candidate.name,
+                        summary = etaSummary(candidate),
+                        meta = candidate.version + " · " + EtaPluginMarketDefaults.categoryTitle(etaCatalog, candidate.category),
+                        accent = accentFor(candidate.pluginId),
+                        actionText = when {
+                            installing -> "安装中…"
+                            enabling -> "启用中…"
+                            manifest == null -> "获取"
+                            hasUpdate -> "更新"
+                            enabled -> "已启用"
+                            else -> "启用"
                         },
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        actionEnabled = actionEnabled,
+                        onAction = {
+                            when {
+                                manifest == null || hasUpdate -> installEta(candidate)
+                                !enabled -> enableInstalled(candidate.pluginId)
+                            }
+                        },
+                        onClick = { selectedCandidate = candidate; selectedEntry = null; etaDetailVisible = true; dshDetailVisible = false },
                     )
                 }
-            }
-        }
-        if (loadWarning != null && loadError == null) {
-            item(key = "market_warning") {
-                Text(
-                    text = loadWarning.orEmpty(),
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = Color(0xFFC75B00),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-        if (loadError != null) {
-            item(key = "market_error") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "加载失败：$loadError",
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    )
-                    TextButton(
-                        text = "重试",
-                        onClick = { reloadToken += 1 },
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                if (etaFiltered.size > showCount) {
+                    item(key = "market_more_eta") {
+                        MarketMoreButton("显示更多（剩余 ${etaFiltered.size - showCount} 个）") { showCount += 80 }
+                    }
+                }
+                if (!loading && loadError == null && etaCatalog != null && visible.isEmpty()) {
+                    item(key = "market_empty_eta") { MarketEmptyHint("没有找到匹配的插件") }
+                }
+            } else {
+                val visible = dshFiltered.take(showCount)
+                items(visible, key = { "dsh:" + it.name }) { entry ->
+                    val pluginId = DshPackageCompat.pluginIdForPackageName(entry.name)
+                    val manifest = installedManifests[pluginId]
+                    val status = hostStatuses.firstOrNull {
+                        it.id == pluginId || it.implementationId == pluginId || it.ownerId == pluginId
+                    }
+                    val enabled = status?.state == PluginHost.PluginState.ENABLED
+                    val hasUpdate = manifest != null && DshGoSemver.compare(entry.latest.version, manifest.version) > 0
+                    val installing = installingId == entry.name
+                    val enabling = enablingId == pluginId
+                    val actionEnabled = installingId == null && enablingId == null && !(manifest != null && !hasUpdate && enabled)
+                    val category = entry.category?.title?.resolve("zh").orEmpty().ifBlank { "扩展" }
+                    val meta = entry.latest.version + " · " + category
+                    MarketPluginCard(
+                        title = entry.title(),
+                        summary = entry.summary().ifBlank { entry.name },
+                        meta = meta,
+                        accent = accentFor(entry.name),
+                        riskText = if (entry.risk != DshGoMarketRisk.LOW) riskLabel(entry.risk) else null,
+                        metricsText = entry.plugin.metricsText(),
+                        actionText = when {
+                            installing -> "安装中…"
+                            enabling -> "启用中…"
+                            manifest == null -> "获取"
+                            hasUpdate -> "更新"
+                            enabled -> "已启用"
+                            else -> "启用"
+                        },
+                        actionEnabled = actionEnabled,
+                        onAction = {
+                            when {
+                                manifest == null || hasUpdate -> installDsh(entry)
+                                !enabled -> enableInstalled(pluginId)
+                            }
+                        },
+                        onClick = { selectedEntry = entry; selectedCandidate = null; dshDetailVisible = true; etaDetailVisible = false },
                     )
                 }
-            }
-        }
-
-        if (isRegistrySource) {
-            val visible = etaFiltered.take(showCount)
-            items(visible, key = { "eta:" + it.pluginId }) { candidate ->
-                val manifest = installedManifests[candidate.pluginId]
-                val status = hostStatuses.firstOrNull {
-                    it.id == candidate.pluginId || it.implementationId == candidate.pluginId || it.ownerId == candidate.pluginId
+                if (dshFiltered.size > showCount) {
+                    item(key = "market_more_dsh") {
+                        MarketMoreButton("显示更多（剩余 ${dshFiltered.size - showCount} 个）") { showCount += 80 }
+                    }
                 }
-                val enabled = status?.state == PluginHost.PluginState.ENABLED
-                val hasUpdate = manifest != null && DshGoSemver.compare(candidate.version, manifest.version) > 0
-                val installing = installingId == candidate.pluginId
-                val enabling = enablingId == candidate.pluginId
-                val actionEnabled = installingId == null && enablingId == null && !(manifest != null && !hasUpdate && enabled)
+                if (!loading && loadError == null && dshCatalog != null && visible.isEmpty()) {
+                    item(key = "market_empty_dsh") { MarketEmptyHint("没有找到匹配的插件") }
+                }
+            }
+        } else if (marketKind == MarketKind.SKILL) {
+            if (skillLoading) {
+                item(key = "skill_loading") { MarketLoadingHint("正在加载 Skill 市场…") }
+            }
+            if (skillWarning != null && skillError == null) {
+                item(key = "skill_warning") { MarketWarningText(skillWarning.orEmpty()) }
+            }
+            if (skillError != null) {
+                item(key = "skill_error") { MarketErrorBlock("Skill 市场加载失败：${skillError.orEmpty()}") { skillReloadToken += 1 } }
+            }
+            val visible = skillFiltered.take(showCount)
+            items(visible, key = { "skill:" + it.id }) { item ->
+                val installed = skillItemInstalled(item)
+                val installing = skillInstallingId == item.id
                 MarketPluginCard(
-                    title = candidate.name,
-                    summary = etaSummary(candidate),
-                    meta = candidate.version + " · " + EtaPluginMarketDefaults.categoryTitle(etaCatalog, candidate.category),
-                    accent = accentFor(candidate.pluginId),
+                    title = item.name,
+                    summary = item.description.ifBlank { item.id },
+                    meta = "by ${item.author} · ${skillScenarioLabel(item.scenario)}" +
+                        if (item.tags.isNotEmpty()) " · " + item.tags.take(3).joinToString(" · ") else "",
+                    accent = accentFor(item.id),
                     actionText = when {
                         installing -> "安装中…"
-                        enabling -> "启用中…"
-                        manifest == null -> "获取"
-                        hasUpdate -> "更新"
-                        enabled -> "已启用"
-                        else -> "启用"
+                        installed -> "已安装"
+                        else -> "获取"
                     },
-                    actionEnabled = actionEnabled,
-                    onAction = {
-                        when {
-                            manifest == null || hasUpdate -> installEta(candidate)
-                            !enabled -> enableInstalled(candidate.pluginId)
-                        }
-                    },
-                    onClick = { selectedCandidate = candidate; selectedEntry = null; etaDetailVisible = true; dshDetailVisible = false },
+                    actionEnabled = !installed && skillInstallingId == null,
+                    onAction = { installSkill(item) },
+                    onClick = { if (!installed && skillInstallingId == null) installSkill(item) },
                 )
             }
-            if (etaFiltered.size > showCount) {
-                item(key = "market_more_eta") {
-                    MarketMoreButton("显示更多（剩余 ${etaFiltered.size - showCount} 个）") { showCount += 80 }
+            if (skillFiltered.size > showCount) {
+                item(key = "skill_more") {
+                    MarketMoreButton("显示更多（剩余 ${skillFiltered.size - showCount} 个）") { showCount += 80 }
                 }
             }
-            if (!loading && loadError == null && etaCatalog != null && visible.isEmpty()) {
-                item(key = "market_empty_eta") { MarketEmptyHint("没有找到匹配的插件") }
+            if (!skillLoading && skillError == null && skillCatalog != null && visible.isEmpty()) {
+                item(key = "skill_empty") { MarketEmptyHint("没有找到匹配的 Skill") }
             }
         } else {
-            val visible = dshFiltered.take(showCount)
-            items(visible, key = { "dsh:" + it.name }) { entry ->
-                val pluginId = DshPackageCompat.pluginIdForPackageName(entry.name)
-                val manifest = installedManifests[pluginId]
-                val status = hostStatuses.firstOrNull {
-                    it.id == pluginId || it.implementationId == pluginId || it.ownerId == pluginId
-                }
-                val enabled = status?.state == PluginHost.PluginState.ENABLED
-                val hasUpdate = manifest != null && DshGoSemver.compare(entry.latest.version, manifest.version) > 0
-                val installing = installingId == entry.name
-                val enabling = enablingId == pluginId
-                val actionEnabled = installingId == null && enablingId == null && !(manifest != null && !hasUpdate && enabled)
-                val category = entry.category?.title?.resolve("zh").orEmpty().ifBlank { "扩展" }
-                val meta = entry.latest.version + " · " + category
+            if (mcpLoading) {
+                item(key = "mcp_loading") { MarketLoadingHint("正在加载 MCP 市场…") }
+            }
+            if (mcpWarning != null && mcpError == null) {
+                item(key = "mcp_warning") { MarketWarningText(mcpWarning.orEmpty()) }
+            }
+            if (mcpError != null) {
+                item(key = "mcp_error") { MarketErrorBlock("MCP 市场加载失败：${mcpError.orEmpty()}") { mcpReloadToken += 1 } }
+            }
+            val visible = mcpFiltered.take(showCount)
+            items(visible, key = { "mcp:" + it.id }) { entry ->
+                val connected = McpConnectorCatalog.isConnected(entry, mcpConnectedEndpoints)
+                val adding = mcpAddingId == entry.id
+                val simple = entry.auth == McpConnectorAuth.PUBLIC ||
+                    entry.auth == McpConnectorAuth.BEARER ||
+                    entry.auth == McpConnectorAuth.URL_KEY
                 MarketPluginCard(
-                    title = entry.title(),
-                    summary = entry.summary().ifBlank { entry.name },
-                    meta = meta,
-                    accent = accentFor(entry.name),
-                    riskText = if (entry.risk != DshGoMarketRisk.LOW) riskLabel(entry.risk) else null,
-                    metricsText = entry.plugin.metricsText(),
+                    title = entry.displayName(context),
+                    summary = entry.displayDescription(context).ifBlank { entry.endpoint.ifBlank { entry.command } },
+                    meta = entry.displayCategory(context) + " · " + mcpAuthLabel(entry.auth),
+                    accent = accentFor(entry.id),
                     actionText = when {
-                        installing -> "安装中…"
-                        enabling -> "启用中…"
-                        manifest == null -> "获取"
-                        hasUpdate -> "更新"
-                        enabled -> "已启用"
-                        else -> "启用"
+                        adding -> "连接中…"
+                        connected -> "已连接"
+                        simple -> "添加"
+                        else -> "查看"
                     },
-                    actionEnabled = actionEnabled,
+                    actionEnabled = !connected && mcpAddingId == null,
                     onAction = {
                         when {
-                            manifest == null || hasUpdate -> installDsh(entry)
-                            !enabled -> enableInstalled(pluginId)
+                            connected -> Unit
+                            entry.auth == McpConnectorAuth.PUBLIC -> connectMcp(entry)
+                            entry.auth == McpConnectorAuth.BEARER || entry.auth == McpConnectorAuth.URL_KEY -> {
+                                mcpAuthSecret = ""
+                                mcpAuthEntry = entry
+                            }
+                            else -> {
+                                mcpDetailMessage = ""
+                                mcpDetailEntry = entry
+                            }
                         }
                     },
-                    onClick = { selectedEntry = entry; selectedCandidate = null; dshDetailVisible = true; etaDetailVisible = false },
+                    onClick = {
+                        mcpDetailMessage = ""
+                        mcpDetailEntry = entry
+                    },
                 )
             }
-            if (dshFiltered.size > showCount) {
-                item(key = "market_more_dsh") {
-                    MarketMoreButton("显示更多（剩余 ${dshFiltered.size - showCount} 个）") { showCount += 80 }
+            if (mcpFiltered.size > showCount) {
+                item(key = "mcp_more") {
+                    MarketMoreButton("显示更多（剩余 ${mcpFiltered.size - showCount} 个）") { showCount += 80 }
                 }
             }
-            if (!loading && loadError == null && dshCatalog != null && visible.isEmpty()) {
-                item(key = "market_empty_dsh") { MarketEmptyHint("没有找到匹配的插件") }
+            if (!mcpLoading && mcpError == null && mcpEntries.isNotEmpty() && visible.isEmpty()) {
+                item(key = "mcp_empty") { MarketEmptyHint("没有找到匹配的 MCP 服务") }
             }
         }
     }
@@ -936,9 +1322,10 @@ internal fun PluginMarketPane(
         )
     }
 
-    // ===== 索引源选择（原生底部面板）=====
+    // ===== 各市场独立的索引源选择（原生底部面板）=====
     MarketSourceSheet(
         show = sourceSheet,
+        title = "插件索引源选择",
         sources = sources,
         selectedId = selectedSource.id,
         onSelect = { source ->
@@ -956,6 +1343,52 @@ internal fun PluginMarketPane(
             addSourceDialog = true
         },
         onDismissRequest = { sourceSheet = false },
+    )
+    val skillSourceOptions = remember(skillCatalog) {
+        listOf(
+            PluginMarketSource(
+                id = "maple_skills",
+                title = "Maple Skills",
+                summary = skillCatalog?.repository?.takeIf { it.isNotBlank() }
+                    ?.let { "GitHub 公开索引 · $it" }
+                    ?: "FengQiuFQ/Maple_Skills · GitHub 公开索引",
+                url = "https://github.com/FengQiuFQ/Maple_Skills",
+                kind = "skill",
+            )
+        )
+    }
+    MarketSourceSheet(
+        show = skillSourceSheet,
+        title = "Skill 索引源选择",
+        sources = skillSourceOptions,
+        selectedId = "maple_skills",
+        onSelect = { skillSourceSheet = false },
+        onAddSource = null,
+        onDismissRequest = { skillSourceSheet = false },
+    )
+    val mcpSourceOptions = remember(mcpEntries.size) {
+        listOf(
+            PluginMarketSource(
+                id = "eta_mcp_remote",
+                title = "ETA AI 连接器目录",
+                summary = if (mcpEntries.isNotEmpty()) {
+                    "远程托管目录 · ${mcpEntries.size} 个 MCP 连接器"
+                } else {
+                    "远程托管目录 · 支持 PUBLIC / BEARER / URL Key 快速连接"
+                },
+                url = "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/mcp/connectors.json",
+                kind = "mcp",
+            )
+        )
+    }
+    MarketSourceSheet(
+        show = mcpSourceSheet,
+        title = "MCP 目录源选择",
+        sources = mcpSourceOptions,
+        selectedId = "eta_mcp_remote",
+        onSelect = { mcpSourceSheet = false },
+        onAddSource = null,
+        onDismissRequest = { mcpSourceSheet = false },
     )
 
     AddIndexSourceSheet(
@@ -983,22 +1416,143 @@ internal fun PluginMarketPane(
             addSourceDialog = false
         },
     )
+
+    val secretEntry = mcpAuthEntry
+    if (secretEntry != null) {
+        val isBearer = secretEntry.auth == McpConnectorAuth.BEARER
+        GlassDialog(
+            show = true,
+            backdrop = currentGlassOverlayBackdrop(),
+            title = "添加 ${secretEntry.displayName(context)}",
+            onDismissRequest = {
+                if (mcpAddingId == null) {
+                    mcpAuthEntry = null
+                    mcpAuthSecret = ""
+                }
+            },
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = secretEntry.displayDescription(context).ifBlank {
+                        "填写凭证后连接远程 MCP 服务器。"
+                    },
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                PluginInputField(
+                    value = mcpAuthSecret,
+                    onValueChange = { mcpAuthSecret = it },
+                    placeholder = if (isBearer) "粘贴访问令牌" else "粘贴密钥",
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = mcpAddingId == null,
+                    compact = true,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = {
+                            if (mcpAddingId == null) {
+                                mcpAuthEntry = null
+                                mcpAuthSecret = ""
+                            }
+                        },
+                        enabled = mcpAddingId == null,
+                    )
+                    TextButton(
+                        text = if (mcpAddingId == secretEntry.id) "连接中…" else "连接",
+                        onClick = { connectMcp(secretEntry, mcpAuthSecret) },
+                        enabled = mcpAddingId == null && mcpAuthSecret.isNotBlank(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+        }
+    }
+
+    val detailEntry = mcpDetailEntry
+    if (detailEntry != null) {
+        GlassDialog(
+            show = true,
+            backdrop = currentGlassOverlayBackdrop(),
+            title = detailEntry.displayName(context),
+            onDismissRequest = { mcpDetailEntry = null },
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = detailEntry.displayDescription(context).ifBlank { "暂无简介" },
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "分类：${detailEntry.displayCategory(context)} · 授权：${mcpAuthLabel(detailEntry.auth)}",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                if (detailEntry.endpoint.isNotBlank()) {
+                    Text(
+                        text = "端点：${detailEntry.endpoint}",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                if (detailEntry.hint.isNotBlank()) {
+                    Text(
+                        text = detailEntry.hint,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                if (detailEntry.auth == McpConnectorAuth.OAUTH ||
+                    detailEntry.auth == McpConnectorAuth.HEADERS ||
+                    detailEntry.auth == McpConnectorAuth.COMMAND ||
+                    detailEntry.auth == McpConnectorAuth.CLOUD_DRIVE
+                ) {
+                    Text(
+                        text = "该服务需要${mcpAuthLabel(detailEntry.auth)}，请前往 MCP 服务器页的连接器目录完成配置。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        text = "关闭",
+                        onClick = { mcpDetailEntry = null },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun MarketSourceSheet(
     show: Boolean,
+    title: String,
     sources: List<PluginMarketSource>,
     selectedId: String,
     onSelect: (PluginMarketSource) -> Unit,
-    onAddSource: () -> Unit,
+    onAddSource: (() -> Unit)?,
     onDismissRequest: () -> Unit,
 ) {
     GlassBottomSheet(
         show = show,
         backdrop = currentGlassOverlayBackdrop(),
         progressiveBlur = false,
-        title = "索引源选择",
+        title = title,
         onDismissRequest = onDismissRequest,
         insideMargin = DpSize(0.dp, 0.dp),
     ) { _ ->
@@ -1060,36 +1614,38 @@ private fun MarketSourceSheet(
                     }
                 }
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = MiuixTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onAddSource)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (onAddSource != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh,
                 ) {
-                    Text(
-                        text = "+",
-                        style = MiuixTheme.textStyles.title2,
-                        color = MiuixTheme.colorScheme.onSurface,
-                        modifier = Modifier.width(30.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onAddSource)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = "添加索引源",
-                            style = MiuixTheme.textStyles.title4,
-                            fontWeight = FontWeight.SemiBold,
+                            text = "+",
+                            style = MiuixTheme.textStyles.title2,
                             color = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.width(30.dp),
                         )
-                        Text(
-                            text = "使用其他 DSH 格式插件市场索引",
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "添加索引源",
+                                style = MiuixTheme.textStyles.title4,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "使用其他 DSH 格式插件市场索引",
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
                     }
                 }
             }
@@ -1155,6 +1711,90 @@ private fun AddIndexSourceSheet(
                     .height(50.dp),
             )
         }
+    }
+}
+
+internal enum class MarketKind(val key: String, val label: String) {
+    PLUGIN("plugin", "插件"),
+    SKILL("skill", "Skill"),
+    MCP("mcp", "MCP"),
+}
+
+private fun skillScenarioLabel(scenario: String): String = when (scenario) {
+    "general" -> "通用"
+    "coding" -> "编程"
+    "writing" -> "写作"
+    "translation" -> "翻译"
+    "study" -> "学习"
+    "phone" -> "手机"
+    "productivity" -> "效率"
+    "roleplay" -> "角色扮演"
+    else -> "其他"
+}
+
+private fun mcpCategoryLabel(category: McpConnectorCategory): String = when (category) {
+    McpConnectorCategory.OFFICE -> "办公"
+    McpConnectorCategory.EMAIL -> "邮箱"
+    McpConnectorCategory.DEV -> "开发"
+    McpConnectorCategory.DATA -> "数据"
+    McpConnectorCategory.COLLAB -> "协作"
+    McpConnectorCategory.DESIGN -> "设计"
+    McpConnectorCategory.COMMERCE -> "电商"
+    McpConnectorCategory.CLOUD -> "云盘"
+    McpConnectorCategory.BOT -> "机器人"
+    McpConnectorCategory.LOCAL -> "本地"
+}
+
+private fun mcpAuthLabel(auth: McpConnectorAuth): String = when (auth) {
+    McpConnectorAuth.OAUTH -> "网页授权"
+    McpConnectorAuth.HEADERS -> "请求头令牌"
+    McpConnectorAuth.BEARER -> "访问令牌"
+    McpConnectorAuth.URL_KEY -> "URL 密钥"
+    McpConnectorAuth.PUBLIC -> "公开服务"
+    McpConnectorAuth.COMMAND -> "本机命令"
+    McpConnectorAuth.CLOUD_DRIVE -> "云盘登录"
+    McpConnectorAuth.MANUAL -> "手动配置"
+    McpConnectorAuth.CUSTOM -> "自定义"
+}
+
+@Composable
+private fun MarketLoadingHint(text: String) {
+    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+@Composable
+private fun MarketWarningText(text: String) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote2,
+        color = Color(0xFFC75B00),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun MarketErrorBlock(text: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        TextButton(
+            text = "重试",
+            onClick = onRetry,
+            colors = ButtonDefaults.textButtonColorsPrimary(),
+        )
     }
 }
 

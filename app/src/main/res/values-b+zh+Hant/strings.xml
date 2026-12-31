@@ -3694,8 +3694,8 @@
   <string name="plugins_simple_subtitle">安裝、啟用與管理外掛，都在這一個頁面</string>
   <string name="plugins_simple_installed">已安裝外掛</string>
   <string name="plugins_simple_empty_title">還沒有安裝外掛</string>
-  <string name="plugins_simple_empty_summary">去外掛市集逛逛，或從本機檔案安裝。</string>
-  <string name="plugins_simple_open_market">外掛市集</string>
+  <string name="plugins_simple_empty_summary">去市場逛逛，或從本機檔案安裝。</string>
+  <string name="plugins_simple_open_market">市場</string>
   <string name="plugins_simple_local_install">從檔案安裝</string>
   <string name="plugins_simple_advanced">進階與診斷</string>
   <string name="plugins_simple_advanced_summary">內建外掛、安全模式、外掛來源、匯入與日誌</string>
@@ -3708,12 +3708,12 @@
   <string name="plugins_simple_manage_title">外掛詳情</string>
   <string name="plugins_simple_enable">已啟用</string>
   <string name="plugins_simple_disable">已停用</string>
-  <string name="plugins_market_title">外掛市集</string>
+  <string name="plugins_market_title">市場</string>
   <string name="plugins_no_backup_mirrors">未設定備用鏡像</string>
   <string name="plugins_no_enabled_sources">尚未啟用外掛源</string>
   <string name="plugins_no_summary">未提供摘要</string>
   <string name="plugins_not_loaded">未載入</string>
-  <string name="plugins_open_market">開啟外掛市集</string>
+  <string name="plugins_open_market">開啟市場</string>
   <string name="plugins_open_runtimes">開啟 %1$s 執行階段</string>
   <string name="plugins_publisher_id">發佈者 ID</string>
   <string name="plugins_publisher_key_required">發佈者與金鑰 ID 不可為空</string>
@@ -4012,4 +4012,9 @@
   <string name="agent_invite_super_done">已交給「%1$s」以 Super Agent 模式統籌</string>
   <string name="attachment_agent_invite_summary">邀請角色加入團隊，或交給 Super Agent 統籌</string>
   <string name="agent_team_super_status_stopped">已關閉</string>
+  <string name="thinking_translation_loading">正在翻譯思考內容…</string>
+  <string name="thinking_translation_auto">已自動翻譯</string>
+  <string name="thinking_translation_show_original">查看原文</string>
+  <string name="thinking_translation_show_translation">查看譯文</string>
+  <string name="thinking_translation_failed">翻譯失敗 · 重試</string>
 </resources>

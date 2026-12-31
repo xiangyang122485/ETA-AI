@@ -3471,7 +3471,7 @@
   <string name="plugins_simple_installed">Installed plugins</string>
   <string name="plugins_simple_empty_title">No plugins installed yet</string>
   <string name="plugins_simple_empty_summary">Browse the market or install a local plugin package.</string>
-  <string name="plugins_simple_open_market">Plugin market</string>
+  <string name="plugins_simple_open_market">Market</string>
   <string name="plugins_simple_local_install">Install from file</string>
   <string name="plugins_simple_advanced">Advanced &amp; diagnostics</string>
   <string name="plugins_simple_advanced_summary">Built-in plugins, security mode, plugin sources, import and logs</string>
@@ -3484,7 +3484,7 @@
   <string name="plugins_simple_manage_title">Plugin details</string>
   <string name="plugins_simple_enable">Enabled</string>
   <string name="plugins_simple_disable">Disabled</string>
-  <string name="plugins_market_title">插件市场</string>
+  <string name="plugins_market_title">市场</string>
   <string name="plugins_manage_sources_title">管理插件源</string>
   <string name="plugins_manage_sources_summary">插件源提供插件目录；镜像用于提高可用性，发布者信任单独管理。</string>
   <string name="plugins_browse_source">浏览 %1$s</string>
@@ -3532,7 +3532,7 @@
   <string name="plugins_edit_composition">编辑组合配置</string>
   <string name="plugins_edit_composition_summary">多实例声明、配置和依赖绑定；重启后生效</string>
   <string name="plugins_downloads">插件下载</string>
-  <string name="plugins_open_market">打开插件市场</string>
+  <string name="plugins_open_market">打开市场</string>
   <string name="plugins_browse_install">浏览、搜索并安装插件</string>
   <string name="plugins_unreadable_packages">无法读取的已安装包</string>
   <string name="plugins_unreadable_summary">已安装归档已固定校验值但无法加载；请显式移除</string>
@@ -4073,4 +4073,9 @@
   <string name="agent_invite_super_done">“%1$s” now orchestrates in Super Agent mode</string>
   <string name="attachment_agent_invite_summary">Invite a role to the team or hand it to Super Agent</string>
   <string name="agent_team_super_status_stopped">Stopped</string>
+  <string name="thinking_translation_loading">Translating reasoning…</string>
+  <string name="thinking_translation_auto">Auto-translated</string>
+  <string name="thinking_translation_show_original">Show original</string>
+  <string name="thinking_translation_show_translation">Show translation</string>
+  <string name="thinking_translation_failed">Translation failed · Retry</string>
 </resources>

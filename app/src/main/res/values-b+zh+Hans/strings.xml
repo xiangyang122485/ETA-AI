@@ -3447,8 +3447,8 @@
   <string name="plugins_simple_subtitle">安装、启用与管理插件，都在这一个页面</string>
   <string name="plugins_simple_installed">已安装插件</string>
   <string name="plugins_simple_empty_title">还没有安装插件</string>
-  <string name="plugins_simple_empty_summary">去插件市场逛逛，或从本地文件安装。</string>
-  <string name="plugins_simple_open_market">插件市场</string>
+  <string name="plugins_simple_empty_summary">去市场逛逛，或从本地文件安装。</string>
+  <string name="plugins_simple_open_market">市场</string>
   <string name="plugins_simple_local_install">从文件安装</string>
   <string name="plugins_simple_advanced">高级与诊断</string>
   <string name="plugins_simple_advanced_summary">内置插件、安全模式、插件源、导入与日志</string>
@@ -3461,7 +3461,7 @@
   <string name="plugins_simple_manage_title">插件详情</string>
   <string name="plugins_simple_enable">已启用</string>
   <string name="plugins_simple_disable">已停用</string>
-  <string name="plugins_market_title">插件市场</string>
+  <string name="plugins_market_title">市场</string>
   <string name="plugins_manage_sources_title">管理插件源</string>
   <string name="plugins_manage_sources_summary">插件源提供插件目录；镜像用于提高可用性，发布者信任单独管理。</string>
   <string name="plugins_browse_source">浏览 %1$s</string>
@@ -3504,7 +3504,7 @@
   <string name="plugins_edit_composition">编辑组合配置</string>
   <string name="plugins_edit_composition_summary">多实例声明、配置和依赖绑定；重启后生效</string>
   <string name="plugins_downloads">插件下载</string>
-  <string name="plugins_open_market">打开插件市场</string>
+  <string name="plugins_open_market">打开市场</string>
   <string name="plugins_browse_install">浏览、搜索并安装插件</string>
   <string name="plugins_unreadable_packages">无法读取的已安装包</string>
   <string name="plugins_unreadable_summary">已安装归档已固定校验值但无法加载；请显式移除</string>
@@ -4045,4 +4045,9 @@
   <string name="agent_invite_super_done">已交给「%1$s」以 Super Agent 模式统筹</string>
   <string name="attachment_agent_invite_summary">邀请角色加入团队，或交给 Super Agent 统筹</string>
   <string name="agent_team_super_status_stopped">已关闭</string>
+  <string name="thinking_translation_loading">正在翻译思考内容…</string>
+  <string name="thinking_translation_auto">已自动翻译</string>
+  <string name="thinking_translation_show_original">查看原文</string>
+  <string name="thinking_translation_show_translation">查看译文</string>
+  <string name="thinking_translation_failed">翻译失败 · 重试</string>
 </resources>
