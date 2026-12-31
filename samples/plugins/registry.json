@@ -11,11 +11,11 @@
     {
       "pluginId": "eta.pollinations.image",
       "name": "免费生图",
-      "version": "1.0.2",
-      "archiveDigest": "c699733f7b98eb201b7dd6002626829a930dc5734591bc2c2ace34450541e655",
+      "version": "1.0.3",
+      "archiveDigest": "9566d8a48b773e41bc01c3d2a5a702586c3dfd0868e6e1c360fa486583b61eb1",
       "source": {
         "kind": "remote",
-        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/fbba95f/samples/plugins/eta-pollinations-image.etap",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/3201992/samples/plugins/eta-pollinations-image.etap",
         "publisher": "Eta Samples"
       },
       "summary": "免 Key 生成图片：为聊天提供 Pollinations 绘图工具、Skill 和可选 API Key 配置。",

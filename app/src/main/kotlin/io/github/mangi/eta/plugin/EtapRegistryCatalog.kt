@@ -248,10 +248,10 @@ object EtapRegistryCatalogParser {
         val array = item.optJSONArray(key) ?: throw EtapRegistryCatalogException("REGISTRY_FIELD_INVALID:$path.$key")
         requireCatalog(array.length() <= maxItems, "REGISTRY_FIELD_INVALID:$path.$key")
         val result = (0 until array.length()).map { index ->
-            val value = array.opt(index)
-            requireCatalog(value is String && value.isNotBlank() && value.length <= maxLength,
+            val rawValue = array.opt(index)
+            requireCatalog(rawValue is String && rawValue.isNotBlank() && rawValue.length <= maxLength,
                 "REGISTRY_FIELD_INVALID:$path.$key")
-            value.trim()
+            (rawValue as String).trim()
         }
         requireCatalog(result.distinct().size == result.size, "REGISTRY_FIELD_INVALID:$path.$key")
         return result

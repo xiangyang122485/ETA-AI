@@ -262,7 +262,7 @@ class EtapMarketplaceRemoteClient(
     suspend fun fetchArchive(candidate: EtapRegistryCandidate): ByteArray {
         val source = candidate.effectiveArchiveSource
         val archive = when (source.kind) {
-            "remote" -> fetchRemoteEtapArchive(source.reference)
+            "remote" -> fetchRemoteEtapArchive(source.reference, expectedDigest = candidate.archiveDigest)
             "npm" -> fetchNpmArchive(EtapNpmPackageReference.parse(source.reference))
             else -> throw EtapMarketplaceDownloadException("REGISTRY_ARCHIVE_SOURCE_INVALID")
         }
@@ -273,10 +273,34 @@ class EtapMarketplaceRemoteClient(
         return archive
     }
 
-    suspend fun fetchRemoteEtapArchive(reference: String): ByteArray {
+    suspend fun fetchRemoteEtapArchive(reference: String, expectedDigest: String? = null): ByteArray {
         val source = EtapRegistrySource("remote", reference, "direct-source")
         requireRemote(source)
-        return normalizeArchive(fetchBytes(reference, maxArchiveBytes))
+        if (expectedDigest.isNullOrBlank()) {
+            return normalizeArchive(fetchBytes(reference, maxArchiveBytes))
+        }
+        // 摘要针对目录声明的最终 .etap 归档。先按摘要挑选原始下载内容，镜像返回 HTML 或缓存旧包时
+        // 继续尝试下一个镜像，避免把错误页面送进容器解包而误报 ETAP_CONTAINER_ENTRY_REQUIRED。
+        val candidates = if (GitHubDownloadMirror.isEnabled()) {
+            GitHubDownloadMirror.urlCandidates(reference)
+        } else {
+            listOf(reference)
+        }
+        var lastFailure: Throwable? = null
+        for (url in candidates) {
+            try {
+                val raw = fetchSingleBytes(url, maxArchiveBytes)
+                if (sha256(raw) != expectedDigest) {
+                    lastFailure = EtapMarketplaceDownloadException("REGISTRY_ARCHIVE_DIGEST_MISMATCH")
+                    continue
+                }
+                return raw
+            } catch (failure: Throwable) {
+                if (failure is CancellationException) throw failure
+                lastFailure = failure
+            }
+        }
+        throw lastFailure ?: EtapMarketplaceDownloadException("REGISTRY_ARCHIVE_DIGEST_MISMATCH")
     }
 
     suspend fun fetchNpmEtapArchive(reference: String): ByteArray =

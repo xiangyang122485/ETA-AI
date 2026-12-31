@@ -1,8 +1,8 @@
 {
   "manifest": {
     "id": "eta.pollinations.image",
-    "name": "Pollinations Image Generator",
-    "version": "1.0.2",
+    "name": "免费生图",
+    "version": "1.0.3",
     "runtime": "V8",
     "defaultEnabled": false,
     "essential": false,
