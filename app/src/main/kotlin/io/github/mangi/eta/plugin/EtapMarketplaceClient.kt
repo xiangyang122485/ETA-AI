@@ -505,6 +505,11 @@ class EtapMarketplaceRemoteClient(
     }
 
     private fun extractEtapFromTarGzip(bytes: ByteArray, entryPath: String): ByteArray {
+        // 索引里的 entry 是 npm 包内相对路径（如 eta.etap），而 npm tarball 顶层统一带 package/ 前缀。
+        val expectedNames = buildSet {
+            add(entryPath)
+            if (!entryPath.startsWith("package/")) add("package/$entryPath")
+        }
         var found: ByteArray? = null
         GZIPInputStream(ByteArrayInputStream(bytes)).use { input ->
             val header = ByteArray(512)
@@ -518,7 +523,7 @@ class EtapMarketplaceRemoteClient(
                 require(metadataHeader || type == '\u0000' || type == '0' || type == '5') { "ETAP_NPM_ENTRY_INVALID" }
                 require(size in 0..(DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)) { "ETAP_NPM_TARBALL_TOO_LARGE" }
                 require(type != '5' || size == 0L) { "ETAP_NPM_ENTRY_INVALID" }
-                val data = if ((type == '\u0000' || type == '0') && name == entryPath) readExact(input, size.toInt()) else null
+                val data = if ((type == '\u0000' || type == '0') && name in expectedNames) readExact(input, size.toInt()) else null
                 if (data != null) {
                     require(found == null) { "ETAP_NPM_ENTRY_DUPLICATE" }
                     found = data
