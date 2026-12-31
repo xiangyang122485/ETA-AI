@@ -10,7 +10,11 @@ internal interface NativeV8Host {
 }
 
 internal object NativeV8Bridge {
-    private val loaded: Boolean = runCatching { System.loadLibrary("eta_v8") }.isSuccess
+    private val loadError: String? = runCatching { System.loadLibrary("eta_v8") }.exceptionOrNull()?.let { error ->
+        val firstLine = error.message.orEmpty().lineSequence().firstOrNull().orEmpty().trim()
+        if (firstLine.isEmpty()) error.javaClass.simpleName else "${error.javaClass.simpleName}: $firstLine"
+    }
+    private val loaded: Boolean = loadError == null
     val isAvailable: Boolean get() = loaded
 
     private external fun nativeExecute(
@@ -30,7 +34,10 @@ internal object NativeV8Bridge {
         source: String,
         host: NativeV8Host,
     ): String {
-        if (!loaded) throw PluginException("V8_NATIVE_UNAVAILABLE", "native V8 library is unavailable")
+        if (!loaded) {
+            val detail = loadError?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            throw PluginException("V8_NATIVE_UNAVAILABLE", "native V8 library is unavailable$detail")
+        }
         return nativeExecute(contextKey, bootstrap, scriptName, source, host)
     }
 

@@ -392,5 +392,34 @@ pub extern "system" fn Java_io_github_mangi_eta_plugin_NativeV8Bridge_nativeDisp
     HOST.with(|slot| *slot.borrow_mut() = None);
 }
 
+/// Android 17（API 37）的 libc 已不再导出 `__clear_cache`，而 V8 的 arm64 静态库仍引用该符号。
+/// 在本地提供该符号，按 ARM64 要求执行数据缓存清理与指令缓存失效，避免 `dlopen` 失败。
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub unsafe extern "C" fn __clear_cache(begin: *mut u8, end: *mut u8) {
+    use std::arch::asm;
+    let start = begin as usize;
+    let stop = end as usize;
+    if start >= stop {
+        return;
+    }
+    let ctr: u64;
+    asm!("mrs {}, ctr_el0", out(reg) ctr, options(nostack, preserves_flags));
+    let dcache_line = 4usize << ((ctr >> 16) & 0xf);
+    let icache_line = 4usize << (ctr & 0xf);
+    let mut addr = start & !(dcache_line - 1);
+    while addr < stop {
+        asm!("dc cvau, {}", in(reg) addr, options(nostack, preserves_flags));
+        addr += dcache_line;
+    }
+    asm!("dsb ish", options(nostack, preserves_flags));
+    let mut addr = start & !(icache_line - 1);
+    while addr < stop {
+        asm!("ic ivau, {}", in(reg) addr, options(nostack, preserves_flags));
+        addr += icache_line;
+    }
+    asm!("dsb ish", "isb", options(nostack, preserves_flags));
+}
+
 #[allow(dead_code)]
 fn _keep_types(_: *const c_void, _: JClass) {}
