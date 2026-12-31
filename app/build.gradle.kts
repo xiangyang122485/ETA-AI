@@ -50,7 +50,7 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2026120338
+        versionCode = 2026120339
         versionName = "4.0.0.r1"
 
         ndk {
@@ -270,7 +270,6 @@ dependencies {
 
     // androidx.webkit：document-start 脚本，让浏览器钩子在页面脚本之前就位。
     implementation(libs.androidx.webkit)
-    implementation(libs.j2v8)
 
     // Kotlinx Serialization：Provider 设置与运行时配置 JSON
     implementation(libs.kotlinx.serialization.json)

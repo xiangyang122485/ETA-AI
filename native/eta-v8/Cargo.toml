@@ -1,0 +1,20 @@
+[package]
+name = "eta-v8"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0"
+
+[lib]
+name = "eta_v8"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21.1"
+v8 = "152.2.0"
+
+[profile.release]
+opt-level = "s"
+lto = false
+strip = "symbols"
+codegen-units = 4
+panic = "unwind"

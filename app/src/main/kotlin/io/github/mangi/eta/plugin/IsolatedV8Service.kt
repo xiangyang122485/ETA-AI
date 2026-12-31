@@ -13,13 +13,6 @@ import android.os.Messenger
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.RemoteException
-import com.eclipsesource.v8.JavaCallback
-import com.eclipsesource.v8.V8
-import com.eclipsesource.v8.V8Array
-import com.eclipsesource.v8.V8ArrayBuffer
-import com.eclipsesource.v8.V8Object
-import com.eclipsesource.v8.V8TypedArray
-import com.eclipsesource.v8.utils.V8ObjectUtils
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.kernel.EtaHostRpc
 import java.io.ByteArrayOutputStream
@@ -67,14 +60,13 @@ internal object IsolatedV8Protocol {
     const val HOST_CALL_METHOD = "host_call_method"
     const val HOST_CALL_PAYLOAD = "host_call_payload"
     const val HOST_CALL_RESULT_JSON = "host_call_result_json"
+    const val PLUGIN_ID = "plugin_id"
 
     const val EXECUTION_LIMIT_MS = 30_000L
     /** 隔离进程空闲回收时间；与 Operit2 的按需 worker 策略对齐，活跃期保持热 isolate，空闲后释放。 */
     const val PROCESS_RETIRE_MS = 45_000L
     /** 客户端空闲连接回收时间，必须早于服务端兜底回收，避免回收后系统又拉起绑定。 */
     const val WORKER_IDLE_MS = 30_000L
-    /** 同一热 isolate 连续成功服务多少次后主动换新，避免长期运行积累的堆与全局污染。 */
-    const val GUEST_RUNTIME_RECYCLE_CALLS = 64
     const val HOST_CALL_TIMEOUT_MS = 15_000L
     const val TTS_ACK_TIMEOUT_MS = 15_000L
     const val MAX_HOST_CALLS_PER_EXECUTION = 32
@@ -108,11 +100,13 @@ internal class IsolatedV8Service : Service() {
     private val activeTts = AtomicReference<TtsServiceStream?>()
     private val endpoint by lazy { Messenger(IncomingHandler()) }
 
-    // 以下字段只在单线程 worker 上读写：一个隔离进程内共享一个热 V8 Isolate，
-    // 每次执行前重建 prelude、模块和 args，并清掉上一次执行往 globalThis 留下的键。
-    private var guestRuntime: V8? = null
-    private var guestBaselineKeys: Set<String>? = null
-    private var guestExecutions = 0
+    private val nativeHost = object : NativeV8Host {
+        override fun hostCall(method: String, payload: String): String =
+            activeHostBridge.get()?.call(method, payload)
+                ?: throw IllegalStateException("HOST_CALL_UNAVAILABLE")
+
+        override fun emitPcm(pcm: ByteArray) = emitTtsPcm(pcm)
+    }
 
     private class HostCallBridge(private val replyTo: Messenger) {
         private val pending = ConcurrentHashMap<String, CountDownLatch>()
@@ -237,6 +231,8 @@ internal class IsolatedV8Service : Service() {
             val resultFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.RESULT_FD)
             val modulesFd = data.parcelable<ParcelFileDescriptor>(IsolatedV8Protocol.MODULES_FD)
             val arguments = data.getString(IsolatedV8Protocol.ARGUMENTS).orEmpty()
+            val rawPluginId = data.getString(IsolatedV8Protocol.PLUGIN_ID).orEmpty()
+            val pluginId = rawPluginId.takeIf { Regex("^[a-z0-9][a-z0-9._-]{1,63}$").matches(it) } ?: "anonymous"
             if (scriptFd == null || resultFd == null) {
                 closeQuietly(modulesFd)
                 closeQuietly(resultFd)
@@ -274,7 +270,7 @@ internal class IsolatedV8Service : Service() {
                     return@execute
                 }
                 val response = runCatching {
-                    evaluate(String(script, Charsets.UTF_8), arguments, hostBridge, modules)
+                    evaluate(String(script, Charsets.UTF_8), arguments, pluginId, modules)
                 }
                 val value = response.getOrNull()
                 val encoded = value?.takeIf { it.toByteArray(Charsets.UTF_8).size <= IsolatedV8Protocol.MAX_RESULT_BYTES }
@@ -401,52 +397,23 @@ internal class IsolatedV8Service : Service() {
 
     private fun evaluateTts(script: String, arguments: String, stream: TtsServiceStream) {
         if (activeTts.get() !== stream) throw IllegalStateException("TTS_STREAM_UNAVAILABLE")
-        val runtime = ensureGuestRuntime()
-        try {
-            prepareTtsRuntime(runtime, arguments)
-            runtime.executeScript("(function(){ eval(" + JSONObject.quote(script) + "); })()")
-            if (stream.cancelled.get()) throw IllegalStateException("TTS_STREAM_CANCELLED")
-            markGuestSuccess()
-        } catch (failure: Throwable) {
-            recycleGuestRuntime()
-            throw failure
-        }
+        val contextKey = "tts:${stream.owner}"
+        val setup = "if (typeof __etaAsyncReset === 'function') __etaAsyncReset(); " +
+            "var args = JSON.parse(" + JSONObject.quote(arguments) + ");"
+        NativeV8Bridge.execute(contextKey, "", "tts-setup", setup, nativeHost)
+        NativeV8Bridge.execute(
+            contextKey,
+            "",
+            "tts.js",
+            "(function(){ eval(" + JSONObject.quote(script) + "); })()",
+            nativeHost,
+        )
+        if (stream.cancelled.get()) throw IllegalStateException("TTS_STREAM_CANCELLED")
     }
 
-    private fun ensureGuestRuntime(): V8 {
-        guestRuntime?.let { return it }
-        V8.setFlags("--max-old-space-size=${IsolatedV8Protocol.HEAP_LIMIT_MB}")
-        val runtime = V8.createV8Runtime()
-        runtime.registerJavaMethod(JavaCallback { _, parameters ->
-            handleHostCall(parameters.get(0), parameters.get(1))
-        }, "hostCall")
-        runtime.registerJavaMethod(JavaCallback { _, parameters ->
-            emitTtsPcm(parameters.get(0))
-        }, "emitPcm")
-        guestRuntime = runtime
-        guestBaselineKeys = null
-        guestExecutions = 0
-        return runtime
-    }
-
-    private fun handleHostCall(rawMethod: Any?, rawPayload: Any?): String {
-        val method = rawMethod as? String
-            ?: throw IllegalArgumentException("HOST_CALL_METHOD_MUST_BE_STRING")
-        val payload = when (rawPayload) {
-            null -> "{}"
-            is String -> rawPayload
-            is V8Object -> jsonFromV8(rawPayload)
-            else -> rawPayload.toString()
-        }
-        return activeHostBridge.get()?.call(method, payload)
-            ?: throw IllegalStateException("HOST_CALL_UNAVAILABLE")
-    }
-
-    private fun emitTtsPcm(rawValue: Any?): Any? {
+    private fun emitTtsPcm(pcm: ByteArray) {
         val stream = activeTts.get() ?: throw IllegalStateException("TTS_STREAM_UNAVAILABLE")
         if (stream.cancelled.get()) throw IllegalStateException("TTS_STREAM_CANCELLED")
-        val pcm = pcmBytes(rawValue)
-            ?: throw IllegalArgumentException("TTS_PCM_MUST_BE_UINT8_ARRAY")
         if (pcm.isEmpty() || pcm.size > EtapTtsStreamProtocol.MAX_CHUNK_BYTES || pcm.size % 2 != 0) {
             throw IllegalArgumentException("TTS_PCM_CHUNK_SIZE_OR_ALIGNMENT_INVALID")
         }
@@ -467,106 +434,9 @@ internal class IsolatedV8Service : Service() {
             if (!latch.await(IsolatedV8Protocol.TTS_ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS) ||
                 stream.cancelled.get()
             ) throw IllegalStateException("TTS_PCM_ACK_TIMEOUT_OR_CANCELLED")
-            return null
         } finally {
             stream.pending.compareAndSet(pending, null)
         }
-    }
-
-    private fun captureGlobalKeys(runtime: V8): Set<String> {
-        val array = runtime.executeArrayScript("Object.getOwnPropertyNames(globalThis)")
-        return try {
-            val keys = LinkedHashSet<String>()
-            for (index in 0 until array.length()) {
-                val key = array.getString(index)
-                if (!key.isNullOrEmpty()) keys.add(key)
-            }
-            keys.add("hostCall")
-            keys.add("emitPcm")
-            keys
-        } finally {
-            runCatching { array.close() }
-        }
-    }
-
-    /** 清掉上一次插件执行留在 globalThis 上的属性，保留标准全局与宿主桥接函数。 */
-    private fun scrubGuestGlobals(runtime: V8, baseline: Set<String>) {
-        if (baseline.isEmpty()) return
-        val keep = buildString {
-            append("(function(){var keep=Object.create(null);")
-            baseline.forEach { key -> append("keep[").append(JSONObject.quote(key)).append("]=true;") }
-            append("Object.getOwnPropertyNames(globalThis).forEach(function(k){")
-            append("if(!keep[k]){try{delete globalThis[k]}catch(e){}}});})()")
-        }
-        runtime.executeScript(keep)
-    }
-
-    private fun prepareGuestRuntime(runtime: V8, arguments: String, modules: Map<String, String>) {
-        val baseline = guestBaselineKeys
-        if (baseline != null) scrubGuestGlobals(runtime, baseline)
-        runtime.executeScript(V8NodeCompat.PRELUDE)
-        if (guestBaselineKeys == null) {
-            guestBaselineKeys = captureGlobalKeys(runtime)
-        }
-        val modulesJson = JSONObject().apply {
-            modules.forEach { (path, source) -> put(path, source) }
-        }.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-        runtime.executeScript("__etaAsyncReset();")
-        runtime.executeScript("__etaSetModules(" + modulesJson + ");")
-        runtime.executeScript("var args = JSON.parse(" + JSONObject.quote(arguments) + ");")
-    }
-
-    private fun prepareTtsRuntime(runtime: V8, arguments: String) {
-        val baseline = guestBaselineKeys
-        if (baseline != null) scrubGuestGlobals(runtime, baseline)
-        else guestBaselineKeys = captureGlobalKeys(runtime)
-        runtime.executeScript("if (typeof __etaAsyncReset === 'function') __etaAsyncReset();")
-        runtime.executeScript("var args = JSON.parse(" + JSONObject.quote(arguments) + ");")
-    }
-
-    private fun markGuestSuccess() {
-        guestExecutions++
-        val runtime = guestRuntime ?: return
-        if (guestExecutions >= IsolatedV8Protocol.GUEST_RUNTIME_RECYCLE_CALLS) {
-            recycleGuestRuntime()
-        } else if (guestExecutions % 16 == 0) {
-            runCatching { runtime.lowMemoryNotification() }
-        }
-    }
-
-    private fun recycleGuestRuntime() {
-        val runtime = guestRuntime
-        guestRuntime = null
-        guestBaselineKeys = null
-        guestExecutions = 0
-        if (runtime != null) runCatching { runtime.close() }
-    }
-
-    private fun pcmBytes(value: Any?): ByteArray? = when (value) {
-        is ByteArray -> value
-        is V8TypedArray -> {
-            val buffer = value.getBuffer()
-            try {
-                val all = ByteArray(buffer.limit())
-                buffer.get(all)
-                val offset = runCatching { value.getInteger("byteOffset") }.getOrDefault(0)
-                val length = value.length()
-                if (offset >= 0 && length >= 0 && offset + length <= all.size) {
-                    all.copyOfRange(offset, offset + length)
-                } else {
-                    all
-                }
-            } finally {
-                runCatching { buffer.close() }
-            }
-        }
-        is V8ArrayBuffer -> {
-            val bytes = ByteArray(value.limit())
-            value.get(bytes)
-            bytes
-        }
-        is V8Array -> ByteArray(value.length()) { index -> value.getInteger(index).toByte() }
-        else -> null
     }
 
     private fun parseModules(bytes: ByteArray?): Map<String, String>? {
@@ -587,31 +457,28 @@ internal class IsolatedV8Service : Service() {
     private fun evaluate(
         script: String,
         arguments: String,
-        hostBridge: HostCallBridge?,
+        pluginId: String,
         modules: Map<String, String> = emptyMap(),
     ): String {
-        val runtime = ensureGuestRuntime()
-        try {
-            prepareGuestRuntime(runtime, arguments, modules)
-            val encoded = runtime.executeScript(V8NodeCompat.wrapScript(script))
-            val result = if (encoded == IsolatedV8Protocol.ASYNC_PENDING_SENTINEL) {
-                awaitAsyncResult(runtime)
-            } else {
-                when (encoded) {
-                    null -> "null"
-                    is String -> encoded.ifBlank { "null" }
-                    else -> JSONObject.quote(encoded.toString())
-                }
-            }
-            markGuestSuccess()
-            return result
-        } catch (failure: Throwable) {
-            recycleGuestRuntime()
-            throw failure
-        }
+        val contextKey = "plugin:$pluginId"
+        val modulesJson = JSONObject().apply {
+            modules.forEach { (path, source) -> put(path, source) }
+        }.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+        val setup = "__etaAsyncReset(); __etaSetModules(" + modulesJson + "); " +
+            "var args = JSON.parse(" + JSONObject.quote(arguments) + ");"
+        NativeV8Bridge.execute(contextKey, V8NodeCompat.PRELUDE, "eta-setup", setup, nativeHost)
+        val encoded = NativeV8Bridge.execute(
+            contextKey,
+            "",
+            "plugin.js",
+            V8NodeCompat.wrapScript(script),
+            nativeHost,
+        )
+        if (encoded == IsolatedV8Protocol.ASYNC_PENDING_SENTINEL) return awaitAsyncResult(contextKey)
+        return if (encoded.isBlank()) "null" else encoded
     }
 
-    private fun awaitAsyncResult(runtime: V8): String {
+    private fun awaitAsyncResult(contextKey: String): String {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(IsolatedV8Protocol.ASYNC_PUMP_BUDGET_MS)
         var idle = 0
         var steps = 0
@@ -619,7 +486,7 @@ internal class IsolatedV8Service : Service() {
             if (System.nanoTime() >= deadline || steps++ >= IsolatedV8Protocol.MAX_ASYNC_STEPS) {
                 throw PluginException("ASYNC_TIMEOUT", "ASYNC_TIMEOUT: async plugin exceeded its execution budget")
             }
-            val raw = runtime.executeScript("__etaAsyncStep()")
+            val raw = NativeV8Bridge.execute(contextKey, "", "eta-async-step", "__etaAsyncStep()", nativeHost)
             val step = raw as? String
                 ?: throw PluginException("ASYNC_UNSETTLED", "ASYNC_UNSETTLED: async pump returned an invalid state")
             when {
@@ -639,19 +506,14 @@ internal class IsolatedV8Service : Service() {
         }
     }
 
-    private fun jsonFromV8(value: V8Object): String {
-        return try {
-            JSONObject.wrap(V8ObjectUtils.toMap(value)).toString()
-        } finally {
-            runCatching { value.close() }
-        }
-    }
-
     private fun normalizeError(failure: Throwable?): String {
         val message = generateSequence(failure) { it.cause }
             .mapNotNull { it.message }
             .joinToString(" ")
-        return KNOWN_ERRORS.firstOrNull { message.contains(it) } ?: failure?.javaClass?.simpleName ?: "PLUGIN_EXECUTION_FAILED"
+        return KNOWN_ERRORS.firstOrNull { message.contains(it) }
+            ?: failure?.message?.trim()?.lineSequence()?.firstOrNull()?.take(180)?.takeIf { it.isNotBlank() }
+            ?: failure?.javaClass?.simpleName
+            ?: "PLUGIN_EXECUTION_FAILED"
     }
 
     private fun readBounded(fd: ParcelFileDescriptor, limit: Int): ByteArray {
@@ -703,6 +565,9 @@ internal class IsolatedV8Service : Service() {
             "HOST_CALL_RESULT_TOO_LARGE",
             "HOST_METHOD_INVALID",
             "HOST_CALL_NO_RESPONSE",
+            "V8_NATIVE_UNAVAILABLE",
+            "V8_NATIVE_PANIC",
+            "TTS_PCM_MUST_BE_UINT8_ARRAY",
         )
     }
 }
@@ -1053,6 +918,7 @@ internal object IsolatedV8Runner {
                     putParcelable(IsolatedV8Protocol.RESULT_FD, resultFd)
                     modulesFd?.let { putParcelable(IsolatedV8Protocol.MODULES_FD, it) }
                     putString(IsolatedV8Protocol.ARGUMENTS, argumentsJson)
+                    putString(IsolatedV8Protocol.PLUGIN_ID, pluginId)
                     putBoolean(IsolatedV8Protocol.HOST_RPC_ENABLED, hostCallHandler != null)
                 }
                 try {

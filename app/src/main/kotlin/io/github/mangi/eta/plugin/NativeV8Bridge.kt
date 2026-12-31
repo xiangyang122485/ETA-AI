@@ -1,0 +1,40 @@
+package io.github.mangi.eta.plugin
+
+/**
+ * Rust/V8 JNI 桥接层：隔离进程内共享一个热 Isolate，插件按 contextKey 拥有独立 V8 Context。
+ * 脚本编译、Context 创建、全局隔离、hostCall 与 TTS emitPcm 回调都在原生层完成。
+ */
+internal interface NativeV8Host {
+    fun hostCall(method: String, payload: String): String
+    fun emitPcm(pcm: ByteArray)
+}
+
+internal object NativeV8Bridge {
+    private val loaded: Boolean = runCatching { System.loadLibrary("eta_v8") }.isSuccess
+    val isAvailable: Boolean get() = loaded
+
+    private external fun nativeExecute(
+        contextKey: String,
+        bootstrap: String,
+        scriptName: String,
+        source: String,
+        host: NativeV8Host,
+    ): String
+
+    private external fun nativeDispose()
+
+    fun execute(
+        contextKey: String,
+        bootstrap: String,
+        scriptName: String,
+        source: String,
+        host: NativeV8Host,
+    ): String {
+        if (!loaded) throw PluginException("V8_NATIVE_UNAVAILABLE", "native V8 library is unavailable")
+        return nativeExecute(contextKey, bootstrap, scriptName, source, host)
+    }
+
+    fun dispose() {
+        if (loaded) runCatching { nativeDispose() }
+    }
+}
