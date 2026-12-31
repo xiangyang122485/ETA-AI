@@ -475,6 +475,246 @@
         "publisher": "Eta DSH Ports"
       },
       "summary": "多源专业搜索：Bing、GitHub、Crossref、arXiv 与站点过滤。"
+    },
+    {
+      "pluginId": "dsh.port.drawio",
+      "name": "DSH 移植 · Draw.io 制图",
+      "version": "1.0.0",
+      "archiveDigest": "7c552fcf581920622220df4362415ae6f3ffc2b4613bd9cb11ee9d704f1b24b0",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.drawio-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "用节点/连线或 Mermaid 生成可编辑的 draw.io XML 图表，支持自动布局与主题。"
+    },
+    {
+      "pluginId": "dsh.port.safety_net",
+      "name": "DSH 移植 · 命令安全护栏",
+      "version": "1.0.0",
+      "archiveDigest": "fab8e9361206515a73bd08f939f7aa81faee7ed6c13e036759b8ed9392ae2e1c",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.safety_net-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "静态审查 Shell 命令：拦截破坏性删除、管道执行远程脚本、权限放开与敏感文件读取。"
+    },
+    {
+      "pluginId": "dsh.port.last30days",
+      "name": "DSH 移植 · 近 30 天研究",
+      "version": "1.0.0",
+      "archiveDigest": "02ebcc8559bdb5c7f153c9a5453d93be97324cea5334c831088b30c51c2abd41",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.last30days-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "近 30 天中文互联网热榜与主题研究：百度、头条、HN 热榜 + AnySearch 公开索引。"
+    },
+    {
+      "pluginId": "dsh.port.anysearch",
+      "name": "DSH 移植 · AnySearch 搜索",
+      "version": "1.0.0",
+      "archiveDigest": "7a6603c47eba52be9cbce4554a8a13dc816df70f788ec06b3ea63d0f0319c0cf",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.anysearch-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "免 Key 匿名搜索、网页正文提取与域名索引，额度耗尽时给出明确提示。"
+    },
+    {
+      "pluginId": "dsh.port.bili_scroll",
+      "name": "DSH 移植 · B 站浏览",
+      "version": "1.0.0",
+      "archiveDigest": "be7bcb3f2f7088e129b291d1325045d8d4be1aaf56ec13d03327b6c0c38eb6e9",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.bili_scroll-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "B 站视频搜索、视频信息、字幕读取与热门评论（不包含需要 Python ASR 的语音转写）。"
+    },
+    {
+      "pluginId": "dsh.port.cost_meter",
+      "name": "DSH 移植 · 模型费用",
+      "version": "1.0.0",
+      "archiveDigest": "c8b1a67248855334e87324d642288eade101a27e32391abb65d9670663269907",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.cost_meter-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "内置 46 家厂商 1000+ 模型价格库：查价、按 token 算费用、多模型比价。"
+    },
+    {
+      "pluginId": "dsh.port.anime_find",
+      "name": "DSH 移植 · 番剧搜索",
+      "version": "1.0.0",
+      "archiveDigest": "2b6dfa0f6ab9a65453179a42024fa498e447d983d22ca4e480f629339e3b49bc",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.anime_find-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "动画/番剧搜索：Bangumi 优先，AnySearch 站点检索回退。"
+    },
+    {
+      "pluginId": "dsh.port.data_quality",
+      "name": "DSH 移植 · 数据质量",
+      "version": "1.0.0",
+      "archiveDigest": "ccd776fb49424fab15116dd5bb300d85259e8a362297faf9a335ec3d423f5c7a",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.data_quality-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "CSV 表结构画像、清洗与规则校验，包含六维 DAMA 风格评分卡。"
+    },
+    {
+      "pluginId": "dsh.port.fund_research",
+      "name": "DSH 移植 · 基金研究",
+      "version": "1.0.0",
+      "archiveDigest": "ca73101ca9d495c3855b3751f349cb1ab2ef3e6c5e27dddedf454c8546138a2b",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.fund_research-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "公募基金搜索、详情、历史净值与确定性指标分析（收益、波动、回撤、胜率）。"
+    },
+    {
+      "pluginId": "dsh.port.answer_html",
+      "name": "DSH 移植 · HTML 可视化解答",
+      "version": "1.0.0",
+      "archiveDigest": "c8929cb4a577bd9b4177e2ccd20da35a23cbe2bccf10109d5830fedb18806384",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.answer_html-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "把结构化解释稿渲染为单文件响应式 HTML 解释页（目录、深色模式、代码复制、打印样式）。"
+    },
+    {
+      "pluginId": "dsh.port.skills_100x",
+      "name": "DSH 移植 · 100x 交付工作流",
+      "version": "1.0.0",
+      "archiveDigest": "24b3e4000a764cdd6e7f649b6e313aa71987f4544c92b6a11d545e0e257bea33",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.skills_100x-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "100 倍工程师交付法：定位、最小可用、真实使用、取证、独立评审、收尾（不依赖外部 CLI）。"
+    },
+    {
+      "pluginId": "dsh.port.studymate",
+      "name": "DSH 移植 · StudyMate 教学法",
+      "version": "1.0.0",
+      "archiveDigest": "bcb82dbf16b453cb721148c61530c7afe2d79a3fcbfa41baa5484dd764afb132",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.studymate-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "学习教练、四层练习、证据验收与局部答疑（StudyMate 教学法便携版）。"
+    },
+    {
+      "pluginId": "dsh.port.brooks_lint",
+      "name": "DSH 移植 · Brooks-Lint 代码体检",
+      "version": "1.0.0",
+      "archiveDigest": "7c54f6bc2ce4ac710a7f57464c6158f0deab5f97bc1b9086c97847a1591d42b7",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.brooks_lint-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "用经典工程书原则做架构审计、PR 评审与测试质量诊断，内联共享框架与证据法。"
+    },
+    {
+      "pluginId": "dsh.port.bloom_learning",
+      "name": "DSH 移植 · Bloom 学习法",
+      "version": "1.0.0",
+      "archiveDigest": "3730cfb79b01cf40f689bff8f1d4ae8c1c1bdf533da7b8161cad316bcfce9dac",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.bloom_learning-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "六种主动学习法：跨界、简易策略、知识图谱、最小原型、深度扫透与费曼自测。"
+    },
+    {
+      "pluginId": "dsh.port.mattpocock",
+      "name": "DSH 移植 · 工程实践技能组",
+      "version": "1.0.0",
+      "archiveDigest": "07254158b03f5810c8d41dcd0af4a7c659ddec99c6b5a48d575fcb5bd7fea4c0",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.mattpocock-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "Matt Pocock 中文工程技能：诊断缺陷、代码评审、深模块设计、代理文档、规格与工单。"
+    },
+    {
+      "pluginId": "dsh.port.prompt_rewriter",
+      "name": "DSH 移植 · 提示词改写",
+      "version": "1.0.0",
+      "archiveDigest": "7aefc5f55d57832329d8e4f7328eedb6e64d068e4b0e515b871d519c957e9ec7",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.prompt_rewriter-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "把粗糙草稿补全为六维完整提示词，并提供面向代码助手的增强规则。"
+    },
+    {
+      "pluginId": "dsh.port.deepread",
+      "name": "DSH 移植 · 深度阅读",
+      "version": "1.0.0",
+      "archiveDigest": "4ea018e1dc21c2ecb80ef6cb3b23f350320a7c7d89a34f4adbe5a2c8d3e7613c",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.deepread-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "证据先行的深读法：抓主张、证据、隐含前提，生成知识地图与费曼自测。"
+    },
+    {
+      "pluginId": "dsh.port.doublecheck",
+      "name": "DSH 移植 · 交付质检",
+      "version": "1.0.0",
+      "archiveDigest": "d5e973f13bc3ecc81a825b63ea463a16286eedec711e1192d21175c47e39d3f9",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.doublecheck-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "对抗式交付审查、证据链证明、需求盘问与红绿 TDD 纪律。"
+    },
+    {
+      "pluginId": "dsh.port.huashu_excel",
+      "name": "DSH 移植 · 数据分析大师",
+      "version": "1.0.0",
+      "archiveDigest": "4639171bc59b8c42a1826796cee0712268afc00a76efd3b3dc555ec84f06ee8e",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.huashu_excel-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "从体检、清洗、口径、对账到报告与独立质控的数据分析全流程。"
+    },
+    {
+      "pluginId": "dsh.port.superpowers",
+      "name": "DSH 移植 · Superpowers 工程纪律",
+      "version": "1.0.0",
+      "archiveDigest": "f9b25d285854ae8f9d81a8bd0e61a08bdac41c6c830c5cf2c9486572cb3006a2",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.superpowers-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "系统化调试、测试驱动开发、写计划、完成前验证与代码评审的六份核心技能。"
     }
   ]
 }
