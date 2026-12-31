@@ -767,10 +767,13 @@ internal fun PluginMarketPane(
             flags = dshEntry.flags,
             permissions = permissions,
             permissionsLoading = inspecting,
+            securityNotices = securityNoticesForCapabilities(inspection?.capabilities.orEmpty()),
             permissionsNote = if (permissions.isEmpty() && !inspecting) {
                 "声明式插件，不执行脚本，也不申请敏感能力。"
+            } else if (securityNoticesForCapabilities(inspection?.capabilities.orEmpty()).isNotEmpty()) {
+                "点击底部按钮即表示你已阅读并同意授予以上全部能力，敏感能力已在列表上方单独说明。"
             } else {
-                "点击底部按钮即表示你已阅读并同意授予以上全部能力；启用后可在插件设置中单独关闭敏感能力。"
+                "点击底部按钮启用插件并授予以上基础权限。"
             },
             infoRows = buildList {
                 add("锁定版本" to dshEntry.latest.version)
@@ -858,10 +861,13 @@ internal fun PluginMarketPane(
             featuresTitle = "功能亮点",
             permissions = permissions,
             permissionsLoading = inspecting,
+            securityNotices = securityNoticesForCapabilities(inspection?.capabilities.orEmpty()),
             permissionsNote = if (permissions.isEmpty() && !inspecting) {
                 "声明式插件，只贡献文案、界面或静态资源，不申请敏感权限。"
+            } else if (securityNoticesForCapabilities(inspection?.capabilities.orEmpty()).isNotEmpty()) {
+                "点击底部按钮即表示你已阅读并同意授予以上全部能力，敏感能力已在列表上方单独说明。"
             } else {
-                "点击底部按钮即表示你已阅读并同意授予以上全部能力；启用后可在插件设置中单独关闭敏感能力。"
+                "点击底部按钮启用插件并授予以上基础权限。"
             },
             infoRows = buildList {
                 add("锁定版本" to etaCandidate.version)

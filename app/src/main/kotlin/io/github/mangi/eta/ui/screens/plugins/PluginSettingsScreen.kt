@@ -1149,6 +1149,7 @@ internal fun PluginSettingsScreen(
                         "声明式插件，不申请额外权限，点击底部「启用」即可使用。"
                     },
                     permissions = permissionItems,
+                    securityNotices = securityNoticesForCapabilities(declaredCapabilities),
                     permissionsNote = if (declaredCapabilities.isNotEmpty()) {
                         "以上为该插件声明的全部权限；停用或卸载后自动失效。"
                     } else {

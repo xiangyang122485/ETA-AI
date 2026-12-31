@@ -80,6 +80,7 @@ internal data class PluginDetailModel(
     val permissions: List<PluginPermissionItem> = emptyList(),
     val permissionsLoading: Boolean = false,
     val permissionsNote: String = "",
+    val securityNotices: List<String> = emptyList(),
     val infoRows: List<Pair<String, String>> = emptyList(),
     val loadError: String? = null,
 )
@@ -266,12 +267,22 @@ internal fun PluginDetailSheet(
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
-                            if (!detail.permissionsLoading && detail.permissions.isNotEmpty()) {
-                                Text(
-                                    text = "安全提示：点击底部按钮即表示你已知悉并同意授予下列全部能力。模型调用、命令执行、文件访问、联网或侧车脚本等敏感能力可能产生额外费用、读取你的数据或在本机运行代码；请确认插件来源可信，启用后可在插件设置中单独关闭敏感能力。",
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = Color(0xFFC75B00),
-                                )
+                            if (!detail.permissionsLoading && detail.securityNotices.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "敏感能力提示",
+                                        style = MiuixTheme.textStyles.footnote2,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFC75B00),
+                                    )
+                                    detail.securityNotices.forEach { notice ->
+                                        Text(
+                                            text = "• $notice",
+                                            style = MiuixTheme.textStyles.footnote2,
+                                            color = Color(0xFFC75B00),
+                                        )
+                                    }
+                                }
                             }
                             SectionCard {
                                 when {
@@ -602,6 +613,36 @@ private val capabilityCopy: Map<String, Pair<String, String>> = mapOf(
     PluginCapability.SIDECAR to ("辅内核调用" to "调用 Node/Cordis 兼容侧车"),
     PluginCapability.SIDECAR_PLUGIN to ("Node/Cordis 脚本" to "在 Node 兼容环境中运行插件脚本"),
 )
+
+/** 只为真正可能造成费用、数据泄露或本机执行风险的能力生成提示；普通能力不弹额外提醒。 */
+internal fun securityNoticesForCapabilities(capabilities: Collection<String>): List<String> {
+    val notices = ArrayList<String>()
+    if (PluginCapability.HOST_MODEL in capabilities) {
+        notices.add("调用宿主大模型：会使用你当前配置的模型与额度，可能产生 Token 费用，请求内容会发送给当前模型服务商。")
+    }
+    if (PluginCapability.SIDECAR_PLUGIN in capabilities || PluginCapability.SIDECAR in capabilities) {
+        notices.add("运行侧车脚本：会在 Node/Cordis 兼容环境中执行插件代码，可访问该环境内的数据和网络。")
+    }
+    if (PluginCapability.RUNTIME_FAMILIES in capabilities) {
+        notices.add("第三方运行时：会下载并执行插件提供的运行时制品。")
+    }
+    if (PluginCapability.TERMINAL in capabilities || PluginCapability.EXECUTION_ENVIRONMENT in capabilities) {
+        notices.add("命令/Linux 环境：可能执行本机命令并修改文件或环境状态。")
+    }
+    if (PluginCapability.FILES in capabilities) {
+        notices.add("读写文件：可在授权范围内读取或修改文件。")
+    }
+    if (PluginCapability.UI_AUTOMATION in capabilities) {
+        notices.add("界面自动化：可模拟点击、输入或读取界面控件。")
+    }
+    if (PluginCapability.DEVICE in capabilities) {
+        notices.add("设备能力：可访问设备状态与系统能力。")
+    }
+    if (PluginCapability.SECRETS in capabilities) {
+        notices.add("保存密钥：会在宿主加密存储中保存 API Key 等敏感凭据。")
+    }
+    return notices
+}
 
 internal fun permissionItemsForCapabilities(capabilities: Collection<String>): List<PluginPermissionItem> =
     capabilities.sortedWith(compareBy { it }).map { capability ->
