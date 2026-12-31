@@ -2,7 +2,7 @@
   "manifest": {
     "id": "eta.pollinations.image",
     "name": "免费生图",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "runtime": "V8",
     "defaultEnabled": false,
     "essential": false,

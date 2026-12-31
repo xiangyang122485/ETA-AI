@@ -11,11 +11,11 @@
     {
       "pluginId": "eta.pollinations.image",
       "name": "免费生图",
-      "version": "1.0.3",
-      "archiveDigest": "9566d8a48b773e41bc01c3d2a5a702586c3dfd0868e6e1c360fa486583b61eb1",
+      "version": "1.0.4",
+      "archiveDigest": "e5929b3f01b8cfaa938fcf0a6f638bdcebeb3a7e4c4384e3a5a617852d8f913c",
       "source": {
         "kind": "npm",
-        "reference": "npm+https://registry.npmmirror.com/eta.pollinations.image/1.0.3?entry=eta.etap",
+        "reference": "npm+https://registry.npmmirror.com/eta.pollinations.image/1.0.4?entry=eta.etap",
         "publisher": "Eta Samples"
       },
       "summary": "免 Key 生成图片：为聊天提供 Pollinations 绘图工具、Skill 和可选 API Key 配置。",
