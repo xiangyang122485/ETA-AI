@@ -380,8 +380,9 @@ class EtapMarketplaceRemoteClient(
         val mirrored = tarballUrl
             .replace("https://registry.npmjs.org/", "https://registry.npmmirror.com/")
             .replace("http://registry.npmjs.org/", "https://registry.npmmirror.com/")
-        // 国内环境优先走 npmmirror 中国镜像，失败再回退原始 tarball 地址。
-        val candidates = listOf(mirrored, tarballUrl).distinct()
+        val official = tarballUrl.replace("https://registry.npmmirror.com/", "https://registry.npmjs.org/")
+        // 国内环境优先走 npmmirror 中国镜像，失败再回退 npm 官方 tarball 地址。
+        val candidates = listOf(mirrored, official, tarballUrl).distinct()
         var lastFailure: Throwable? = null
         for (url in candidates) {
             try {
@@ -431,6 +432,7 @@ class EtapMarketplaceRemoteClient(
         val packagePath = reference.packageName.replace("/", "%2f")
         val metadataRegistries = listOf(
             npmMirrorRegistry(reference.registry),
+            "https://registry.npmjs.org",
             reference.registry,
         ).distinct()
         var fetchedMetadata: JSONObject? = null
