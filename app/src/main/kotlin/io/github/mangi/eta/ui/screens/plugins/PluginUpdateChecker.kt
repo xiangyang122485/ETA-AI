@@ -81,14 +81,13 @@ internal object PluginUpdateChecker {
         if (etaInstalledIds.isNotEmpty()) {
             val cache = EtapRegistryCatalogCache(File(context.filesDir, "plugins/registry-cache"))
             val remote = EtapMarketplaceRemoteClient(http, callTimeoutSeconds = 5)
-            val remoteCatalog = cache.read(EtaPluginMarketDefaults.CATALOG_URL) ?: run {
-                // 远程目录只做快速刷新：GitHub 慢或不可达时不阻塞自动检查，有缓存则用缓存目录。
-                withTimeoutOrNull(3500L) {
-                    runCatching {
-                        EtaPluginMarketDefaults.loadRemoteCatalog(remote, cache).catalog
-                    }.getOrNull()
-                }
-            }
+            val cachedCatalog = cache.read(EtaPluginMarketDefaults.CATALOG_URL)
+            // 每次检查都尝试快速拉取最新目录，GitHub 慢或不可达时回退到本地缓存。
+            val remoteCatalog = withTimeoutOrNull(3500L) {
+                runCatching {
+                    EtaPluginMarketDefaults.loadRemoteCatalog(remote, cache).catalog
+                }.getOrNull()
+            } ?: cachedCatalog
             val etaCatalogs = listOfNotNull(remoteCatalog)
             for (catalog in etaCatalogs) {
                 for (candidate in catalog.candidates) {

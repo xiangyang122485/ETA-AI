@@ -187,7 +187,12 @@ internal object EtaPluginMarketDefaults {
         cache: EtapRegistryCatalogCache,
     ): EtapRegistryCatalogDocument = withContext(Dispatchers.IO) {
         var lastFailure: Throwable? = null
-        for (reference in registryIndexFetchOrder(CATALOG_URL, emptyList())) {
+        for (baseReference in registryIndexFetchOrder(CATALOG_URL, emptyList())) {
+            val reference = if (baseReference.startsWith("https://raw.githubusercontent.com/")) {
+                "$baseReference?t=${System.currentTimeMillis()}"
+            } else {
+                baseReference
+            }
             val document = runCatching {
                 client.fetchCatalogDocument(catalogSource, reference)
             }.getOrElse {
