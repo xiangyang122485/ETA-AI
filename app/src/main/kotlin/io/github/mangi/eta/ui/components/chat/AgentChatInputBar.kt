@@ -252,71 +252,145 @@ internal fun String.mentionQuote(author: String): String {
     return "> 【$author】\n$quoted\n"
 }
 
+internal data class AgentChatInputBarState(
+    val input: String,
+    val isCompacting: Boolean,
+    val contextUsage: AgentContextUsageUi,
+    val showContextUsage: Boolean,
+    val isStreaming: Boolean,
+    val reasoningEffort: ReasoningEffort,
+    val availableReasoningEfforts: List<ReasoningEffort>,
+    val supportsFastMode: Boolean,
+    val pendingImages: List<PendingImageUi>,
+    val pendingFileReferences: List<PendingFileReferenceUi>,
+    val mentionCandidates: List<ChatContextMention>,
+    val mentionController: ChatMentionController?,
+    val queuedMessages: List<QueuedMessageUi>,
+    val inputSyncVersion: Int,
+    val focusInputOnSync: Boolean,
+    val isEditingMessage: Boolean,
+    val editHasLaterTurns: Boolean,
+    val preserveFollowingMessages: Boolean,
+)
+
+internal data class AgentChatInputBarControls(
+    val canCompactContext: Boolean,
+    val contextSources: List<io.github.mangi.eta.plugin.ContextSourceDescriptor>,
+    val selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor?,
+    val onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit,
+    val workflowDescriptors: List<io.github.mangi.eta.plugin.AgentWorkflowDescriptor>,
+    val selectedWorkflowId: String?,
+    val onSelectWorkflow: (String?) -> Unit,
+    val agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile,
+    val onSelectAgentPreset: (String) -> Unit,
+    val enabledAgentControlIds: Set<String>,
+    val onToggleAgentControl: (String, Boolean) -> Unit,
+    val selectedComposerReferenceIds: Set<String>,
+    val hasComposerReferences: Boolean,
+    val onToggleComposerReference: (String, String, String) -> Unit,
+    /** 仅新会话/空会话展示输入框上方的预设胶囊；选定或开始对话后收起，不再占位。 */
+    val showAgentPresetChip: Boolean,
+)
+
+internal data class AgentChatInputBarActions(
+    val onReasoningEffortChange: (ReasoningEffort) -> Unit,
+    val onCompactContext: () -> Unit,
+    val onSubmit: (String) -> Unit,
+    val onInterruptAndSubmit: (String) -> Unit,
+    val onSteerQueuedMessage: (String) -> Unit,
+    val onGuideQueuedMessage: (String) -> Unit,
+    val onQueueQueuedMessage: (String) -> Unit,
+    val onRecallQueuedMessage: (String, String) -> Unit,
+    val onRemoveQueuedMessage: (String) -> Unit,
+    val onStop: () -> Unit,
+    val onAttachImage: (String) -> Unit,
+    val onRemoveImage: (String) -> Unit,
+    val onAttachFiles: (List<String>) -> Unit,
+    val onAttachFolder: (String) -> Unit,
+    val onAttachFilePath: (String) -> Unit,
+    val onInviteRole: (() -> Unit)?,
+    val onRemoveFileReference: (String) -> Unit,
+    val onCancelMessageEdit: () -> Unit,
+    val onDictationActiveChange: (Boolean) -> Unit,
+)
+
+internal data class AgentChatInputBarAppearance(
+    val leadingSlot: (@Composable () -> Unit)?,
+    val trailingSlot: (@Composable () -> Unit)?,
+    val glassBackdrop: Backdrop?,
+    val placeholderOverride: String?,
+    val modifier: Modifier,
+)
+
 /**
  * Agent 输入器始终保持同一空间结构，聚焦、输入和执行过程只改变状态，不搬动操作入口。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentChatInputBar(
-    input: String,
-    isCompacting: Boolean,
-    contextUsage: AgentContextUsageUi,
-    showContextUsage: Boolean,
-    isStreaming: Boolean,
-    reasoningEffort: ReasoningEffort,
-    availableReasoningEfforts: List<ReasoningEffort>,
-    supportsFastMode: Boolean = false,
-    pendingImages: List<PendingImageUi>,
-    pendingFileReferences: List<PendingFileReferenceUi>,
-    mentionCandidates: List<ChatContextMention> = emptyList(),
-    mentionController: ChatMentionController? = null,
-    queuedMessages: List<QueuedMessageUi> = emptyList(),
-    inputSyncVersion: Int = 0,
-    focusInputOnSync: Boolean = true,
-    isEditingMessage: Boolean,
-    editHasLaterTurns: Boolean,
-    preserveFollowingMessages: Boolean,
-    onReasoningEffortChange: (ReasoningEffort) -> Unit,
-    onCompactContext: () -> Unit,
-    canCompactContext: Boolean,
-    contextSources: List<io.github.mangi.eta.plugin.ContextSourceDescriptor> = emptyList(),
-    selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor? = null,
-    onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit = {},
-    workflowDescriptors: List<io.github.mangi.eta.plugin.AgentWorkflowDescriptor> = emptyList(),
-    selectedWorkflowId: String? = null,
-    onSelectWorkflow: (String?) -> Unit = {},
-    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
-    onSelectAgentPreset: (String) -> Unit = {},
-    enabledAgentControlIds: Set<String> = emptySet(),
-    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
-    selectedComposerReferenceIds: Set<String> = emptySet(),
-    hasComposerReferences: Boolean = false,
-    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
-    /** 仅新会话/空会话展示输入框上方的预设胶囊；选定或开始对话后收起，不再占位。 */
-    showAgentPresetChip: Boolean = true,
-    onSubmit: (String) -> Unit,
-    onInterruptAndSubmit: (String) -> Unit = onSubmit,
-    onSteerQueuedMessage: (String) -> Unit = {},
-    onGuideQueuedMessage: (String) -> Unit = {},
-    onQueueQueuedMessage: (String) -> Unit = {},
-    onRecallQueuedMessage: (String, String) -> Unit = { _, _ -> },
-    onRemoveQueuedMessage: (String) -> Unit = {},
-    onStop: () -> Unit,
-    onAttachImage: (String) -> Unit,
-    onRemoveImage: (String) -> Unit,
-    onAttachFiles: (List<String>) -> Unit,
-    onAttachFolder: (String) -> Unit,
-    onAttachFilePath: (String) -> Unit,
-    onInviteRole: (() -> Unit)? = null,
-    leadingSlot: (@Composable () -> Unit)? = null,
-    trailingSlot: (@Composable () -> Unit)? = null,
-    onRemoveFileReference: (String) -> Unit,
-    onCancelMessageEdit: () -> Unit,
-    onDictationActiveChange: (Boolean) -> Unit = {},
-    glassBackdrop: Backdrop? = null,
-    placeholderOverride: String? = null,
-    modifier: Modifier = Modifier,
+    state: AgentChatInputBarState,
+    controls: AgentChatInputBarControls,
+    actions: AgentChatInputBarActions,
+    appearance: AgentChatInputBarAppearance,
 ) {
+    val input = state.input
+    val isCompacting = state.isCompacting
+    val contextUsage = state.contextUsage
+    val showContextUsage = state.showContextUsage
+    val isStreaming = state.isStreaming
+    val reasoningEffort = state.reasoningEffort
+    val availableReasoningEfforts = state.availableReasoningEfforts
+    val supportsFastMode = state.supportsFastMode
+    val pendingImages = state.pendingImages
+    val pendingFileReferences = state.pendingFileReferences
+    val mentionCandidates = state.mentionCandidates
+    val mentionController = state.mentionController
+    val queuedMessages = state.queuedMessages
+    val inputSyncVersion = state.inputSyncVersion
+    val focusInputOnSync = state.focusInputOnSync
+    val isEditingMessage = state.isEditingMessage
+    val editHasLaterTurns = state.editHasLaterTurns
+    val preserveFollowingMessages = state.preserveFollowingMessages
+    val onReasoningEffortChange = actions.onReasoningEffortChange
+    val onCompactContext = actions.onCompactContext
+    val canCompactContext = controls.canCompactContext
+    val contextSources = controls.contextSources
+    val selectedContextSource = controls.selectedContextSource
+    val onSelectContextSource = controls.onSelectContextSource
+    val workflowDescriptors = controls.workflowDescriptors
+    val selectedWorkflowId = controls.selectedWorkflowId
+    val onSelectWorkflow = controls.onSelectWorkflow
+    val agentPreset = controls.agentPreset
+    val onSelectAgentPreset = controls.onSelectAgentPreset
+    val enabledAgentControlIds = controls.enabledAgentControlIds
+    val onToggleAgentControl = controls.onToggleAgentControl
+    val selectedComposerReferenceIds = controls.selectedComposerReferenceIds
+    val hasComposerReferences = controls.hasComposerReferences
+    val onToggleComposerReference = controls.onToggleComposerReference
+    val showAgentPresetChip = controls.showAgentPresetChip
+    val onSubmit = actions.onSubmit
+    val onInterruptAndSubmit = actions.onInterruptAndSubmit
+    val onSteerQueuedMessage = actions.onSteerQueuedMessage
+    val onGuideQueuedMessage = actions.onGuideQueuedMessage
+    val onQueueQueuedMessage = actions.onQueueQueuedMessage
+    val onRecallQueuedMessage = actions.onRecallQueuedMessage
+    val onRemoveQueuedMessage = actions.onRemoveQueuedMessage
+    val onStop = actions.onStop
+    val onAttachImage = actions.onAttachImage
+    val onRemoveImage = actions.onRemoveImage
+    val onAttachFiles = actions.onAttachFiles
+    val onAttachFolder = actions.onAttachFolder
+    val onAttachFilePath = actions.onAttachFilePath
+    val onInviteRole = actions.onInviteRole
+    val leadingSlot = appearance.leadingSlot
+    val trailingSlot = appearance.trailingSlot
+    val onRemoveFileReference = actions.onRemoveFileReference
+    val onCancelMessageEdit = actions.onCancelMessageEdit
+    val onDictationActiveChange = actions.onDictationActiveChange
+    val glassBackdrop = appearance.glassBackdrop
+    val placeholderOverride = appearance.placeholderOverride
+    val modifier = appearance.modifier
+
     val keyboard = LocalSoftwareKeyboardController.current
     val hapticFeedback = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
