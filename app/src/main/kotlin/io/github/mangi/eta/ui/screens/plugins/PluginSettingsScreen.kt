@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1040,17 +1041,38 @@ internal fun PluginSettingsScreen(
         topBarBottomContent = { backdrop ->
             if (!pluginSettingsPage && !mirrorPage) {
                 val externalCount = snapshot.statuses.count { it.isExternalUserPlugin() }
-                GlassSegmentedTabRow(
-                    tabs = listOf("已安装 · $externalCount", "插件市场"),
-                    selectedIndex = selectedPluginTab,
-                    onSelect = { selectedPluginTab = it },
-                    backdrop = backdrop ?: rememberLayerBackdrop(),
-                    surfaceAlpha = 0f,
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
-                        .padding(top = 6.dp, bottom = 8.dp),
-                )
+                        .padding(top = 6.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                        .padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("已安装 · $externalCount", "插件市场").forEachIndexed { index, label ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selectedPluginTab == index) MiuixTheme.colorScheme.surface
+                                    else MiuixTheme.colorScheme.surfaceContainerHigh,
+                                )
+                                .clickable { selectedPluginTab = index }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MiuixTheme.textStyles.body2,
+                                fontWeight = if (selectedPluginTab == index) FontWeight.SemiBold else FontWeight.Normal,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
             }
         },
         overlay = {
