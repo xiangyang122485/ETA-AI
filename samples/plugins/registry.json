@@ -91,6 +91,390 @@
         "publisher": "Eta Samples"
       },
       "summary": "接入 Groq Whisper 语音转写，需要在插件设置中填写自己的 API Key。"
+    },
+    {
+      "pluginId": "dsh.port.calculator",
+      "name": "DSH 移植 · 计算器",
+      "version": "1.0.0",
+      "archiveDigest": "fc801e7d324f92e9595de11d8efc80dc13fc075003f6baa7fafca6e3e6c63b27",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.calculator-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "数学表达式计算器，支持函数、常量与高精度输出。"
+    },
+    {
+      "pluginId": "dsh.port.fff_search",
+      "name": "DSH 移植 · 学术与网页检索",
+      "version": "1.0.0",
+      "archiveDigest": "7a3b170299400e6cf16696f0b4144c8ff022534600ee9a21e24fd2851a4fc2ad",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.fff_search-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "Crossref 学术文献检索 + 网页搜索。"
+    },
+    {
+      "pluginId": "dsh.port.find_plugin",
+      "name": "DSH 移植 · 插件发现",
+      "version": "1.0.0",
+      "archiveDigest": "de043dcedca5869327e28ce91f49e9db1d35db6173417aca910d2a66883cfd72",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.find_plugin-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "发现 GitHub 上的 DSH 插件仓库，按星标排序。"
+    },
+    {
+      "pluginId": "dsh.port.github_trending",
+      "name": "DSH 移植 · GitHub 趋势",
+      "version": "1.0.0",
+      "archiveDigest": "2094d5fa1803fb237b739aaed400dc15fd6beb5323be2fd68723cc0976e20734",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.github_trending-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "发现近期高星 GitHub 仓库，支持语言与时间范围过滤。"
+    },
+    {
+      "pluginId": "dsh.port.glass_weather",
+      "name": "DSH 移植 · 空气质量",
+      "version": "1.0.0",
+      "archiveDigest": "c97706ebe6e47a37ed1e0a63ba91c4cfc38a788a6cb5eb53fc7d30a40fb4b538",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.glass_weather-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "城市空气质量查询：PM2.5/PM10/臭氧/AQI 与健康建议。"
+    },
+    {
+      "pluginId": "dsh.port.hackertube",
+      "name": "DSH 移植 · HackerTube",
+      "version": "1.0.0",
+      "archiveDigest": "0b4df69d98f0e144689f5e51fbcf7c914347eec290bed4f4a51b992cc2e08458",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.hackertube-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "检索 HackerTube 技术视频库（标题、频道、摘要）。"
+    },
+    {
+      "pluginId": "dsh.port.kuaixun",
+      "name": "DSH 移植 · 快讯",
+      "version": "1.0.0",
+      "archiveDigest": "2bc95e669290217222da182e0350835b157934ea5831e1d4276230d8e11391a3",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.kuaixun-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "金十数据实时财经快讯，可筛选重要快讯与关键词。"
+    },
+    {
+      "pluginId": "dsh.port.live_data",
+      "name": "DSH 移植 · 实时数据",
+      "version": "1.0.0",
+      "archiveDigest": "0785396b2b5ab7ab2d469d4e693e8216e967242bf89210fcdafe684e4e3cf8d7",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.live_data-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "实时数据工具箱：汇率、天气、npm、GitHub、PyPI、IP 六合一。"
+    },
+    {
+      "pluginId": "dsh.port.market_watching",
+      "name": "DSH 移植 · 行情",
+      "version": "1.0.0",
+      "archiveDigest": "3d28b278131bb2030246738292a2775e11a85ea044e02396bf3e2ce9911c8b8a",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.market_watching-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "A股、港股、美股实时行情报价。"
+    },
+    {
+      "pluginId": "dsh.port.memewiki",
+      "name": "DSH 移植 · 梗百科",
+      "version": "1.0.0",
+      "archiveDigest": "3aba77bb27873b028b6f0bddeb58df6b567f368c4d3dfc8939d2994a1fe4e0cc",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.memewiki-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "搜索与阅读中文互联网梗百科词条。"
+    },
+    {
+      "pluginId": "dsh.port.mimir",
+      "name": "DSH 移植 · 学术检索",
+      "version": "1.0.0",
+      "archiveDigest": "9bcffa5405d4db672cf89cee8b882a429fdbf231e134f9dda48dec8e700a9028",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.mimir-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "arXiv 与 Crossref 学术论文检索，自动回退。"
+    },
+    {
+      "pluginId": "dsh.port.modsearch",
+      "name": "DSH 移植 · npm 模块搜索",
+      "version": "1.0.0",
+      "archiveDigest": "2dbdae76825ccd1cdbfce3e8261691e6e83c0fdbe415ecfe7614e2d24eb228f5",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.modsearch-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "npm 包搜索与模块详情查询（npmmirror 索引）。"
+    },
+    {
+      "pluginId": "dsh.port.net_doctor",
+      "name": "DSH 移植 · 网络诊断",
+      "version": "1.0.0",
+      "archiveDigest": "d25e1f7358a93004bf4d152298f4bf6a030f9c6e6dc64eb8a97374dcd32ae4fd",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.net_doctor-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "常用站点 HTTP 连通性、状态码与耗时诊断。"
+    },
+    {
+      "pluginId": "dsh.port.netassist",
+      "name": "DSH 移植 · 网络助手",
+      "version": "1.0.0",
+      "archiveDigest": "1fea10d907f14b411fc7f849ac4bbeae5675d5ff374b059b8ab8d89466cba00e",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.netassist-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "检测 GitHub 主站、raw、API 与镜像的连通性和延迟。"
+    },
+    {
+      "pluginId": "dsh.port.paper_reader",
+      "name": "DSH 移植 · 论文网页阅读",
+      "version": "1.0.0",
+      "archiveDigest": "af19573cfe07471b580d3ea34d531ce41daefe596d23ecfc53a1db0728dbc53f",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.paper_reader-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "抓取 arXiv/期刊/HTML 论文页并提取标题、作者与正文。"
+    },
+    {
+      "pluginId": "dsh.port.quickref",
+      "name": "DSH 移植 · 程序员速查",
+      "version": "1.0.0",
+      "archiveDigest": "4da9dfd0db1bceec54e2dab07173261884ee92acaa5450cb08cf62ddf1f6f9e2",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.quickref-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "程序员速查表：Git、Linux、Docker、SQL、正则、JS、Python 等。"
+    },
+    {
+      "pluginId": "dsh.port.read_url",
+      "name": "DSH 移植 · 网页读取",
+      "version": "1.0.0",
+      "archiveDigest": "bd5a24f370286fefe9bfeff78a18accf259e0130fa1683ef71e0e04f2595a27e",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.read_url-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "网页正文与链接提取，适合让模型阅读指定页面。"
+    },
+    {
+      "pluginId": "dsh.port.reference_checker",
+      "name": "DSH 移植 · 参考文献核验",
+      "version": "1.0.0",
+      "archiveDigest": "c5dad37c280549e4a7cfaaedd83f1becc4fa63b427598ee3b77f9b6cfe814810",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.reference_checker-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "按 DOI / arXiv / PMID 核验论文元数据，避免引用错误。"
+    },
+    {
+      "pluginId": "dsh.port.regex_explain",
+      "name": "DSH 移植 · 正则解释",
+      "version": "1.0.0",
+      "archiveDigest": "498f1fbd5e68d549544969432a7f16c718068ad74dc52bbd9c321c82c8f5919f",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.regex_explain-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "正则表达式逐段解释、匹配测试与 ReDoS 风险检测。"
+    },
+    {
+      "pluginId": "dsh.port.rss",
+      "name": "DSH 移植 · RSS 阅读器",
+      "version": "1.0.0",
+      "archiveDigest": "e1bab148a9459b20b235d83318adbf464af1e3e467dca4f13ca25203f15b7791",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.rss-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "内置 17 个官方 RSS 目录源，支持阅读与站点订阅发现。"
+    },
+    {
+      "pluginId": "dsh.port.rss_daily",
+      "name": "DSH 移植 · RSS 日报",
+      "version": "1.0.0",
+      "archiveDigest": "07eb7246d26cd27fd994ad0849dabeacbee5db78f78e3b3f56c89f9238b6900a",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.rss_daily-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "多 RSS/Atom 源抓取，按时间倒序生成摘要日报。"
+    },
+    {
+      "pluginId": "dsh.port.rss_news_daily",
+      "name": "DSH 移植 · 新闻日报",
+      "version": "1.0.0",
+      "archiveDigest": "fcec93ad0c2d2205f6cf1dac9931b673385a07b30cb82a99a07b46d529c12943",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.rss_news_daily-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "53 个内置新闻/技术 RSS 源，按分类抓取汇总。"
+    },
+    {
+      "pluginId": "dsh.port.secret_scrub",
+      "name": "DSH 移植 · 密钥脱敏",
+      "version": "1.0.0",
+      "archiveDigest": "c020d89f158ddaf77f9eeab38acdb1f08ef5ed6d4a4aa3b31c391a35a5d37858",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.secret_scrub-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "识别并脱敏文本中的 API Key、Token、密码等密钥。"
+    },
+    {
+      "pluginId": "dsh.port.secure_audit",
+      "name": "DSH 移植 · 提示词安全审计",
+      "version": "1.0.0",
+      "archiveDigest": "08e2cfbf04247646f6844abe299db96af543393d28ac49225e227bffedcea391",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.secure_audit-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "只读扫描提示词注入风险与 PII 泄露，输出风险评分。"
+    },
+    {
+      "pluginId": "dsh.port.stock_analysis",
+      "name": "DSH 移植 · 股票均线分析",
+      "version": "1.0.0",
+      "archiveDigest": "d12c1d8dab18ffa77857e185ba1daf01bcc19e96ac354b2cc64e334dea35d28d",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.stock_analysis-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "日 K 线均线计算、金叉死叉识别与乖离率分析。"
+    },
+    {
+      "pluginId": "dsh.port.translate",
+      "name": "DSH 移植 · 翻译与词典",
+      "version": "1.0.0",
+      "archiveDigest": "b8731e4d0ab84a6210fb2a2c631618b059f667b25e07b55242ff4a72ed90dd54",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.translate-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "中英词典释义与短句翻译（有道词典 + 免费翻译通道）。"
+    },
+    {
+      "pluginId": "dsh.port.union_search",
+      "name": "DSH 移植 · 联合搜索",
+      "version": "1.0.0",
+      "archiveDigest": "a1abd5d09a9a851dc18f55330dcecfef51e9ebb9e025831fc8413a4100490c96",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.union_search-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "联合搜索网页、npm、GitHub 与 Hacker News。"
+    },
+    {
+      "pluginId": "dsh.port.weather",
+      "name": "DSH 移植 · 天气",
+      "version": "1.0.0",
+      "archiveDigest": "eec6cf0cdfa6a9654ab2abba66657ee51672bccee8944196762962328c6bc482",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.weather-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "免 Key 天气查询：当前天气与 1-7 天预报（Open-Meteo）。"
+    },
+    {
+      "pluginId": "dsh.port.weather_panel",
+      "name": "DSH 移植 · 台风监测",
+      "version": "1.0.0",
+      "archiveDigest": "01a6ffcb03da2c5fcd7629f1dab1ab8a51c1bb22173337542dbc0b94f659eca1",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.weather_panel-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "中央气象台台风列表与状态查询。"
+    },
+    {
+      "pluginId": "dsh.port.web_search",
+      "name": "DSH 移植 · 网页搜索",
+      "version": "1.0.0",
+      "archiveDigest": "ad5aaaad7771241b8c9f1e01831605b236270abb58d370d42cee249fe41dde47",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.web_search-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "Bing RSS 网页搜索 + 网页正文提取，国内网络可用。"
+    },
+    {
+      "pluginId": "dsh.port.web_search_multi",
+      "name": "DSH 移植 · 多引擎搜索",
+      "version": "1.0.0",
+      "archiveDigest": "3a0561d13a700b9742b70abfd7d0abc2675cc49f55ea9629fdb62a16635329da",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.web_search_multi-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "多通道搜索：Bing / DuckDuckGo / Wikipedia 自动回退。"
+    },
+    {
+      "pluginId": "dsh.port.web_search_pro",
+      "name": "DSH 移植 · 专业搜索",
+      "version": "1.0.0",
+      "archiveDigest": "3d1c6578f474198ba5e243bdf67f0d482f133d42991b0ee8487ab158bd17523b",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.port.web_search_pro-1.0.0.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "多源专业搜索：Bing、GitHub、Crossref、arXiv 与站点过滤。"
     }
   ]
 }
