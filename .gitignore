@@ -11,3 +11,11 @@ local.properties
 # OS / editor
 .DS_Store
 Thumbs.db
+
+# Local working junk / debug artifacts
+.qoder/
+.tmp/
+*.log
+
+# Internal working docs (keep repo source-only)
+docs/
