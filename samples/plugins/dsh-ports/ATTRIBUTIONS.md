@@ -34,3 +34,5 @@
 - **DSH 移植 · 网页搜索** (`dsh.port.web_search`)：移植自 `dsh-web-search`@0.1.2，仓库 https://github.com/haibinwang9/dsh-web-search，许可证 MIT。
 - **DSH 移植 · 多引擎搜索** (`dsh.port.web_search_multi`)：移植自 `dsh-web-search-multi`@0.2.3，仓库 https://github.com/zmh2000829/dsh-web-search-multi，许可证 MIT。
 - **DSH 移植 · 专业搜索** (`dsh.port.web_search_pro`)：移植自 `dsh-web-search-pro`@0.3.2，仓库 https://github.com/anweat/dsh-web-search-pro，许可证 MIT。
+
+> 许可证合规：每个 `.etap` 包的 `manifest.json` 内 `upstream.licenseText` 字段均内嵌上游完整许可证文本及版权声明；本文件与包内 `license`、`upstream.name/version/repository` 字段共同构成归属说明。
