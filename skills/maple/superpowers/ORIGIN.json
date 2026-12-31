@@ -1,0 +1,68 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/using-superpowers",
+  "license": "MIT",
+  "original_frontmatter": "name: using-superpowers\ndescription: Use when starting any conversation - establishes how to find and use skills, requiring skill invocation before ANY response including clarifying questions",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "82c5c8866ad7f5dd4440ce66bd7806ba48a2f13771beae5cf112e53f08fe36ba"
+    },
+    {
+      "path": "references/antigravity-tools.md",
+      "sha256": "4880f6de3da4e32f9659ebe7a72b9e0ebfff04e028c2ed96173f86d0387a04c0"
+    },
+    {
+      "path": "references/claude-code-tools.md",
+      "sha256": "5a7c8f2c9581525601cdbb572cec33fe318ff74f7bdc21c93eed33204462713e"
+    },
+    {
+      "path": "references/codex-tools.md",
+      "sha256": "43985d1b0920c09da26abceba33497721ba588949924d5f8a3ef658463e299a3"
+    },
+    {
+      "path": "references/gemini-tools.md",
+      "sha256": "3bfd8e6e168458f2d1096f293c4b62d2ae445d4130f7de58c6327b2625fba0b9"
+    },
+    {
+      "path": "references/hermes-tools.md",
+      "sha256": "994ba908f7555ddae085188612348790049d1b44d0e43243ee9fbfb6ffd62956"
+    },
+    {
+      "path": "references/muse-tools.md",
+      "sha256": "388630c08b649d79b1e16c49ba6a9a9f7716a55f8f5672be03c043d51c358916"
+    },
+    {
+      "path": "references/pi-tools.md",
+      "sha256": "703dbc83d23ecab9c6f388460c38abc482e9dee2fe6772a8c7a255152ad3a4d5"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/claude-code-tools.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/gemini-tools.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/hermes-tools.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

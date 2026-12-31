@@ -1,0 +1,52 @@
+{
+  "repository": "vercel-labs/agent-skills",
+  "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+  "path": "skills/react-view-transitions",
+  "license": "MIT",
+  "original_frontmatter": "name: vercel-react-view-transitions\ndescription: Guide for implementing smooth, native-feeling animations using React's View Transition API (`<ViewTransition>` component, `addTransitionType`, and CSS view transition pseudo-elements). Use this skill whenever the user wants to add page transitions, animate route changes, create shared element animations, animate enter/exit of components, animate list reorder, implement directional (forward/back) navigation animations, or integrate view transitions in Next.js. Also use when the user mentions view transitions, `startViewTransition`, `ViewTransition`, transition types, or asks about animating between UI states in React without third-party animation libraries.\nlicense: MIT\nmetadata:\n  author: vercel\n  version: \"1.0.0\"",
+  "upstream_files": [
+    {
+      "path": "README.md",
+      "sha256": "2b959727bb85eb94ea0e1223c3aa694160903a00b673f0510abc1833651f3900"
+    },
+    {
+      "path": "REFERENCE.md",
+      "sha256": "8b7fda2b09714504e8d692c1d21bb16940ffeab70a411544c83294a552401db9"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "1a7db5ba5ee3dfd31f213568f95e5c5d6d7bb37b3db2b56ca8ece53a4f1e472a"
+    },
+    {
+      "path": "metadata.json",
+      "sha256": "b1a5ae09f3904dc83dab79f518d033bd98f1e2f55caabfdb5beeeaaf0ca5e4c2"
+    },
+    {
+      "path": "references/css-recipes.md",
+      "sha256": "f4a5b92a7aad6befd2779e498ab04311277f179b240d2170f0a68a1444024d51"
+    },
+    {
+      "path": "references/implementation.md",
+      "sha256": "87687de5fa2f775a6b5134ee02863ebede9ee6bc42ea8ed99bd53aa5325e78f4"
+    },
+    {
+      "path": "references/nextjs.md",
+      "sha256": "f926a645d5e4c62fcc2d5832be0f3ad048f2ee1d17f8476324e2bc407e4b3a07"
+    },
+    {
+      "path": "references/patterns.md",
+      "sha256": "da24d7f37c7e6b8ecbcf05525ef613d8f5be94655c233d6fa62833c8a746604f"
+    },
+    {
+      "path": "references/troubleshooting.md",
+      "sha256": "aa6811d276dcf06dcc9aba90d1e11e1d0a29146604bf7c89a9e93a6fa8883c7a"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Localized discovery metadata, runtime requirements and portable resource lookup; writing rules bundled when applicable."
+    }
+  ],
+  "additional_sources": []
+}

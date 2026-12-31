@@ -1,0 +1,44 @@
+{
+  "repository": "openai/skills",
+  "commit": "49f948faa9258a0c61caceaf225e179651397431",
+  "path": "skills/.curated/transcribe",
+  "license": "Apache-2.0",
+  "original_frontmatter": "name: \"transcribe\"\ndescription: \"Transcribe audio files to text with optional diarization and known-speaker hints. Use when a user asks to transcribe speech from audio/video, extract text from recordings, or label speakers in interviews or meetings.\"",
+  "upstream_files": [
+    {
+      "path": "LICENSE.txt",
+      "sha256": "4dd13869245e356246a5b770723247bbb80a8f07a181d1d3d873a1734297cdb9"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "f530021da9f377362ee4214e0bc689cbb5404640d2eb88ee272d51d61f530a09"
+    },
+    {
+      "path": "agents/openai.yaml",
+      "sha256": "fe7a20b9c03ce027e2f3023a4fd363c2d958ceeae1b7daaef77d1f6d055d97a4"
+    },
+    {
+      "path": "assets/transcribe-small.svg",
+      "sha256": "7d67890abf0f145a77f5fb87752bb6337b394fd4e26f5969c57d82d40e369a14"
+    },
+    {
+      "path": "assets/transcribe.png",
+      "sha256": "0860df58af6b9e58f4445a81baca7bfd94029a447742ae9b9e896e7c5b748688"
+    },
+    {
+      "path": "references/api.md",
+      "sha256": "a2bf7e59d69aa127b176255c5c01afbafda4e3029b12b4413e75074233ffb36d"
+    },
+    {
+      "path": "scripts/transcribe_diarize.py",
+      "sha256": "d623b1fed1491b7ca4b7b5b393089165e3581a83d90d5a57868241f1b2a5d951"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Localized discovery metadata, runtime requirements and portable resource lookup; writing rules bundled when applicable."
+    }
+  ],
+  "additional_sources": []
+}

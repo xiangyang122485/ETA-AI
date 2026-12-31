@@ -1,0 +1,28 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/verification-before-completion",
+  "license": "MIT",
+  "original_frontmatter": "name: verification-before-completion\ndescription: Use when about to claim work is complete, fixed, or passing, before committing or creating PRs - requires running verification commands and confirming output before making any success claims; evidence before assertions always",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

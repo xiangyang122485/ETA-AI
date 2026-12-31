@@ -1,0 +1,24 @@
+{
+  "repository": "vercel-labs/agent-skills",
+  "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+  "path": "skills/web-design-guidelines",
+  "license": "MIT",
+  "original_frontmatter": "name: web-design-guidelines\ndescription: Review UI code for Web Interface Guidelines compliance. Use when asked to \"review my UI\", \"check accessibility\", \"audit design\", \"review UX\", or \"check my site against best practices\".\nmetadata:\n  author: vercel\n  version: \"1.1.0\"\n  argument-hint: <file-or-pattern>",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "360b1240acfffa95e76373db9f837a1f28aba8f6d4c361e3d588be0eaefaa070"
+    },
+    {
+      "path": "references/command.md",
+      "sha256": "d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Localized discovery metadata, runtime requirements and portable resource lookup; writing rules bundled when applicable."
+    }
+  ],
+  "additional_sources": []
+}

@@ -1,0 +1,48 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/systematic-debugging",
+  "license": "MIT",
+  "original_frontmatter": "name: systematic-debugging\ndescription: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes",
+  "upstream_files": [
+    {
+      "path": "condition-based-waiting-example.ts",
+      "sha256": "40ae5ebe497fdf310200e43fe986552546d0a22837c0d39e855db1cfd33eb88e"
+    },
+    {
+      "path": "condition-based-waiting.md",
+      "sha256": "e8318032f57e4c93727f426a4a54c7ece688b5e5303061f8bf987d0c926918bd"
+    },
+    {
+      "path": "defense-in-depth.md",
+      "sha256": "09859b8ddde6fc68802c82565308403f9e19dbd8014c9760be6160dcf25f6f41"
+    },
+    {
+      "path": "find-polluter.sh",
+      "sha256": "dd7b8f13c4cc2a24b33ff87b18da9248f3e1c80a085c3316224f69ff0fa5c43c"
+    },
+    {
+      "path": "root-cause-tracing.md",
+      "sha256": "75b933b6a8c40bdb2031b10f21654395b56ec6ab6bc7b018c18d3fe57aeb7fb8"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "4dde5f76c1be1fa303299b7396dfe628ea91ed46e77287886894192647ef7ea8"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

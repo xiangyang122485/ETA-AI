@@ -1,0 +1,28 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/finishing-a-development-branch",
+  "license": "MIT",
+  "original_frontmatter": "name: finishing-a-development-branch\ndescription: Use when implementation is complete, all tests pass, and you need to decide how to integrate the work",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "7824c297fbe22e14d21d7622c7ebdc24c23aac3e2887762586ab2de860a8f9b9"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

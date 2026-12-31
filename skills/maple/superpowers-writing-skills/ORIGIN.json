@@ -1,0 +1,88 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/writing-skills",
+  "license": "MIT",
+  "original_frontmatter": "name: writing-skills\ndescription: Use when creating new skills, editing existing skills, or verifying skills work before deployment",
+  "upstream_files": [
+    {
+      "path": "render-graphs.js",
+      "sha256": "7e5592ceb3182a8b79b751d719550a8a6f0216270e9cc3ca0a80426e52d94454"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "cbcc3623470fe1a73b81c5f67fd61856e7fe9318129661949355976872bab233"
+    },
+    {
+      "path": "references/anthropic-best-practices.md",
+      "sha256": "217629b356c09c9bd11017c9788e8fc654ca1b32c92d4a51cd490e16dd65e59a"
+    },
+    {
+      "path": "references/bulletproofing.md",
+      "sha256": "9423fe353eb4772fe9b6b899714a7ce5969426496d48873953a1513579a5c576"
+    },
+    {
+      "path": "references/CLAUDE_MD_TESTING.md",
+      "sha256": "0b379a3415e185d3c434b3ad283d8aa132f3022c2a4f210f168865b5986bcef0"
+    },
+    {
+      "path": "references/discovery.md",
+      "sha256": "18f7312e871cacdd7fbd687079a77f5bd2c03439a5a72a59611f47e3fba18657"
+    },
+    {
+      "path": "references/flowcharts.md",
+      "sha256": "8b1f542391f274f0d33f3457ac099a3d317d6877eaa3b8d3b1ebef151b55fda7"
+    },
+    {
+      "path": "references/graphviz-conventions.dot",
+      "sha256": "e2890a593c91370e384b42f2f67b1a6232c9e69dddea7891a0c1c46d7b20b694"
+    },
+    {
+      "path": "references/persuasion-principles.md",
+      "sha256": "a51bc9bf75189ea73a27b3fb504a2fdfdb966fb1f7f1cdf03203230a216ccc03"
+    },
+    {
+      "path": "references/testing-skills-with-subagents.md",
+      "sha256": "1b2c3c8bf545021e843c90ef36b233e13367a550f8e6368a4e6bb1521f4ca757"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/bulletproofing.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/discovery.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/flowcharts.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    },
+    {
+      "path": "references/testing-skills-with-subagents.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "skills/using-superpowers/references/gemini-tools.md",
+      "local_path": "references/related/skills/using-superpowers/references/gemini-tools.md",
+      "upstream_sha256": "3bfd8e6e168458f2d1096f293c4b62d2ae445d4130f7de58c6327b2625fba0b9",
+      "sha256": "0ed9ab902ba59ada06cac84d77e0c569e0f745a3496b590c72ee970c1d19cfba"
+    },
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

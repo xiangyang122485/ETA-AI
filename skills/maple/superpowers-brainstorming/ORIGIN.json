@@ -1,0 +1,56 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/brainstorming",
+  "license": "MIT",
+  "original_frontmatter": "name: brainstorming\ndescription: \"You MUST use this before any creative work - creating features, building components, adding functionality, modifying behavior, or planning anything new, in software or out of it (a talk, a business, a renovation).\"",
+  "upstream_files": [
+    {
+      "path": "builder-check-prompt.md",
+      "sha256": "36d51a4723d6f0a3ce5811a0ea3b3a8424f07533947e1355f5d8cb8cce40c55e"
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "76fc1645fc9f1d0945e523808d7cbcc4df5edc03dfa6b634f52bc20d7f7733d3"
+    },
+    {
+      "path": "visual-companion.md",
+      "sha256": "508018aaf70a317f74b3c74e6c8f8f32aecf8f05765826fd909a26a1b3cd3cc9"
+    },
+    {
+      "path": "scripts/frame-template.html",
+      "sha256": "82b828d8cb1551238550355eff264e065482272961457e226598b25f9fb9cf0a"
+    },
+    {
+      "path": "scripts/helper.js",
+      "sha256": "e295414bfd3e8c96fa8b805bdff987d07df32499506bc371b91b67b89b89d7c3"
+    },
+    {
+      "path": "scripts/server.cjs",
+      "sha256": "763abf96510e0b892a1141397b31aa82ef900cf87ed34dde94bc8782baf4a7ca"
+    },
+    {
+      "path": "scripts/start-server.sh",
+      "sha256": "e017fb924d456497e1ebc903dd59e8f06dfaef922b436e5bd02f9c128b7a5048"
+    },
+    {
+      "path": "scripts/stop-server.sh",
+      "sha256": "0b5ccbbd57f62d3ed88993f7940b5ee0e5c0fc9b21c550c623da4f6292e47daf"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

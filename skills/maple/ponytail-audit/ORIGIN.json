@@ -1,0 +1,28 @@
+{
+  "repository": "DietrichGebert/ponytail",
+  "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+  "path": "skills/ponytail-audit",
+  "license": "MIT",
+  "original_frontmatter": "name: ponytail-audit\ndescription: >\n  Quality audit of a whole repo: bugs, security holes, what breaks under real\n  load, risky code without tests, slow paths, and what to delete, merge or\n  split. Ranked, each finding explained in plain English. One-shot report,\n  changes nothing. Use for \"audit this codebase\", \"review the whole repo\",\n  \"find bloat\", \"what can I delete\", /ponytail-audit.",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "2b3223a02c386d1263e1b08343cb8eb3a53e444cdafb1d79e26c8ec2a8fcad28"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+    }
+  ]
+}

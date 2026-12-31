@@ -1,0 +1,28 @@
+{
+  "repository": "vercel-labs/agent-skills",
+  "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+  "path": "skills/writing-guidelines",
+  "license": "MIT",
+  "original_frontmatter": "name: writing-guidelines\ndescription: Review docs/prose for Writing Guidelines compliance. Use when asked to \"review my docs\", \"check writing style\", \"audit prose\", \"review docs voice and tone\", or \"check this page against the writing handbook\".\nmetadata:\n  author: vercel\n  version: \"1.0.0\"\n  argument-hint: <file-or-pattern>",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "89a5f581193289b80af58b980090aeed535047c8df2b55ccbaae0de40283a99d"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Localized discovery metadata, runtime requirements and portable resource lookup; writing rules bundled when applicable."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "vercel-labs/writing-guidelines",
+      "commit": "83e2316b034cf572400513538e4e4da01c4cc742",
+      "path": "command.md",
+      "local_path": "references/command.md",
+      "sha256": "fb638d7821bb4472e4492aedcfb51f2636c7d31d34ff9f01cca5bcdce9b1841f"
+    }
+  ]
+}

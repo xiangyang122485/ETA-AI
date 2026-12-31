@@ -1,0 +1,28 @@
+{
+  "repository": "DietrichGebert/ponytail",
+  "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+  "path": "skills/ponytail-debt",
+  "license": "MIT",
+  "original_frontmatter": "name: ponytail-debt\ndescription: >\n  List every `shortcut:` comment (and older `ponytail:` ones) as a debt ledger. One-shot report,\n  changes nothing. Use for \"ponytail debt\", \"what did ponytail defer\", \"list the\n  shortcuts\", /ponytail-debt.",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "b5ec2762f6ba8c4af9ea7173aa6c9f91b88655a25e43f9de0264f6ce8722b25f"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+    }
+  ]
+}

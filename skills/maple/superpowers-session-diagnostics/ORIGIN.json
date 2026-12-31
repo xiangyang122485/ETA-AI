@@ -1,0 +1,104 @@
+{
+  "repository": "obra/superpowers",
+  "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+  "path": "skills/diagnosing-superpowers",
+  "license": "MIT",
+  "original_frontmatter": "name: diagnosing-superpowers\ndescription: Use when a superpowers session went wrong and your human partner wants to know why — repeated work, ignored plans, stumbles, poor results, a skill that didn't fire, \"it took too long\", \"why is it so expensive\", \"what is it doing\" — or wants to build a bug report for the superpowers maintainers, for the current session or a past one identified by id or path, on any harness.",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "ab305a571efeeaf0273c2401328e8ab87caf99747664360da4b420846260b601"
+    },
+    {
+      "path": "prompts/analyst-common.md",
+      "sha256": "ea5f9019161fc53b4aa13678e708d871d67371f0cd0dedc0410cadf7501c981f"
+    },
+    {
+      "path": "prompts/cost-and-time.md",
+      "sha256": "fe97a66d4db3b436816ef82694bda413b522b3a862dd41978da01e358fffecc4"
+    },
+    {
+      "path": "prompts/plan-adherence.md",
+      "sha256": "1dcbab82033598a2e9c9ee42e950d4b1822d2c871c02cef9e102cdd5cbbda113"
+    },
+    {
+      "path": "prompts/quality-evidence.md",
+      "sha256": "749d11cf678f379ed77a29274cad456634e0284aa523639a1a214a9f2b986eb1"
+    },
+    {
+      "path": "prompts/repeated-work.md",
+      "sha256": "895027f2dfa4b1b8bcdb7ac9aec8d45a80bff212fad6ec6cad5ab38fa68322f5"
+    },
+    {
+      "path": "prompts/request-conflicts.md",
+      "sha256": "e800e38d8b7752c212c76c5c3ed75cd78b749684263ea0c313586f26af6f4b5c"
+    },
+    {
+      "path": "prompts/scrub-audit.md",
+      "sha256": "ad8a8d26d3b3140a97147bc5533a057679dcefd0f430a699bdcf1bd80da553e4"
+    },
+    {
+      "path": "prompts/scrub.md",
+      "sha256": "8d5d10ca00740d4694dfd525a674c087620bbabc305f932ab470b50f9ebaef94"
+    },
+    {
+      "path": "prompts/similar-session.md",
+      "sha256": "96b144a84af96bb154c052133aa40c8827450aef182a3f8420a826f11308d205"
+    },
+    {
+      "path": "prompts/skill-timeline.md",
+      "sha256": "45d604d583b57a77b9033eced8eb875ef342af70fcd66cf7d15c6dc89964890f"
+    },
+    {
+      "path": "prompts/stumbles.md",
+      "sha256": "1f2d1f048aff7b8b400006301f1ce8c232ecc7e9d5f705af27a849b2c03ea2e7"
+    },
+    {
+      "path": "references/context-safety.md",
+      "sha256": "10e18ebff744536d5f1eef5b98a4fe142560a47e2402d944b7786c5378e3b8b8"
+    },
+    {
+      "path": "references/github-issues.md",
+      "sha256": "63b2b837ab29d54259cde4da4abbb9923d18154db2088809c288930355062946"
+    },
+    {
+      "path": "references/redaction-policy.md",
+      "sha256": "2a5f1b52b8eba457a840daf979fbd6bc6793e2b27544f7e3799d26760ee77e21"
+    },
+    {
+      "path": "references/session-discovery.md",
+      "sha256": "6d1dced083e5d978448a78df298cf515531b0eb39b2854a4a2afbffeb69a7435"
+    },
+    {
+      "path": "templates/bundle-README.md",
+      "sha256": "2e6ddc6b106028d5ebd00a50ad93a77111d675c219ee1273cd0857869e8d51ec"
+    },
+    {
+      "path": "templates/case.md",
+      "sha256": "597892462be83bc478536ec91f7c285f6dd25d119c560734a3a180fe8471301d"
+    },
+    {
+      "path": "templates/issue.md",
+      "sha256": "594b1076a739d174027f8ac59cc85f06164f717d356543f965ffc14564f8e539"
+    },
+    {
+      "path": "templates/report.md",
+      "sha256": "38295d0fd785e8608f330815c59ebd7047942002ec7085aecbed54681f56b0c1"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "obra/superpowers",
+      "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "repository": "DietrichGebert/ponytail",
+  "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+  "path": "skills/ponytail-task-to-pr",
+  "license": "MIT",
+  "original_frontmatter": "name: ponytail-task-to-pr\ndescription: >\n  Turns a task into a GitHub PR, then reviews and fixes it until nothing is\n  left: worktree, branch, code, tests, PR, and up to 10 review rounds, each\n  with a fresh ponytail-review agent that posts inline comments, which get\n  fixed, answered and resolved. Pushes and posts on GitHub, so run it only\n  when the user calls /ponytail-task-to-pr by name, never on your own.\n  Accepts a ticket URL or ID, plain text, or the task discussed in the chat,\n  or a PR link to continue an open PR.\ndisable-model-invocation: true",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "3ded8e0e8ae80be3cb0558adaeed836d41f807e3ead0fdc7aaeb0f7caec8a844"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+    }
+  ]
+}

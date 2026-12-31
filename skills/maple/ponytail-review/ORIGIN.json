@@ -1,0 +1,28 @@
+{
+  "repository": "DietrichGebert/ponytail",
+  "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+  "path": "skills/ponytail-review",
+  "license": "MIT",
+  "original_frontmatter": "name: ponytail-review\ndescription: >\n  Quality review of a change: is the logic right, is it safe, does it hold\n  under real load, is risky code tested, is it fast enough, and is every line\n  needed. Reads the connected code, not only the diff. Each finding is\n  explained in plain English. Use for \"review this\", \"code review\", \"review\n  the last commit\", \"review my PR\", \"is this over-engineered\", /ponytail-review.",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "d8cd6b9566e0c92907a6fd9a503860a4e332548f4a2c078aba63ab213d5a89da"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+    }
+  ]
+}

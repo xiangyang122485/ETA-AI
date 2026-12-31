@@ -1,0 +1,52 @@
+{
+  "repository": "DietrichGebert/ponytail",
+  "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+  "path": "skills/ponytail-gain",
+  "license": "MIT",
+  "original_frontmatter": "name: ponytail-gain\ndescription: >\n  Show ponytail's measured savings (code, cost, speed) from the benchmark.\n  One-shot display. Use for /ponytail-gain, \"what does ponytail save\",\n  \"ponytail impact\".",
+  "upstream_files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "231034a896d6762e4b5c8468287083422c56b499119976ec9f76821f7d083090"
+    }
+  ],
+  "modifications": [
+    {
+      "path": "SKILL.md",
+      "reason": "Maple Code invocation, portable peer-resource links and workflow tool mapping."
+    }
+  ],
+  "additional_sources": [
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "benchmarks/results/2026-10-07-agentic.md",
+      "local_path": "references/benchmark.md",
+      "upstream_sha256": "a985555ce1835e82c17aa425f2d3743e0373345c8e73ad761923a700dcc341e0",
+      "sha256": "da3c5ffcc7d571fb8db8cfedb0e24867db0661859815172d4fbf2290d2bf8594"
+    },
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "benchmarks/agentic/README.md",
+      "local_path": "references/related/benchmarks/agentic/README.md",
+      "upstream_sha256": "abf4e5e49487dc4eb1b6c4aaac03d3aa12fde159cbb10f5af9237d96eaaa9d38",
+      "sha256": "1e8f65e907a7159ea81e3f054de0e956beb954ce15f5a436cdf793c76fc6a0fe"
+    },
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "benchmarks/results/2026-06-18-agentic.md",
+      "local_path": "references/related/benchmarks/results/2026-06-18-agentic.md",
+      "upstream_sha256": "fe274964a4f2b9801e67ba956eef3a029c472aa5693b7e0643c83bd406f9ee6f",
+      "sha256": "fe274964a4f2b9801e67ba956eef3a029c472aa5693b7e0643c83bd406f9ee6f"
+    },
+    {
+      "repository": "DietrichGebert/ponytail",
+      "commit": "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+      "path": "LICENSE",
+      "local_path": "LICENSE.txt",
+      "sha256": "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+    }
+  ]
+}
