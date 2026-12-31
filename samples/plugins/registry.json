@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.mangi.eta.featured",
+  "name": "Eta 精选插件市场",
+  "source": {
+    "kind": "remote",
+    "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/registry.json",
+    "publisher": "Eta"
+  },
+  "candidates": [
+    {
+      "pluginId": "eta.pollinations.image",
+      "name": "Pollinations 图像生成",
+      "version": "1.0.0",
+      "archiveDigest": "48ce55b41af33cbbc015194a023135e87c443c51ea1a5d931e19c3017f990928",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-pollinations-image.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "免 Key 生成图片：为聊天提供 Pollinations 绘图工具、Skill 和可选 API Key 配置。"
+    },
+    {
+      "pluginId": "eta.text.checklist",
+      "name": "Markdown 清单助手",
+      "version": "1.0.0",
+      "archiveDigest": "9c219c4b04b769851200980387190c8eff96d1be4b1ad773b1de0f04f0884c8f",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-text-checklist.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "检查 Markdown 文本中的待办勾选情况，并提取标题大纲。"
+    },
+    {
+      "pluginId": "demo.wikipedia.search",
+      "name": "维基百科搜索",
+      "version": "1.0.0",
+      "archiveDigest": "38695f03cf72d6bb4bd5348d44a9701798c2cb6797cec7a0ef88aa27d8995acd",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-web-search-demo.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "为联网搜索接入维基百科搜索源，适合快速查证百科类信息。"
+    },
+    {
+      "pluginId": "demo.jina.reader",
+      "name": "Jina Reader 网页读取",
+      "version": "1.0.0",
+      "archiveDigest": "09a9cf8218daab01582ef1ca09a4e14566055ece9b2f13c440027afdcab5866e",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-web-fetch-demo.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "通过 Jina Reader 将网页转成干净的 Markdown，方便模型阅读和总结。"
+    },
+    {
+      "pluginId": "eta.chat.suggestions.demo",
+      "name": "聊天快捷建议",
+      "version": "1.0.0",
+      "archiveDigest": "ffa3c904eade6b773e5e4b4345f18665f5eed2d8342be4ed6c757189f73686d0",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-chat-suggestions-demo.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "向空聊天页添加“帮我规划今天”“总结一段笔记”等一键建议卡片。"
+    },
+    {
+      "pluginId": "demo.compaction.local",
+      "name": "本地规则摘要",
+      "version": "1.0.0",
+      "archiveDigest": "e2dca0e6de0668e7907e3798431f511092bc61f0e7a1d28e62f7125c6bf2800a",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-compaction-demo.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "为上下文压缩提供本地规则摘要器，不额外消耗模型请求。"
+    },
+    {
+      "pluginId": "demo.groq.asr",
+      "name": "Groq Whisper 语音识别",
+      "version": "1.0.0",
+      "archiveDigest": "11b5cfccf7140ac12f4ed02c7c566ad4f619b4b5fb9d463394a10da7ba89b0d7",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/eta-asr-demo.etap",
+        "publisher": "Eta Samples"
+      },
+      "summary": "接入 Groq Whisper 语音转写，需要在插件设置中填写自己的 API Key。"
+    }
+  ]
+}
