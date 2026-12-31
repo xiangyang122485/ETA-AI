@@ -65,8 +65,9 @@ def npm_source(package_name: str, version: str, entry: str) -> dict:
         raise ValueError(f"npm 包版本无效：{version}")
     if not NPM_ENTRY_RE.fullmatch(entry):
         raise ValueError(f"npm 包内 .etap 入口无效：{entry}")
+    # npm 中国镜像（npmmirror）优先；客户端仍会在镜像失败时回退 registry.npmjs.org。
     reference = (
-        f"npm+https://registry.npmjs.org/{quote(package_name, safe='')}/{quote(version, safe='')}"
+        f"npm+https://registry.npmmirror.com/{quote(package_name, safe='')}/{quote(version, safe='')}"
         f"?entry={quote(entry, safe='')}"
     )
     return {"kind": "npm", "reference": reference}

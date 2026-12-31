@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.screens.plugins
 
 import io.github.mangi.eta.plugin.EtapMarketplaceRemoteClient
+import io.github.mangi.eta.plugin.EtapNpmPackageReference
 import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
 import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
@@ -17,7 +18,7 @@ import kotlinx.coroutines.withContext
  * 离线时只读取上次同步的缓存目录，安装或更新时按目录声明的 SHA-256 校验远程包。
  */
 internal object EtaPluginMarketDefaults {
-    const val CATALOG_URL = "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/work/samples/plugins/registry.json"
+    const val CATALOG_URL = "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/registry.json"
     val CATEGORIES = listOf("全部", "图像", "效率", "搜索", "语音", "扩展")
     val catalogSource = EtapRegistrySource("remote", CATALOG_URL, "Eta")
 
@@ -130,6 +131,26 @@ internal object EtaPluginMarketDefaults {
     fun guideFor(pluginId: String): MarketGuide = guides[pluginId] ?: defaultGuide
 
     fun categoryOf(pluginId: String): String = guideFor(pluginId).category
+
+    /** 按插件包名、插件 ID 或展示名在目录中匹配候选，供「远程安装」输入框复用。 */
+    fun findCandidate(catalog: EtapRegistryCatalog?, reference: String): EtapRegistryCandidate? {
+        val raw = reference.trim()
+        if (raw.isEmpty()) return null
+        val withoutNpm = raw.removePrefix("npm:").trim()
+        val normalized = raw.lowercase().replace(Regex("\\s+"), "-")
+        return catalog?.candidates?.firstOrNull { candidate ->
+            candidate.pluginId.equals(raw, ignoreCase = true) ||
+                candidate.name.equals(raw, ignoreCase = true) ||
+                candidate.pluginId.replace('.', '-').equals(normalized, ignoreCase = true) ||
+                candidate.name.lowercase().replace(Regex("\\s+"), "-") == normalized ||
+                (candidate.effectiveArchiveSource.kind == "npm" && runCatching {
+                    val packageName = EtapNpmPackageReference.parse(candidate.effectiveArchiveSource.reference).packageName
+                    packageName.equals(raw, ignoreCase = true) ||
+                        packageName.equals(withoutNpm, ignoreCase = true) ||
+                        packageName.substringAfterLast('/').equals(normalized, ignoreCase = true)
+                }.getOrDefault(false))
+        }
+    }
 
     fun filterCandidates(
         catalog: EtapRegistryCatalog?,

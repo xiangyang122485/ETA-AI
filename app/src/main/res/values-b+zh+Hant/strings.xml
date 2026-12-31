@@ -3893,7 +3893,8 @@
     <string name="plugins_market_refresh">重新整理線上目錄</string>
     <string name="plugins_market_refreshing">正在重新整理…</string>
     <string name="plugins_market_source_online">線上目錄已同步 · %1$d 個外掛</string>
-    <string name="plugins_market_source_cached">離線快取 · %1$d 個外掛</string>
+    <string name="plugins_market_source_cached">遠端拉取失敗，使用離線快取 · %1$d 個外掛</string>
+    <string name="plugins_market_refresh_failed">外掛市場拉取失敗，請檢查網路後重試</string>
     <string name="plugins_market_source_offline">網路不可用，無法載入線上目錄</string>
     <string name="plugins_market_manage">外掛管理</string>
     <string name="plugins_market_manage_summary">啟用、授權、設定或解除安裝已安裝外掛</string>

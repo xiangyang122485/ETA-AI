@@ -40,6 +40,16 @@ class EtaPluginMarketCatalogTest {
     }
 
     @Test
+    fun findCandidateMatchesPluginIdDisplayNameAndNpmStyleAlias() {
+        val parsed = catalog()
+        assertEquals("eta.pollinations.image", EtaPluginMarketDefaults.findCandidate(parsed, "eta.pollinations.image")?.pluginId)
+        assertEquals("eta.pollinations.image", EtaPluginMarketDefaults.findCandidate(parsed, "Pollinations 图像生成")?.pluginId)
+        assertEquals("eta.pollinations.image", EtaPluginMarketDefaults.findCandidate(parsed, "pollinations 图像生成")?.pluginId)
+        assertEquals("eta.pollinations.image", EtaPluginMarketDefaults.findCandidate(parsed, "eta-pollinations-image")?.pluginId)
+        assertEquals(null, EtaPluginMarketDefaults.findCandidate(parsed, "io.example.unknown"))
+    }
+
+    @Test
     fun filterMatchesQueryAndCategory() {
         val parsed = catalog()
         val image = EtaPluginMarketDefaults.filterCandidates(parsed, query = "生图", category = "全部")

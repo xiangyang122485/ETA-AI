@@ -351,10 +351,15 @@ class EtapMarketplaceRemoteClient(
         return extractUniqueEtapFromTarGzip(tarball) ?: tarball
     }
 
+    private fun npmMirrorRegistry(registry: String): String = registry
+        .replace("https://registry.npmjs.org", "https://registry.npmmirror.com")
+        .replace("http://registry.npmjs.org", "https://registry.npmmirror.com")
+
     private suspend fun fetchNpmMetadata(encodedPackage: String): JSONObject {
         val official = "https://registry.npmjs.org/$encodedPackage"
         val mirror = "https://registry.npmmirror.com/$encodedPackage"
-        val candidates = if (GitHubDownloadMirror.isEnabled()) listOf(mirror, official) else listOf(official, mirror)
+        // 国内环境优先走 npmmirror 中国镜像，失败再回退 npm 官方源。
+        val candidates = listOf(mirror, official)
         var lastFailure: Throwable? = null
         for (url in candidates) {
             try {
@@ -367,16 +372,20 @@ class EtapMarketplaceRemoteClient(
         throw lastFailure ?: EtapMarketplaceDownloadException("ETAP_NPM_REGISTRY_UNAVAILABLE")
     }
 
-    private suspend fun fetchNpmTarball(tarballUrl: String, integrity: String): ByteArray {
+    private suspend fun fetchNpmTarball(
+        tarballUrl: String,
+        integrity: String,
+        maxBytes: Long = DshGoMarketInstaller.MAX_DOWNLOAD_BYTES,
+    ): ByteArray {
         val mirrored = tarballUrl
             .replace("https://registry.npmjs.org/", "https://registry.npmmirror.com/")
             .replace("http://registry.npmjs.org/", "https://registry.npmmirror.com/")
-        val candidates = (if (GitHubDownloadMirror.isEnabled()) listOf(mirrored, tarballUrl) else listOf(tarballUrl, mirrored))
-            .distinct()
+        // 国内环境优先走 npmmirror 中国镜像，失败再回退原始 tarball 地址。
+        val candidates = listOf(mirrored, tarballUrl).distinct()
         var lastFailure: Throwable? = null
         for (url in candidates) {
             try {
-                val bytes = fetchBytes(url, DshGoMarketInstaller.MAX_DOWNLOAD_BYTES)
+                val bytes = fetchBytes(url, maxBytes)
                 requireNpmIntegrity(bytes, integrity)
                 return bytes
             } catch (failure: Throwable) {
@@ -420,8 +429,28 @@ class EtapMarketplaceRemoteClient(
 
     private suspend fun fetchNpmArchive(reference: EtapNpmPackageReference): ByteArray {
         val packagePath = reference.packageName.replace("/", "%2f")
-        val metadataUrl = "${reference.registry}/$packagePath"
-        val metadata = JSONObject(fetchBytes(metadataUrl, 512 * 1024L).toString(Charsets.UTF_8))
+        val metadataRegistries = listOf(
+            npmMirrorRegistry(reference.registry),
+            reference.registry,
+        ).distinct()
+        var fetchedMetadata: JSONObject? = null
+        var lastFailure: Throwable? = null
+        for (registry in metadataRegistries) {
+            try {
+                val candidate = JSONObject(fetchBytes("$registry/$packagePath", 512 * 1024L).toString(Charsets.UTF_8))
+                if (candidate.optString("name") != reference.packageName) {
+                    lastFailure = EtapMarketplaceDownloadException("ETAP_NPM_PACKAGE_MISMATCH")
+                    continue
+                }
+                fetchedMetadata = candidate
+                break
+            } catch (failure: Throwable) {
+                if (failure is CancellationException) throw failure
+                lastFailure = failure
+            }
+        }
+        val metadata = fetchedMetadata ?: throw lastFailure
+            ?: EtapMarketplaceDownloadException("ETAP_NPM_REGISTRY_UNAVAILABLE")
         require(metadata.optString("name") == reference.packageName) { "ETAP_NPM_PACKAGE_MISMATCH" }
         val version = metadata.optJSONObject("versions")?.optJSONObject(reference.version)
             ?: throw EtapMarketplaceDownloadException("ETAP_NPM_VERSION_NOT_FOUND")
@@ -431,8 +460,7 @@ class EtapMarketplaceRemoteClient(
         val dist = version.optJSONObject("dist") ?: error("ETAP_NPM_DIST_MISSING")
         val tarballUrl = dist.optString("tarball").takeIf { it.isNotBlank() } ?: error("ETAP_NPM_TARBALL_MISSING")
         val integrity = dist.optString("integrity").takeIf { it.isNotBlank() } ?: error("ETAP_NPM_INTEGRITY_MISSING")
-        val tarball = fetchBytes(tarballUrl, 8 * 1024 * 1024L)
-        requireNpmIntegrity(tarball, integrity)
+        val tarball = fetchNpmTarball(tarballUrl, integrity, maxBytes = 8 * 1024 * 1024L)
         return extractEtapFromTarGzip(tarball, reference.entryPath)
     }
 

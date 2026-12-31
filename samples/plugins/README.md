@@ -41,5 +41,5 @@
 - `registry.json` 是 Eta 插件市场默认使用的 ETAP 注册表（`schemaVersion: 1`），列出精选示例插件及其 `archiveDigest`（包文件 SHA-256）。
 - 市场内展示的 `.etap` 包由对应源码目录（如 `eta-pollinations-image/`、`eta-web-search-demo/` 等）重新打包为 V8 运行时，避免旧 JS 运行时包无法被当前内核加载。
 - App 不再内置目录或插件包；打开市场时从远程 `registry.json` 拉取并缓存，离线仅使用上次同步的目录缓存，安装前仍会校验远程包摘要、清单与能力声明。
-- 更新目录中的包时，需要同步更新 `archiveDigest` 与打包后的 `.etap`，并推送 `work` 分支让远程目录生效。
-- 插件包也可以发布到 npm：把 `.etap` 放进 npm 包（推荐路径 `eta.etap`，或使用其他 `*.etap` 路径并在 `entry` 指定），目录条目使用 `"kind": "npm"` 与 `npm+https://registry.npmjs.org/<包名>/<版本>?entry=<路径>`；`tools/etap-devkit/catalog.py --plugin-npm` 可直接生成对应条目，App 会从 npm 或 npmmirror 拉取并校验 `dist.integrity` 和 `archiveDigest`。
+- 更新目录中的包时，需要同步更新 `archiveDigest` 与打包后的 `.etap`，并同步到 `market` 索引分支让远程目录生效。
+- 插件包也可以发布到 npm：把 `.etap` 放进 npm 包（推荐路径 `eta.etap`，或使用其他 `*.etap` 路径并在 `entry` 指定），目录条目使用 `"kind": "npm"` 与 `npm+https://registry.npmmirror.com/<包名>/<版本>?entry=<路径>`；`tools/etap-devkit/catalog.py --plugin-npm` 可直接生成对应条目，App 优先从 npmmirror 中国镜像拉取（失败再回退 npm 官方源），并校验 `dist.integrity` 和 `archiveDigest`。

@@ -3954,7 +3954,8 @@
     <string name="plugins_market_refresh">Refresh online catalog</string>
     <string name="plugins_market_refreshing">Refreshing…</string>
     <string name="plugins_market_source_online">Online catalog synced · %1$d plugins</string>
-    <string name="plugins_market_source_cached">Offline cache · %1$d plugins</string>
+    <string name="plugins_market_source_cached">Remote fetch failed · using offline cache · %1$d plugins</string>
+    <string name="plugins_market_refresh_failed">Plugin market fetch failed · check your network and retry</string>
     <string name="plugins_market_source_offline">Network unavailable · could not load online catalog</string>
     <string name="plugins_market_manage">Plugin management</string>
     <string name="plugins_market_manage_summary">Enable, grant, configure or uninstall installed plugins</string>

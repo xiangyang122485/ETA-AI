@@ -3926,7 +3926,8 @@
     <string name="plugins_market_refresh">刷新在线目录</string>
     <string name="plugins_market_refreshing">正在刷新…</string>
     <string name="plugins_market_source_online">在线目录已同步 · %1$d 个插件</string>
-    <string name="plugins_market_source_cached">离线缓存 · %1$d 个插件</string>
+    <string name="plugins_market_source_cached">远程拉取失败，使用离线缓存 · %1$d 个插件</string>
+    <string name="plugins_market_refresh_failed">插件市场拉取失败，请检查网络后重试</string>
     <string name="plugins_market_source_offline">网络不可用，无法加载在线目录</string>
     <string name="plugins_market_manage">插件管理</string>
     <string name="plugins_market_manage_summary">启用、授权、配置或卸载已安装插件</string>

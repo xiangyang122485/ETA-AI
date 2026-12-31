@@ -234,6 +234,7 @@ internal fun PluginMarketPane(
     var etaCatalog by remember { mutableStateOf<EtapRegistryCatalog?>(null) }
     var loading by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var loadWarning by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
@@ -264,7 +265,9 @@ internal fun PluginMarketPane(
     LaunchedEffect(selectedSource.id, reloadToken) {
         loading = true
         loadError = null
+        loadWarning = null
         val force = reloadToken > 0
+        var pendingWarning: String? = null
         val result: Result<Pair<DshGoMarketCatalog?, EtapRegistryCatalog?>> = withContext(Dispatchers.IO) {
             runCatching {
                 when (selectedSource.kind) {
@@ -275,7 +278,9 @@ internal fun PluginMarketPane(
                         val catalog = runCatching {
                             EtaPluginMarketDefaults.loadRemoteCatalog(remoteClient, cache).catalog
                         }.getOrElse { failure ->
-                            cached ?: throw failure
+                            if (cached == null) throw failure
+                            pendingWarning = "远程索引拉取失败，正在使用离线缓存：${failure.message ?: "网络异常"}"
+                            cached
                         }
                         null to catalog
                     }
@@ -302,6 +307,7 @@ internal fun PluginMarketPane(
             }
         }
         loading = false
+        loadWarning = pendingWarning
         result.onSuccess { (dsh, eta) ->
             dshCatalog = dsh
             etaCatalog = eta
@@ -570,6 +576,16 @@ internal fun PluginMarketPane(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
+            }
+        }
+        if (loadWarning != null && loadError == null) {
+            item(key = "market_warning") {
+                Text(
+                    text = loadWarning.orEmpty(),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = Color(0xFFC75B00),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
         if (loadError != null) {

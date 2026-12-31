@@ -841,12 +841,13 @@ internal fun PluginSettingsScreen(
         addPluginLoading = true
         scope.launch {
             val isLocalPath = raw.startsWith("file:") || raw.startsWith("/") || raw.startsWith("~/")
-            val normalized = when {
-                isLocalPath -> raw
+            val isExplicitReference = isLocalPath ||
                 raw.startsWith("http://") || raw.startsWith("https://") ||
-                    raw.startsWith("github:") || raw.startsWith("git+") || raw.startsWith("ssh://") ||
-                    Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw) ||
-                    raw.startsWith("npm:") || raw.startsWith("npm+") -> raw
+                raw.startsWith("github:") || raw.startsWith("git+") || raw.startsWith("ssh://") ||
+                Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(raw) ||
+                raw.startsWith("npm:") || raw.startsWith("npm+")
+            val normalized = when {
+                isExplicitReference -> raw
                 else -> {
                     // 展示名常被用户写成 "DSH Market-Pro" 这类带空格/大写形式；npm 包名规范为小写连字符。
                     val npmName = raw.lowercase().replace(Regex("\\s+"), "-")
@@ -869,8 +870,31 @@ internal fun PluginSettingsScreen(
                         val converted = io.github.mangi.eta.plugin.DshPackageCompat.convertIfNeeded(rawBytes)
                         if (converted.converted) converted.bytes else rawBytes
                     } else {
-                        EtapMarketplaceRemoteClient(AgentHttpClient.client)
-                            .resolveAndFetchPluginArchive(normalized)
+                        val client = EtapMarketplaceRemoteClient(AgentHttpClient.client)
+                        val registryCandidate = if (isExplicitReference) {
+                            null
+                        } else {
+                            val cache = EtapRegistryCatalogCache(File(context.filesDir, "eta-plugin-market-cache"))
+                            val cachedCatalog = runCatching { cache.read(EtaPluginMarketDefaults.CATALOG_URL) }.getOrNull()
+                            var matched = EtaPluginMarketDefaults.findCandidate(cachedCatalog, raw)
+                            if (matched == null) {
+                                val refreshed = kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                                    runCatching {
+                                        EtaPluginMarketDefaults.loadRemoteCatalog(
+                                            EtapMarketplaceRemoteClient(AgentHttpClient.client, callTimeoutSeconds = 6),
+                                            cache,
+                                        ).catalog
+                                    }.getOrNull()
+                                }
+                                matched = EtaPluginMarketDefaults.findCandidate(refreshed, raw)
+                            }
+                            matched
+                        }
+                        if (registryCandidate != null) {
+                            client.fetchArchive(registryCandidate)
+                        } else {
+                            client.resolveAndFetchPluginArchive(normalized)
+                        }
                     }
                     buildImportRequestFromArchive(archive, raw)
                 }

@@ -154,6 +154,12 @@ private fun EtaPluginMarketHome(
                         failure.message ?: failure.javaClass.simpleName,
                         Toast.LENGTH_SHORT,
                     ).show()
+                } else {
+                    Toast.makeText(
+                        context,
+                        R.string.plugins_market_refresh_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
                 if (catalog == null) {
                     catalog = runCatching { cache.read(EtaPluginMarketDefaults.CATALOG_URL) }.getOrNull()
