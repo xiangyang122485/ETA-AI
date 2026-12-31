@@ -187,12 +187,8 @@ internal object EtaPluginMarketDefaults {
         cache: EtapRegistryCatalogCache,
     ): EtapRegistryCatalogDocument = withContext(Dispatchers.IO) {
         var lastFailure: Throwable? = null
-        for (baseReference in registryIndexFetchOrder(CATALOG_URL, emptyList())) {
-            val reference = if (baseReference.startsWith("https://raw.githubusercontent.com/")) {
-                "$baseReference?t=${System.currentTimeMillis()}"
-            } else {
-                baseReference
-            }
+        val jsdelivrCatalog = "https://cdn.jsdelivr.net/gh/xiangyang122485/ETA-AI@market/samples/plugins/registry.json"
+        for (reference in registryIndexFetchOrder(jsdelivrCatalog, listOf(CATALOG_URL))) {
             val document = runCatching {
                 client.fetchCatalogDocument(catalogSource, reference)
             }.getOrElse {
