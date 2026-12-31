@@ -18,7 +18,20 @@
         "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/fbba95f/samples/plugins/eta-pollinations-image.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "免 Key 生成图片：为聊天提供 Pollinations 绘图工具、Skill 和可选 API Key 配置。"
+      "summary": "免 Key 生成图片：为聊天提供 Pollinations 绘图工具、Skill 和可选 API Key 配置。",
+      "category": "image",
+      "tags": [
+        "生图",
+        "免 Key",
+        "多模态"
+      ],
+      "highlights": [
+        "用自然语言生成图片，结果直接显示在聊天正文里",
+        "免 Key 即可使用，也可以填入自己的 Pollinations API Key",
+        "附带生图 Skill，帮助模型选择尺寸、模型和提示词"
+      ],
+      "setupHint": "安装后到插件管理启用，并授予网络、生图、密钥和工具能力；需要自己的 Key 时在插件设置中填写。",
+      "tryPrompt": "帮我生成一张新疆雪山脚下的日出照片，横版 16:9"
     },
     {
       "pluginId": "eta.text.checklist",
@@ -30,7 +43,20 @@
         "reference": "npm+https://registry.npmmirror.com/eta.text.checklist/1.0.0?entry=eta.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "检查 Markdown 文本中的待办勾选情况，并提取标题大纲。"
+      "summary": "检查 Markdown 文本中的待办勾选情况，并提取标题大纲。",
+      "category": "productivity",
+      "tags": [
+        "Markdown",
+        "清单",
+        "效率"
+      ],
+      "highlights": [
+        "检查一段 Markdown 里还有哪些任务没有勾选",
+        "顺手提取文档标题大纲，便于整理会议记录和待办",
+        "只读取你提供的文本，不修改原文件"
+      ],
+      "setupHint": "安装后到插件管理启用，并授予 Agent 工具和技能能力即可使用。",
+      "tryPrompt": "帮我检查下面这份会议纪要里还没完成的待办，并列出标题大纲："
     },
     {
       "pluginId": "demo.wikipedia.search",
@@ -42,7 +68,20 @@
         "reference": "npm+https://registry.npmmirror.com/demo.wikipedia.search/1.0.0?entry=eta.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "为联网搜索接入维基百科搜索源，适合快速查证百科类信息。"
+      "summary": "为联网搜索接入维基百科搜索源，适合快速查证百科类信息。",
+      "category": "search",
+      "tags": [
+        "搜索",
+        "百科",
+        "联网"
+      ],
+      "highlights": [
+        "为联网搜索增加维基百科搜索源",
+        "适合快速查证人物、地点、概念和事件背景",
+        "按需调用公开百科接口，不需要额外 API Key"
+      ],
+      "setupHint": "安装并启用后，在联网搜索设置里选择维基百科搜索源。",
+      "tryPrompt": "用维基百科查一下喀纳斯湖的位置、面积和形成原因"
     },
     {
       "pluginId": "demo.jina.reader",
@@ -54,7 +93,20 @@
         "reference": "npm+https://registry.npmmirror.com/demo.jina.reader/1.0.0?entry=eta.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "通过 Jina Reader 将网页转成干净的 Markdown，方便模型阅读和总结。"
+      "summary": "通过 Jina Reader 将网页转成干净的 Markdown，方便模型阅读和总结。",
+      "category": "search",
+      "tags": [
+        "网页读取",
+        "Markdown",
+        "联网"
+      ],
+      "highlights": [
+        "把网页转换成干净的 Markdown 正文",
+        "减少广告和导航干扰，方便模型总结长文章",
+        "需要联网，不需要额外 API Key"
+      ],
+      "setupHint": "安装并启用后，在网页读取设置里选择 Jina Reader。",
+      "tryPrompt": "用 Jina Reader 读取这个网页并总结重点："
     },
     {
       "pluginId": "eta.chat.suggestions.demo",
@@ -66,7 +118,19 @@
         "reference": "npm+https://registry.npmmirror.com/eta.chat.suggestions.demo/1.0.0?entry=eta.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "向空聊天页添加“帮我规划今天”“总结一段笔记”等一键建议卡片。"
+      "summary": "向空聊天页添加“帮我规划今天”“总结一段笔记”等一键建议卡片。",
+      "category": "productivity",
+      "tags": [
+        "界面",
+        "快捷建议",
+        "效率"
+      ],
+      "highlights": [
+        "在空聊天页加入一键建议卡片",
+        "内置“帮我规划今天”“总结一段笔记”等示例",
+        "只贡献声明式文案，不执行脚本"
+      ],
+      "setupHint": "安装并启用后，回到聊天首页即可看到快捷建议卡片。"
     },
     {
       "pluginId": "demo.compaction.local",
@@ -78,7 +142,19 @@
         "reference": "npm+https://registry.npmmirror.com/demo.compaction.local/1.0.0?entry=eta.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "为上下文压缩提供本地规则摘要器，不额外消耗模型请求。"
+      "summary": "为上下文压缩提供本地规则摘要器，不额外消耗模型请求。",
+      "category": "productivity",
+      "tags": [
+        "上下文压缩",
+        "本地规则",
+        "省 Token"
+      ],
+      "highlights": [
+        "为上下文压缩提供本地规则摘要器",
+        "不额外请求模型，适合作为省 Token 的兜底方案",
+        "长对话接近上下文上限时自动生效"
+      ],
+      "setupHint": "安装并启用后，在上下文压缩中选用“本地规则摘要”。"
     },
     {
       "pluginId": "demo.groq.asr",
@@ -90,7 +166,43 @@
         "reference": "npm+https://registry.npmmirror.com/demo.groq.asr/1.0.0?entry=eta.etap",
         "publisher": "Eta Samples"
       },
-      "summary": "接入 Groq Whisper 语音转写，需要在插件设置中填写自己的 API Key。"
+      "summary": "接入 Groq Whisper 语音转写，需要在插件设置中填写自己的 API Key。",
+      "category": "voice",
+      "tags": [
+        "语音识别",
+        "Whisper",
+        "需 Key"
+      ],
+      "highlights": [
+        "接入 Groq Whisper 语音转写",
+        "可以把语音消息转换成文字交给模型处理",
+        "需要自备 Groq API Key，在插件设置中填写"
+      ],
+      "setupHint": "安装并启用后，在插件设置里填写 Groq API Key，再在语音识别设置里选择该提供方。",
+      "tryPrompt": "把这段语音转成文字："
+    }
+  ],
+  "description": "Eta 官方 V8/ETAP 插件索引；分类、标签、亮点与详情文案全部由索引源声明。",
+  "categories": [
+    {
+      "id": "image",
+      "title": "图像"
+    },
+    {
+      "id": "productivity",
+      "title": "效率"
+    },
+    {
+      "id": "search",
+      "title": "搜索"
+    },
+    {
+      "id": "voice",
+      "title": "语音"
+    },
+    {
+      "id": "extension",
+      "title": "扩展"
     }
   ]
 }
