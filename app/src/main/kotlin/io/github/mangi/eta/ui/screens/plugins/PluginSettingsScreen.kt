@@ -315,6 +315,7 @@ internal fun PluginSettingsScreen(
     var addPluginDialog by remember { mutableStateOf(false) }
     var showPluginGuide by remember { mutableStateOf(false) }
     var addPluginReference by remember { mutableStateOf("") }
+    var addPluginError by remember { mutableStateOf<String?>(null) }
     var addPluginLoading by remember { mutableStateOf(false) }
     var replacementPickerTarget by remember { mutableStateOf<String?>(null) }
     var replacementReview by remember { mutableStateOf<io.github.mangi.eta.plugin.EtapReplacementReview?>(null) }
@@ -831,7 +832,7 @@ internal fun PluginSettingsScreen(
                 recordPluginInstallSource(context, manifest.id, "本地导入")
                 Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
             }.onFailure { failure ->
-                Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, friendlyPluginInstallError(failure), Toast.LENGTH_LONG).show()
             }
             snapshot = readSnapshot()
         }
@@ -841,6 +842,7 @@ internal fun PluginSettingsScreen(
         val raw = reference.trim()
         if (raw.isEmpty()) return
         addPluginLoading = true
+        addPluginError = null
         scope.launch {
             val isLocalPath = raw.startsWith("file:") || raw.startsWith("/") || raw.startsWith("~/")
             val isExplicitReference = isLocalPath ||
@@ -905,9 +907,10 @@ internal fun PluginSettingsScreen(
             result.onSuccess { request ->
                 addPluginDialog = false
                 addPluginReference = ""
+                addPluginError = null
                 registryImportRequest = request
             }.onFailure { failure ->
-                Toast.makeText(context, failure.message ?: failure.javaClass.simpleName, Toast.LENGTH_LONG).show()
+                addPluginError = friendlyPluginInstallError(failure)
             }
         }
     }
@@ -1113,6 +1116,7 @@ internal fun PluginSettingsScreen(
                             onClick = {
                                 showAddMenu = false
                                 addPluginReference = ""
+                                addPluginError = null
                                 addPluginDialog = true
                             },
                         )
@@ -1129,7 +1133,8 @@ internal fun PluginSettingsScreen(
                 summary = "输入插件名或 npm 包名默认从 npm 安装；GitHub 仓库、仓库链接或直链走 GitHub；开启下载加速时自动套用镜像。也支持本地路径。",
                 label = "插件名 / npm 包名 / GitHub 仓库 / 链接 / 路径",
                 value = addPluginReference,
-                onValueChange = { addPluginReference = it },
+                onValueChange = { addPluginReference = it; addPluginError = null },
+                errorText = addPluginError,
                 confirmText = if (addPluginLoading) "安装中…" else "安装",
                 confirmEnabled = addPluginReference.isNotBlank(),
                 loading = addPluginLoading,
@@ -2721,5 +2726,22 @@ private fun SimpleInstalledPluginCard(
                 onCheckedChange = onToggle,
             )
         }
+    }
+}
+
+private fun friendlyPluginInstallError(failure: Throwable): String {
+    val raw = failure.message?.trim().orEmpty()
+    val code = raw.substringBefore(':').trim()
+    return when {
+        code == "ETAP_SIDECAR_PLUGIN_SERVICE_INVALID" -> "插件清单中的服务声明不合法，无法安装"
+        code == "ETAP_SIDECAR_PLUGIN_INVALID" -> "插件的 Node/Cordis 侧车声明不合法，无法安装"
+        code == "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" || code == "ETAP_SIDECAR_PLUGIN_ENTRY_MISSING" -> "插件入口文件缺失或不受支持，无法安装"
+        code == "ETAP_SIDECAR_PLUGIN_TIMEOUT_INVALID" || code == "ETAP_SIDECAR_PLUGIN_COMPAT_INVALID" || code == "ETAP_SIDECAR_PLUGIN_CONFIG_INVALID" -> "插件的侧车配置不合法，无法安装"
+        code == "ETAP_PACKAGE_ALREADY_INSTALLED" -> "该插件已安装"
+        code == "ETAP_ARCHIVE_SIZE_INVALID" || code == "ETAP_SIDECAR_PLUGIN_BUNDLE_TOO_LARGE" -> "插件包过大，无法安装"
+        raw.contains("UnknownHost", true) || raw.contains("Failed to connect", true) || raw.contains("timeout", true) || raw.contains("timed out", true) -> "下载失败，请检查网络或插件链接后重试"
+        raw.matches(Regex("^[A-Z][A-Z0-9_]{3,}$")) -> "安装失败（错误码：$raw）"
+        raw.isNotEmpty() -> raw
+        else -> "安装失败：${failure.javaClass.simpleName}"
     }
 }

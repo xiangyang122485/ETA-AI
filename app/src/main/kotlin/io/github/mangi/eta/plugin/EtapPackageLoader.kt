@@ -178,6 +178,7 @@ internal data class LoadedEtapPackage(
     val agentPresets: List<AgentPresetContribution> = emptyList(),
     val agentControls: List<AgentControlContribution> = emptyList(),
     val uiPages: List<UiPageContribution> = emptyList(),
+    val marketSources: List<MarketSourceContribution> = emptyList(),
     val browserUi: List<BrowserUiContribution> = emptyList(),
     val themes: List<EtapThemeContribution> = emptyList(),
     val startupAnimations: List<EtapStartupAnimationContribution> = emptyList(),
@@ -258,6 +259,9 @@ internal data class LoadedEtapPackage(
                         SettingsEntryContribution(page.id, page.title, page.summary, page.icon),
                     )
                 }
+            }
+            marketSources.forEach { marketSource ->
+                context.contribute(ExtensionPoints.MARKET_SOURCES, marketSource.copy())
             }
             themes.forEach { theme ->
                 context.contribute(
@@ -596,6 +600,7 @@ internal object EtapPackageLoader {
     const val MAX_AGENT_CONTROLS = 24
     const val MAX_PROMPT_TEXT_LENGTH = 16_000
     const val MAX_UI_PAGES = 16
+    const val MAX_MARKET_SOURCES = 8
     const val MAX_FEATURES = 32
     const val MAX_COMPOSER_MENU = 24
     const val MAX_CHAT_SLOTS = 16
@@ -660,7 +665,7 @@ internal object EtapPackageLoader {
     private val SIDECAR_PLUGIN_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_TOOL_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
     private val SIDECAR_TOOL_AGENT_NAME = Regex("^[a-z][a-z0-9_]{0,39}$")
-    private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
+    private val SIDECAR_SERVICE_ID = Regex("^[A-Za-z][A-Za-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|mjs|json)$")
     private val RESOURCE_FILE_PATH = Regex("^((resources|skills|references|ui)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|markdown|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|properties|conf|csv|tsv|xml|html?|css|svg|sql|sh|bash|zsh|py|js|mjs|cjs|ts)$", RegexOption.IGNORE_CASE)
@@ -2379,6 +2384,10 @@ internal object EtapPackageLoader {
                 )
             }
             val pagesJson = packageJson.optJSONArray("uiPages") ?: org.json.JSONArray()
+            val marketSourcesJson = packageJson.optJSONArray("marketSources") ?: org.json.JSONArray()
+            require(!packageJson.has("marketSources") || packageJson.optJSONArray("marketSources") != null) {
+                "ETAP_MARKET_SOURCES_INVALID"
+            }
             val browserUiJson = packageJson.optJSONArray("browserUi") ?: org.json.JSONArray()
             val featuresJson = packageJson.optJSONArray("features") ?: org.json.JSONArray()
             val composerMenuJson = packageJson.optJSONArray("composerMenu") ?: org.json.JSONArray()
@@ -2406,8 +2415,8 @@ internal object EtapPackageLoader {
             }
             require(
                 if (PluginCapability.UI in manifest.capabilities) {
-                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || composerMenuJson.length() in 1..MAX_COMPOSER_MENU || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || chatSuggestionsJson.length() in 1..MAX_CHAT_SUGGESTIONS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8
-                } else pagesJson.length() == 0 && featuresJson.length() == 0 && composerMenuJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && chatSuggestionsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0,
+                    pagesJson.length() in 1..MAX_UI_PAGES || featuresJson.length() in 1..MAX_FEATURES || composerMenuJson.length() in 1..MAX_COMPOSER_MENU || browserUiJson.length() in 1..8 || chatSlotsJson.length() in 1..MAX_CHAT_SLOTS || chatSuggestionsJson.length() in 1..MAX_CHAT_SUGGESTIONS || webRoutesJson.length() in 1..MAX_WEB_ROUTES || themesJson.length() in 1..8 || animationsJson.length() in 1..8 || marketSourcesJson.length() in 1..MAX_MARKET_SOURCES
+                } else pagesJson.length() == 0 && featuresJson.length() == 0 && composerMenuJson.length() == 0 && browserUiJson.length() == 0 && chatSlotsJson.length() == 0 && chatSuggestionsJson.length() == 0 && webRoutesJson.length() == 0 && themesJson.length() == 0 && animationsJson.length() == 0 && marketSourcesJson.length() == 0,
             ) { "ETAP_UI_PAYLOAD_INVALID" }
             require(pagesJson.length() <= MAX_UI_PAGES && featuresJson.length() <= MAX_FEATURES && composerMenuJson.length() <= MAX_COMPOSER_MENU && chatSlotsJson.length() <= MAX_CHAT_SLOTS && chatSuggestionsJson.length() <= MAX_CHAT_SUGGESTIONS) {
                 "ETAP_UI_COUNT_INVALID"
@@ -2420,6 +2429,22 @@ internal object EtapPackageLoader {
                 else browserUiJson.length() == 0,
             ) { "ETAP_BROWSER_UI_PAYLOAD_INVALID" }
             require(themesJson.length() <= 8 && animationsJson.length() <= 8) { "ETAP_UI_COUNT_INVALID" }
+            require(marketSourcesJson.length() <= MAX_MARKET_SOURCES) { "ETAP_MARKET_SOURCES_INVALID" }
+            val marketSourceIds = mutableSetOf<String>()
+            val marketSources = (0 until marketSourcesJson.length()).map { index ->
+                val item = marketSourcesJson.optJSONObject(index) ?: error("ETAP_MARKET_SOURCES_INVALID")
+                requireKeys(item, setOf("id", "title", "summary", "url"), setOf("id", "title", "url"))
+                val id = item.optString("id")
+                val title = item.optString("title")
+                val url = item.optString("url")
+                val summary = item.optString("summary")
+                require(PAYLOAD_ID.matches(id) && marketSourceIds.add(id)) { "ETAP_MARKET_SOURCE_ID_INVALID" }
+                require(title.isNotBlank() && title.length <= MAX_UI_TEXT_LENGTH && summary.length <= MAX_UI_TEXT_LENGTH) {
+                    "ETAP_MARKET_SOURCE_INVALID"
+                }
+                require(url.length <= 2048 && isEtapRegistrySourceReference("remote", url)) { "ETAP_MARKET_SOURCE_URL_INVALID" }
+                MarketSourceContribution(id, title, summary, url)
+            }
             val webRouteIds = mutableSetOf<String>()
             val webRouteKeys = mutableSetOf<String>()
             val webRoutes = (0 until webRoutesJson.length()).map { index ->
@@ -2862,6 +2887,7 @@ internal object EtapPackageLoader {
                 agentPresets = agentPresets,
                 agentControls = agentControls,
                 uiPages = pages,
+                marketSources = marketSources,
                 browserUi = browserUi,
                 chatSlots = chatSlots,
                 chatSuggestions = chatSuggestions,
@@ -3682,7 +3708,7 @@ internal object EtapPackageLoader {
                 (PluginCapability.AGENT_CONTROLS in manifest.capabilities) == packageDefinition.agentControls.isNotEmpty() &&
                 packageDefinition.agentControls.size <= MAX_AGENT_CONTROLS &&
                 (PluginCapability.UI in manifest.capabilities) ==
-                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.composerMenu.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty()) &&
+                (packageDefinition.uiPages.isNotEmpty() || packageDefinition.features.isNotEmpty() || packageDefinition.composerMenu.isNotEmpty() || packageDefinition.browserUi.isNotEmpty() || packageDefinition.chatSlots.isNotEmpty() || packageDefinition.chatSuggestions.isNotEmpty() || packageDefinition.webRoutes.isNotEmpty() || packageDefinition.themes.isNotEmpty() || packageDefinition.startupAnimations.isNotEmpty() || packageDefinition.marketSources.isNotEmpty()) &&
                 packageDefinition.browserUi.size <= 8 && packageDefinition.chatSlots.size <= MAX_CHAT_SLOTS && packageDefinition.chatSuggestions.size <= MAX_CHAT_SUGGESTIONS &&
                 packageDefinition.webRoutes.size <= MAX_WEB_ROUTES &&
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
@@ -3774,6 +3800,14 @@ internal object EtapPackageLoader {
             feature.id
         }
         require(featureIds.distinct().size == featureIds.size) { "ETAP_FEATURE_ID_INVALID" }
+        require(packageDefinition.marketSources.size <= MAX_MARKET_SOURCES &&
+            packageDefinition.marketSources.map { it.id }.distinct().size == packageDefinition.marketSources.size &&
+            packageDefinition.marketSources.all {
+                PAYLOAD_ID.matches(it.id) && it.title.isNotBlank() && it.title.length <= MAX_UI_TEXT_LENGTH &&
+                    it.summary.length <= MAX_UI_TEXT_LENGTH &&
+                    isEtapRegistrySourceReference("remote", it.url)
+            }
+        ) { "ETAP_MARKET_SOURCES_INVALID" }
         val pageIds = packageDefinition.uiPages.map { page ->
             require(PAYLOAD_ID.matches(page.id) && page.title.isNotBlank() && page.title.length <= MAX_UI_TEXT_LENGTH) {
                 "ETAP_UI_PAGE_INVALID"

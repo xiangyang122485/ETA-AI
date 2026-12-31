@@ -893,6 +893,7 @@ internal fun PluginInputSheet(
     onDismissRequest: () -> Unit,
     confirmEnabled: Boolean,
     loading: Boolean = false,
+    errorText: String? = null,
 ) {
     GlassBottomSheet(
         show = show,
@@ -925,6 +926,14 @@ internal fun PluginInputSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             )
+            if (!errorText.isNullOrBlank()) {
+                Text(
+                    text = errorText,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                )
+            }
             TextButton(
                 text = if (loading) "处理中…" else confirmText,
                 onClick = onConfirm,

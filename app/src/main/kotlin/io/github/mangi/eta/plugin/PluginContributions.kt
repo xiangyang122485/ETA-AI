@@ -115,6 +115,9 @@ object ExtensionPoints {
     /** 系统设置列表中的插件页面入口，由宿主固定渲染并导航。 */
     val SETTINGS_ENTRIES = ExtensionPoint<SettingsEntryContribution>("ui.settings_entries", setOf(PluginCapability.UI))
 
+    /** 插件提供的插件市场源；宿主统一拉取、校验和安装，插件代码不直接参与安装。 */
+    val MARKET_SOURCES = ExtensionPoint<MarketSourceContribution>("ui.market_sources", setOf(PluginCapability.UI))
+
     val PROVIDER_ADAPTERS = ExtensionPoint<ProviderAdapterContribution>(
         "model.provider_adapters",
         setOf(PluginCapability.MODEL, PluginCapability.NETWORK),
@@ -848,6 +851,14 @@ data class EtapMiddlewareContribution(
     val stage: EtaMiddlewareStage,
     val priority: Int,
     val script: String,
+)
+
+/** 插件声明的远程插件市场源，标准格式与 Eta 插件市场 registry.json 一致。 */
+data class MarketSourceContribution(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val url: String,
 )
 
 data class UiPageContribution(

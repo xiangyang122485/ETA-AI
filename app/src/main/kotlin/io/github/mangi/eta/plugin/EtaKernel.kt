@@ -1089,6 +1089,10 @@ internal object EtaKernel {
     fun uiPagesWithOwner(source: PluginHost? = host): List<Pair<String, UiPageContribution>> =
         source?.activeExtensionsWithOwner(ExtensionPoints.UI_PAGES).orEmpty()
 
+    /** 当前启用插件提供的插件市场源，随插件启停自动出现或撤回。 */
+    fun marketSourceContributions(source: PluginHost? = host): List<Pair<String, MarketSourceContribution>> =
+        source?.activeExtensionsWithOwner(ExtensionPoints.MARKET_SOURCES).orEmpty()
+
     /** 当前启用插件贡献的 Agent 预设（带 ownerId 命名空间隔离）。 */
     fun agentPresetContributions(source: PluginHost? = host): List<Pair<String, AgentPresetContribution>> =
         source?.activeExtensionsWithOwner(ExtensionPoints.AGENT_PRESETS).orEmpty()

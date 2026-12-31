@@ -59,6 +59,7 @@ import io.github.mangi.eta.plugin.EtapMarketplaceRemoteClient
 import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
 import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
+import io.github.mangi.eta.plugin.EtapRegistrySource
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import java.io.File
@@ -219,17 +220,29 @@ internal fun PluginMarketPane(
 
     var selectedSourceId by rememberSaveable { mutableStateOf(readSelectedSourceId(context)) }
     var customSources by remember { mutableStateOf(readCustomSources(context)) }
-    val sources = remember(customSources) { builtinMarketSources() + customSources }
-    val selectedSource = sources.firstOrNull { it.id == selectedSourceId } ?: sources.first()
-
+    var installedToken by remember { mutableStateOf(0) }
     var reloadToken by remember { mutableStateOf(0) }
+    val pluginSources = remember(installedToken, reloadToken) {
+        EtaKernel.marketSourceContributions().map { (ownerId, contribution) ->
+            PluginMarketSource(
+                id = "plugin:$ownerId:${contribution.id}",
+                title = contribution.title,
+                summary = contribution.summary.ifBlank { "由插件 $ownerId 提供" },
+                url = contribution.url,
+                kind = "plugin_registry",
+            )
+        }
+    }
+    val sources = remember(customSources, pluginSources) { builtinMarketSources() + pluginSources + customSources }
+    val selectedSource = sources.firstOrNull { it.id == selectedSourceId } ?: sources.first()
+    val isRegistrySource = selectedSource.kind == "eta" || selectedSource.kind == "plugin_registry"
+
     var sourceSheet by remember { mutableStateOf(false) }
     var addSourceDialog by remember { mutableStateOf(false) }
     var dshDetailVisible by remember { mutableStateOf(false) }
     var etaDetailVisible by remember { mutableStateOf(false) }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
-    var installedToken by remember { mutableStateOf(0) }
     var dshCatalog by remember { mutableStateOf<DshGoMarketCatalog?>(null) }
     var etaCatalog by remember { mutableStateOf<EtapRegistryCatalog?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -283,6 +296,22 @@ internal fun PluginMarketPane(
                             cached
                         }
                         null to catalog
+                    }
+                    "plugin_registry" -> {
+                        val url = selectedSource.url ?: error("插件市场源地址无效")
+                        val cache = EtapRegistryCatalogCache(File(context.filesDir, "eta-plugin-market-cache"))
+                        val remoteClient = EtapMarketplaceRemoteClient(AgentHttpClient.client, callTimeoutSeconds = 20)
+                        val cached = cache.read(url)
+                        val source = EtapRegistrySource("remote", url, selectedSource.title)
+                        val document = runCatching {
+                            remoteClient.fetchCatalogDocument(source, url)
+                        }.getOrElse { failure ->
+                            if (cached == null) throw IllegalArgumentException("插件市场加载失败：${failure.message ?: "请检查网络"}")
+                            pendingWarning = "插件市场拉取失败，正在使用离线缓存：${failure.message ?: "网络异常"}"
+                            null
+                        }
+                        if (document != null) runCatching { cache.write(url, document) }
+                        null to (document?.catalog ?: cached)
                     }
                     "dshgo" -> {
                         // DSH Go 市场只展示官方精选索引，不再合并 DSH Market Pro，避免两个来源内容一模一样。
@@ -474,8 +503,8 @@ internal fun PluginMarketPane(
         dshCatalog?.categoriesFor(dshFiltered.ifEmpty { dshCatalog?.entries.orEmpty() }).orEmpty()
     }
     val etaCategory = categoryId ?: "全部"
-    val etaFiltered = remember(etaCatalog, query, etaCategory) {
-        if (selectedSource.kind == "eta") {
+    val etaFiltered = remember(etaCatalog, query, etaCategory, isRegistrySource) {
+        if (isRegistrySource) {
             EtaPluginMarketDefaults.filterCandidates(etaCatalog, query, etaCategory)
         } else {
             emptyList()
@@ -544,7 +573,7 @@ internal fun PluginMarketPane(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MarketCategoryChip("全部分类", categoryId == null) { categoryId = null; showCount = 80 }
-                if (selectedSource.kind == "eta") {
+                if (isRegistrySource) {
                     EtaPluginMarketDefaults.CATEGORIES.filter { it != "全部" }.forEach { category ->
                         MarketCategoryChip(category, categoryId == category) {
                             categoryId = if (categoryId == category) null else category
@@ -609,7 +638,7 @@ internal fun PluginMarketPane(
             }
         }
 
-        if (selectedSource.kind == "eta") {
+        if (isRegistrySource) {
             val visible = etaFiltered.take(showCount)
             items(visible, key = { "eta:" + it.pluginId }) { candidate ->
                 val manifest = installedManifests[candidate.pluginId]
