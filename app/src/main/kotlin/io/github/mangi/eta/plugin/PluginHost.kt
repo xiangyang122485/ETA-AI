@@ -1157,6 +1157,7 @@ class PluginHost internal constructor(
         isCancelled: () -> Boolean = { false },
     ): String {
         var useNetworkBroker = false
+        var useHttpStreamBroker = false
         synchronized(this) {
             val entry = entries[ownerId]
                 ?: return EtaHostRpc.failure("PLUGIN_UNKNOWN", "plugin $ownerId is not registered")
@@ -1175,7 +1176,11 @@ class PluginHost internal constructor(
                     EtaHostRpc.failure("RESOURCE_NOT_FOUND", "plugin resource is missing: ${path?.take(200)}")
                 }
             }
-            if (method == MultimodalHttpBroker.METHOD_NAME) {
+            val isHttpBrokerMethod = method == MultimodalHttpBroker.METHOD_NAME ||
+                method == MultimodalHttpBroker.METHOD_STREAM_OPEN ||
+                method == MultimodalHttpBroker.METHOD_STREAM_READ ||
+                method == MultimodalHttpBroker.METHOD_STREAM_CLOSE
+            if (isHttpBrokerMethod) {
                 val capabilities = entry.manifest.capabilities
                 val grants = effectiveGrants(ownerId)
                 val networkProvider = PluginCapability.AGENT_TOOLS in capabilities ||
@@ -1184,14 +1189,14 @@ class PluginHost internal constructor(
                     PluginCapability.WEB_SEARCH in capabilities || PluginCapability.WEB_FETCH in capabilities ||
                     PluginCapability.ASR in capabilities || PluginCapability.KNOWLEDGE in capabilities ||
                     PluginCapability.MEMORY in capabilities || PluginCapability.CONNECTORS in capabilities ||
-                    PluginCapability.COMPACTION in capabilities
+                    PluginCapability.COMPACTION in capabilities || PluginCapability.HOST_MODEL in capabilities
                 val networkProviderGranted = PluginCapability.AGENT_TOOLS in grants ||
                     PluginCapability.AGENT_WORKFLOW in grants ||
                     PluginCapability.MULTIMODAL_GENERATION in grants ||
                     PluginCapability.WEB_SEARCH in grants || PluginCapability.WEB_FETCH in grants ||
                     PluginCapability.ASR in grants || PluginCapability.KNOWLEDGE in grants ||
                     PluginCapability.MEMORY in grants || PluginCapability.CONNECTORS in grants ||
-                    PluginCapability.COMPACTION in grants
+                    PluginCapability.COMPACTION in grants || PluginCapability.HOST_MODEL in grants
                 if (!networkProvider || PluginCapability.NETWORK !in capabilities ||
                     !networkProviderGranted || PluginCapability.NETWORK !in grants
                 ) {
@@ -1207,6 +1212,10 @@ class PluginHost internal constructor(
                     return EtaHostRpc.failure("NETWORK_BROKER_UNAVAILABLE", "宿主网络代理不可用")
                 }
                 useNetworkBroker = true
+                if (method != MultimodalHttpBroker.METHOD_NAME) {
+                    // 流式 HTTP 需要宿主 owner/generation 归属校验，交给 broker 的流句柄表处理。
+                    useHttpStreamBroker = true
+                }
             } else {
                 val servicesGranted = PluginCapability.SERVICES in entry.manifest.capabilities &&
                     PluginCapability.SERVICES in effectiveGrants(ownerId)
@@ -1220,7 +1229,10 @@ class PluginHost internal constructor(
                     PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId) &&
                     PluginCapability.AGENT_TOOLS in entry.manifest.capabilities &&
                     PluginCapability.AGENT_TOOLS in effectiveGrants(ownerId)
-                if (!servicesGranted && !sidecarToolBridge && !runtimeExecBridge) {
+                val hostModelBridge = method == "host.model.complete" &&
+                    PluginCapability.HOST_MODEL in entry.manifest.capabilities &&
+                    PluginCapability.HOST_MODEL in effectiveGrants(ownerId)
+                if (!servicesGranted && !sidecarToolBridge && !runtimeExecBridge && !hostModelBridge) {
                     return EtaHostRpc.failure("CAPABILITY_DENIED", "plugin $ownerId is not granted ${PluginCapability.SERVICES}")
                 }
                 if (!isActive(ownerId, generation)) {
@@ -1229,6 +1241,15 @@ class PluginHost internal constructor(
             }
         }
         if (useNetworkBroker) {
+            if (useHttpStreamBroker) {
+                return MultimodalHttpBroker.handleStream(
+                    ownerId = ownerId,
+                    generation = generation,
+                    method = method,
+                    payloadJson = payloadJson,
+                    isCancelled = isCancelled,
+                )
+            }
             val uploadResolver: (String) -> ByteArray? = { handle ->
                 synchronized(this) {
                     if (!isActive(ownerId, generation)) {

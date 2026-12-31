@@ -10,14 +10,19 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSource
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -59,6 +64,9 @@ internal class BrokerHttpResponseTooLargeException : IOException("response too l
  */
 internal object MultimodalHttpBroker {
     const val METHOD_NAME = "http.request"
+    const val METHOD_STREAM_OPEN = "http.stream.open"
+    const val METHOD_STREAM_READ = "http.stream.read"
+    const val METHOD_STREAM_CLOSE = "http.stream.close"
     const val MAX_PAYLOAD_BYTES = 1024 * 1024
     const val MAX_URL_LENGTH = 8192
     const val MAX_HEADERS = 48
@@ -70,6 +78,10 @@ internal object MultimodalHttpBroker {
     const val MAX_DOCUMENT_UPLOAD_BYTES = 32 * 1024 * 1024
     const val MAX_RESPONSE_BYTES = 1024 * 1024
     const val MAX_RESULT_BYTES = 4 * 1024 * 1024
+    const val MAX_STREAM_CHUNK_BYTES = 1024 * 1024
+    const val MAX_STREAMS_PER_OWNER = 16
+    const val MAX_STREAM_IDLE_MS = 5 * 60 * 1000L
+    const val MAX_STREAM_LIFETIME_MS = 15 * 60 * 1000L
     const val MAX_DELAY_MS = 30_000
     const val MAX_RESPONSE_PREVIEW = 300
 
@@ -101,6 +113,28 @@ internal object MultimodalHttpBroker {
 
     private class BrokerException(val code: String, override val message: String) : Exception(message)
 
+    private class ActiveHttpStream(
+        val ownerId: String,
+        val generation: Long,
+        val call: Call,
+        val response: Response,
+        val source: BufferedSource?,
+    ) {
+        val createdAt: Long = System.currentTimeMillis()
+        @Volatile var lastUsedAt: Long = createdAt
+        @Volatile var closed: Boolean = false
+
+        fun closeQuietly() {
+            if (closed) return
+            closed = true
+            runCatching { source?.close() }
+            runCatching { response.close() }
+            runCatching { call.cancel() }
+        }
+    }
+
+    private val activeStreams = ConcurrentHashMap<String, ActiveHttpStream>()
+
     private fun failure(code: String, message: String): String = EtaHostRpc.failure(code, message)
 
     /**
@@ -115,7 +149,7 @@ internal object MultimodalHttpBroker {
         audioResolver: (String) -> ByteArray? = { null },
     ): String = try {
         if (payloadJson.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
-            throw BrokerException("HTTP_PAYLOAD_TOO_LARGE", "HTTP 请求参数超过 256 KiB 限制")
+            throw BrokerException("HTTP_PAYLOAD_TOO_LARGE", "HTTP 请求参数超过 1 MiB 限制")
         }
         if (isCancelled()) throw BrokerHttpCancelledException()
         val payload = runCatching { JSONObject(payloadJson) }.getOrNull()
@@ -159,7 +193,7 @@ internal object MultimodalHttpBroker {
         )
         if (isCancelled()) throw BrokerHttpCancelledException()
         if (response.body.size > MAX_RESPONSE_BYTES) {
-            throw BrokerException("HTTP_RESPONSE_TOO_LARGE", "响应内容超过 192 KiB 限制")
+            throw BrokerException("HTTP_RESPONSE_TOO_LARGE", "响应内容超过 1 MiB 限制")
         }
         val text = runCatching { String(response.body, Charsets.UTF_8) }.getOrElse {
             throw BrokerException("HTTP_RESPONSE_INVALID", "响应内容无法解码为 UTF-8 文本")
@@ -170,19 +204,208 @@ internal object MultimodalHttpBroker {
             .put("body", text)
         val envelope = EtaHostRpc.success(result)
         if (envelope.toByteArray(Charsets.UTF_8).size > MAX_RESULT_BYTES) {
-            throw BrokerException("HTTP_RESULT_TOO_LARGE", "响应内容转义后超过 512 KiB 限制")
+            throw BrokerException("HTTP_RESULT_TOO_LARGE", "响应内容转义后超过 4 MiB 限制")
         }
         envelope
     } catch (cancelled: BrokerHttpCancelledException) {
         failure("HTTP_CANCELLED", "HTTP 请求已取消")
     } catch (tooLarge: BrokerHttpResponseTooLargeException) {
-        failure("HTTP_RESPONSE_TOO_LARGE", "响应内容超过 192 KiB 限制")
+        failure("HTTP_RESPONSE_TOO_LARGE", "响应内容超过 1 MiB 限制")
     } catch (broker: BrokerException) {
         failure(broker.code, broker.message)
     } catch (failure: IOException) {
         failure("HTTP_REQUEST_FAILED", "HTTP 请求失败：${failure.message.orEmpty().take(200).ifBlank { "网络异常" }}")
     } catch (failure: Throwable) {
         failure("HTTP_REQUEST_FAILED", "HTTP 请求失败：${failure.message.orEmpty().take(200).ifBlank { failure.javaClass.simpleName }}")
+    }
+
+    /**
+     * 流式 HTTP：open 建立长连接并返回句柄，read 分块读取 base64 字节，close 释放。
+     *
+     * 流按 owner + generation 隔离，最多保留 16 条；空闲 5 分钟或总寿命 15 分钟自动回收。
+     * 返回 base64 是为了让 V8 侧 Buffer.concat 后统一 UTF-8 解码，避免多字节字符跨块截断。
+     */
+    fun handleStream(
+        ownerId: String,
+        generation: Long,
+        method: String,
+        payloadJson: String,
+        isCancelled: () -> Boolean = { false },
+    ): String = try {
+        if (payloadJson.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {
+            throw BrokerException("HTTP_PAYLOAD_TOO_LARGE", "HTTP 请求参数超过 1 MiB 限制")
+        }
+        sweepStreams()
+        val payload = runCatching { JSONObject(payloadJson) }.getOrNull()
+            ?: throw BrokerException("HTTP_PAYLOAD_INVALID", "HTTP 请求参数必须是 JSON 对象")
+        val result = when (method) {
+            METHOD_STREAM_OPEN -> openStream(ownerId, generation, payload, isCancelled)
+            METHOD_STREAM_READ -> readStream(ownerId, generation, payload)
+            METHOD_STREAM_CLOSE -> closeStream(ownerId, generation, payload)
+            else -> throw BrokerException("HTTP_METHOD_INVALID", "不支持的流式 HTTP 操作")
+        }
+        val envelope = EtaHostRpc.success(result)
+        if (envelope.toByteArray(Charsets.UTF_8).size > MAX_RESULT_BYTES) {
+            throw BrokerException("HTTP_RESULT_TOO_LARGE", "流式响应分块超过结果上限")
+        }
+        envelope
+    } catch (cancelled: BrokerHttpCancelledException) {
+        failure("HTTP_CANCELLED", "HTTP 请求已取消")
+    } catch (broker: BrokerException) {
+        failure(broker.code, broker.message)
+    } catch (failure: IOException) {
+        failure("HTTP_REQUEST_FAILED", "HTTP 请求失败：${failure.message.orEmpty().take(200).ifBlank { "网络异常" }}")
+    } catch (failure: Throwable) {
+        failure("HTTP_REQUEST_FAILED", "HTTP 请求失败：${failure.message.orEmpty().take(200).ifBlank { failure.javaClass.simpleName }}")
+    }
+
+    private fun openStream(
+        ownerId: String,
+        generation: Long,
+        payload: JSONObject,
+        isCancelled: () -> Boolean,
+    ): JSONObject {
+        if (isCancelled()) throw BrokerHttpCancelledException()
+        val method = payload.optString("method").trim().uppercase().ifEmpty { "GET" }
+        if (method !in ALLOWED_METHODS) {
+            throw BrokerException("HTTP_METHOD_INVALID", "不支持的 HTTP 方法：$method")
+        }
+        val rawUrl = payload.optString("url").trim()
+        val url = validateUrl(rawUrl)
+        val lookupHost = url.host.removePrefix("[").removeSuffix("]").lowercase().trimEnd('.')
+        val literalAddress = parseLiteralAddress(lookupHost)
+        if (literalAddress != null && !isPublicAddress(literalAddress)) {
+            throw BrokerException("HTTP_URL_BLOCKED", "IP 字面量不是公网地址，已拒绝访问")
+        }
+        val addresses = try {
+            resolveHostAddresses(lookupHost)
+        } catch (failure: Throwable) {
+            throw BrokerException("HTTP_HOST_UNRESOLVABLE", "无法解析目标主机：$lookupHost")
+        }
+        if (addresses.isEmpty() || addresses.any { !isPublicAddress(it) }) {
+            throw BrokerException("HTTP_URL_BLOCKED", "目标地址不是公网地址，已拒绝访问")
+        }
+        var headers = parseHeaders(payload.optJSONObject("headers"))
+        val uploadBody = parseUploadBody(payload) { null }
+        val body = if (uploadBody != null) {
+            headers = headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) } +
+                ("Content-Type" to uploadBody.second)
+            uploadBody.first
+        } else {
+            parseBody(payload, method)
+        }
+        val delayMs = parseDelay(payload)
+        if (delayMs > 0) sleepCancellable(delayMs.toLong(), isCancelled)
+        if (isCancelled()) throw BrokerHttpCancelledException()
+        val activeForOwner = activeStreams.values.count { it.ownerId == ownerId && !it.closed }
+        if (activeForOwner >= MAX_STREAMS_PER_OWNER) {
+            throw BrokerException("HTTP_STREAM_LIMIT", "单个插件最多同时保留 $MAX_STREAMS_PER_OWNER 条流式请求，请先 close")
+        }
+        val reqBuilder = Request.Builder().url(url)
+        headers.forEach { (name, value) -> reqBuilder.header(name, value) }
+        if (method == "GET") {
+            reqBuilder.get()
+        } else {
+            reqBuilder.method(method, (body ?: ByteArray(0)).toRequestBody(null))
+        }
+        val call = StreamingOkHttpTransport.newCall(reqBuilder.build())
+        val response = try {
+            call.execute()
+        } catch (failure: IOException) {
+            call.cancel()
+            throw failure
+        }
+        val bodyObj = response.body
+        if (bodyObj == null) {
+            runCatching { response.close() }
+            call.cancel()
+            throw BrokerException("HTTP_RESPONSE_INVALID", "目标服务器没有返回响应体")
+        }
+        val stream = ActiveHttpStream(ownerId, generation, call, response, bodyObj.source())
+        val handle = UUID.randomUUID().toString()
+        activeStreams[handle] = stream
+        return JSONObject()
+            .put("handle", handle)
+            .put("status", response.code)
+            .put("contentType", response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase().take(120))
+            .put("contentLength", bodyObj.contentLength())
+    }
+
+    private fun readStream(ownerId: String, generation: Long, payload: JSONObject): JSONObject {
+        val handle = payload.optString("handle").trim()
+        if (handle.isEmpty() || handle.length > 128) {
+            throw BrokerException("HTTP_STREAM_INVALID", "stream handle 不合法")
+        }
+        val stream = activeStreams[handle]
+        if (stream == null || stream.closed || stream.ownerId != ownerId || stream.generation != generation) {
+            throw BrokerException("HTTP_STREAM_NOT_FOUND", "流式请求不存在或已失效")
+        }
+        val now = System.currentTimeMillis()
+        if (now - stream.lastUsedAt > MAX_STREAM_IDLE_MS || now - stream.createdAt > MAX_STREAM_LIFETIME_MS) {
+            activeStreams.remove(handle, stream)
+            stream.closeQuietly()
+            throw BrokerException("HTTP_STREAM_EXPIRED", "流式请求长时间未读取，已自动关闭")
+        }
+        val source = stream.source
+        if (source == null) {
+            activeStreams.remove(handle, stream)
+            stream.closeQuietly()
+            return JSONObject().put("done", true).put("bytes", 0).put("base64", "")
+        }
+        val requested = if (payload.has("maxBytes") && !payload.isNull("maxBytes")) {
+            val raw = payload.opt("maxBytes")
+            if (raw !is Number) throw BrokerException("HTTP_STREAM_INVALID", "maxBytes 必须是整数")
+            val value = raw.toDouble()
+            if (value.isNaN() || value != value.toLong().toDouble()) {
+                throw BrokerException("HTTP_STREAM_INVALID", "maxBytes 必须是整数")
+            }
+            value.toInt().coerceIn(1, MAX_STREAM_CHUNK_BYTES)
+        } else {
+            256 * 1024
+        }
+        val buffer = ByteArray(requested)
+        val count = try {
+            source.read(buffer, 0, requested)
+        } catch (failure: IOException) {
+            activeStreams.remove(handle, stream)
+            stream.closeQuietly()
+            throw BrokerException("HTTP_REQUEST_FAILED", "读取流式响应失败：${failure.message.orEmpty().take(160)}")
+        }
+        stream.lastUsedAt = System.currentTimeMillis()
+        if (count <= 0) {
+            activeStreams.remove(handle, stream)
+            stream.closeQuietly()
+            return JSONObject().put("done", true).put("bytes", 0).put("base64", "")
+        }
+        val chunk = buffer.copyOf(count)
+        return JSONObject()
+            .put("done", false)
+            .put("bytes", count)
+            .put("base64", Base64.getEncoder().encodeToString(chunk))
+    }
+
+    private fun closeStream(ownerId: String, generation: Long, payload: JSONObject): JSONObject {
+        val handle = payload.optString("handle").trim()
+        val stream = activeStreams[handle]
+        if (stream == null || stream.ownerId != ownerId || stream.generation != generation) {
+            return JSONObject().put("closed", true).put("found", false)
+        }
+        activeStreams.remove(handle, stream)
+        stream.closeQuietly()
+        return JSONObject().put("closed", true).put("found", true)
+    }
+
+    private fun sweepStreams() {
+        val now = System.currentTimeMillis()
+        val iterator = activeStreams.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val stream = entry.value
+            if (stream.closed || now - stream.lastUsedAt > MAX_STREAM_IDLE_MS || now - stream.createdAt > MAX_STREAM_LIFETIME_MS) {
+                iterator.remove()
+                stream.closeQuietly()
+            }
+        }
     }
 
     private fun validateUrl(rawUrl: String): HttpUrl {
@@ -458,6 +681,24 @@ internal object MultimodalHttpBroker {
             output.write(buffer, 0, count)
         }
         return output.toByteArray()
+    }
+
+    private object StreamingOkHttpTransport {
+        private val client: OkHttpClient by lazy {
+            AgentHttpClient.client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .proxy(Proxy.NO_PROXY)
+                .retryOnConnectionFailure(false)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.SECONDS)
+                .dns(Dns { hostname -> resolvePublicAddresses(hostname) })
+                .build()
+        }
+
+        fun newCall(request: Request): Call = client.newCall(request)
     }
 
     private object OkHttpTransport : MultimodalHttpTransport {

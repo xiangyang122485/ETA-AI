@@ -1241,6 +1241,7 @@ internal object EtaKernel {
                 PluginCapability.TERMINAL,
                 PluginCapability.MCP,
                 PluginCapability.MODEL,
+                PluginCapability.HOST_MODEL,
                 PluginCapability.NETWORK,
                 PluginCapability.AGENT_TOOLS,
                 PluginCapability.AGENT_HOOKS,

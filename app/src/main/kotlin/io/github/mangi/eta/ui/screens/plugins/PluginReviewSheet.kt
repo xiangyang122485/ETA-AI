@@ -266,6 +266,13 @@ internal fun PluginDetailSheet(
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
+                            if (!detail.permissionsLoading && detail.permissions.isNotEmpty()) {
+                                Text(
+                                    text = "安全提示：点击底部按钮即表示你已知悉并同意授予下列全部能力。模型调用、命令执行、文件访问、联网或侧车脚本等敏感能力可能产生额外费用、读取你的数据或在本机运行代码；请确认插件来源可信，启用后可在插件设置中单独关闭敏感能力。",
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = Color(0xFFC75B00),
+                                )
+                            }
                             SectionCard {
                                 when {
                                     detail.permissionsLoading -> Text(
@@ -561,6 +568,7 @@ private val capabilityCopy: Map<String, Pair<String, String>> = mapOf(
     PluginCapability.TERMINAL to ("执行命令" to "调用终端或运行系统命令"),
     PluginCapability.MCP to ("连接器与 MCP" to "读取或提供 MCP 连接器目录及服务"),
     PluginCapability.MODEL to ("调用模型" to "使用宿主配置的模型或提供模型适配器"),
+    PluginCapability.HOST_MODEL to ("调用宿主大模型" to "使用你当前配置的模型、API Key 和额度发起额外请求，可能产生 Token 费用；请求内容会发送给当前模型服务商"),
     PluginCapability.SECRETS to ("保存密钥" to "在宿主加密存储中保存 API Key 等敏感配置"),
     PluginCapability.UI_AUTOMATION to ("界面自动化" to "模拟点击、输入或读取界面控件"),
     PluginCapability.DEVICE to ("设备能力" to "访问设备状态或系统能力"),

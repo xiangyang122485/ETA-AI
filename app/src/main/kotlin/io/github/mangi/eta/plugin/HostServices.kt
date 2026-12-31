@@ -5,7 +5,15 @@ import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
 
 import io.github.mangi.eta.kernel.EtaCoreKernel
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.kernel.EtaHostInfo
+import io.github.mangi.eta.kernel.EtaHostModelException
+import io.github.mangi.eta.kernel.EtaHostModelResponse
+import io.github.mangi.eta.kernel.EtaHostModelService
 import io.github.mangi.eta.kernel.EtaHostInfoService
 import io.github.mangi.eta.kernel.EtaHostServiceKeys
 import io.github.mangi.eta.kernel.EtaPluginSettingsCatalog
@@ -23,6 +31,12 @@ import io.github.mangi.eta.kernel.EtaSidecarManager
 import io.github.mangi.eta.plugin.builtin.NativeFeatures
 import io.github.mangi.eta.plugin.builtin.NativeSkillsFeature
 import java.io.File
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal class AndroidHostInfoService(context: Context) : EtaHostInfoService {
     private val appContext = context.applicationContext
@@ -63,6 +77,154 @@ internal class AndroidSkillCatalog(context: Context) : EtaSkillCatalog {
             references = loaded.loadedReferences,
         )
     }.getOrNull()
+}
+
+/**
+ * 用宿主当前配置的模型执行一次性文本补全。
+ *
+ * 插件看不到 API Key，也不能改 baseUrl；只负责提交提示词/消息。超时在调用线程上等待，
+ * 超时会取消底层 HTTP 连接，避免插件脚本长时间占住隔离执行槽位。
+ */
+internal class AndroidHostModelService : EtaHostModelService {
+    override fun complete(ownerId: String, requestJson: String): EtaHostModelResponse {
+        val payload = runCatching { JSONObject(requestJson) }.getOrElse {
+            throw EtaHostModelException("MODEL_REQUEST_INVALID", "host model payload must be a JSON object")
+        }
+        val systemParts = ArrayList<String>()
+        payload.optString("systemPrompt").trim().takeIf { it.isNotEmpty() }?.let { systemParts.add(it) }
+        val messages = JSONArray()
+        var totalChars = systemParts.sumOf { it.length }
+        val rawMessages = payload.optJSONArray("messages")
+        if (rawMessages != null) {
+            if (rawMessages.length() > MAX_MESSAGES) {
+                throw EtaHostModelException("MODEL_REQUEST_INVALID", "messages exceeds $MAX_MESSAGES entries")
+            }
+            for (index in 0 until rawMessages.length()) {
+                val item = rawMessages.optJSONObject(index)
+                    ?: throw EtaHostModelException("MODEL_REQUEST_INVALID", "messages[$index] must be an object")
+                val role = item.optString("role").trim().lowercase()
+                val content = item.optString("content")
+                if (role !in setOf("system", "user", "assistant")) {
+                    throw EtaHostModelException("MODEL_REQUEST_INVALID", "unsupported message role: $role")
+                }
+                if (content.isBlank()) continue
+                totalChars += content.length
+                if (totalChars > MAX_TOTAL_CHARS) {
+                    throw EtaHostModelException("MODEL_REQUEST_TOO_LARGE", "model request exceeds $MAX_TOTAL_CHARS characters")
+                }
+                if (role == "system") {
+                    systemParts.add(content)
+                } else {
+                    messages.put(JSONObject().put("role", role).put("content", content))
+                }
+            }
+        } else {
+            val prompt = payload.optString("prompt")
+            if (prompt.isBlank()) {
+                throw EtaHostModelException("MODEL_REQUEST_INVALID", "prompt or messages is required")
+            }
+            if (systemParts.sumOf { it.length } + prompt.length > MAX_TOTAL_CHARS) {
+                throw EtaHostModelException("MODEL_REQUEST_TOO_LARGE", "model request exceeds $MAX_TOTAL_CHARS characters")
+            }
+            messages.put(JSONObject().put("role", "user").put("content", prompt))
+        }
+        if (messages.length() == 0) {
+            throw EtaHostModelException("MODEL_REQUEST_INVALID", "at least one user or assistant message is required")
+        }
+        val timeoutMs = parseBoundedLong(payload, "timeoutMs", MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
+        val requestedMaxTokens = if (payload.has("maxOutputTokens") && !payload.isNull("maxOutputTokens")) {
+            parseBoundedLong(payload, "maxOutputTokens", 1L, MAX_OUTPUT_TOKENS.toLong(), -1L).toInt()
+        } else null
+        val baseConfig = runCatching { AgentModelClient.loadConfig() }.getOrElse { failure ->
+            throw EtaHostModelException("MODEL_NOT_CONFIGURED", "无法读取当前模型配置：${failure.message.orEmpty().take(160)}")
+        }
+        if (baseConfig.baseUrl.isBlank() || baseConfig.model.isBlank()) {
+            throw EtaHostModelException("MODEL_NOT_CONFIGURED", "当前没有可用的大模型配置")
+        }
+        val systemText = systemParts.joinToString("\n\n").ifBlank { DEFAULT_SYSTEM_PROMPT }
+        val config = baseConfig.copy(
+            systemPrompt = systemText,
+            maxOutputTokens = requestedMaxTokens ?: baseConfig.maxOutputTokens,
+            hostedWebSearchEnabled = false,
+            extraBodyJson = "",
+            customBody = emptyList(),
+        )
+        val controller = AgentRunController()
+        val provider = ProviderClientFactory.getClient(config, null)
+        val task = FutureTask<EtaHostModelResponse> {
+            val response = provider.complete(
+                ProviderRequest(
+                    config = config,
+                    messages = messages,
+                    tools = JSONArray(),
+                    purpose = ProviderRequestPurpose.EVOLUTION,
+                ),
+                controller,
+            )
+            val assistant = response.assistantMessage
+            val content = assistant.optString("content")
+            EtaHostModelResponse(
+                content = content,
+                model = config.model,
+                providerName = config.providerName.ifBlank { config.providerId },
+                finishReason = assistant.optString("finish_reason"),
+            )
+        }
+        val thread = Thread(task, "eta-host-model-$ownerId").apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            return task.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (timeout: TimeoutException) {
+            controller.cancel()
+            task.cancel(true)
+            thread.interrupt()
+            throw EtaHostModelException("MODEL_TIMEOUT", "模型请求超过 ${timeoutMs}ms 未返回")
+        } catch (interrupted: InterruptedException) {
+            controller.cancel()
+            task.cancel(true)
+            thread.interrupt()
+            Thread.currentThread().interrupt()
+            throw EtaHostModelException("MODEL_CANCELLED", "模型请求已取消")
+        } catch (failed: ExecutionException) {
+            val cause = failed.cause ?: failed
+            if (cause is EtaHostModelException) throw cause
+            throw EtaHostModelException(
+                "MODEL_REQUEST_FAILED",
+                "模型请求失败：${cause.message.orEmpty().take(220).ifBlank { cause.javaClass.simpleName }}",
+            )
+        }
+    }
+
+    private fun parseBoundedLong(
+        payload: JSONObject,
+        key: String,
+        min: Long,
+        max: Long,
+        default: Long,
+    ): Long {
+        if (!payload.has(key) || payload.isNull(key)) return default
+        val raw = payload.opt(key)
+        if (raw !is Number) {
+            throw EtaHostModelException("MODEL_REQUEST_INVALID", "$key must be a number")
+        }
+        val value = raw.toDouble()
+        if (value.isNaN() || value != value.toLong().toDouble() || value < min || value > max) {
+            throw EtaHostModelException("MODEL_REQUEST_INVALID", "$key must be between $min and $max")
+        }
+        return value.toLong()
+    }
+
+    private companion object {
+        const val MAX_MESSAGES = 64
+        const val MAX_TOTAL_CHARS = 600_000
+        const val MAX_OUTPUT_TOKENS = 32_768
+        const val MIN_TIMEOUT_MS = 5_000L
+        const val MAX_TIMEOUT_MS = 180_000L
+        const val DEFAULT_TIMEOUT_MS = 60_000L
+        const val DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant. Follow the user's instructions and answer concisely."
+    }
 }
 
 /** 把插件自身非敏感设置暴露给宿主 RPC；设置仍由 PluginHost 统一校验和保存。 */
@@ -186,6 +348,9 @@ internal object EtaHostServiceInstaller {
         }
         if (!services.isRegistered(EtaHostServiceKeys.PLUGIN_SERVICES)) {
             services.provide(EtaHostServiceKeys.PLUGIN_SERVICES, AndroidPluginServiceBus())
+        }
+        if (!services.isRegistered(EtaHostServiceKeys.LLM)) {
+            services.provide(EtaHostServiceKeys.LLM, AndroidHostModelService())
         }
     }
 }

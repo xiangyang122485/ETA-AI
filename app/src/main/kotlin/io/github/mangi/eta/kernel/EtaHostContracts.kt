@@ -149,6 +149,26 @@ interface EtaPluginServiceBus {
     fun call(requesterOwnerId: String, serviceId: String, method: String, argumentsJson: String): String
 }
 
+/** 宿主大模型受控调用结果。 */
+data class EtaHostModelResponse(
+    val content: String,
+    val model: String,
+    val providerName: String,
+    val finishReason: String,
+)
+
+/** 宿主大模型调用的可预期失败；由 RPC 转换为稳定错误码。 */
+class EtaHostModelException(val code: String, override val message: String) : Exception(message)
+
+/**
+ * 插件通过受控 hostCall 调用宿主当前配置的大模型。
+ *
+ * 插件不能读取 API Key，也不能指定任意服务地址；只能提交提示词/消息，由宿主使用当前模型配置发起请求。
+ */
+interface EtaHostModelService {
+    fun complete(ownerId: String, requestJson: String): EtaHostModelResponse
+}
+
 /** 主内核服务键；与 [EtaHostServices] 的字符串词汇表一一对应。 */
 object EtaHostServiceKeys {
     val HOST_INFO: EtaServiceKey<EtaHostInfoService> = etaServiceKey(EtaHostServices.HOST_INFO)
@@ -158,4 +178,5 @@ object EtaHostServiceKeys {
     val SETTINGS: EtaServiceKey<EtaPluginSettingsCatalog> = etaServiceKey(EtaHostServices.SETTINGS)
     val SIDECARS: EtaServiceKey<EtaSidecarCatalog> = etaServiceKey(EtaHostServices.SIDECAR)
     val PLUGIN_SERVICES: EtaServiceKey<EtaPluginServiceBus> = etaServiceKey(EtaHostServices.PLUGIN_SERVICES)
+    val LLM: EtaServiceKey<EtaHostModelService> = etaServiceKey(EtaHostServices.LLM)
 }

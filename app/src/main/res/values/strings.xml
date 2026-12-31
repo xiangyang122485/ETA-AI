@@ -3388,6 +3388,7 @@
   <string name="plugins_capability_agent_tools">Agent tools</string>
   <string name="plugins_capability_agent_hooks">Agent hooks and tool review</string>
   <string name="plugins_capability_model">Model access</string>
+  <string name="plugins_capability_host_model">Host LLM calls (uses your configured model and quota)</string>
   <string name="plugins_capability_prompt_override">Replace core assistant persona</string>
   <string name="plugins_capability_agent_presets">Plugin Agent presets</string>
   <string name="plugins_capability_agent_controls">Plugin Agent controls</string>

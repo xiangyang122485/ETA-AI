@@ -770,7 +770,7 @@ internal fun PluginMarketPane(
             permissionsNote = if (permissions.isEmpty() && !inspecting) {
                 "声明式插件，不执行脚本，也不申请敏感能力。"
             } else {
-                "点击底部按钮启用时会一次性授予以上全部权限，不再逐项询问。"
+                "点击底部按钮即表示你已阅读并同意授予以上全部能力；启用后可在插件设置中单独关闭敏感能力。"
             },
             infoRows = buildList {
                 add("锁定版本" to dshEntry.latest.version)
@@ -861,7 +861,7 @@ internal fun PluginMarketPane(
             permissionsNote = if (permissions.isEmpty() && !inspecting) {
                 "声明式插件，只贡献文案、界面或静态资源，不申请敏感权限。"
             } else {
-                "点击底部按钮启用时会一次性授予以上全部权限，不再逐项询问。"
+                "点击底部按钮即表示你已阅读并同意授予以上全部能力；启用后可在插件设置中单独关闭敏感能力。"
             },
             infoRows = buildList {
                 add("锁定版本" to etaCandidate.version)

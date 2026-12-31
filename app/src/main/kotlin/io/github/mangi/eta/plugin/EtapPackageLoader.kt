@@ -638,9 +638,9 @@ internal object EtapPackageLoader {
     const val MAX_V8_MODULES = 256
     const val MAX_V8_MODULE_BYTES = 2 * 1024 * 1024
     const val MAX_V8_MODULES_TOTAL_BYTES = 16 * 1024 * 1024
-    const val MAX_RESOURCES = 512
-    const val MAX_RESOURCE_BYTES = 512 * 1024
-    const val MAX_RESOURCES_TOTAL_BYTES = 8 * 1024 * 1024
+    const val MAX_RESOURCES = 1024
+    const val MAX_RESOURCE_BYTES = 2 * 1024 * 1024
+    const val MAX_RESOURCES_TOTAL_BYTES = 32 * 1024 * 1024
     val V8_MODULE_ROOTS = setOf("lib", "modules", "node_modules")
 
     private const val MANIFEST_ENTRY = "manifest.json"
@@ -660,8 +660,8 @@ internal object EtapPackageLoader {
     private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|mjs|json)$")
-    private val RESOURCE_FILE_PATH = Regex("^((resources|skills)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|txt|json|ya?ml)$", RegexOption.IGNORE_CASE)
-    private val RESOURCE_DIRECTORY_PATH = Regex("^((resources|skills)/|assets/docs/)([A-Za-z0-9@._+-]{1,80}/)*$", RegexOption.IGNORE_CASE)
+    private val RESOURCE_FILE_PATH = Regex("^((resources|skills|references)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|markdown|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|properties|conf|csv|tsv|xml|html?|css|svg|sql|sh|bash|zsh|py|js|mjs|cjs|ts)$", RegexOption.IGNORE_CASE)
+    private val RESOURCE_DIRECTORY_PATH = Regex("^((resources|skills|references)/|assets/docs/)([A-Za-z0-9@._+-]{1,80}/)*$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_DIRECTORY_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*$")
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
@@ -3149,7 +3149,7 @@ internal object EtapPackageLoader {
             "ETAP_MODEL_CAPABILITY_PAIR_INVALID"
         }
         require(PluginCapability.NETWORK !in manifest.capabilities ||
-            PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+            PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities || PluginCapability.HOST_MODEL in manifest.capabilities ||
                 PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
                 PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                 PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||
@@ -3631,7 +3631,7 @@ internal object EtapPackageLoader {
                 packageDefinition.webRoutes.size <= MAX_WEB_ROUTES &&
                 packageDefinition.themes.size <= 8 && packageDefinition.startupAnimations.size <= 8 &&
                 (PluginCapability.NETWORK !in manifest.capabilities ||
-                    (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities ||
+                    (PluginCapability.MCP in manifest.capabilities || PluginCapability.MODEL in manifest.capabilities || PluginCapability.HOST_MODEL in manifest.capabilities ||
                         PluginCapability.AGENT_TOOLS in manifest.capabilities || PluginCapability.AGENT_WORKFLOW in manifest.capabilities ||
                         PluginCapability.IMAGE_GENERATION in manifest.capabilities ||
                         PluginCapability.MULTIMODAL_GENERATION in manifest.capabilities ||

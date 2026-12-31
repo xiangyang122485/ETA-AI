@@ -166,6 +166,21 @@ object EtaHostRpc {
                 success(parsed)
             }
 
+            "host.model.complete" -> {
+                try {
+                    val response = services.get(EtaHostServiceKeys.LLM).complete(ownerId, payload.toString())
+                    success(
+                        JSONObject()
+                            .put("content", response.content)
+                            .put("model", response.model)
+                            .put("providerName", response.providerName)
+                            .put("finishReason", response.finishReason),
+                    )
+                } catch (error: EtaHostModelException) {
+                    failure(error.code, error.message)
+                }
+            }
+
             "services.list" -> {
                 val listed = services.get(EtaHostServiceKeys.PLUGIN_SERVICES).list(ownerId).map { service ->
                     JSONObject()

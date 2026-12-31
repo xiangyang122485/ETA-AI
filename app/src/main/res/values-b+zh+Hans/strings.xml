@@ -3366,6 +3366,7 @@
   <string name="plugins_capability_agent_tools">Agent 工具</string>
   <string name="plugins_capability_agent_hooks">Agent 生命周期钩子与工具审查</string>
   <string name="plugins_capability_model">模型访问</string>
+  <string name="plugins_capability_host_model">调用宿主大模型（使用你配置的模型与额度）</string>
   <string name="plugins_capability_prompt_override">替换助手核心人格与行为提示</string>
   <string name="plugins_capability_agent_presets">插件 Agent 预设</string>
   <string name="plugins_capability_agent_controls">插件 Agent 控制项</string>
