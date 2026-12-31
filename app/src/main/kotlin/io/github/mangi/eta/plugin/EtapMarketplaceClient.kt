@@ -468,6 +468,14 @@ class EtapMarketplaceRemoteClient(
                     lastFailure = EtapMarketplaceDownloadException("ETAP_NPM_PACKAGE_MISMATCH")
                     continue
                 }
+                val versionObject = candidate.optJSONObject("versions")?.optJSONObject(reference.version)
+                if (versionObject == null || versionObject.optString("name") != reference.packageName ||
+                    versionObject.optString("version") != reference.version
+                ) {
+                    // 镜像元数据可能滞后于官方源，缺目标版本时继续尝试官方 npm。
+                    lastFailure = EtapMarketplaceDownloadException("ETAP_NPM_VERSION_NOT_FOUND")
+                    continue
+                }
                 fetchedMetadata = candidate
                 break
             } catch (failure: Throwable) {
