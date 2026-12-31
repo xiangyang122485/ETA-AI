@@ -128,10 +128,9 @@ private fun EtaPluginMarketHome(
     val scope = rememberCoroutineScope()
     val client = remember { EtapMarketplaceRemoteClient(AgentHttpClient.client) }
     val cache = remember(context) { EtapRegistryCatalogCache(File(context.filesDir, "eta-plugin-market-cache")) }
-    val bundledCatalog = remember(context) { EtaPluginMarketDefaults.loadBundledCatalog(context) }
-    var catalog by remember { mutableStateOf<EtapRegistryCatalog?>(bundledCatalog) }
+    var catalog by remember { mutableStateOf<EtapRegistryCatalog?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    var sourceNote by remember { mutableStateOf(context.getString(R.string.plugins_market_source_bundled)) }
+    var sourceNote by remember { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("全部") }
     var installedToken by remember { mutableIntStateOf(0) }
@@ -146,10 +145,8 @@ private fun EtaPluginMarketHome(
             val result = runCatching { EtaPluginMarketDefaults.loadRemoteCatalog(client, cache) }
             refreshing = false
             result.onSuccess { document ->
-                if (document.catalog.candidates.isNotEmpty()) {
-                    catalog = document.catalog
-                    sourceNote = context.getString(R.string.plugins_market_source_online, document.catalog.candidates.size)
-                }
+                catalog = document.catalog
+                sourceNote = context.getString(R.string.plugins_market_source_online, document.catalog.candidates.size)
             }.onFailure { failure ->
                 if (!initial) {
                     Toast.makeText(
@@ -160,15 +157,12 @@ private fun EtaPluginMarketHome(
                 }
                 if (catalog == null) {
                     catalog = runCatching { cache.read(EtaPluginMarketDefaults.CATALOG_URL) }.getOrNull()
-                        ?: bundledCatalog
                 }
-                sourceNote = context.getString(
-                    if (catalog?.candidates.isNullOrEmpty()) {
-                        R.string.plugins_market_source_offline
-                    } else {
-                        R.string.plugins_market_source_bundled
-                    },
-                )
+                sourceNote = if (catalog?.candidates.isNullOrEmpty()) {
+                    context.getString(R.string.plugins_market_source_offline)
+                } else {
+                    context.getString(R.string.plugins_market_source_cached, catalog?.candidates?.size ?: 0)
+                }
             }
         }
     }
@@ -189,7 +183,7 @@ private fun EtaPluginMarketHome(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val archive = EtaPluginMarketDefaults.loadCandidateArchive(context, candidate, client)
+                    val archive = EtaPluginMarketDefaults.loadCandidateArchive(candidate, client)
                     val request = createEtapRegistryImportRequest(candidate, archive)
                     val ownerId = registryUpdateOwner(candidate, EtaKernel.pluginHost()?.status().orEmpty())
                     if (ownerId != null) {

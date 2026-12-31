@@ -3954,8 +3954,8 @@
     <string name="plugins_market_refresh">Refresh online catalog</string>
     <string name="plugins_market_refreshing">Refreshing…</string>
     <string name="plugins_market_source_online">Online catalog synced · %1$d plugins</string>
-    <string name="plugins_market_source_bundled">Built-in catalog · offline install ready</string>
-    <string name="plugins_market_source_offline">Network unavailable · using built-in catalog</string>
+    <string name="plugins_market_source_cached">Offline cache · %1$d plugins</string>
+    <string name="plugins_market_source_offline">Network unavailable · could not load online catalog</string>
     <string name="plugins_market_manage">Plugin management</string>
     <string name="plugins_market_manage_summary">Enable, grant, configure or uninstall installed plugins</string>
     <string name="plugins_market_registry">Registries &amp; local import</string>

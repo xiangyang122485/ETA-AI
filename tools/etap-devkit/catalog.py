@@ -9,10 +9,13 @@ import json
 import re
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$")
 HTTPS_RE = re.compile(r"^https://[^\s]+$")
+NPM_PACKAGE_RE = re.compile(r"^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._~-]+$")
+NPM_ENTRY_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\.etap$")
 
 
 def read_manifest(package: Path) -> dict:
@@ -28,9 +31,7 @@ def read_manifest(package: Path) -> dict:
     return manifest
 
 
-def candidate(package: Path, archive_url: str, publisher: str, summary: str) -> dict:
-    if not HTTPS_RE.fullmatch(archive_url):
-        raise ValueError("archive-url 必须是真实 HTTPS URL，不能填写本地路径或占位地址")
+def candidate(package: Path, source: dict, publisher: str, summary: str) -> dict:
     manifest = read_manifest(package)
     plugin_id = manifest.get("id")
     version = manifest.get("version")
@@ -46,9 +47,29 @@ def candidate(package: Path, archive_url: str, publisher: str, summary: str) -> 
         "name": name,
         "version": version,
         "archiveDigest": hashlib.sha256(package.read_bytes()).hexdigest(),
-        "source": {"kind": "remote", "reference": archive_url, "publisher": publisher},
+        "source": {**source, "publisher": publisher},
         "summary": summary,
     }
+
+
+def remote_source(archive_url: str) -> dict:
+    if not HTTPS_RE.fullmatch(archive_url):
+        raise ValueError("archive-url 必须是真实 HTTPS URL，不能填写本地路径或占位地址")
+    return {"kind": "remote", "reference": archive_url}
+
+
+def npm_source(package_name: str, version: str, entry: str) -> dict:
+    if not NPM_PACKAGE_RE.fullmatch(package_name):
+        raise ValueError(f"npm 包名无效：{package_name}")
+    if not VERSION_RE.fullmatch(version):
+        raise ValueError(f"npm 包版本无效：{version}")
+    if not NPM_ENTRY_RE.fullmatch(entry):
+        raise ValueError(f"npm 包内 .etap 入口无效：{entry}")
+    reference = (
+        f"npm+https://registry.npmjs.org/{quote(package_name, safe='')}/{quote(version, safe='')}"
+        f"?entry={quote(entry, safe='')}"
+    )
+    return {"kind": "npm", "reference": reference}
 
 
 def main() -> int:
@@ -59,6 +80,14 @@ def main() -> int:
     parser.add_argument("--catalog-url", required=True, help="索引文件自身的真实 HTTPS URL")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--plugin", action="append", nargs=3, metavar=("ETAP", "HTTPS_URL", "SUMMARY"), default=[])
+    parser.add_argument(
+        "--plugin-npm",
+        action="append",
+        nargs=5,
+        metavar=("ETAP", "NPM_PACKAGE", "VERSION", "ENTRY", "SUMMARY"),
+        default=[],
+        help="注册 npm 来源插件；ENTRY 为 npm 包内 .etap 文件路径，例如 eta.etap",
+    )
     args = parser.parse_args()
     if not ID_RE.fullmatch(args.catalog_id):
         parser.error("--id 格式无效")
@@ -66,7 +95,14 @@ def main() -> int:
         parser.error("--name 和 --publisher 不能为空")
     if not HTTPS_RE.fullmatch(args.catalog_url):
         parser.error("--catalog-url 必须是真实 HTTPS URL")
-    candidates = [candidate(Path(package), url, args.publisher.strip(), summary) for package, url, summary in args.plugin]
+    candidates = [candidate(Path(package), remote_source(url), args.publisher.strip(), summary)
+                  for package, url, summary in args.plugin]
+    for package, npm_package, version, entry, summary in args.plugin_npm:
+        try:
+            source = npm_source(npm_package, version, entry)
+        except ValueError as exc:
+            parser.error(str(exc))
+        candidates.append(candidate(Path(package), source, args.publisher.strip(), summary))
     document = {
         "schemaVersion": 1,
         "id": args.catalog_id,

@@ -58,8 +58,10 @@ import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.EtapMarketplaceRemoteClient
 import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
+import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -266,7 +268,17 @@ internal fun PluginMarketPane(
         val result: Result<Pair<DshGoMarketCatalog?, EtapRegistryCatalog?>> = withContext(Dispatchers.IO) {
             runCatching {
                 when (selectedSource.kind) {
-                    "eta" -> null to EtaPluginMarketDefaults.loadBundledCatalog(context)
+                    "eta" -> {
+                        val cache = EtapRegistryCatalogCache(File(context.filesDir, "eta-plugin-market-cache"))
+                        val remoteClient = EtapMarketplaceRemoteClient(AgentHttpClient.client, callTimeoutSeconds = 20)
+                        val cached = cache.read(EtaPluginMarketDefaults.CATALOG_URL)
+                        val catalog = runCatching {
+                            EtaPluginMarketDefaults.loadRemoteCatalog(remoteClient, cache).catalog
+                        }.getOrElse { failure ->
+                            cached ?: throw failure
+                        }
+                        null to catalog
+                    }
                     "dshgo" -> {
                         // DSH Go 市场只展示官方精选索引，不再合并 DSH Market Pro，避免两个来源内容一模一样。
                         runCatching { client.loadOfficial(refresh = force) }
@@ -325,7 +337,6 @@ internal fun PluginMarketPane(
             runCatching {
                 val key = candidate.pluginId + "@" + candidate.version
                 val bytes = etaArchiveCache[key] ?: EtaPluginMarketDefaults.loadCandidateArchive(
-                    context,
                     candidate,
                     EtapMarketplaceRemoteClient(AgentHttpClient.client),
                 ).also { etaArchiveCache[key] = it }
@@ -386,7 +397,6 @@ internal fun PluginMarketPane(
                 runCatching {
                     val key = candidate.pluginId + "@" + candidate.version
                     val archive = etaArchiveCache[key] ?: EtaPluginMarketDefaults.loadCandidateArchive(
-                        context,
                         candidate,
                         EtapMarketplaceRemoteClient(AgentHttpClient.client),
                     ).also { etaArchiveCache[key] = it }

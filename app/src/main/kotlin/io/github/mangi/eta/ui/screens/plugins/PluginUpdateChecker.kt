@@ -76,23 +76,20 @@ internal object PluginUpdateChecker {
         }
 
         val http = AgentHttpClient.client
-        // Eta 插件只查 Eta 官方目录（内置 + 远程），DSH 插件才查 DSH 索引，避免无关的大型索引拖慢更新检查。
+        // Eta 插件只查 Eta 官方远程目录（优先读缓存），DSH 插件才查 DSH 索引，避免无关的大型索引拖慢更新检查。
         val etaInstalledIds = installed.keys.filterNot { it.startsWith("dsh.") }.toSet()
         if (etaInstalledIds.isNotEmpty()) {
             val cache = EtapRegistryCatalogCache(File(context.filesDir, "plugins/registry-cache"))
             val remote = EtapMarketplaceRemoteClient(http, callTimeoutSeconds = 5)
             val remoteCatalog = cache.read(EtaPluginMarketDefaults.CATALOG_URL) ?: run {
-                // 远程目录只做快速刷新：GitHub 慢或不可达时不阻塞自动检查，直接用内置目录。
+                // 远程目录只做快速刷新：GitHub 慢或不可达时不阻塞自动检查，有缓存则用缓存目录。
                 withTimeoutOrNull(3500L) {
                     runCatching {
                         EtaPluginMarketDefaults.loadRemoteCatalog(remote, cache).catalog
                     }.getOrNull()
                 }
             }
-            val etaCatalogs = listOfNotNull(
-                runCatching { EtaPluginMarketDefaults.loadBundledCatalog(context) }.getOrNull(),
-                remoteCatalog,
-            )
+            val etaCatalogs = listOfNotNull(remoteCatalog)
             for (catalog in etaCatalogs) {
                 for (candidate in catalog.candidates) {
                     if (candidate.pluginId !in etaInstalledIds) continue
@@ -179,7 +176,6 @@ internal object PluginUpdateChecker {
             is PluginUpdateTarget.Eta -> {
                 val candidate = target.candidate
                 val archive = EtaPluginMarketDefaults.loadCandidateArchive(
-                    context,
                     candidate,
                     EtapMarketplaceRemoteClient(AgentHttpClient.client),
                 )

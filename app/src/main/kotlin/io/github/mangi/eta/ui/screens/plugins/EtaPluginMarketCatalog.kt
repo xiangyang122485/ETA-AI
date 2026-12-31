@@ -1,12 +1,10 @@
 package io.github.mangi.eta.ui.screens.plugins
 
-import android.content.Context
 import io.github.mangi.eta.plugin.EtapMarketplaceRemoteClient
 import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
 import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
 import io.github.mangi.eta.plugin.EtapRegistryCatalogDocument
-import io.github.mangi.eta.plugin.EtapRegistryCatalogParser
 import io.github.mangi.eta.plugin.EtapRegistrySource
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -15,13 +13,11 @@ import kotlinx.coroutines.withContext
 /**
  * Eta 自有插件市场的默认目录与展示元数据。
  *
- * 目录 JSON 同时随 APK 打包并托管在开源仓库；打开市场时先用内置目录立即展示，
- * 再在后台刷新远程目录。插件包也随包内置一份，网络不可用时仍可按 SHA-256 校验后安装。
+ * 目录与插件包全部托管在开源仓库，APK 不再内置目录或包副本；打开市场时拉取远程目录并写入本地缓存，
+ * 离线时只读取上次同步的缓存目录，安装或更新时按目录声明的 SHA-256 校验远程包。
  */
 internal object EtaPluginMarketDefaults {
     const val CATALOG_URL = "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/work/samples/plugins/registry.json"
-    const val CATALOG_ASSET = "eta-plugin-market.json"
-    const val PACKAGE_ASSET_DIR = "eta-plugin-packages"
     val CATEGORIES = listOf("全部", "图像", "效率", "搜索", "语音", "扩展")
     val catalogSource = EtapRegistrySource("remote", CATALOG_URL, "Eta")
 
@@ -135,10 +131,6 @@ internal object EtaPluginMarketDefaults {
 
     fun categoryOf(pluginId: String): String = guideFor(pluginId).category
 
-    fun loadBundledCatalog(context: Context): EtapRegistryCatalog? = runCatching {
-        context.applicationContext.assets.open(CATALOG_ASSET).use(EtapRegistryCatalogParser::parse)
-    }.getOrNull()
-
     fun filterCandidates(
         catalog: EtapRegistryCatalog?,
         query: String,
@@ -159,23 +151,13 @@ internal object EtaPluginMarketDefaults {
     }
 
     /**
-     * 下载插件包并校验目录声明的 SHA-256；网络失败或校验失败前会尝试内置包。
+     * 从远程目录声明的来源下载插件包并校验 SHA-256（支持 HTTPS 直链与 npm 来源）。
      * 只有摘要一致的包才会被返回，后续还会经过 manifest 与安装前审查。
      */
     suspend fun loadCandidateArchive(
-        context: Context,
         candidate: EtapRegistryCandidate,
         client: EtapMarketplaceRemoteClient,
     ): ByteArray = withContext(Dispatchers.IO) {
-        // 随包内置的插件优先直接读取，离线也能快速安装；远程目录新增的插件再走下载。
-        val bundled = runCatching {
-            context.applicationContext.assets
-                .open("$PACKAGE_ASSET_DIR/${candidate.pluginId}.etap")
-                .use { it.readBytes() }
-        }.getOrNull()
-        if (bundled != null && sha256(bundled) == candidate.archiveDigest) {
-            return@withContext bundled
-        }
         client.fetchArchive(candidate)
     }
 

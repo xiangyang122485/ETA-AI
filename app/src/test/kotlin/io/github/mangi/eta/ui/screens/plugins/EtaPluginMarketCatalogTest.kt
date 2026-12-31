@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui.screens.plugins
 import io.github.mangi.eta.plugin.EtapPackageLoader
 import io.github.mangi.eta.plugin.EtapRegistryCatalogParser
 import java.io.ByteArrayInputStream
+import java.net.URI
 import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -11,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EtaPluginMarketCatalogTest {
-    private fun catalogBytes(): ByteArray = File("src/main/assets/eta-plugin-market.json").readBytes()
+    private fun catalogBytes(): ByteArray = File("../samples/plugins/registry.json").readBytes()
 
     private fun catalog() = EtapRegistryCatalogParser.parse(ByteArrayInputStream(catalogBytes()))
 
@@ -20,13 +21,14 @@ class EtaPluginMarketCatalogTest {
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     @Test
-    fun bundledCatalogCandidatesMatchBundledPackages() {
+    fun remoteRegistryCandidatesMatchRepositoryPackages() {
         val parsed = catalog()
         assertEquals("io.github.mangi.eta.featured", parsed.id)
         assertTrue(parsed.candidates.size >= 6)
         parsed.candidates.forEach { candidate ->
-            val archive = File("src/main/assets/eta-plugin-packages/${candidate.pluginId}.etap")
-            assertTrue("missing bundled archive for ${candidate.pluginId}", archive.isFile)
+            val fileName = URI(candidate.effectiveArchiveSource.reference).path.substringAfterLast('/')
+            val archive = File("../samples/plugins/$fileName")
+            assertTrue("missing repository archive for ${candidate.pluginId}", archive.isFile)
             assertEquals("digest mismatch for ${candidate.pluginId}", candidate.archiveDigest, sha256(archive))
             val loaded = EtapPackageLoader.load(archive)
             assertEquals(candidate.pluginId, loaded.manifest.id)

@@ -661,9 +661,14 @@ internal fun inspectEtapArchive(bytes: ByteArray): EtapReviewInspection {
             if (name == "manifest.json") {
                 runCatching {
                     val json = JSONObject(text)
-                    val array = json.optJSONArray("capabilities") ?: JSONArray()
+                    // ETAP 包内 manifest.json 是 {"manifest": {...}, "tools": [...]} 包装结构，兼容裸清单。
+                    val manifest = json.optJSONObject("manifest") ?: json
+                    val array = manifest.optJSONArray("capabilities") ?: JSONArray()
                     capabilities = buildSet {
-                        for (index in 0 until array.length()) add(array.optString(index))
+                        for (index in 0 until array.length()) {
+                            val raw = array.optString(index)
+                            if (raw.isNotBlank()) add(PluginCapability.normalize(raw))
+                        }
                     }
                 }
             } else {

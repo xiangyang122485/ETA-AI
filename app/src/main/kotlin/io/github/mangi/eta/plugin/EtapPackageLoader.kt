@@ -870,7 +870,8 @@ internal object EtapPackageLoader {
                 val requiredCapabilitiesJson = descriptor.optJSONArray("requiredCapabilities")
                 val requiredCapabilities = requiredCapabilitiesJson?.let { capabilities ->
                     (0 until capabilities.length()).map { capabilityIndex ->
-                        capabilities.opt(capabilityIndex) as? String ?: error("ETAP_TOOL_CAPABILITY_INVALID")
+                        val raw = capabilities.opt(capabilityIndex) as? String ?: error("ETAP_TOOL_CAPABILITY_INVALID")
+                        PluginCapability.normalize(raw)
                     }.toSet().also { declared ->
                         require(declared.size == capabilities.length() && declared.all { it in PluginCapability.agentToolRequirements }) {
                             "ETAP_TOOL_CAPABILITY_INVALID"
