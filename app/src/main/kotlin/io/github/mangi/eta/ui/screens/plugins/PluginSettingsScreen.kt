@@ -1214,7 +1214,26 @@ internal fun PluginSettingsScreen(
                         }
                     },
                     managementContent = {
+                        val ownPages = remember(surfaceRevision, detail.id, hostForDetail) {
+                            hostForDetail?.let { host ->
+                                EtaKernel.uiPagesWithOwner(host)
+                                    .filter { (ownerId, _) -> ownerId == detail.id }
+                                    .map { it.second }
+                            }.orEmpty()
+                        }
                         EtaPreferenceGroup(modifier = Modifier.fillMaxWidth()) {
+                            ownPages.forEachIndexed { index, page ->
+                                EtaArrowPreference(
+                                    title = if (index == 0) "打开插件界面" else page.title,
+                                    summary = if (index == 0) {
+                                        page.summary.ifBlank { page.title } + if (page.kind == UiPageContribution.KIND_WEB) " · Web UI" else " · 原生面板"
+                                    } else {
+                                        page.summary.ifBlank { page.title }
+                                    },
+                                    enabled = true,
+                                    onClick = { onOpenPage(page.id) },
+                                )
+                            }
                             if (detail.external) {
                                 EtaArrowPreference(
                                     title = "检查更新",
@@ -1224,8 +1243,8 @@ internal fun PluginSettingsScreen(
                                 )
                                 snapshot.settingsSchemas[detail.id]?.let { schema ->
                                     EtaArrowPreference(
-                                        title = stringResource(R.string.plugins_configure_settings),
-                                        summary = stringResource(R.string.plugins_settings_count, schema.fields.size),
+                                        title = if (ownPages.isEmpty()) "打开插件界面" else stringResource(R.string.plugins_configure_settings),
+                                        summary = if (ownPages.isEmpty()) "配置模型、密钥等插件设置（${schema.fields.size} 项）" else stringResource(R.string.plugins_settings_count, schema.fields.size),
                                         enabled = true,
                                         onClick = {
                                             val host = EtaKernel.pluginHost() ?: return@EtaArrowPreference
@@ -2513,6 +2532,10 @@ internal fun PluginPageScreen(
     onBack: () -> Unit,
     onRunFeature: (String) -> Unit,
 ) {
+    if (page.kind == UiPageContribution.KIND_WEB) {
+        PluginWebPanelScreen(page = page, onBack = onBack)
+        return
+    }
     val body = remember(page, surfaceRevision) { page.resolvedSections() }
     ScaffoldPage(
         title = page.title,

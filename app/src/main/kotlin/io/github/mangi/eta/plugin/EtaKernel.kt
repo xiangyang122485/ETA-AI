@@ -1085,6 +1085,10 @@ internal object EtaKernel {
     fun uiPages(source: PluginHost? = host): List<UiPageContribution> =
         source?.activeExtensions(ExtensionPoints.UI_PAGES).orEmpty()
 
+    /** 带归属插件 ID 的界面页，用于只打开某个插件自己的面板。 */
+    fun uiPagesWithOwner(source: PluginHost? = host): List<Pair<String, UiPageContribution>> =
+        source?.activeExtensionsWithOwner(ExtensionPoints.UI_PAGES).orEmpty()
+
     /** 当前启用插件贡献的 Agent 预设（带 ownerId 命名空间隔离）。 */
     fun agentPresetContributions(source: PluginHost? = host): List<Pair<String, AgentPresetContribution>> =
         source?.activeExtensionsWithOwner(ExtensionPoints.AGENT_PRESETS).orEmpty()
@@ -1122,22 +1126,7 @@ internal object EtaKernel {
         val pageEntries = pluginHost.activeExtensionsWithOwner(ExtensionPoints.SETTINGS_ENTRIES)
             .filter { (_, entry) -> entry.id in pages }
             .map { it.second }
-        val pageIds = pageEntries.mapTo(mutableSetOf(), SettingsEntryContribution::id)
-        val configuredPlugins = pluginHost.status().asSequence()
-            .filter { it.external && it.state == PluginHost.PluginState.ENABLED }
-            .filter { pluginHost.etapSettingsSchema(it.id) != null }
-            .filter { it.id !in pageIds }
-            .map { status ->
-                SettingsEntryContribution(
-                    id = status.id,
-                    title = status.id,
-                    summary = "Plugin settings",
-                    icon = "extension",
-                    target = SettingsEntryContribution.Target.PluginSettings,
-                )
-            }
-            .toList()
-        return pageEntries + configuredPlugins
+        return pageEntries
     }
 
     fun features(source: PluginHost? = host): List<FeatureContribution> =

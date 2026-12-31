@@ -12,7 +12,7 @@
       "pluginId": "eta.pollinations.image",
       "name": "Pollinations 图像生成",
       "version": "1.0.0",
-      "archiveDigest": "48ce55b41af33cbbc015194a023135e87c443c51ea1a5d931e19c3017f990928",
+      "archiveDigest": "680df122917a2dfe669ec0cca1c7249ea53337c6fed5545d26691c03ef5ff75b",
       "source": {
         "kind": "npm",
         "reference": "npm+https://registry.npmmirror.com/eta.pollinations.image/1.0.0?entry=eta.etap",

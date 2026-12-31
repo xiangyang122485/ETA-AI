@@ -855,6 +855,12 @@ data class UiPageContribution(
     val title: String,
     val spec: JSONObject,
     val icon: String? = null,
+    /** native：宿主渲染声明式 sections；web：加载包内 HTML 到隔离 WebView。 */
+    val kind: String = KIND_NATIVE,
+    val webHtml: String? = null,
+    /** 插件声明的展示位置，可同时声明多处；未声明时沿用旧行为放到设置首页。 */
+    val placements: Set<String> = DEFAULT_PLACEMENTS,
+    val summary: String = "",
 ) {
     fun resolvedSections(): List<JSONObject> {
         require(spec.keys().asSequence().all { it in setOf("version", "sections", "slotOperations") }) {
@@ -964,9 +970,15 @@ data class UiPageContribution(
 
     private fun isValidKey(key: String): Boolean = KEY_PATTERN.matches(key)
 
-    private companion object {
-        val KEY_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
-        val OPERATION_FIELDS = setOf("slotId", "operation", "key", "text", "targetKey")
+    companion object {
+        const val KIND_NATIVE = "native"
+        const val KIND_WEB = "web"
+        const val PLACEMENT_SETTINGS_HOME = "settings.home"
+        const val PLACEMENT_PLUGIN_MANAGE = "plugin.manage"
+        val ALL_PLACEMENTS = setOf(PLACEMENT_SETTINGS_HOME, PLACEMENT_PLUGIN_MANAGE)
+        val DEFAULT_PLACEMENTS = setOf(PLACEMENT_SETTINGS_HOME, PLACEMENT_PLUGIN_MANAGE)
+        private val KEY_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+        private val OPERATION_FIELDS = setOf("slotId", "operation", "key", "text", "targetKey")
     }
 }
 

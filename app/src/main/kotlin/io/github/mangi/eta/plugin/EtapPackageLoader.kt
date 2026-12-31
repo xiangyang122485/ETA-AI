@@ -252,10 +252,12 @@ internal data class LoadedEtapPackage(
             agentControls.forEach { control -> context.contribute(ExtensionPoints.AGENT_CONTROLS, control) }
             uiPages.forEach { page ->
                 context.contribute(ExtensionPoints.UI_PAGES, page.copy(spec = JSONObject(page.spec.toString())))
-                context.contribute(
-                    ExtensionPoints.SETTINGS_ENTRIES,
-                    SettingsEntryContribution(page.id, page.title),
-                )
+                if (UiPageContribution.PLACEMENT_SETTINGS_HOME in page.placements) {
+                    context.contribute(
+                        ExtensionPoints.SETTINGS_ENTRIES,
+                        SettingsEntryContribution(page.id, page.title, page.summary, page.icon),
+                    )
+                }
             }
             themes.forEach { theme ->
                 context.contribute(
@@ -601,6 +603,7 @@ internal object EtapPackageLoader {
     const val MAX_UI_SECTIONS = 64
     const val MAX_LIST_ITEMS = 64
     const val MAX_UI_TEXT_LENGTH = 8_000
+    private const val MAX_UI_WEB_HTML_CHARS = 2_000_000
     const val MAX_JSON_DEPTH = 64
     const val MAX_FEATURE_RESPONSE_LENGTH = 8_000
     const val MAX_MCP_SERVERS = 16
@@ -660,8 +663,8 @@ internal object EtapPackageLoader {
     private val SIDECAR_SERVICE_ID = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val THEME_ASSET_PATH = Regex("^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\\.(png|jpe?g)$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_FILE_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\\.(js|cjs|mjs|json)$")
-    private val RESOURCE_FILE_PATH = Regex("^((resources|skills|references)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|markdown|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|properties|conf|csv|tsv|xml|html?|css|svg|sql|sh|bash|zsh|py|js|mjs|cjs|ts)$", RegexOption.IGNORE_CASE)
-    private val RESOURCE_DIRECTORY_PATH = Regex("^((resources|skills|references)/|assets/docs/)([A-Za-z0-9@._+-]{1,80}/)*$", RegexOption.IGNORE_CASE)
+    private val RESOURCE_FILE_PATH = Regex("^((resources|skills|references|ui)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|markdown|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|properties|conf|csv|tsv|xml|html?|css|svg|sql|sh|bash|zsh|py|js|mjs|cjs|ts)$", RegexOption.IGNORE_CASE)
+    private val RESOURCE_DIRECTORY_PATH = Regex("^((resources|skills|references|ui)/|assets/docs/)([A-Za-z0-9@._+-]{1,80}/)*$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_DIRECTORY_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*$")
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
@@ -2678,13 +2681,58 @@ internal object EtapPackageLoader {
             val pageIds = mutableSetOf<String>()
             val pages = (0 until pagesJson.length()).map { index ->
                 val descriptor = pagesJson.getJSONObject(index)
-                requireKeys(descriptor, setOf("id", "title", "spec"), setOf("id", "title", "spec"))
+                requireKeys(
+                    descriptor,
+                    setOf("id", "title", "spec", "kind", "entry", "placements", "summary", "icon"),
+                    setOf("id", "title"),
+                )
                 val id = descriptor.getString("id")
                 require(PAYLOAD_ID.matches(id) && pageIds.add(id)) { "ETAP_UI_PAGE_ID_INVALID" }
                 val title = descriptor.getString("title")
                 require(title.isNotBlank() && title.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_PAGE_TITLE_INVALID" }
-                val spec = descriptor.getJSONObject("spec")
-                requireKeys(spec, setOf("version", "sections", "slotOperations"), setOf("version"))
+                val summary = descriptor.optString("summary")
+                require(summary.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_PAGE_SUMMARY_INVALID" }
+                val icon = descriptor.optString("icon").takeIf { it.isNotBlank() }
+                val pageKind = descriptor.optString("kind", UiPageContribution.KIND_NATIVE)
+                require(pageKind == UiPageContribution.KIND_NATIVE || pageKind == UiPageContribution.KIND_WEB) {
+                    "ETAP_UI_PAGE_KIND_INVALID"
+                }
+                val placements = if (descriptor.has("placements")) {
+                    val array = descriptor.optJSONArray("placements") ?: error("ETAP_UI_PAGE_PLACEMENT_INVALID")
+                    require(array.length() in 1..UiPageContribution.ALL_PLACEMENTS.size) { "ETAP_UI_PAGE_PLACEMENT_INVALID" }
+                    (0 until array.length()).map { placementIndex ->
+                        val value = array.opt(placementIndex) as? String ?: error("ETAP_UI_PAGE_PLACEMENT_INVALID")
+                        require(value in UiPageContribution.ALL_PLACEMENTS) { "ETAP_UI_PAGE_PLACEMENT_INVALID" }
+                        value
+                    }.toSet().also { require(it.size == array.length()) { "ETAP_UI_PAGE_PLACEMENT_INVALID" } }
+                } else {
+                    UiPageContribution.DEFAULT_PLACEMENTS
+                }
+                var webHtml: String? = null
+                val spec: JSONObject
+                if (pageKind == UiPageContribution.KIND_WEB) {
+                    require(!descriptor.has("spec")) { "ETAP_UI_WEB_SPEC_FORBIDDEN" }
+                    val entry = descriptor.opt("entry") as? String ?: error("ETAP_UI_WEB_ENTRY_INVALID")
+                    require(entry.length <= 256 && RESOURCE_FILE_PATH.matches(entry) &&
+                        entry.lowercase().endsWith(".html")
+                    ) { "ETAP_UI_WEB_ENTRY_INVALID" }
+                    val html = resources[entry] ?: error("ETAP_UI_WEB_ENTRY_MISSING")
+                    require(html.isNotBlank() && html.length <= MAX_UI_WEB_HTML_CHARS) { "ETAP_UI_WEB_HTML_INVALID" }
+                    webHtml = html
+                    spec = JSONObject().put("version", 1).put("sections", org.json.JSONArray())
+                } else {
+                    require(!descriptor.has("entry")) { "ETAP_UI_PAGE_ENTRY_FORBIDDEN" }
+                    spec = descriptor.getJSONObject("spec")
+                    requireKeys(spec, setOf("version", "sections", "slotOperations"), setOf("version"))
+                    require(spec.getInt("version") == 1) { "ETAP_UI_SCHEMA_VERSION_INVALID" }
+                    require(!spec.has("sections") || spec.optJSONArray("sections") != null) { "ETAP_UI_SECTIONS_INVALID" }
+                    require(!spec.has("slotOperations") || spec.optJSONArray("slotOperations") != null) {
+                        "ETAP_UI_SLOT_OPERATIONS_INVALID"
+                    }
+                }
+                var validatedSections = org.json.JSONArray()
+                var validatedOperations = org.json.JSONArray()
+                if (pageKind == UiPageContribution.KIND_NATIVE) {
                 require(spec.getInt("version") == 1) { "ETAP_UI_SCHEMA_VERSION_INVALID" }
                 require(!spec.has("sections") || spec.optJSONArray("sections") != null) { "ETAP_UI_SECTIONS_INVALID" }
                 require(!spec.has("slotOperations") || spec.optJSONArray("slotOperations") != null) {
@@ -2698,7 +2746,7 @@ internal object EtapPackageLoader {
                 require(sections.length() + operationsJson.length() in 1..MAX_UI_SECTIONS) {
                     "ETAP_UI_SECTION_COUNT_INVALID"
                 }
-                val validatedSections = org.json.JSONArray()
+                val nativeSections = org.json.JSONArray()
                 val sectionKeys = mutableSetOf<String>()
                 for (sectionIndex in 0 until sections.length()) {
                     val section = sections.getJSONObject(sectionIndex)
@@ -2713,7 +2761,7 @@ internal object EtapPackageLoader {
                             require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
                             val key = section.optString("key", "section.$sectionIndex")
                             require(PAYLOAD_ID.matches(key) && sectionKeys.add(key)) { "ETAP_UI_SECTION_KEY_INVALID" }
-                            validatedSections.put(JSONObject().put("kind", "text").put("key", key).put("text", text))
+                            nativeSections.put(JSONObject().put("kind", "text").put("key", key).put("text", text))
                         }
                         "list" -> {
                             requireKeys(section, setOf("kind", "key", "items"), setOf("kind", "items"))
@@ -2728,7 +2776,7 @@ internal object EtapPackageLoader {
                                 require(item.isNotBlank() && item.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_LIST_ITEM_INVALID" }
                                 validatedItems.put(item)
                             }
-                            validatedSections.put(JSONObject().put("kind", "list").put("key", key).put("items", validatedItems))
+                            nativeSections.put(JSONObject().put("kind", "list").put("key", key).put("items", validatedItems))
                         }
                         "button" -> {
                             requireKeys(section, setOf("kind", "key", "label", "feature"), setOf("kind", "feature"))
@@ -2741,7 +2789,7 @@ internal object EtapPackageLoader {
                             }
                             val label = section.optString("label")
                             require(label.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_BUTTON_LABEL_INVALID" }
-                            validatedSections.put(JSONObject().put("kind", "button").put("key", key).put("feature", featureId).apply {
+                            nativeSections.put(JSONObject().put("kind", "button").put("key", key).put("feature", featureId).apply {
                                 if (label.isNotEmpty()) put("label", label)
                             })
                         }
@@ -2750,7 +2798,7 @@ internal object EtapPackageLoader {
                 }
                 val operationKeys = sectionKeys.toMutableSet()
                 val liveSectionKeys = sectionKeys.toMutableSet()
-                val validatedOperations = org.json.JSONArray()
+                val nativeOperations = org.json.JSONArray()
                 for (operationIndex in 0 until operationsJson.length()) {
                     val operation = operationsJson.getJSONObject(operationIndex)
                     require(operation.opt("slotId") is String && operation.opt("operation") is String &&
@@ -2778,16 +2826,24 @@ internal object EtapPackageLoader {
                     }
                     val text = operation.optString("text")
                     require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
-                    validatedOperations.put(JSONObject().put("slotId", slotId).put("operation", kind)
+                    nativeOperations.put(JSONObject().put("slotId", slotId).put("operation", kind)
                         .put("key", key).put("text", text).apply {
                             if (kind != "add") put("targetKey", targetKey)
                         })
+                }
+                    validatedSections = nativeSections
+                    validatedOperations = nativeOperations
                 }
                 UiPageContribution(
                     id = id,
                     title = title,
                     spec = JSONObject().put("version", 1).put("sections", validatedSections)
                         .put("slotOperations", validatedOperations),
+                    icon = icon,
+                    kind = pageKind,
+                    webHtml = webHtml,
+                    placements = placements,
+                    summary = summary,
                 )
             }
             usedEntries += v8Modules.keys
@@ -3722,6 +3778,15 @@ internal object EtapPackageLoader {
             require(PAYLOAD_ID.matches(page.id) && page.title.isNotBlank() && page.title.length <= MAX_UI_TEXT_LENGTH) {
                 "ETAP_UI_PAGE_INVALID"
             }
+            require(page.kind in setOf(UiPageContribution.KIND_NATIVE, UiPageContribution.KIND_WEB) &&
+                page.placements.isNotEmpty() && page.placements.all { it in UiPageContribution.ALL_PLACEMENTS } &&
+                page.summary.length <= MAX_UI_TEXT_LENGTH
+            ) { "ETAP_UI_PAGE_INVALID" }
+            if (page.kind == UiPageContribution.KIND_WEB) {
+                require(!page.webHtml.isNullOrBlank() && page.webHtml.length <= MAX_UI_WEB_HTML_CHARS) {
+                    "ETAP_UI_WEB_HTML_INVALID"
+                }
+            } else {
             requireKeys(page.spec, setOf("version", "sections", "slotOperations"), setOf("version"))
             require(page.spec.optInt("version", -1) == 1) { "ETAP_UI_SCHEMA_VERSION_INVALID" }
             require(!page.spec.has("sections") || page.spec.optJSONArray("sections") != null) { "ETAP_UI_SECTIONS_INVALID" }
@@ -3795,6 +3860,7 @@ internal object EtapPackageLoader {
                 }
                 val text = operation.optString("text")
                 require(text.isNotBlank() && text.length <= MAX_UI_TEXT_LENGTH) { "ETAP_UI_TEXT_INVALID" }
+            }
             }
             page.id
         }

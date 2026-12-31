@@ -6,7 +6,13 @@
     "runtime": "V8",
     "defaultEnabled": false,
     "essential": false,
-    "capabilities": ["agent_tools", "skills", "secrets", "image_generation", "network"],
+    "capabilities": [
+      "agent_tools",
+      "skills",
+      "secrets",
+      "image_generation",
+      "network"
+    ],
     "requires": [],
     "maxCrashes": 1
   },
@@ -20,7 +26,13 @@
         "type": "text",
         "default": "flux",
         "required": false,
-        "maxLength": 120
+        "maxLength": 120,
+        "localizedLabels": {
+          "zh-Hans": "默认图像模型"
+        },
+        "localizedDescriptions": {
+          "zh-Hans": "旧版匿名图片 URL 路径使用的可选模型名。"
+        }
       },
       {
         "key": "api_key",
@@ -29,7 +41,13 @@
         "type": "secret",
         "default": "",
         "required": false,
-        "maxLength": 4096
+        "maxLength": 4096,
+        "localizedLabels": {
+          "zh-Hans": "Pollinations API Key"
+        },
+        "localizedDescriptions": {
+          "zh-Hans": "可选：当前认证 API 路径使用的个人密钥。不要把密钥直接写进插件包。"
+        }
       }
     ]
   },
@@ -38,7 +56,10 @@
       "name": "pollinations_image_url",
       "script": "tools/pollinations_image_url.js",
       "risk": "READ_ONLY",
-      "requiredCapabilities": ["network", "image_generation"],
+      "requiredCapabilities": [
+        "network",
+        "image_generation"
+      ],
       "schema": {
         "type": "function",
         "function": {
@@ -68,7 +89,9 @@
                 "description": "Optional deterministic seed."
               }
             },
-            "required": ["prompt"],
+            "required": [
+              "prompt"
+            ],
             "additionalProperties": false
           }
         }
