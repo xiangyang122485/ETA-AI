@@ -20,10 +20,18 @@ struct ContextEntry {
     _microtasks: v8::MicrotaskQueueHandle,
 }
 
+struct CachedScript {
+    source: String,
+    script: v8::Global<v8::UnboundScript>,
+}
+
 struct Engine {
     // 全局句柄必须在所属 Isolate 销毁前释放：字段按声明顺序 drop，Isolate 放最后。
     // bootstrap 只编译一次，后续每个插件 Context 绑定同一份 UnboundScript。
     bootstrap: RefCell<Option<(String, v8::Global<v8::UnboundScript>)>>,
+    // 普通插件脚本按源码哈希缓存已编译的 UnboundScript，重复调用直接绑定执行；容量有界，防内存膨胀。
+    scripts: RefCell<HashMap<u64, CachedScript>>,
+    script_order: RefCell<Vec<u64>>,
     contexts: RefCell<HashMap<String, ContextEntry>>,
     order: RefCell<Vec<String>>,
     isolate: RefCell<v8::OwnedIsolate>,
@@ -61,6 +69,18 @@ impl Drop for IsolateEntry {
 }
 
 const MAX_CONTEXTS: usize = 24;
+const MAX_CACHED_SCRIPTS: usize = 32;
+const MAX_CACHEABLE_SCRIPT_BYTES: usize = 512 * 1024;
+const MIN_CACHEABLE_SCRIPT_BYTES: usize = 128;
+
+fn source_key(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
 
 impl Engine {
     fn shared() -> Rc<Self> {
@@ -73,7 +93,9 @@ impl Engine {
                 v8::V8::initialize_platform(v8::new_default_platform(0, false).make_shared());
                 v8::V8::initialize();
             });
-            let mut isolate = v8::Isolate::new(v8::CreateParams::default());
+            let params = v8::CreateParams::default()
+                .heap_limits(16 * 1024 * 1024, 128 * 1024 * 1024);
+            let mut isolate = v8::Isolate::new(params);
             isolate.set_microtasks_policy(v8::MicrotasksPolicy::Explicit);
             if let Ok(mut slot) = active_isolate_slot().lock() {
                 *slot = Some(isolate.thread_safe_handle());
@@ -81,6 +103,8 @@ impl Engine {
             unsafe { isolate.exit(); }
             let engine = Rc::new(Self {
                 bootstrap: RefCell::new(None),
+                scripts: RefCell::new(HashMap::new()),
+                script_order: RefCell::new(Vec::new()),
                 contexts: RefCell::new(HashMap::new()),
                 order: RefCell::new(Vec::new()),
                 isolate: RefCell::new(isolate),
@@ -268,27 +292,78 @@ fn install_host_functions(scope: &mut v8::PinScope<'_, '_>) -> Result<(), String
     Ok(())
 }
 
-fn drain_microtasks(scope: &mut v8::PinScope<'_, '_>) {
+fn drain_microtasks(scope: &mut v8::PinScope<'_, '_>) -> Result<(), String> {
+    v8::tc_scope!(let scope, scope);
     let context = scope.get_current_context();
     if let Some(queue) = context.get_microtask_queue() {
         queue.perform_checkpoint(scope);
+        if scope.has_terminated() || scope.is_execution_terminating() {
+            scope.cancel_terminate_execution();
+            return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+        }
+        if let Some(exception) = scope.exception() {
+            return Err(exception.to_rust_string_lossy(scope));
+        }
     }
+    Ok(())
 }
 
-fn run_source_in_current_context(scope: &mut v8::PinScope<'_, '_>, source: &str) -> Result<String, String> {
+fn run_source_in_current_context(
+    engine: &Rc<Engine>,
+    scope: &mut v8::PinScope<'_, '_>,
+    source: &str,
+    cacheable: bool,
+) -> Result<String, String> {
     v8::tc_scope!(let scope, scope);
-    let code = v8::String::new(scope, source).ok_or_else(|| "SCRIPT_TOO_LARGE".to_string())?;
-    let script = match v8::Script::compile(scope, code, None) {
-        Some(script) => script,
-        None => {
-            if scope.has_terminated() || scope.is_execution_terminating() {
-                scope.cancel_terminate_execution();
-                return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+    let key = source_key(source.as_bytes());
+    let mut cached = None;
+    if cacheable {
+        let cache = engine.scripts.borrow();
+        if let Some(entry) = cache.get(&key) {
+            if entry.source == source {
+                cached = Some(v8::Local::new(scope, &entry.script));
             }
-            return Err(scope.exception()
-                .map(|exception| exception.to_rust_string_lossy(scope))
-                .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string()));
         }
+    }
+    let script = if let Some(unbound) = cached {
+        if cacheable {
+            let mut order = engine.script_order.borrow_mut();
+            order.retain(|item| *item != key);
+            order.push(key);
+        }
+        unbound.bind_to_current_context(scope)
+    } else {
+        let code = v8::String::new(scope, source).ok_or_else(|| "SCRIPT_TOO_LARGE".to_string())?;
+        let compiled = match v8::Script::compile(scope, code, None) {
+            Some(script) => script,
+            None => {
+                if scope.has_terminated() || scope.is_execution_terminating() {
+                    scope.cancel_terminate_execution();
+                    return Err("PLUGIN_EXECUTION_TIMEOUT".to_string());
+                }
+                return Err(scope.exception()
+                    .map(|exception| exception.to_rust_string_lossy(scope))
+                    .unwrap_or_else(|| "PLUGIN_EXECUTION_FAILED".to_string()));
+            }
+        };
+        let unbound = compiled.get_unbound_script(scope);
+        if cacheable {
+            let mut cache = engine.scripts.borrow_mut();
+            let mut order = engine.script_order.borrow_mut();
+            if cache.len() >= MAX_CACHED_SCRIPTS {
+                if let Some(oldest) = order.first().copied() {
+                    order.remove(0);
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(key, CachedScript {
+                source: source.to_string(),
+                script: v8::Global::new(scope, unbound),
+            });
+            order.retain(|item| *item != key);
+            order.push(key);
+        }
+        unbound.bind_to_current_context(scope)
     };
     let value = match script.run(scope) {
         Some(value) => value,
@@ -398,8 +473,8 @@ fn create_context(engine: &Rc<Engine>, key: &str, bootstrap: &str) -> Result<(),
             }
             Ok(())
         })();
+        let result = if result.is_ok() { drain_microtasks(scope) } else { result };
         if result.is_ok() {
-            drain_microtasks(scope);
             let global = v8::Global::new(scope, context);
             {
                 let mut contexts = engine.contexts.borrow_mut();
@@ -420,11 +495,22 @@ fn create_context(engine: &Rc<Engine>, key: &str, bootstrap: &str) -> Result<(),
     outcome
 }
 
-fn ensure_and_run(engine: &Rc<Engine>, key: &str, bootstrap: &str, source: &str) -> Result<String, String> {
+fn ensure_and_run(
+    engine: &Rc<Engine>,
+    key: &str,
+    bootstrap: &str,
+    script_name: &str,
+    source: &str,
+) -> Result<String, String> {
     let exists = engine.contexts.borrow().contains_key(key);
     if !exists {
         create_context(engine, key, bootstrap)?;
     }
+    let cacheable = source.len() >= MIN_CACHEABLE_SCRIPT_BYTES
+        && source.len() <= MAX_CACHEABLE_SCRIPT_BYTES
+        && script_name != "eta-setup"
+        && script_name != "tts-setup"
+        && script_name != "eta-async-step";
     let mut guard = engine.isolate.borrow_mut();
     let isolate = &mut *guard;
     let _entry = IsolateEntry::new(isolate);
@@ -438,11 +524,14 @@ fn ensure_and_run(engine: &Rc<Engine>, key: &str, bootstrap: &str, source: &str)
             v8::Local::new(scope, &entry.context)
         };
         let scope = &mut v8::ContextScope::new(scope, context_local);
-        let result = run_source_in_current_context(scope, source);
-        if result.is_ok() {
-            drain_microtasks(scope);
+        let result = run_source_in_current_context(engine, scope, source, cacheable);
+        match result {
+            Ok(value) => match drain_microtasks(scope) {
+                Ok(()) => Ok(value),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
         }
-        result
     };
     isolate.cancel_terminate_execution();
     if matches!(&outcome, Err(error) if error == "PLUGIN_EXECUTION_TIMEOUT") {
@@ -459,20 +548,21 @@ pub extern "system" fn Java_io_github_mangi_eta_plugin_NativeV8Bridge_nativeExec
     _this: JObject,
     context_key: JString,
     bootstrap: JString,
-    _script_name: JString,
+    script_name: JString,
     source: JString,
     host: JObject,
 ) -> jstring {
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
         let key: String = env.get_string(&context_key).map_err(|e| e.to_string())?.into();
         let bootstrap: String = env.get_string(&bootstrap).map_err(|e| e.to_string())?.into();
+        let script_name: String = env.get_string(&script_name).map_err(|e| e.to_string())?.into();
         let source: String = env.get_string(&source).map_err(|e| e.to_string())?.into();
         let vm = env.get_java_vm().map_err(|e| e.to_string())?;
         let host_ref = env.new_global_ref(&host).map_err(|e| e.to_string())?;
         VM.with(|slot| *slot.borrow_mut() = Some(vm.get_java_vm_pointer() as usize));
         HOST.with(|slot| *slot.borrow_mut() = Some(host_ref));
         let engine = Engine::shared();
-        let outcome = ensure_and_run(&engine, &key, &bootstrap, &source);
+        let outcome = ensure_and_run(&engine, &key, &bootstrap, &script_name, &source);
         outcome
     })).unwrap_or_else(|_| Err("V8_NATIVE_PANIC".to_string()));
     HOST.with(|slot| *slot.borrow_mut() = None);
