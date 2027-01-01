@@ -344,7 +344,6 @@ import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_THEME_ASSET_DIMENSION
             return output.toByteArray()
         }
     }
-}
 
 internal fun String.isPublicRuntimeHost(): Boolean {
     val host = lowercase()
