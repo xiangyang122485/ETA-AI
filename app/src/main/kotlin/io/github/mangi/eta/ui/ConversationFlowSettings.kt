@@ -35,6 +35,7 @@ import io.github.mangi.eta.ui.components.AgentPromptPresetPref
 import io.github.mangi.eta.ui.components.AgentApprovalPref
 import io.github.mangi.eta.ui.components.AgentPresetDefaultPref
 import io.github.mangi.eta.ui.components.DefaultThinkingStrengthPref
+import io.github.mangi.eta.ui.components.ThinkingTranslationProviderPref
 
 
 
@@ -82,6 +83,7 @@ internal fun ConversationFlowSettingsScreen(
                     icon = Icons.Rounded.Language,
                     iconTint = SettingsIconColors.Blue,
                 )
+                ThinkingTranslationProviderPref(prefs = agentPrefs)
                 AgentPromptPresetPref(prefs = agentPrefs)
                 AgentApprovalPref(prefs = agentPrefs)
                 SwitchPref(

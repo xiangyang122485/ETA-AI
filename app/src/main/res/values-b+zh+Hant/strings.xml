@@ -1804,8 +1804,13 @@
     <string name="conversation_flow_summary">思考與翻譯、新會話預設、上下文、回答風格與記憶角色入口</string>
     <string name="conversation_flow_text_counter">%1$d / %2$d 個字元</string>
     <string name="conversation_flow_thinking_translation">思考內容自動翻譯</string>
-    <string name="conversation_flow_thinking_translation_summary">思考完成後若主要是其他語言，自動用目前模型翻譯；仍可隨時查看原文。</string>
+    <string name="conversation_flow_thinking_translation_summary">思考完成後若主要是其他語言，自動在介面用免費翻譯服務顯示譯文，不改動模型；仍可查看原文。</string>
     <string name="conversation_flow_title">對話流</string>
+    <string name="conversation_flow_translation_provider">思考翻譯服務</string>
+    <string name="conversation_flow_translation_provider_bing">Bing（預設）</string>
+    <string name="conversation_flow_translation_provider_google">Google</string>
+    <string name="conversation_flow_translation_provider_notice">Bing 與 Google 的匿名介面無需登入或 API Key，但可能限流或拒絕請求。</string>
+    <string name="conversation_flow_translation_provider_summary">使用免登入的免費翻譯介面，只翻譯介面顯示的思考內容，不會改動模型思考或系統提示詞。</string>
     <string name="conversation_flow_user_appellation">Eta 對你的稱呼</string>
     <string name="conversation_flow_user_appellation_summary">回覆中用來稱呼你；留空則不使用專門稱呼。</string>
     <string name="conversation_flow_user_instructions">給 Eta 的指令</string>

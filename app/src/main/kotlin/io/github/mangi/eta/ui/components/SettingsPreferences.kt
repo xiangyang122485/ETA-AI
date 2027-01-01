@@ -507,6 +507,71 @@ internal fun AgentPromptPresetPref(prefs: SharedPreferences?) {
 }
 
 /**
+ * 思考内容翻译服务：只影响 UI 层的思考翻译，不参与模型请求。
+ */
+@Composable
+internal fun ThinkingTranslationProviderPref(prefs: SharedPreferences?) {
+    val context = LocalContext.current
+    val writeFailed = stringResource(R.string.settings_write_failed)
+    val options = listOf("bing", "google")
+    val labels = listOf(
+        stringResource(R.string.conversation_flow_translation_provider_bing),
+        stringResource(R.string.conversation_flow_translation_provider_google),
+    )
+    var provider by remember(prefs) { mutableStateOf(Prefs.thinkingTranslationProvider(prefs)) }
+    DisposableEffect(prefs) {
+        val targetPrefs = prefs ?: return@DisposableEffect onDispose {}
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
+            if (key == Prefs.Keys.AGENT_THINKING_TRANSLATION_PROVIDER) {
+                provider = Prefs.thinkingTranslationProvider(changedPrefs)
+            }
+        }
+        targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    var showInfo by remember { mutableStateOf(false) }
+    EtaOverlayDropdownPreference(
+        title = stringResource(R.string.conversation_flow_translation_provider),
+        summary = stringResource(R.string.conversation_flow_translation_provider_summary),
+        items = labels,
+        selectedIndex = options.indexOf(provider).takeIf { it >= 0 } ?: 0,
+        enabled = prefs != null,
+        infoAction = { showInfo = true },
+        startAction = {
+            SettingsIcon(
+                icon = Icons.Rounded.Language,
+                tint = SettingsIconColors.Blue,
+                enabled = prefs != null,
+            )
+        },
+        onSelectedIndexChange = { index ->
+            val picked = options.getOrNull(index)
+            val targetPrefs = prefs
+            if (picked != null && targetPrefs != null) {
+                if (putStringSync(targetPrefs, Prefs.Keys.AGENT_THINKING_TRANSLATION_PROVIDER, picked)) {
+                    provider = picked
+                } else {
+                    Toast.makeText(
+                        context.applicationContext,
+                        writeFailed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        },
+    )
+    if (showInfo) {
+        ItemDescriptionDialog(
+            show = showInfo,
+            title = stringResource(R.string.conversation_flow_translation_provider),
+            description = stringResource(R.string.conversation_flow_translation_provider_summary) +
+                "\n\n" + stringResource(R.string.conversation_flow_translation_provider_notice),
+            onDismiss = { showInfo = false },
+        )
+    }
+}
+
+/**
  * 默认思考强度：跟随当前选中的模型能力列出可选档位；没有能力信息时给出不可用提示。
  */
 @Composable

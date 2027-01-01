@@ -1374,18 +1374,24 @@ internal fun ThinkingRow(
     var showOriginal by rememberSaveable(message.id, message.content) { mutableStateOf(false) }
     val agentPrefs = remember(context) { Prefs.localAgentPreferences() }
     var autoTranslate by remember { mutableStateOf(ThinkingTranslationStore.autoEnabled(context)) }
+    var translationProvider by remember { mutableStateOf(ThinkingTranslationStore.provider()) }
     DisposableEffect(agentPrefs) {
         val targetPrefs = agentPrefs ?: return@DisposableEffect onDispose {}
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
-            if (key == Prefs.Keys.AGENT_THINKING_TRANSLATION) {
-                autoTranslate = ThinkingTranslationStore.autoEnabled(context)
+            when (key) {
+                Prefs.Keys.AGENT_THINKING_TRANSLATION -> {
+                    autoTranslate = ThinkingTranslationStore.autoEnabled(context)
+                }
+                Prefs.Keys.AGENT_THINKING_TRANSLATION_PROVIDER -> {
+                    translationProvider = Prefs.thinkingTranslationProvider(changedPrefs)
+                }
             }
         }
         targetPrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val translationKey = remember(message.id, message.content) {
-        ThinkingTranslationStore.stateKey(message.id, message.content)
+    val translationKey = remember(message.id, message.content, targetLanguage.tag, translationProvider) {
+        ThinkingTranslationStore.stateKey(message.id, message.content, targetLanguage.tag, translationProvider)
     }
     val translatable = remember(message.content, message.isStreaming, targetLanguage.tag) {
         !message.isStreaming && message.content.isNotBlank() &&
@@ -1393,7 +1399,7 @@ internal fun ThinkingRow(
     }
     LaunchedEffect(translationKey, message.isStreaming, autoTranslate) {
         if (autoTranslate && translatable) {
-            ThinkingTranslationStore.ensure(translationKey, message.content, targetLanguage)
+            ThinkingTranslationStore.ensure(translationKey, message.content, targetLanguage, translationProvider)
         }
     }
     val translationState = ThinkingTranslationStore.states[translationKey]
@@ -1579,6 +1585,7 @@ internal fun ThinkingRow(
                                         translationKey,
                                         message.content,
                                         targetLanguage,
+                                        translationProvider,
                                     )
                                     else -> Unit
                                 }

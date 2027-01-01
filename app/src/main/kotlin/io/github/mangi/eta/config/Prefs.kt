@@ -52,6 +52,7 @@ internal object Prefs {
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
         const val AGENT_THINKING_TRANSLATION = "agent_thinking_translation"
         const val AGENT_DEFAULT_AGENT_PRESET = "agent_default_agent_preset"
+        const val AGENT_THINKING_TRANSLATION_PROVIDER = "agent_thinking_translation_provider"
         const val AGENT_IME_ISOLATION = "agent_ime_isolation"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
         /** 智能体团队模式：开启后主代理获得共享任务板与团队协作工具。 */
@@ -317,6 +318,13 @@ internal object Prefs {
         val parsed = ReasoningEffort.fromWireValue(raw)
         return if (parsed != null && parsed != ReasoningEffort.OFF) parsed else ReasoningEffort.DEFAULT
     }
+
+    /** 思考内容翻译服务：bing 或 google，默认 bing（免登录匿名接口）。 */
+    fun thinkingTranslationProvider(
+        preferences: SharedPreferences? = localAgent ?: remote,
+    ): String = runCatching {
+        preferences?.getString(Keys.AGENT_THINKING_TRANSLATION_PROVIDER, null)
+    }.getOrNull()?.takeIf { it == "google" || it == "bing" } ?: "bing"
 
     /** 新会话默认 Agent 预设 id；没有保存过时回落到标准预设。 */
     fun defaultAgentPresetId(

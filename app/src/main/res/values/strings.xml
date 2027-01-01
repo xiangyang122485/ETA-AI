@@ -1930,8 +1930,13 @@
     <string name="conversation_flow_summary">Thinking and translation, new-chat preset, context, reply style, memory and characters</string>
     <string name="conversation_flow_text_counter">%1$d / %2$d characters</string>
     <string name="conversation_flow_thinking_translation">Auto-translate thinking</string>
-    <string name="conversation_flow_thinking_translation_summary">When finished thinking is mostly in another language, translate it with the current model; you can still view the original.</string>
+    <string name="conversation_flow_thinking_translation_summary">When finished thinking is mostly in another language, show a free translation in the UI without changing the model; you can still view the original.</string>
     <string name="conversation_flow_title">Conversation flow</string>
+    <string name="conversation_flow_translation_provider">Thinking translation service</string>
+    <string name="conversation_flow_translation_provider_bing">Bing (default)</string>
+    <string name="conversation_flow_translation_provider_google">Google</string>
+    <string name="conversation_flow_translation_provider_notice">Bing and Google anonymous endpoints need no login or API key, but may rate-limit or reject requests.</string>
+    <string name="conversation_flow_translation_provider_summary">Uses a free anonymous translation endpoint for the displayed thinking only; the model thinking and system prompt are never changed.</string>
     <string name="conversation_flow_user_appellation">How Eta addresses you</string>
     <string name="conversation_flow_user_appellation_summary">Used in replies; empty leaves it unset.</string>
     <string name="conversation_flow_user_instructions">Instructions for Eta</string>
