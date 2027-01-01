@@ -85,12 +85,15 @@ def copy_skill(destination: Path, source: Path) -> int:
 def publish_npm(directory: Path, do_publish: bool) -> int:
     if not do_publish:
         print(f"已生成 npm 包目录：{directory}")
-        print(f"人工核对后执行：cd {directory} && npm publish --access public")
+        print(f"人工核对后执行：cd {directory} && npm publish --access public --registry=https://registry.npmjs.org")
         print("发布后会进入 Eta npm 市场自动发现队列。")
         return 0
     if shutil.which("npm") is None:
         raise RuntimeError("未找到 npm，请先安装 Node.js/npm")
-    completed = subprocess.run(["npm", "publish", "--access", "public"], cwd=directory)
+    completed = subprocess.run(
+        ["npm", "publish", "--access", "public", "--registry=https://registry.npmjs.org"],
+        cwd=directory,
+    )
     if completed.returncode != 0:
         return completed.returncode
     print("npm 发布成功；Eta 市场扫描器会在下一轮自动收录。")
