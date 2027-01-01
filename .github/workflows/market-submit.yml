@@ -1,0 +1,114 @@
+name: Validate and import Eta uploads
+
+on:
+  pull_request_target:
+    paths:
+      - "submissions/**"
+  push:
+    branches:
+      - main
+    paths:
+      - "submissions/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: eta-market-submit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-pr:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted tooling (work)
+        uses: actions/checkout@v4
+        with:
+          ref: work
+          path: source
+
+      - name: Checkout PR submission files
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+
+      - name: Validate submissions
+        run: |
+          set +e
+          python3 source/tools/market/submit_import.py validate \
+            --submissions-dir pr/submissions --require-any > result.txt 2>&1
+          code=$?
+          cat result.txt
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+        id: validate
+
+      - name: Comment validation result on PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ steps.validate.outputs.code }}" = "0" ]; then
+            prefix="✅ Eta 投稿校验通过。合并到 main 后会自动同步进市场分支。"
+          else
+            prefix="❌ Eta 投稿校验失败，请按下面提示修正后重新提交。"
+          fi
+          {
+            echo "$prefix"
+            echo
+            echo '```'
+            cat result.txt
+            echo '```'
+          } > comment.md
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
+
+      - name: Fail when validation failed
+        if: steps.validate.outputs.code != '0'
+        run: exit 1
+
+  import-to-market:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted tooling (work)
+        uses: actions/checkout@v4
+        with:
+          ref: work
+          path: source
+
+      - name: Checkout main submissions
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+
+      - name: Checkout market output branch
+        uses: actions/checkout@v4
+        with:
+          ref: market
+          path: market
+
+      - name: Import approved submissions into market
+        run: |
+          python3 source/tools/market/submit_import.py import \
+            --submissions-dir main/submissions --repo-dir market \
+            --repository "${{ github.repository }}"
+
+      - name: Commit and push market changes
+        working-directory: market
+        run: |
+          git config user.name "eta-market-bot"
+          git config user.email "eta-market-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No market changes."
+          else
+            git commit -m "chore: import Eta upload submissions"
+            git push
+          fi

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -845,6 +846,23 @@ internal fun PluginMarketPane(
                         }
                     },
                 )
+                Surface(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable { MarketUploadBus.request(null) },
+                    shape = CircleShape,
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = "上传插件或 Skill",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -1337,7 +1355,7 @@ internal fun PluginMarketPane(
         val hashedFiles = detailSkill.files.count { it.sha256.isNotBlank() }
         val badge = when {
             selectedSkillSource.id == SkillMarketSources.ETA_OFFICIAL.id &&
-                (detailSkill.path.startsWith("skills/github-community/") || detailSkill.path.startsWith("skills/npm-community/")) ->
+                (detailSkill.path.startsWith("skills/github-community/") || detailSkill.path.startsWith("skills/npm-community/") || detailSkill.path.startsWith("skills/submissions/")) ->
                 "Eta 官方市场 · 社区收录"
             selectedSkillSource.id == SkillMarketSources.ETA_OFFICIAL.id -> "Eta 官方 Skill 市场"
             selectedSkillSource.id == SkillMarketSources.MAPLE.id -> "Maple Skills"

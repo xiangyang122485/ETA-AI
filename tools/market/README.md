@@ -15,3 +15,12 @@ git fetch origin market
 git worktree add /tmp/eta-market origin/market
 python3 tools/market/scan_npm.py --repo-dir /tmp/eta-market
 ```
+
+## Eta 内上传与 PR 投稿
+
+App 插件页上传图标和聊天口令（“帮我上传一下这个插件 / Skill”）走同一条投稿通道：
+
+- App 把文件与 `submission.json` 上传到 `submissions/plugins/<pluginId>/` 或 `submissions/skills/<slug>/`，并用提交者的 GitHub 令牌自动开 PR。
+- `.github/workflows/market-submit.yml` 在 PR 上运行 `submit_import.py validate` 并评论校验结果；合并到 `main` 后运行 `submit_import.py import`，将条目写入 `market` 分支的 `plugins/community/`、`samples/plugins/registry.json`、`skills/submissions/` 与 `skills/index.json`。
+- npm / GitHub 扫描器会保留 `Eta 社区投稿` 与 `submissions/` 条目，不会被后续自动扫描删除。
+- 人工 PR 通道照常保留：直接按相同目录结构提交到 `submissions/` 即可。

@@ -152,6 +152,12 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 - 不要提交任何 API Key、访问令牌、私钥、个人信息或本机私有路径；
 - 涉及第三方代码或素材的，请保留原始许可证与署名。
 
+### 上传插件 / Skill
+
+- **在 Eta 内**：插件市场右上角的上传图标可以选择上传插件（`.etap`）或 Skill（`.zip` / `SKILL.md`）；也可以在聊天框说“帮我上传一下这个插件”或“帮我上传一下这个 Skill”。填写 GitHub 令牌后，App 会自动向本仓库的 `submissions/` 目录提交文件并创建 Pull Request。
+- **手动 PR**：把同样的目录结构放进 `submissions/plugins/<pluginId>/` 或 `submissions/skills/<slug>/`，再提 PR。校验通过并合并到 `main` 后，工作流会自动把投稿同步到 `market` 分支。PR 校验结果会自动评论在 PR 上。
+- **不经过 PR**：仍然支持 npm（`eta-plugin` / `eta-skill` 关键词）与 GitHub 公开仓库自动扫描，无需任何 PR。
+
 上游 [Mangi-11/Eta](https://github.com/Mangi-11/Eta) 的 PR 政策以原仓库为准，与本 Fork 无关。问题反馈和功能建议可以直接在本仓库提 [Issue](https://github.com/xiangyang122485/ETA-AI/issues)。
 
 ## 参考与致谢
