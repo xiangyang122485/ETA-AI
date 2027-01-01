@@ -1317,7 +1317,6 @@ internal fun PluginMarketPane(
                 "安装时直接读取索引登记的 Skill 文件并写入本地 Skill 目录，不执行远端脚本。"
             },
             checkWarning = false,
-            permissionsTitle = "包含文件",
             permissions = detailSkill.files.map { file ->
                 val detailParts = buildList {
                     add(formatSkillFileSize(file.size))
