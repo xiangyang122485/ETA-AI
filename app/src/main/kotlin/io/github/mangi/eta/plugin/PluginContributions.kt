@@ -757,7 +757,7 @@ data class AgentPresetContribution(
     val promptGuidance: String = "",
     /** 完整系统提示词：非空时选中该预设后由它完整覆盖系统提示词，不再拼装任何内置段。 */
     val systemPrompt: String = "",
-    /** 按段覆盖系统提示词（key 为 AgentPromptSegmentIds.canonical 值）；空文本表示屏蔽该段。 */
+    /** 按段覆盖系统提示词（key 会经 AgentPromptSegmentIds.resolve 归一化）；空文本表示屏蔽该段。 */
     val promptOverrides: Map<String, String> = emptyMap(),
 ) {
     init {
@@ -823,6 +823,13 @@ data class PromptSegment(
         }
     }
 }
+
+/** 激活插件贡献的命名系统段绑定；generation 用于识别插件重载/停用后的旧贡献。 */
+data class SystemPromptSectionBinding(
+    val ownerId: String,
+    val generation: Long,
+    val segment: PromptSegment,
+)
 
 /** 技能条目。正文由宿主按 id 直接返回，不落盘、不读磁盘。 */
 data class SkillContribution(

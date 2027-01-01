@@ -879,10 +879,27 @@ internal object EtaKernel {
      * DSH 风格命名系统段：保持插件激活顺序（同一段名后注册者遮蔽前者），
      * 由提示词组装器叠加到宿主内置段之上，并交由会话选中的预设做段级覆盖。
      */
+    fun systemSectionBindings(
+        roleplay: Boolean,
+        source: PluginHost? = host,
+    ): List<SystemPromptSectionBinding> {
+        val activeSource = source ?: return emptyList()
+        return synchronized(activeSource) {
+            if (activeSource.safeModeActive) return@synchronized emptyList()
+            activeSource.activeExtensionsWithOwner(ExtensionPoints.PROMPT_SEGMENTS).mapNotNull { (ownerId, segment) ->
+                if (segment.section == null) return@mapNotNull null
+                if (roleplay && segment.realTasksOnly || !roleplay && segment.roleplayOnly) return@mapNotNull null
+                val generation = activeSource.activationGeneration(ownerId) ?: return@mapNotNull null
+                if (!activeSource.isActiveContribution(ownerId, generation, ExtensionPoints.PROMPT_SEGMENTS, segment)) {
+                    return@mapNotNull null
+                }
+                SystemPromptSectionBinding(ownerId, generation, segment)
+            }
+        }
+    }
+
     fun systemSections(roleplay: Boolean, source: PluginHost? = host): List<PromptSegment> =
-        source?.activeExtensions(ExtensionPoints.PROMPT_SEGMENTS).orEmpty()
-            .filter { it.section != null }
-            .filter { if (roleplay) !it.realTasksOnly else !it.roleplayOnly }
+        systemSectionBindings(roleplay, source).map { it.segment }
 
     /** 插件技能以索引条目形式并入技能列表；正文不落盘，动态提供者按需执行脚本。 */
     fun skillEntries(source: PluginHost? = host): List<SkillIndexEntry> {
