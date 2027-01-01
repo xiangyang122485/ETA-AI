@@ -207,7 +207,7 @@ internal object ThinkingTranslationStore {
             .header("Accept", "application/json,text/plain,*/*")
             .post(JSONArray().put(chunk).toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        return httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Bing 翻译请求失败（HTTP ${response.code}）")
             val payload = runCatching { JSONArray(response.body?.string().orEmpty()) }.getOrElse {
                 error("Bing 返回了无法解析的翻译结果")
@@ -239,7 +239,7 @@ internal object ThinkingTranslationStore {
             .header("Accept", "application/json,text/plain,*/*")
             .post(form)
             .build()
-        httpClient.newCall(request).execute().use { response ->
+        return httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Google 翻译请求失败（HTTP ${response.code}）")
             val payload = runCatching { JSONArray(response.body?.string().orEmpty()) }.getOrElse {
                 error("Google 返回了无法解析的翻译结果")
