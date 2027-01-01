@@ -11,33 +11,39 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 # 公共安全上限按 V8 大包档设置；各运行时仍使用自己的配额。
-V8_QUOTA = {"archive": 32 * 1024 * 1024, "expanded": 64 * 1024 * 1024, "script": 4 * 1024 * 1024, "entries": 256}
+V8_QUOTA = {"archive": 128 * 1024 * 1024, "expanded": 256 * 1024 * 1024, "script": 16 * 1024 * 1024, "entries": 16384}
 RUNTIME_QUOTAS = {"V8": V8_QUOTA}
-MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
-MAX_EXPANDED_BYTES = 64 * 1024 * 1024
-MAX_ENTRIES = 256
-MAX_MANIFEST_BYTES = 128 * 1024
-MAX_SCRIPT_BYTES = 128 * 1024
-MAX_SKILL_BYTES = 64 * 1024
-MAX_TOOLS = 16
-MAX_SKILLS = 16
-MAX_JSON_DEPTH = 32
+MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+MAX_EXPANDED_BYTES = 256 * 1024 * 1024
+MAX_ENTRIES = 16384
+MAX_MANIFEST_BYTES = 512 * 1024
+MAX_SCRIPT_BYTES = 16 * 1024 * 1024
+MAX_SKILL_BYTES = 128 * 1024
+MAX_TOOLS = 64
+MAX_SIDECAR_TOOLS = 32
+MAX_SKILLS = 64
+MAX_JSON_DEPTH = 64
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 SCRIPT_RE = re.compile(r"^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\.js$")
 PROVIDER_SCRIPT_RE = re.compile(r"^providers/[a-zA-Z0-9._-]{1,80}\.js$")
 PROVIDER_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 SIDECAR_SCRIPT_RE = re.compile(r"^sidecar/[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs)$")
-SIDECAR_FILE_RE = re.compile(r"^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs|json)$")
+SIDECAR_FILE_RE = re.compile(r"^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(mjs|js|cjs|json|ya?ml|md|txt|toml|html|css|svg)$")
 SIDECAR_BINARY_RE = re.compile(r"^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\.(node|wasm)$")
+V8_MODULE_RE = re.compile(r"^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*[A-Za-z0-9@._-]+\.(js|cjs|mjs|json)$")
+THEME_ASSET_RE = re.compile(r"^assets/(theme|startup)/[a-zA-Z0-9._-]{1,80}\.(png|jpe?g)$", re.IGNORECASE)
+RESOURCE_FILE_RE = re.compile(r"^((resources|skills|references|ui)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\.(md|markdown|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|properties|conf|csv|tsv|xml|html?|css|svg|sql|sh|bash|zsh|py|js|mjs|cjs|ts)$", re.IGNORECASE)
 SERVICE_RE = re.compile(r"^[a-z][a-z0-9._-]{1,79}$")
 ALLOWED_CAPABILITIES = {
     "sidecar", "sidecar_plugin",
-    "tts", "execution_backend", "agent_tools", "agent_observer", "agent_workflow",
-    "agent_hooks", "skills", "prompt", "prompt_override", "agent_presets", "agent_controls", "ui", "mcp", "model",
+    "tts", "web_search", "web_fetch", "asr", "knowledge", "memory", "connectors", "compaction",
+    "execution_backend", "agent_tools", "agent_observer", "agent_workflow",
+    "agent_hooks", "skills", "prompt", "prompt_override", "agent_presets", "agent_controls", "ui",
+    "mcp", "model", "host_model",
     "network", "secrets", "context", "scheduler", "event", "background_events",
-    "execution_environment", "terminal", "storage", "files", "device", "ui_automation", "image_generation", "multimodal_generation",
-    "services", "runtime_families",
+    "execution_environment", "terminal", "storage", "files", "device", "ui_automation",
+    "image_generation", "multimodal_generation", "services", "runtime_families",
 }
 
 
@@ -70,8 +76,11 @@ def package_files(directory: Path) -> dict[str, bytes]:
         if (relative != "manifest.json" and not SCRIPT_RE.fullmatch(relative)
                 and not PROVIDER_SCRIPT_RE.fullmatch(relative)
                 and not SIDECAR_FILE_RE.fullmatch(relative)
-                and not SIDECAR_BINARY_RE.fullmatch(relative)):
-            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、sidecar 下的 .mjs/.js/.cjs/.json/.node/.wasm 模块；skills/*.md 作为源码说明忽略）")
+                and not SIDECAR_BINARY_RE.fullmatch(relative)
+                and not V8_MODULE_RE.fullmatch(relative)
+                and not THEME_ASSET_RE.fullmatch(relative)
+                and not RESOURCE_FILE_RE.fullmatch(relative)):
+            fail(f"ETAP 不允许此文件路径：{relative}（只允许 manifest.json、tools/hooks/events/providers 下的 JS、lib/modules/node_modules 下的 V8 模块、sidecar 模块、主题图片和 resources/skills/references/ui/assets/docs 资源；skills/*.md 作为源码说明忽略）")
         files[relative] = path.read_bytes()
     return files
 
@@ -90,7 +99,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         fail("缺少根目录 manifest.json")
     manifest_data = files["manifest.json"]
     if len(manifest_data) > MAX_MANIFEST_BYTES:
-        errors.append("manifest.json 超过 128 KiB")
+        errors.append("manifest.json 超过 512 KiB")
     try:
         root = json.loads(manifest_data.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
@@ -98,7 +107,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     if not isinstance(root, dict) or not isinstance(root.get("manifest"), dict):
         fail("manifest.json 必须包含 manifest 对象")
     if json_depth(root) > MAX_JSON_DEPTH:
-        errors.append("JSON 嵌套深度超过 32")
+        errors.append("JSON 嵌套深度超过 64")
     manifest = root["manifest"]
     plugin_id = manifest.get("id")
     if not isinstance(plugin_id, str) or not ID_RE.fullmatch(plugin_id):
@@ -140,14 +149,11 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     has_mcp_payload = bool(root.get("mcpServers")) or bool(root.get("connectorCatalog"))
     if ("mcp" in cap_set) != has_mcp_payload:
         errors.append("capability mcp 与 mcpServers/connectorCatalog payload 必须同时存在或同时缺省")
-    if "mcp" in cap_set and "network" not in cap_set:
-        errors.append("声明 mcp 时必须同时声明 network")
-    if "model" in cap_set and "network" not in cap_set:
-        errors.append("声明 model 时必须同时声明 network")
-    if "network" in cap_set and not ({"mcp", "model", "image_generation", "multimodal_generation"} & cap_set):
-        errors.append("network 不能单独声明，必须与 mcp、model、image_generation 或 multimodal_generation 配套")
-    if "multimodal_generation" in cap_set and "network" not in cap_set:
-        errors.append("声明 multimodal_generation 时必须同时声明 network")
+    for capability in ("mcp", "model", "multimodal_generation", "web_search", "web_fetch", "asr", "knowledge", "memory", "connectors"):
+        if capability in cap_set and "network" not in cap_set:
+            errors.append(f"声明 {capability} 时必须同时声明 network")
+    if "network" in cap_set and not ({"mcp", "model", "image_generation", "multimodal_generation", "web_search", "web_fetch", "asr", "knowledge", "memory", "connectors", "agent_tools"} & cap_set):
+        errors.append("network 不能单独声明，必须与 mcp、model、image_generation、multimodal_generation、联网 Provider 或 agent_tools 等能力配套")
     if "execution_environment" in cap_set and "terminal" not in cap_set:
         errors.append("execution_environment 必须同时声明 terminal")
     if "storage" in cap_set and "execution_environment" not in cap_set:
@@ -156,8 +162,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     if not isinstance(sidecar_plugins, list):
         errors.append("sidecarPlugins 必须为数组")
         sidecar_plugins = []
-    if len(sidecar_plugins) > 8:
-        errors.append("sidecarPlugins 最多 8 个")
+    if len(sidecar_plugins) > 16:
+        errors.append("sidecarPlugins 最多 16 个")
     if ("sidecar_plugin" in cap_set) != bool(sidecar_plugins):
         errors.append("capability sidecar_plugin 与 sidecarPlugins payload 必须同时存在或同时缺省")
     sidecar_ids = set()
@@ -229,8 +235,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     if not isinstance(sidecar_tools, list):
         errors.append("sidecarTools 必须为数组")
         sidecar_tools = []
-    if len(sidecar_tools) > 8:
-        errors.append("sidecarTools 最多 8 个")
+    if len(sidecar_tools) > MAX_SIDECAR_TOOLS:
+        errors.append(f"sidecarTools 最多 {MAX_SIDECAR_TOOLS} 个")
     if sidecar_tools:
         missing_caps = {"agent_tools", "sidecar_plugin"} - cap_set
         if missing_caps:
@@ -274,8 +280,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
     if not isinstance(tools, list):
         errors.append("tools 必须为数组")
         tools = []
-    if len(tools) + len(sidecar_tools) > MAX_TOOLS:
-        errors.append(f"tools 与 sidecarTools 合计最多 {MAX_TOOLS} 个")
+    if len(tools) > MAX_TOOLS:
+        errors.append(f"tools 最多 {MAX_TOOLS} 个")
     for index, tool in enumerate(tools):
         if not isinstance(tool, dict):
             errors.append(f"tools[{index}] 必须为对象")
@@ -318,7 +324,7 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
         if not isinstance(skill, dict) or not isinstance(skill.get("instructions"), str) or not skill["instructions"].strip():
             errors.append(f"skills[{index}] 必须包含非空 instructions")
         elif len(skill["instructions"].encode("utf-8")) > MAX_SKILL_BYTES:
-            errors.append(f"skills[{index}].instructions 超过 64 KiB")
+            errors.append(f"skills[{index}].instructions 超过 128 KiB")
 
     service_providers = root.get("serviceProviders", [])
     if not isinstance(service_providers, list):
@@ -647,7 +653,8 @@ def validate(files: dict[str, bytes]) -> tuple[dict, list[str]]:
                 collect_scripts(child)
     collect_scripts(root)
     for path in files:
-        if path.endswith(".js") and path not in referenced_scripts:
+        if (path.endswith(".js") and path not in referenced_scripts
+                and not path.startswith(("lib/", "modules/", "node_modules/", "sidecar/", "resources/", "skills/", "references/", "ui/", "assets/docs/"))):
             errors.append(f"脚本未被任何 payload 引用：{path}")
 
     if sum(map(len, files.values())) > quota["expanded"]:

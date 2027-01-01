@@ -35,7 +35,7 @@ class EtapDevkitTest(unittest.TestCase):
             etap.init_plugin(source, "org.example.test", "Test Plugin")
             manifest_path = source / "manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest["manifest"]["capabilities"] = ["services"]
+            manifest["manifest"]["capabilities"] = ["not_a_real_capability"]
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             _, errors = etap.validate(etap.package_files(source))
             self.assertTrue(any("不支持的外部 capability" in error for error in errors))
