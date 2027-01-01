@@ -62,13 +62,15 @@ class PetOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // startForegroundService 启动后必须尽快 startForeground，即使随后因缺权限/未选宠物而停止，
+        // 否则 Android 12+ 会判定前台服务超时报错。
+        startForegroundSafely()
         if (!Settings.canDrawOverlays(this)) {
             store.setOverlayEnabled(false)
             Toast.makeText(this, "需要“显示在其他应用上层”权限才能显示桌面宠物", Toast.LENGTH_LONG).show()
             stopSelf()
             return START_NOT_STICKY
         }
-        startForegroundSafely()
         val pet = store.selectedPet()
         if (pet == null) {
             store.setOverlayEnabled(false)
