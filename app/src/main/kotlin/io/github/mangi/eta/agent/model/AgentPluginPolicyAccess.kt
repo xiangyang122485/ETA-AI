@@ -195,6 +195,8 @@ internal object AgentPluginPolicyAccess {
             if (host.safeModeActive) return@synchronized emptyList()
             host.activeExtensionsWithOwner(ExtensionPoints.PROMPT_SEGMENTS)
                 .mapNotNull { (ownerId, segment) ->
+                    // 命名系统段由 AgentPromptBuilder 的段注册表直接渲染，不再塞进旧参考块。
+                    if (segment.section != null) return@mapNotNull null
                     if (roleplay && segment.realTasksOnly || !roleplay && segment.roleplayOnly) return@mapNotNull null
                     val generation = host.activationGeneration(ownerId) ?: return@mapNotNull null
                     PromptSegmentBinding(ownerId, generation, segment, host)

@@ -724,6 +724,21 @@ object AgentPromptSegmentIds {
         if (normalized in canonicalIds) return normalized
         return aliases[normalized]
     }
+
+    /**
+     * DSH 风格的命名段允许插件注册自定义段名。已知段名走 canonical 映射；
+     * 未知段名归一化为稳定的 snake_case（冒号、连字符、点都折叠成下划线），
+     * 这样同一段名在插件贡献、预设覆盖和移除恢复时始终指向同一个槽位。
+     */
+    fun resolve(raw: String): String? {
+        canonical(raw)?.let { return it }
+        val normalized = raw.trim().lowercase()
+            .replace('-', '_').replace(':', '_').replace('.', '_')
+            .replace(Regex("[^a-z0-9_]+"), "_")
+            .trim('_')
+        if (normalized.length !in 2..64 || !normalized.first().isLetterOrDigit()) return null
+        return normalized
+    }
 }
 
 /** 插件贡献的 Agent 预设；工具开关为 null 表示沿用用户设置，true/false 为强制开启/关闭。 */
@@ -754,7 +769,7 @@ data class AgentPresetContribution(
         require(systemPrompt.length <= MAX_SYSTEM_PROMPT_LENGTH) { "invalid agent preset system prompt: $id" }
         require(promptOverrides.size <= MAX_PROMPT_OVERRIDES) { "too many agent preset prompt overrides: $id" }
         promptOverrides.forEach { (segment, text) ->
-            require(AgentPromptSegmentIds.canonical(segment) != null) { "invalid agent preset prompt segment: $segment" }
+            require(AgentPromptSegmentIds.resolve(segment) != null) { "invalid agent preset prompt segment: $segment" }
             require(text.length <= MAX_SYSTEM_PROMPT_LENGTH) { "agent preset prompt override too long: $id:$segment" }
         }
     }
@@ -788,11 +803,24 @@ data class PromptSegment(
     val priority: Int = 100,
     val roleplayOnly: Boolean = false,
     val realTasksOnly: Boolean = false,
+    /**
+     * 非空表示这是一个 DSH 风格的命名系统段（而不是默认的 <plugin_prompt_reference> 参考块）。
+     * 同名段覆盖宿主内置段或更早贡献的段；插件停用/卸载后自动露出下层定义。
+     */
+    val section: String? = null,
+    /** 命名段在系统提示词中的排序位（可负，按数值升序）；未设置时用 priority。 */
+    val order: Int = priority,
+    /** 对齐 DSH 的 complete 段：选中后仅该段成为完整系统提示词（仍不影响工具 schema/执行/审批）。 */
+    val complete: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "prompt segment id is blank" }
         require(!(roleplayOnly && realTasksOnly)) { "prompt segment $id cannot be both roleplay and real-task only" }
         require(text.isNotBlank()) { "prompt segment $id text is blank" }
+        if (section != null) {
+            require(AgentPromptSegmentIds.resolve(section) != null) { "invalid prompt section name: $section" }
+            require(order in -100_000..100_000) { "invalid prompt section order: $order" }
+        }
     }
 }
 

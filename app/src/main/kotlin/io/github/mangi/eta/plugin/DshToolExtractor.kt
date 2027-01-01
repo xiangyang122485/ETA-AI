@@ -26,6 +26,7 @@ internal object DshToolExtractor {
         val name: String,
         val order: Int,
         val text: String,
+        val complete: Boolean = false,
     )
 
     fun extract(sources: Collection<String>): List<ExtractedTool> {
@@ -91,6 +92,7 @@ internal object DshToolExtractor {
         var name = "section"
         var order = 0
         var text = ""
+        var complete = false
         splitTopLevel(body, ',').forEach { segment ->
             val colon = findTopLevelColon(segment) ?: return@forEach
             val rawKey = segment.substring(0, colon).trim()
@@ -105,11 +107,12 @@ internal object DshToolExtractor {
                 "name" -> name = parseStringLiteral(rawValue)?.take(80).orEmpty().ifBlank { "section" }
                 "order" -> order = (parseJsLiteral(rawValue) as? Number)?.toInt() ?: 0
                 "text" -> text = parseStringLiteral(rawValue).orEmpty()
+                "complete" -> complete = rawValue.trim() == "true"
             }
         }
         val normalized = text.trim().take(EtapPackageLoader.MAX_PROMPT_TEXT_LENGTH)
         if (normalized.isEmpty()) return null
-        return ExtractedPromptSection(name, order, normalized)
+        return ExtractedPromptSection(name, order, normalized, complete)
     }
 
     private fun classifyRisk(raw: RawTool): String {

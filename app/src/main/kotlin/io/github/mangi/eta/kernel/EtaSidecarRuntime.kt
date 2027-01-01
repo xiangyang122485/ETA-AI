@@ -413,7 +413,7 @@ class EtaSidecarRuntime(
                 val overrides = LinkedHashMap<String, String>()
                 descriptor.optJSONObject("promptOverrides")?.let { raw ->
                     for (key in raw.keys()) {
-                        val segment = AgentPromptSegmentIds.canonical(key) ?: continue
+                        val segment = AgentPromptSegmentIds.resolve(key) ?: continue
                         val value = raw.opt(key) as? String ?: continue
                         overrides[segment] = value.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
                     }

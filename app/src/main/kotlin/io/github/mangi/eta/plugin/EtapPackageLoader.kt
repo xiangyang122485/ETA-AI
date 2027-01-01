@@ -2378,7 +2378,7 @@ internal object EtapPackageLoader {
                         "ETAP_AGENT_PRESET_PROMPT_OVERRIDES_INVALID"
                     }
                     for (rawKey in rawOverrides.keys()) {
-                        val segment = AgentPromptSegmentIds.canonical(rawKey)
+                        val segment = AgentPromptSegmentIds.resolve(rawKey)
                         require(segment != null) { "ETAP_AGENT_PRESET_PROMPT_SEGMENT_INVALID" }
                         require(segment !in promptOverrides) { "ETAP_AGENT_PRESET_PROMPT_SEGMENT_DUPLICATE" }
                         val value = rawOverrides.opt(rawKey)
@@ -2472,7 +2472,7 @@ internal object EtapPackageLoader {
                 val descriptor = promptJson.getJSONObject(index)
                 requireKeys(
                     descriptor,
-                    setOf("id", "text", "priority", "roleplayOnly", "realTasksOnly"),
+                    setOf("id", "text", "priority", "roleplayOnly", "realTasksOnly", "section", "order", "complete"),
                     setOf("id", "text"),
                 )
                 val id = descriptor.getString("id")
@@ -2484,7 +2484,13 @@ internal object EtapPackageLoader {
                 require(!(roleplayOnly && realTasksOnly)) { "ETAP_PROMPT_MODE_INVALID" }
                 val priority = descriptor.optInt("priority", 100)
                 require(priority in 0..10_000) { "ETAP_PROMPT_PRIORITY_INVALID" }
-                PromptSegment(id, text, priority, roleplayOnly, realTasksOnly)
+                val rawSection = descriptor.optString("section").trim().takeIf { it.isNotEmpty() }
+                val section = rawSection?.let { AgentPromptSegmentIds.resolve(it) }
+                require(rawSection == null || section != null) { "ETAP_PROMPT_SECTION_INVALID" }
+                val order = descriptor.optInt("order", priority)
+                require(section == null || order in -100_000..100_000) { "ETAP_PROMPT_ORDER_INVALID" }
+                val complete = descriptor.optBoolean("complete", false)
+                PromptSegment(id, text, priority, roleplayOnly, realTasksOnly, section, order, complete)
             }
             val mcpJson = packageJson.optJSONArray("mcpServers") ?: org.json.JSONArray()
             require(

@@ -225,12 +225,14 @@ internal object DshPackageCompat {
         var generatedPromptCount = 0
         for (section in extractedPrompts) {
             if (prompts.length() >= MAX_PROMPTS) break
-            prompts.put(
-                JSONObject()
-                    .put("id", "${idRoot}.p${promptIndex++}".take(MAX_ID_LENGTH))
-                    .put("text", section.text)
-                    .put("priority", (100 + section.order).coerceIn(0, 10_000)),
-            )
+            val sectionDescriptor = JSONObject()
+                .put("id", "${idRoot}.p${promptIndex++}".take(MAX_ID_LENGTH))
+                .put("text", section.text)
+                .put("priority", (100 + section.order).coerceIn(0, 10_000))
+                .put("section", section.name)
+                .put("order", section.order.coerceIn(-100_000, 100_000))
+            if (section.complete) sectionDescriptor.put("complete", true)
+            prompts.put(sectionDescriptor)
             generatedPromptCount += 1
         }
         val toolHints = Regex("tool[s]?\\.register\\s*\\(").findAll(scriptText).count().let { count ->

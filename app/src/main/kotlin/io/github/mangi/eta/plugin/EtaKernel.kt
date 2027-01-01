@@ -868,10 +868,21 @@ internal object EtaKernel {
         }
     }
 
+    /** 旧式插件参考块：没有声明 section 的 promptSegment，会进入 <plugin_prompt_reference>。 */
     fun promptSegments(roleplay: Boolean, source: PluginHost? = host): List<PromptSegment> =
         source?.activeExtensions(ExtensionPoints.PROMPT_SEGMENTS).orEmpty()
+            .filter { it.section == null }
             .filter { if (roleplay) !it.realTasksOnly else !it.roleplayOnly }
             .sortedBy { it.priority }
+
+    /**
+     * DSH 风格命名系统段：保持插件激活顺序（同一段名后注册者遮蔽前者），
+     * 由提示词组装器叠加到宿主内置段之上，并交由会话选中的预设做段级覆盖。
+     */
+    fun systemSections(roleplay: Boolean, source: PluginHost? = host): List<PromptSegment> =
+        source?.activeExtensions(ExtensionPoints.PROMPT_SEGMENTS).orEmpty()
+            .filter { it.section != null }
+            .filter { if (roleplay) !it.realTasksOnly else !it.roleplayOnly }
 
     /** 插件技能以索引条目形式并入技能列表；正文不落盘，动态提供者按需执行脚本。 */
     fun skillEntries(source: PluginHost? = host): List<SkillIndexEntry> {
