@@ -619,7 +619,7 @@ internal object DshPackageCompat {
                 val preset = when {
                     inlineConfig != null -> buildDshAgentPreset(inlineConfig, result.length(), idRoot, usedIds)
                     configStart >= 0 && configEnd > configStart ->
-                        buildDshAgentPreset(lines.subList(configStart, configEnd), result.length(), idRoot)
+                        buildDshAgentPreset(lines.subList(configStart, configEnd), result.length(), idRoot, usedIds)
                             ?.also { usedIds += it.getString("id") }
                     else -> null
                 }
