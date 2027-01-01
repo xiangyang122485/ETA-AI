@@ -300,7 +300,7 @@ internal object DshPackageCompat {
                 .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
                 .toList()
             val patchRows = extractBundlePatchRows(entries, rootPrefix, packageJson)
-            val mainRow = patchRows.firstOrNull { rowMatchesMainPackage(row, packageName, base) }
+            val mainRow = patchRows.firstOrNull { rowMatchesMainPackage(row, packageName, baseId) }
             val patchConfig = mainRow?.config ?: extractBundlePatchConfig(entries, rootPrefix, packageJson)
             val sidecarPlugins = JSONArray()
             val usedSidecarIds = LinkedHashSet<String>()
@@ -361,7 +361,7 @@ internal object DshPackageCompat {
             var subIndex = 0
             for (row in patchRows) {
                 if (row.disabled) continue
-                val entryRelative = resolvePatchRowEntry(row.name, packageName, packageJson, base, moduleFiles) ?: continue
+                val entryRelative = resolvePatchRowEntry(row.name, packageName, packageJson, baseId, moduleFiles) ?: continue
                 if (entryRelative == cordisEntry || entryRelative in usedSidecarEntries) continue
                 if (sidecarPlugins.length() >= EtapPackageLoader.MAX_SIDECAR_PLUGINS) break
                 val rowId = row.id.ifBlank { row.name.substringAfterLast('/').ifBlank { "sub$subIndex" } }
