@@ -18,9 +18,10 @@ python3 tools/market/scan_npm.py --repo-dir /tmp/eta-market
 
 ## Eta 内上传与 PR 投稿
 
-App 插件页上传图标和聊天口令（“帮我上传一下这个插件 / Skill”）走同一条投稿通道：
+插件页上传图标和聊天里的“帮我上传一下这个插件 / Skill”走同一条投稿通道：
 
-- App 把文件与 `submission.json` 上传到 `submissions/plugins/<pluginId>/` 或 `submissions/skills/<slug>/`，并用提交者的 GitHub 令牌自动开 PR。
+- App 只在本地校验文件，把文件与 `submission.json` 暂存为 `submissions/plugins/<pluginId>/` 或 `submissions/skills/<slug>/` 目录，然后交给聊天里的模型。
+- 模型复用用户在连接器页面配置好的 GitHub 远程 MCP 连接器（凭证由 MCP 的 Keystore 安全存储管理）fork/建分支、提交文件并发起 PR；App 不保存 GitHub 令牌，也不再硬编码拦截聊天口令。
 - `.github/workflows/market-submit.yml` 在 PR 上运行 `submit_import.py validate` 并评论校验结果；合并到 `main` 后运行 `submit_import.py import`，将条目写入 `market` 分支的 `plugins/community/`、`samples/plugins/registry.json`、`skills/submissions/` 与 `skills/index.json`。
 - npm / GitHub 扫描器会保留 `Eta 社区投稿` 与 `submissions/` 条目，不会被后续自动扫描删除。
 - 人工 PR 通道照常保留：直接按相同目录结构提交到 `submissions/` 即可。

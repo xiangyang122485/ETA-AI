@@ -78,9 +78,7 @@ import io.github.mangi.eta.ui.ConversationFlowSettingsScreen
 import io.github.mangi.eta.ui.WebSearchSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.screens.plugins.PluginPageScreen
-import io.github.mangi.eta.ui.screens.plugins.MarketUploadBus
 import io.github.mangi.eta.ui.screens.plugins.MarketUploadHost
-import io.github.mangi.eta.ui.screens.plugins.MarketUploadIntent
 import io.github.mangi.eta.ui.screens.plugins.PluginMarketScreen
 import io.github.mangi.eta.ui.screens.plugins.PluginSettingsScreen
 import io.github.mangi.eta.ui.screens.plugins.runPluginFeatureWithFeedback
@@ -804,22 +802,12 @@ fun AgentAppRoot(
                                         is AgentHomeAction.WorkflowSelected -> agentState.selectWorkflow(action.workflowKey)
                                         is AgentHomeAction.InsertDraftText -> agentState.insertDraftText(action.text)
                                         is AgentHomeAction.SubmitMessage -> {
-                                            val upload = MarketUploadIntent.parse(action.text)
-                                            if (upload != null) {
-                                                MarketUploadBus.request(upload.kind)
-                                            } else {
-                                                requestExecutionNotifications()
-                                                agentState.sendCurrentMessage(action.text, action.draftWasCleared)
-                                            }
+                                            requestExecutionNotifications()
+                                            agentState.sendCurrentMessage(action.text, action.draftWasCleared)
                                         }
                                         is AgentHomeAction.InterruptAndSubmitMessage -> {
-                                            val upload = MarketUploadIntent.parse(action.text)
-                                            if (upload != null) {
-                                                MarketUploadBus.request(upload.kind)
-                                            } else {
-                                                requestExecutionNotifications()
-                                                agentState.interruptAndSendCurrentMessage(action.text, action.draftWasCleared)
-                                            }
+                                            requestExecutionNotifications()
+                                            agentState.interruptAndSendCurrentMessage(action.text, action.draftWasCleared)
                                         }
                                         is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
                                         is AgentHomeAction.GuideQueuedMessage -> { requestExecutionNotifications(); agentState.guideQueuedMessage(action.id) }
@@ -2120,8 +2108,15 @@ fun AgentAppRoot(
         )
     }
 
-    // 插件页上传图标与聊天框上传口令共用：挂在根节点，任何页面都能弹出。
-    MarketUploadHost()
+    // 插件页上传图标：本地校验并暂存投稿文件，再交给聊天里的模型走 GitHub 连接器提 PR。
+    MarketUploadHost(
+        onHandoff = { prompt, stagedDirectory ->
+            focusManager.clearFocus()
+            conversationPaneOpen = false
+            navigator.popToHome()
+            agentState.submitMarketSubmission(prompt, stagedDirectory)
+        },
+    )
     // 审批停在两次工具之间等这一声：挂在根节点，用户在哪个页面都能立刻答复。
     AgentApprovalRequestsDialog()
     // 提问同样阻塞运行，也挂在根节点：用户切到设置页、观看页时问题仍然看得见。

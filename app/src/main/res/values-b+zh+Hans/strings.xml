@@ -2332,8 +2332,8 @@
     <string name="mcp_catalog_hint_git">需要 uv。每次调用都要传 repo_path，指向真实的 Git 仓库目录。</string>
     <string name="mcp_catalog_hint_gitcode">填 GitCode 个人访问令牌。</string>
     <string name="mcp_catalog_hint_gitee">需要 Node.js。在环境变量里填 GITEE_ACCESS_TOKEN=你的私人令牌。</string>
-    <string name="mcp_catalog_hint_github">远程端点是 GitHub Copilot MCP，需要 Copilot 订阅；把具备仓库读取权限的令牌粘到令牌框。没有订阅请改用「GitHub（本机）」。</string>
-    <string name="mcp_catalog_hint_github_local">在环境变量里填 GITHUB_PERSONAL_ACCESS_TOKEN=ghp_...；不需要 Copilot 订阅。</string>
+    <string name="mcp_catalog_hint_github">把具备仓库 Contents 与 Pull requests 读写权限的 GitHub 个人访问令牌粘到令牌框即可使用，不需要 Copilot 订阅。</string>
+    <string name="mcp_catalog_hint_github_local">在环境变量里填 GITHUB_PERSONAL_ACCESS_TOKEN=ghp_...；本机版需要 Node 环境，比远程版重，优先使用上面的 GitHub 远程连接器。</string>
     <string name="mcp_catalog_hint_h3yun">浏览器登录；仅公有云版本可用。</string>
     <string name="mcp_catalog_hint_howtocook">需要 Node.js。无需凭证也不出网；菜谱就在包里。</string>
     <string name="mcp_catalog_hint_huawei_ecs">需要 uv。必须带 MCP_SERVER_MODE=stdio：包内默认配置会在 8888 端口起 HTTP 服务。</string>

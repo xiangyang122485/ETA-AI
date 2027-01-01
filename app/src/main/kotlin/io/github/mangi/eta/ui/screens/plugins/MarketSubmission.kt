@@ -3,22 +3,19 @@ package io.github.mangi.eta.ui.screens.plugins
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Base64
+import io.github.mangi.eta.agent.terminal.TerminalPrivateStorage
 import io.github.mangi.eta.plugin.EtapPackageLoader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URLEncoder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.TimeZone
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 internal const val MARKET_UPLOAD_REPOSITORY = "xiangyang122485/ETA-AI"
@@ -30,29 +27,11 @@ internal enum class MarketUploadKind(val key: String, val label: String, val dir
 
 internal data class MarketUploadRequest(val kind: MarketUploadKind?)
 
-/** 聊天框里的上传口令，例如“帮我上传一下这个插件”或“帮我上传一下这个 Skill”。 */
-internal object MarketUploadIntent {
-    private val trigger = Regex("""^(?:请|麻烦)?\s*(?:帮我|替我|帮忙)?\s*(?:上传|发布|投稿|提交)""")
-    private val pluginWord = Regex("""插件|etap|\.etap""", RegexOption.IGNORE_CASE)
-    private val skillWord = Regex("""skill|技能""", RegexOption.IGNORE_CASE)
+/**
+ * 插件页上传图标使用的请求通道；上传文件只在本地校验和暂存，
+ * 实际的 GitHub PR 由聊天模型通过已连接的 GitHub 连接器完成。
+ */
 
-    fun parse(raw: String): MarketUploadRequest? {
-        val text = raw.trim()
-        if (text.length !in 2..80 || !trigger.containsMatchIn(text)) return null
-        val plugin = pluginWord.containsMatchIn(text)
-        val skill = skillWord.containsMatchIn(text)
-        if (!plugin && !skill && !text.contains("这个") && !text.contains("一下")) return null
-        return MarketUploadRequest(
-            when {
-                skill && !plugin -> MarketUploadKind.SKILL
-                plugin && !skill -> MarketUploadKind.PLUGIN
-                else -> null
-            },
-        )
-    }
-}
-
-/** 插件市场图标和聊天口令共用同一个上传请求通道，由根布局统一弹出上传流程。 */
 internal object MarketUploadBus {
     private val mutableRequests = MutableSharedFlow<MarketUploadRequest>(extraBufferCapacity = 8)
     val requests: SharedFlow<MarketUploadRequest> = mutableRequests
@@ -73,32 +52,6 @@ internal data class PreparedMarketSubmission(
     val tags: List<String> = emptyList(),
     val files: List<MarketSubmissionFile>,
 )
-
-internal data class MarketUploadResult(
-    val prUrl: String,
-    val prNumber: Int,
-    val branch: String,
-)
-
-internal object MarketUploadTokenStore {
-    private const val PREFS = "eta_market_upload"
-    private const val KEY_TOKEN = "github_token"
-
-    fun read(context: Context): String = context.applicationContext
-        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .getString(KEY_TOKEN, "")
-        .orEmpty()
-
-    fun write(context: Context, token: String) {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_TOKEN, token.trim()).apply()
-    }
-
-    fun clear(context: Context) {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove(KEY_TOKEN).apply()
-    }
-}
 
 private val pluginVersionPattern = Regex("""^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$""")
 private val pluginIdPattern = Regex("""^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$""")
@@ -300,180 +253,76 @@ internal fun buildSubmissionFiles(
     return prepared.files + MarketSubmissionFile("submission.json", meta.toString(2).toByteArray(Charsets.UTF_8))
 }
 
-internal class MarketUploadClient(
-    httpClient: OkHttpClient,
-    private val repository: String = MARKET_UPLOAD_REPOSITORY,
-) {
-    private val http = httpClient.newBuilder()
-        .callTimeout(90, TimeUnit.SECONDS)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
-
-    fun upload(
-        token: String,
-        prepared: PreparedMarketSubmission,
-        summary: String,
-        author: String,
-        onProgress: (String) -> Unit = {},
-    ): MarketUploadResult {
-        val cleanToken = token.trim()
-        require(cleanToken.isNotEmpty()) { "请先填写 GitHub 令牌" }
-        onProgress("正在验证 GitHub 账号…")
-        val user = api(cleanToken, "GET", "$API/user") as? JSONObject ?: error("GitHub 用户信息无效")
-        val login = user.optString("login").trim()
-        require(login.isNotEmpty()) { "无法读取 GitHub 用户名" }
-        val repo = api(cleanToken, "GET", "$API/repos/$repository") as? JSONObject ?: error("无法读取目标仓库")
-        val baseBranch = repo.optString("default_branch").ifBlank { "main" }
-        val upstreamOwner = repo.optJSONObject("owner")?.optString("login").orEmpty().ifBlank { repository.substringBefore('/') }
-        val repoName = repo.optString("name").ifBlank { repository.substringAfter('/') }
-        val canPush = repo.optJSONObject("permissions")?.optBoolean("push") == true
-
-        var headRepo = repository
-        var headOwner = upstreamOwner
-        if (!canPush) {
-            val forkFull = "$login/$repoName"
-            onProgress("正在准备你的 GitHub Fork…")
-            val existingFork = request(cleanToken, "GET", "$API/repos/$forkFull").first
-            if (existingFork == 404) {
-                request(cleanToken, "POST", "$API/repos/$repository/forks", JSONObject())
-            }
-            var forkReady = existingFork == 200
-            repeat(24) {
-                if (forkReady) return@repeat
-                runCatching {
-                    val (code, _) = request(cleanToken, "GET", "$API/repos/$forkFull/git/ref/heads/${encodePath(baseBranch)}")
-                    if (code == 200) forkReady = true
-                }
-                if (!forkReady) Thread.sleep(1500)
-            }
-            require(forkReady) { "GitHub Fork 准备超时，请稍后重试" }
-            headRepo = forkFull
-            headOwner = login
-        }
-
-        onProgress("正在创建提交分支…")
-        val baseRef = api(cleanToken, "GET", "$API/repos/$headRepo/git/ref/heads/${encodePath(baseBranch)}") as? JSONObject
-            ?: error("无法读取仓库分支")
-        val baseSha = baseRef.optJSONObject("object")?.optString("sha").orEmpty()
-        require(baseSha.isNotEmpty()) { "无法读取基础分支 SHA" }
-        val branch = "${prepared.kind.key}-${prepared.key.take(36)}-${System.currentTimeMillis() / 1000}"
-        api(cleanToken, "POST", "$API/repos/$headRepo/git/refs", JSONObject().apply {
-            put("ref", "refs/heads/$branch")
-            put("sha", baseSha)
-        })
-
-        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-        }.format(java.util.Date())
-        val files = buildSubmissionFiles(prepared, summary, author, now)
-        files.forEachIndexed { index, file ->
-            onProgress("正在上传文件 ${index + 1}/${files.size}：${file.path}")
-            putFile(
-                token = cleanToken,
-                repo = headRepo,
-                branch = branch,
-                repoPath = "submissions/${prepared.kind.dir}/${prepared.key}/${file.path}",
-                content = file.bytes,
-                message = "Add Eta market ${prepared.kind.key} submission: ${prepared.name}",
-            )
-        }
-
-        onProgress("正在创建 Pull Request…")
-        val head = if (headRepo == repository) branch else "$headOwner:$branch"
-        val prBody = buildString {
-            appendLine("由 Eta App 自动提交的市场投稿。")
-            appendLine()
-            appendLine("- 类型：${prepared.kind.label}")
-            appendLine("- 标识：`${prepared.key}`")
-            appendLine("- 版本：`${prepared.version}`")
-            appendLine("- 名称：${prepared.name}")
-            appendLine("- 提交者：@$login")
-            appendLine()
-            appendLine("合并到 `main` 后，GitHub Actions 会自动校验并同步到 `market` 分支。")
-        }
-        val pr = api(cleanToken, "POST", "$API/repos/$repository/pulls", JSONObject().apply {
-            put("title", "投稿${prepared.kind.label}：${prepared.name} v${prepared.version}")
-            put("head", head)
-            put("base", baseBranch)
-            put("body", prBody)
-        }) as? JSONObject ?: error("GitHub 未返回 Pull Request 信息")
-        val url = pr.optString("html_url")
-        val number = pr.optInt("number")
-        require(url.isNotEmpty() && number > 0) { "GitHub 未返回 Pull Request 链接" }
-        return MarketUploadResult(prUrl = url, prNumber = number, branch = branch)
+/**
+ * 把投稿文件写入终端私有工作区，保持提交到仓库时的相对目录结构：
+ * `submissions/plugins/<pluginId>/eta.etap + submission.json` 或
+ * `submissions/skills/<slug>/... + submission.json`。
+ * 这里只落本地文件，不接触任何 GitHub 凭证或网络。
+ */
+internal fun stageMarketSubmission(
+    context: Context,
+    prepared: PreparedMarketSubmission,
+    summary: String,
+    author: String,
+): File {
+    val submittedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(Date())
+    val root = File(
+        TerminalPrivateStorage.workspace(context.filesDir),
+        "market-submissions/${prepared.kind.key}-${prepared.key.take(48)}-${System.currentTimeMillis()}",
+    ).canonicalFile
+    if (!root.isDirectory && !root.mkdirs()) {
+        throw IllegalStateException("无法创建投稿暂存目录")
     }
-
-    private fun putFile(
-        token: String,
-        repo: String,
-        branch: String,
-        repoPath: String,
-        content: ByteArray,
-        message: String,
-    ) {
-        val (existingCode, existingBody) = request(
-            token,
-            "GET",
-            "$API/repos/$repo/contents/${encodePath(repoPath)}?ref=${encodePath(branch)}",
-        )
-        val existingSha = if (existingCode == 200) {
-            runCatching { JSONObject(existingBody).optString("sha") }.getOrNull()
-        } else {
-            null
+    val rootPrefix = root.path + File.separator
+    buildSubmissionFiles(prepared, summary, author, submittedAt).forEach { file ->
+        val target = File(
+            root,
+            "submissions/${prepared.kind.dir}/${prepared.key}/${file.path}",
+        ).canonicalFile
+        require(target.path.startsWith(rootPrefix)) { "投稿文件路径不合法：${file.path}" }
+        val parent = target.parentFile ?: throw IllegalStateException("无法创建投稿子目录")
+        if (!parent.isDirectory && !parent.mkdirs()) {
+            throw IllegalStateException("无法创建投稿子目录：${file.path}")
         }
-        val payload = JSONObject().apply {
-            put("message", message)
-            put("content", Base64.encodeToString(content, Base64.NO_WRAP))
-            put("branch", branch)
-            if (!existingSha.isNullOrBlank()) put("sha", existingSha)
-        }
-        api(token, "PUT", "$API/repos/$repo/contents/${encodePath(repoPath)}", payload)
+        target.writeBytes(file.bytes)
     }
+    return root
+}
 
-    private fun api(token: String, method: String, url: String, body: JSONObject? = null): Any {
-        val (code, text) = request(token, method, url, body)
-        if (code !in 200..299) {
-            val apiMessage = runCatching { JSONObject(text).optString("message") }.getOrDefault("")
-            val reason = when (code) {
-                401 -> "GitHub 令牌无效或已过期"
-                403 -> "GitHub 令牌权限不足（需要 public_repo，或 Fine-grained 的 Contents 与 Pull requests 读写权限）"
-                404 -> "GitHub 仓库或接口不存在（也可能是令牌无权访问）"
-                422 -> "GitHub 拒绝了请求：${apiMessage.ifBlank { "参数无效或已存在冲突" }}"
-                else -> "GitHub API 错误（$code）：${apiMessage.ifBlank { "未知错误" }}"
-            }
-            throw IllegalStateException(reason)
-        }
-        if (text.isBlank()) return JSONObject()
-        return runCatching { JSONObject(text) }.getOrElse { text }
+/** 交给模型的上传任务说明；模型复用 GitHub 连接器创建 PR，不使用 App 侧 GitHub 令牌。 */
+internal fun marketSubmissionPrompt(
+    prepared: PreparedMarketSubmission,
+    summary: String,
+    author: String,
+    stagedDirectory: File,
+): String {
+    val effectiveSummary = summary.trim().ifBlank { prepared.summary }.ifBlank { prepared.name }
+    val effectiveAuthor = author.trim().ifBlank { "community" }
+    val targetFiles = buildSubmissionFiles(prepared, summary, author, "staged").map { file ->
+        "submissions/${prepared.kind.dir}/${prepared.key}/${file.path}"
     }
-
-    private fun request(token: String, method: String, url: String, body: JSONObject? = null): Pair<Int, String> {
-        val builder = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $token")
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "EtaMarketUploader/1.0")
-        when (method) {
-            "GET" -> builder.get()
-            "POST", "PUT", "PATCH" -> builder.method(
-                method,
-                (body?.toString() ?: "{}").toByteArray(Charsets.UTF_8).toRequestBody("application/json".toMediaType()),
-            )
-            else -> builder.method(method, null)
-        }
-        http.newCall(builder.build()).execute().use { response ->
-            return response.code to (response.body?.string().orEmpty())
-        }
-    }
-
-    private fun encodePath(path: String): String = path.split('/').joinToString("/") {
-        URLEncoder.encode(it, "UTF-8").replace("+", "%20")
-    }
-
-    private companion object {
-        const val API = "https://api.github.com"
-    }
+    return buildString {
+        appendLine("请用我已连接的 GitHub 连接器（MCP）把这份${prepared.kind.label}投稿以 Pull Request 提交到 Eta 市场仓库为 `$MARKET_UPLOAD_REPOSITORY`，目标分支 `main`。")
+        appendLine()
+        appendLine("投稿信息：")
+        appendLine("- 类型：${prepared.kind.label}")
+        appendLine("- 标识：${prepared.key}")
+        appendLine("- 名称：${prepared.name}")
+        appendLine("- 版本：${prepared.version}")
+        appendLine("- 简介：$effectiveSummary")
+        appendLine("- 署名：$effectiveAuthor")
+        appendLine()
+        appendLine("投稿文件已经准备好，暂存目录：${stagedDirectory.absolutePath}")
+        appendLine("仓库内目标路径：")
+        targetFiles.forEach { appendLine("- $it") }
+        appendLine()
+        appendLine("要求：")
+        appendLine("1. 直接复用我已连接并启用的 GitHub 连接器；不要再让我填写或粘贴 GitHub Token，也不要把 Token 发到聊天里。")
+        appendLine("2. 用 GitHub 连接器工具按需 fork、创建分支，按原样提交上述文件并创建指向 `main` 的 Pull Request；不要直接推送到 `market` 分支，不要改写文件内容和作者署名。")
+        appendLine("3. PR 标题用“投稿${prepared.kind.label}：${prepared.name} v${prepared.version}”，正文保留我的 GitHub 账号署名，并说明合并后由 Actions 同步市场。")
+        appendLine("4. 如果 GitHub 连接器没有连接，或缺少写文件/创建 PR 的工具，先调用 connector_recommend 给出 GitHub 连接卡片并说明缺少什么；不要改用其他上传服务。")
+        appendLine("5. 完成后把 PR 链接告诉我。")
+    }.trim()
 }

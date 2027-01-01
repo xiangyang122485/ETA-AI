@@ -154,7 +154,7 @@ Eta 对标手机厂商预装的一方系统助手，围绕 Android 系统服务�
 
 ### 上传插件 / Skill
 
-- **在 Eta 内**：插件市场右上角的上传图标可以选择上传插件（`.etap`）或 Skill（`.zip` / `SKILL.md`）；也可以在聊天框说“帮我上传一下这个插件”或“帮我上传一下这个 Skill”。填写 GitHub 令牌后，App 会自动向本仓库的 `submissions/` 目录提交文件并创建 Pull Request。
+- **在 Eta 内**：插件市场右上角的上传图标可以选择插件（`.etap`）或 Skill（`.zip` / `.md`）；校验后 App 只把文件与 `submission.json` 暂存到本地并交给聊天里的模型。模型复用你在「连接器」里配置好的 GitHub 远程连接器，向本仓库的 `submissions/` 目录提交文件并创建 Pull Request，不需要在 App 里填写 GitHub 令牌。也可以直接把文件发到聊天里，说“帮我上传一下这个插件”或“帮我上传一下这个 Skill”。
 - **手动 PR**：把同样的目录结构放进 `submissions/plugins/<pluginId>/` 或 `submissions/skills/<slug>/`，再提 PR。校验通过并合并到 `main` 后，工作流会自动把投稿同步到 `market` 分支。PR 校验结果会自动评论在 PR 上。
 - **不经过 PR**：仍然支持 npm（`eta-plugin` / `eta-skill` 关键词）与 GitHub 公开仓库自动扫描，无需任何 PR。
 

@@ -1,12 +1,6 @@
 package io.github.mangi.eta.ui.screens.plugins
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.EtaTextButton
 import io.github.mangi.eta.ui.components.EtaWindowDialog
@@ -43,14 +36,28 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 全局上传流程：插件页上传图标和聊天框口令都通过 [MarketUploadBus] 触发。
- * 上传会以当前 GitHub 账号向仓库提交 `submissions/` 文件并自动开 Pull Request。
+ * 插件页上传入口：只在本地校验并暂存投稿文件，然后交给聊天里的模型，
+ * 由模型通过用户已经配置好的 GitHub 连接器创建 Pull Request。
+ * App 自己不保存 GitHub 令牌，也不直接调用 GitHub API。
  */
 @Composable
-internal fun MarketUploadHost() {
+internal fun MarketUploadHost(
+    onHandoff: (prompt: String, stagedDirectory: String) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val client = remember { MarketUploadClient(AgentHttpClient.client) }
+
+    // r36 曾把用户输入的 GitHub 令牌明文写进 SharedPreferences；升级后立刻清掉旧值。
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.applicationContext.getSharedPreferences("eta_market_upload", Context.MODE_PRIVATE)
+                    .edit()
+                    .remove("github_token")
+                    .commit()
+            }
+        }
+    }
 
     var chooserVisible by remember { mutableStateOf(false) }
     var pendingKind by remember { mutableStateOf<MarketUploadKind?>(null) }
@@ -58,11 +65,9 @@ internal fun MarketUploadHost() {
     var failedPrepared by remember { mutableStateOf<PreparedMarketSubmission?>(null) }
     var summary by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf(MarketUploadTokenStore.read(context)) }
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var uploadResult by remember { mutableStateOf<MarketUploadResult?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val kind = pendingKind
@@ -84,7 +89,6 @@ internal fun MarketUploadHost() {
                 prepared = item
                 summary = item.summary
                 author = ""
-                token = MarketUploadTokenStore.read(context)
             }.onFailure { failure ->
                 errorMessage = "文件校验失败：${failure.message ?: failure.javaClass.simpleName}"
             }
@@ -101,7 +105,6 @@ internal fun MarketUploadHost() {
     LaunchedEffect(Unit) {
         MarketUploadBus.requests.collect { request ->
             prepared = null
-            uploadResult = null
             errorMessage = null
             val kind = request.kind
             if (kind == null) {
@@ -116,7 +119,7 @@ internal fun MarketUploadHost() {
         EtaWindowDialog(
             show = true,
             title = "上传到 Eta 市场",
-            summary = "选择要上传的内容。上传会通过 GitHub Pull Request 提交，校验并合并后进入市场。",
+            summary = "选择要上传的内容。App 只做本地校验与暂存，随后交给模型用你已连接的 GitHub 连接器创建 Pull Request。",
             onDismissRequest = { chooserVisible = false },
         ) {
             Column(
@@ -134,7 +137,7 @@ internal fun MarketUploadHost() {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = "也可以在聊天框直接说：帮我上传一下这个插件 / 帮我上传一下这个 Skill",
+                    text = "也可以直接把 .etap 或 Skill 文件发到聊天里，说：帮我上传一下这个插件 / 帮我上传一下这个 Skill。",
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
@@ -152,7 +155,7 @@ internal fun MarketUploadHost() {
         EtaWindowDialog(
             show = true,
             title = "提交${item.kind.label}到 Eta 市场",
-            summary = "将自动创建 GitHub Pull Request；合并到 main 后会自动同步到市场分支。",
+            summary = "将交给聊天里的模型，通过你已连接的 GitHub 连接器创建 Pull Request；合并到 main 后会自动同步到市场分支。",
             onDismissRequest = { if (busyMessage == null) prepared = null },
         ) {
             Column(
@@ -180,66 +183,49 @@ internal fun MarketUploadHost() {
                     value = author,
                     onChange = { author = it },
                 )
-                SettingsTextField(
-                    label = "GitHub 令牌（只保存在本机）",
-                    value = token,
-                    secret = true,
-                    onChange = { token = it },
-                )
                 Text(
-                    text = "令牌需要 public_repo 权限；Fine-grained 令牌需要目标仓库的 Contents 与 Pull requests 读写权限。上传只会把文件提交到目标仓库的 Pull Request，不会发送到其他地方。",
+                    text = "不需要在 App 里填写 GitHub Token。模型会复用你在「连接器」里配置好的 GitHub 远程连接器，Token 继续由 MCP 的安全存储保管。",
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
-                EtaTextButton(
-                    text = "去 GitHub 创建令牌",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/settings/tokens/new?scopes=public_repo&description=Eta%20Market%20Upload"),
-                                ),
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
             DialogActions(
-                confirmText = "提交 PR",
+                confirmText = "交给模型提 PR",
                 cancelText = "取消",
-                confirmEnabled = token.isNotBlank() && busyMessage == null,
+                confirmEnabled = busyMessage == null,
                 onCancel = { if (busyMessage == null) prepared = null },
                 onConfirm = {
                     val target = prepared ?: return@DialogActions
-                    val cleanToken = token.trim()
-                    if (cleanToken.isEmpty()) return@DialogActions
-                    MarketUploadTokenStore.write(context, cleanToken)
+                    val cleanSummary = summary.trim()
+                    val cleanAuthor = author.trim()
                     prepared = null
-                    busyMessage = "正在提交到 GitHub…"
-                    progress = "正在连接 GitHub…"
-                    val mainHandler = Handler(Looper.getMainLooper())
+                    busyMessage = "正在准备投稿文件…"
+                    progress = "写入 submissions 目录并附加给模型"
                     scope.launch {
                         val outcome = withContext(Dispatchers.IO) {
                             runCatching {
-                                client.upload(
-                                    token = cleanToken,
+                                val stagedDirectory = stageMarketSubmission(
+                                    context = context,
                                     prepared = target,
-                                    summary = summary,
-                                    author = author,
-                                ) { message ->
-                                    mainHandler.post { progress = message }
-                                }
+                                    summary = cleanSummary,
+                                    author = cleanAuthor,
+                                )
+                                marketSubmissionPrompt(
+                                    prepared = target,
+                                    summary = cleanSummary,
+                                    author = cleanAuthor,
+                                    stagedDirectory = stagedDirectory,
+                                ) to stagedDirectory.absolutePath
                             }
                         }
                         busyMessage = null
                         progress = ""
-                        outcome.onSuccess { result ->
-                            uploadResult = result
+                        outcome.onSuccess { (prompt, stagedDirectory) ->
+                            Toast.makeText(context, "已交给模型，正在打开聊天", Toast.LENGTH_SHORT).show()
+                            onHandoff(prompt, stagedDirectory)
                         }.onFailure { failure ->
                             failedPrepared = target
-                            errorMessage = failure.message ?: failure.javaClass.simpleName
+                            errorMessage = "投稿准备失败：${failure.message ?: failure.javaClass.simpleName}"
                         }
                     }
                 },
@@ -276,50 +262,6 @@ internal fun MarketUploadHost() {
                     prepared = failedPrepared
                     failedPrepared = null
                 },
-            )
-        }
-    }
-
-    uploadResult?.let { result ->
-        EtaWindowDialog(
-            show = true,
-            title = "已创建 Pull Request #${result.prNumber}",
-            summary = "PR 链接：${result.prUrl}",
-            onDismissRequest = { uploadResult = null },
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "校验通过并合并到 main 后，GitHub Actions 会自动同步到市场分支。",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                EtaTextButton(
-                    text = "在浏览器打开 PR",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.prUrl)))
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                EtaTextButton(
-                    text = "复制 PR 链接",
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Eta PR", result.prUrl))
-                        Toast.makeText(context, "已复制 PR 链接", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            DialogActions(
-                confirmText = "完成",
-                showCancel = false,
-                onCancel = { uploadResult = null },
-                onConfirm = { uploadResult = null },
             )
         }
     }

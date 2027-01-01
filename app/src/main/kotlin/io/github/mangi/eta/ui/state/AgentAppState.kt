@@ -19,9 +19,11 @@ import androidx.compose.runtime.snapshots.Snapshot
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.device.AgentFileReferenceGateway
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.model.AgentFileReference
+import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.AgentFileReferencePolicy
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
 import io.github.mangi.eta.agent.model.AgentPromptReference
@@ -3124,6 +3126,46 @@ internal class AgentAppState(
             appContext.getString(R.string.state_ui_the_earlier_context_has_been_compressed_and_will_cf6c86),
             Toast.LENGTH_LONG,
         ).show()
+    }
+
+    /**
+     * 插件市场投稿准备完成后交给聊天模型：把本地投稿目录作为文件引用挂到当前会话，
+     * 再作为普通用户消息发出。App 不直接调用 GitHub API，PR 由模型通过 GitHub 连接器提交。
+     */
+    fun submitMarketSubmission(prompt: String, stagedDirectoryPath: String) {
+        if (!homeState.isConversationLoaded) {
+            createConversation()
+        }
+        val resolution = AgentFileReferenceGateway(AndroidAgentLogger).resolveAbsolutePath(
+            stagedDirectoryPath,
+            AgentFileReferenceKind.Directory,
+        )
+        val reference = (resolution as? AgentFileReferenceGateway.Resolution.Success)?.reference
+        if (reference == null) {
+            insertDraftText(prompt)
+            Toast.makeText(
+                appContext,
+                "无法读取投稿暂存目录，已把投稿说明放进输入框",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        if (homeState.messageEdit != null) cancelMessageEdit()
+        val current = homeState
+        val pending = PendingFileReferenceUi(
+            id = "file-${UUID.randomUUID()}",
+            reference = reference,
+        )
+        updateCurrentConversation(
+            current.copy(
+                input = prompt,
+                inputSyncVersion = current.inputSyncVersion + 1,
+                pendingFileReferences = current.pendingFileReferences
+                    .filterNot { it.reference.absolutePath == reference.absolutePath } + pending,
+            ),
+            updateTimestamp = true,
+        )
+        sendCurrentMessage(prompt, draftWasCleared = false)
     }
 
     fun attachImage(uri: String) = attachmentController.attachImage(uri)

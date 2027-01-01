@@ -2351,8 +2351,8 @@
     <string name="mcp_catalog_hint_git">Needs uv. Every call takes repo_path, so point it at a real repository directory.</string>
     <string name="mcp_catalog_hint_gitcode">Paste a GitCode personal access token.</string>
     <string name="mcp_catalog_hint_gitee">Needs Node.js. Set GITEE_ACCESS_TOKEN in the environment variables.</string>
-    <string name="mcp_catalog_hint_github">The remote endpoint is GitHub Copilot MCP and needs a Copilot subscription; paste a repo-scoped personal access token. Without Copilot, use GitHub (local).</string>
-    <string name="mcp_catalog_hint_github_local">Set GITHUB_PERSONAL_ACCESS_TOKEN in the environment variables; no Copilot subscription needed.</string>
+    <string name="mcp_catalog_hint_github">Paste a GitHub personal access token with repository Contents and Pull requests read/write access; no Copilot subscription is required.</string>
+    <string name="mcp_catalog_hint_github_local">Set GITHUB_PERSONAL_ACCESS_TOKEN=ghp_... in the environment variables; this local server needs Node and is heavier than the remote connector, so prefer GitHub remote.</string>
     <string name="mcp_catalog_hint_h3yun">Browser sign-in; public-cloud edition only.</string>
     <string name="mcp_catalog_hint_howtocook">Needs Node.js. No credentials and no outbound calls; recipes ship inside the package.</string>
     <string name="mcp_catalog_hint_huawei_ecs">Needs uv. MCP_SERVER_MODE=stdio is required: the packaged default starts an HTTP server on port 8888.</string>
