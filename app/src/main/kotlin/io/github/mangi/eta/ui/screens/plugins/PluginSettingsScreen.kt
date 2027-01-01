@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.screens.plugins
 
+import androidx.activity.compose.BackHandler
+
 import android.content.Context
 import android.net.Uri
 import java.io.ByteArrayInputStream
@@ -1003,6 +1005,14 @@ internal fun PluginSettingsScreen(
             }.onFailure { failure ->
                 Toast.makeText(context, "检查更新失败：${failure.message ?: failure.javaClass.simpleName}", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    // 系统返回键先退出页面内的二级页（下载加速 / 插件设置），不要让路由直接弹回设置一级页。
+    BackHandler(enabled = !marketOnly && (mirrorPage || pluginSettingsPage)) {
+        when {
+            mirrorPage -> mirrorPage = false
+            pluginSettingsPage -> pluginSettingsPage = false
         }
     }
 
