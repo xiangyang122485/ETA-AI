@@ -44,6 +44,12 @@
       "count": 25
     },
     {
+      "id": "submissions",
+      "repository": "Eta 上传 / Pull Request 投稿",
+      "count": 1,
+      "license": "各投稿者自带许可证"
+    },
+    {
       "id": "npm-community",
       "repository": "npm",
       "count": 0,
@@ -54,12 +60,6 @@
       "repository": "GitHub",
       "count": 5,
       "license": "各仓库自带许可证"
-    },
-    {
-      "id": "submissions",
-      "repository": "Eta 上传 / Pull Request 投稿",
-      "count": 1,
-      "license": "各投稿者自带许可证"
     }
   ],
   "items": [
@@ -10886,14 +10886,39 @@
       "updated_at": "2026-12-10T14:25:53Z"
     },
     {
+      "id": "submissions/upload-e2e-skill",
+      "version": "1.0.0",
+      "author": "Eta E2E",
+      "slug": "upload-e2e-skill",
+      "name": "upload-e2e-skill",
+      "skill": "upload-e2e-skill",
+      "scenario": "general",
+      "description": "验证 Eta 上传与 PR 投稿链路的最小 Skill",
+      "tags": [
+        "社区投稿",
+        "测试"
+      ],
+      "language": "zh-CN",
+      "path": "skills/submissions/upload-e2e-skill",
+      "size": 215,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 215,
+          "sha256": "4fd48adc0ea2a674fc03124311d61ad89949a6efe1077b37b9b9962e18f72b2d"
+        }
+      ],
+      "updated_at": "2027-01-01T11:49:35Z"
+    },
+    {
       "id": "github-community/gh-eta-plugin-divination-bazi-reading",
-      "version": "2261407e0a23",
+      "version": "dbdeb04d09b7",
       "author": "mevies",
       "slug": "gh-eta-plugin-divination-bazi-reading",
       "name": "bazi-reading",
       "skill": "gh-eta-plugin-divination-bazi-reading",
       "scenario": "general",
-      "description": "专业四柱八字解命规程（总则 v2.1）：实战优先；以盲派八字（巾箱秘术）为核心主读（月令提纲、日柱×月令诀言、年时字碰字、做功为优先、六亲/宫位、十二长生引月令/配偶星引夫妻宫、合化重气、岁运加字）；以《滴天髓》（天干专论/十干体象 + 气势）与《拦江网》（现行《穷通宝鉴》题名系统；用神参考）为两条独立辅助线，其余从属；互校、去芜存真、古籍优先（文献轴）、实战验证（实践出真知）；从此八字按此方式断。强制先调用 divination 插件的 bazi_chart 获取确定性四柱/藏干/十神/大运/流年与原典，采用「先引原典、再译白话」风格，严禁心算排盘或编造古籍。",
+      "description": "专业四柱八字解命规程（总则 v2.1）：实战优先；以盲派八字（巾箱秘术）为核心主读（月令提纲、日柱×月令诀言、年时字碰字、做功为优先、六亲/宫位、神煞取象、十二长生引月令/配偶星引夫妻宫、合化重气、岁运加字）；以《滴天髓》（天干专论/十干体象 + 气势）与《拦江网》（现行《穷通宝鉴》题名系统；用神参考）为两条独立辅助线，其余从属；互校、去芜存真、古籍优先（文献轴）、实战验证（实践出真知）；从此八字按此方式断。强制先调用 divination 插件的 bazi_chart 获取确定性四柱/藏干/十神/大运/流年与原典，采用「先引原典、再译白话」风格，严禁心算排盘或编造古籍。",
       "tags": [
         "GitHub",
         "agent-plugin",
@@ -10906,12 +10931,12 @@
       ],
       "language": "zh-CN",
       "path": "skills/github-community/gh-eta-plugin-divination-bazi-reading",
-      "size": 60743,
+      "size": 62907,
       "files": [
         {
           "path": "SKILL.md",
-          "size": 26667,
-          "sha256": "740d26c5b89fda86873ad0ca81cd88f3d688415a5c364290d41f445f9f9779e3"
+          "size": 28315,
+          "sha256": "be8902d9273bc9a837c8a1684a454ec9eb4af6da7738d024b17685f5a53326d1"
         },
         {
           "path": "references/classics.md",
@@ -10920,15 +10945,15 @@
         },
         {
           "path": "references/library.md",
-          "size": 12961,
-          "sha256": "741ecb605b344d9bd03c2d35ad520ac11f2f51f4f77f9c0e9362a270f83769ee"
+          "size": 13477,
+          "sha256": "f8bb4d814931525b16f7e46fcf2515ab7096b3fcc5b3a7ccc08a47ee24911ecc"
         }
       ],
-      "updated_at": "2027-01-01T10:55:04Z"
+      "updated_at": "2027-01-01T11:50:58Z"
     },
     {
       "id": "github-community/gh-eta-plugin-divination-daliuren-reading",
-      "version": "2261407e0a23",
+      "version": "dbdeb04d09b7",
       "author": "mevies",
       "slug": "gh-eta-plugin-divination-daliuren-reading",
       "name": "daliuren-reading",
@@ -10965,11 +10990,11 @@
           "sha256": "d79a9e573937a4b1d4ca0fc3f23ddc82961ab6aa74f306ed39e9d7a18f21e0dc"
         }
       ],
-      "updated_at": "2027-01-01T10:55:04Z"
+      "updated_at": "2027-01-01T11:50:58Z"
     },
     {
       "id": "github-community/gh-eta-plugin-divination-liuyao-reading",
-      "version": "2261407e0a23",
+      "version": "dbdeb04d09b7",
       "author": "mevies",
       "slug": "gh-eta-plugin-divination-liuyao-reading",
       "name": "liuyao-reading",
@@ -11006,11 +11031,11 @@
           "sha256": "12e9ca89b7945216d812c7f13f541af9218bf42cea890ead29f8f8b959ab5563"
         }
       ],
-      "updated_at": "2027-01-01T10:55:04Z"
+      "updated_at": "2027-01-01T11:50:58Z"
     },
     {
       "id": "github-community/gh-eta-plugin-divination-meihua-reading",
-      "version": "2261407e0a23",
+      "version": "dbdeb04d09b7",
       "author": "mevies",
       "slug": "gh-eta-plugin-divination-meihua-reading",
       "name": "meihua-reading",
@@ -11047,11 +11072,11 @@
           "sha256": "897d88c14b784e5fcf49fc148b8f011cb4cb7963badfcdc7a33f86ed73064dd5"
         }
       ],
-      "updated_at": "2027-01-01T10:55:04Z"
+      "updated_at": "2027-01-01T11:50:58Z"
     },
     {
       "id": "github-community/gh-eta-plugin-divination-ziwei-reading",
-      "version": "2261407e0a23",
+      "version": "dbdeb04d09b7",
       "author": "mevies",
       "slug": "gh-eta-plugin-divination-ziwei-reading",
       "name": "ziwei-reading",
@@ -11088,32 +11113,7 @@
           "sha256": "27cb2811a5cd5e96d31bc55428c11c9e3810f0cb2f0d2607036a005ae47de713"
         }
       ],
-      "updated_at": "2027-01-01T10:55:04Z"
-    },
-    {
-      "id": "submissions/upload-e2e-skill",
-      "version": "1.0.0",
-      "author": "Eta E2E",
-      "slug": "upload-e2e-skill",
-      "name": "upload-e2e-skill",
-      "skill": "upload-e2e-skill",
-      "scenario": "general",
-      "description": "验证 Eta 上传与 PR 投稿链路的最小 Skill",
-      "tags": [
-        "社区投稿",
-        "测试"
-      ],
-      "language": "zh-CN",
-      "path": "skills/submissions/upload-e2e-skill",
-      "size": 215,
-      "files": [
-        {
-          "path": "SKILL.md",
-          "size": 215,
-          "sha256": "4fd48adc0ea2a674fc03124311d61ad89949a6efe1077b37b9b9962e18f72b2d"
-        }
-      ],
-      "updated_at": "2027-01-01T11:49:35Z"
+      "updated_at": "2027-01-01T11:50:58Z"
     }
   ]
 }
