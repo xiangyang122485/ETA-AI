@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Schedule
@@ -698,6 +699,11 @@ private fun SettingsPageContent(
                     title = stringResource(R.string.appearance_title),
                     startAction = { SettingsIcon(Icons.Rounded.Palette) },
                     onClick = { onNavigate(AppRoute.AppearanceSettings) },
+                )
+                ArrowPreference(
+                    title = "宠物",
+                    startAction = { SettingsIcon(Icons.Rounded.Pets) },
+                    onClick = { onNavigate(AppRoute.PetSettings) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.speech_settings_title),

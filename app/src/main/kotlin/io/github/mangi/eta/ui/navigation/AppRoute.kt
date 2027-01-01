@@ -98,6 +98,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object SecuritySettings : AppRoute
 
+    /** 桌面宠物与多源宠物市场。 */
+    @Serializable
+    data object PetSettings : AppRoute
+
     /** 插件管理：已安装插件、安全模式与插件贡献的页面/功能。 */
     @Serializable
     data object PluginSettings : AppRoute

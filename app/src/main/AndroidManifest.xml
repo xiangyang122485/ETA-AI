@@ -306,6 +306,15 @@
         </service>
 
         <service
+            android:name=".agent.pet.PetOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled floating desktop pet overlay" />
+        </service>
+
+        <service
             android:name=".agent.mcp.server.McpServerForegroundService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
