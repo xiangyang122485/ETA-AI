@@ -1,0 +1,45 @@
+name: Scan npm community market
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eta-market-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tooling (work)
+        uses: actions/checkout@v4
+        with:
+          ref: work
+          path: source
+
+      - name: Checkout market output branch
+        uses: actions/checkout@v4
+        with:
+          ref: market
+          path: market
+
+      - name: Scan npm for eta-plugin and eta-skill packages
+        run: python3 source/tools/market/scan_npm.py --repo-dir market
+
+      - name: Commit and push market changes
+        working-directory: market
+        run: |
+          git config user.name "eta-market-bot"
+          git config user.email "eta-market-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No market changes."
+          else
+            git commit -m "chore: auto-sync npm community plugins and skills"
+            git push
+          fi
