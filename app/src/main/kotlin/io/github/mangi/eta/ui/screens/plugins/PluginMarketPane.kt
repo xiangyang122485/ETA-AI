@@ -2,10 +2,12 @@ package io.github.mangi.eta.ui.screens.plugins
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,7 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +103,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -110,6 +116,7 @@ internal const val MARKET_SOURCE_PREFS = "eta_plugin_market_source"
 private const val KEY_SELECTED_SOURCE = "selected_source"
 private const val KEY_SELECTED_SKILL_SOURCE = "selected_skill_source"
 internal const val KEY_CUSTOM_SOURCES = "custom_sources"
+private const val KEY_CUSTOM_SKILL_SOURCES = "custom_skill_sources"
 
 private val CardAccentColors = listOf(
     Color(0xFFDCE8FF),
@@ -203,6 +210,39 @@ private fun saveCustomSources(context: Context, sources: List<PluginMarketSource
         .edit().putString(KEY_CUSTOM_SOURCES, array.toString()).apply()
 }
 
+internal fun readCustomSkillSources(context: Context): List<SkillMarketSource> {
+    val raw = context.applicationContext.getSharedPreferences(MARKET_SOURCE_PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_CUSTOM_SKILL_SOURCES, null) ?: return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val id = item.optString("id")
+                val title = item.optString("title")
+                val url = item.optString("url")
+                if (id.isNotBlank() && title.isNotBlank() && url.startsWith("https://")) {
+                    add(SkillMarketSources.custom(id, title, url))
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveCustomSkillSources(context: Context, sources: List<SkillMarketSource>) {
+    val array = JSONArray()
+    sources.forEach { source ->
+        array.put(
+            JSONObject()
+                .put("id", source.id)
+                .put("title", source.title)
+                .put("url", source.indexUrl ?: source.url),
+        )
+    }
+    context.applicationContext.getSharedPreferences(MARKET_SOURCE_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(KEY_CUSTOM_SKILL_SOURCES, array.toString()).apply()
+}
+
 private fun riskLabel(risk: DshGoMarketRisk): String = when (risk) {
     DshGoMarketRisk.LOW -> "低风险"
     DshGoMarketRisk.MEDIUM -> "中风险"
@@ -275,17 +315,22 @@ internal fun PluginMarketPane(
     val selectedSource = sources.firstOrNull { it.id == selectedSourceId } ?: sources.first()
     val isRegistrySource = selectedSource.kind == "eta" || selectedSource.kind == "plugin_registry"
     var selectedSkillSourceId by rememberSaveable { mutableStateOf(readSelectedSkillSourceId(context)) }
-    val selectedSkillSource = remember(selectedSkillSourceId) {
-        SkillMarketSources.byId(selectedSkillSourceId)
+    var customSkillSources by remember { mutableStateOf(readCustomSkillSources(context)) }
+    val allSkillSources = remember(customSkillSources) { SkillMarketSources.ALL + customSkillSources }
+    val selectedSkillSource = remember(selectedSkillSourceId, allSkillSources) {
+        allSkillSources.firstOrNull { it.id == selectedSkillSourceId } ?: SkillMarketSources.ETA_OFFICIAL
     }
 
     var sourceSheet by remember { mutableStateOf(false) }
     var skillSourceSheet by remember { mutableStateOf(false) }
     var addSourceDialog by remember { mutableStateOf(false) }
+    var addSkillSourceDialog by remember { mutableStateOf(false) }
     var dshDetailVisible by remember { mutableStateOf(false) }
     var etaDetailVisible by remember { mutableStateOf(false) }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
+    var newSkillSourceName by remember { mutableStateOf("") }
+    var newSkillSourceUrl by remember { mutableStateOf("") }
     var dshCatalog by remember { mutableStateOf<DshGoMarketCatalog?>(null) }
     var etaCatalog by remember { mutableStateOf<EtapRegistryCatalog?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -313,6 +358,8 @@ internal fun PluginMarketPane(
     var skillReloadToken by remember { mutableStateOf(0) }
     var installedSkillKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var skillInstallingId by remember { mutableStateOf<String?>(null) }
+    var selectedSkillItem by remember { mutableStateOf<SkillMarketItem?>(null) }
+    var skillDetailVisible by remember { mutableStateOf(false) }
     var mcpEntries by remember { mutableStateOf<List<McpConnectorEntry>>(emptyList()) }
     var mcpLoading by remember { mutableStateOf(false) }
     var mcpError by remember { mutableStateOf<String?>(null) }
@@ -1013,7 +1060,10 @@ internal fun PluginMarketPane(
                     },
                     actionEnabled = !installed && skillInstallingId == null,
                     onAction = { installSkill(item) },
-                    onClick = { if (!installed && skillInstallingId == null) installSkill(item) },
+                    onClick = {
+                        selectedSkillItem = item
+                        skillDetailVisible = true
+                    },
                 )
             }
             if (skillFiltered.size > showCount) {
@@ -1230,6 +1280,91 @@ internal fun PluginMarketPane(
         )
     }
 
+    // ===== Skill 详情面板（点击卡片后弹出，展示详情后再安装）=====
+    val detailSkill = selectedSkillItem
+    if (detailSkill != null) {
+        val installed = skillItemInstalled(detailSkill)
+        val installing = skillInstallingId == detailSkill.id
+        val hashedFiles = detailSkill.files.count { it.sha256.isNotBlank() }
+        val badge = when (selectedSkillSource.id) {
+            SkillMarketSources.ETA_OFFICIAL.id -> "Eta 官方 Skill 市场"
+            SkillMarketSources.MAPLE.id -> "Maple Skills"
+            else -> "自定义索引"
+        }
+        val skillModel = PluginDetailModel(
+            key = "skill:" + selectedSkillSource.id + ":" + detailSkill.id + ":" + installed,
+            title = detailSkill.name,
+            subtitle = listOf(detailSkill.author, skillScenarioLabel(detailSkill.scenario))
+                .filter { it.isNotBlank() }
+                .joinToString(" · "),
+            badge = badge,
+            accent = accentFor(detailSkill.id),
+            stats = listOf(
+                PluginDetailStat("文件", "${detailSkill.files.size} 个"),
+                PluginDetailStat("语言", skillLanguageLabel(detailSkill.language)),
+                PluginDetailStat("更新", detailSkill.updatedAt.substringBefore('T').ifBlank { "未知" }),
+            ),
+            description = detailSkill.description.ifBlank { "暂无简介" },
+            tags = (listOf(skillScenarioLabel(detailSkill.scenario)) + detailSkill.tags).distinct().take(8),
+            checkTitle = if (hashedFiles > 0 && hashedFiles == detailSkill.files.size) {
+                "逐文件 SHA-256 校验"
+            } else {
+                "Skill 包内容校验"
+            },
+            checkSummary = if (hashedFiles > 0) {
+                "索引记录了 $hashedFiles/${detailSkill.files.size} 个文件的 SHA-256 摘要；安装时逐文件校验，通过后才写入本地，不执行远端脚本。"
+            } else {
+                "安装时直接读取索引登记的 Skill 文件并写入本地 Skill 目录，不执行远端脚本。"
+            },
+            checkWarning = false,
+            permissionsTitle = "包含文件",
+            permissions = detailSkill.files.map { file ->
+                val detailParts = buildList {
+                    add(formatSkillFileSize(file.size))
+                    if (file.sha256.isNotBlank()) add("SHA-256 " + file.sha256.take(10) + "…")
+                }
+                PluginPermissionItem(file.path, detailParts.joinToString(" · "))
+            },
+            permissionsLoading = false,
+            permissionsNote = "安装时逐文件校验 SHA-256，全部一致后才落盘。",
+            infoRows = buildList {
+                add("索引来源" to selectedSkillSource.title)
+                add("作者" to detailSkill.author)
+                add("标识" to detailSkill.skill)
+                add("分类" to skillScenarioLabel(detailSkill.scenario))
+                add("语言" to skillLanguageLabel(detailSkill.language))
+                add("目录" to detailSkill.path)
+                val repo = skillCatalog?.repository?.takeIf { it.isNotBlank() }
+                    ?: selectedSkillSource.repository.takeIf { it.isNotBlank() }
+                repo?.let { add("仓库" to it) }
+                val indexUrl = selectedSkillSource.indexUrl
+                if (!indexUrl.isNullOrBlank()) {
+                    add("索引地址" to indexUrl)
+                } else if (selectedSkillSource.url.isNotBlank()) {
+                    add("主页" to selectedSkillSource.url)
+                }
+                add("文件校验" to "$hashedFiles/${detailSkill.files.size} 个文件带 SHA-256")
+            },
+            loadError = null,
+        )
+        PluginDetailSheet(
+            model = skillModel,
+            show = skillDetailVisible,
+            sheetTitle = "Skill 详情",
+            permissionsTitle = "包含文件",
+            onDismissFinished = { if (!skillDetailVisible) selectedSkillItem = null },
+            onDismissRequest = { if (skillInstallingId == null) skillDetailVisible = false },
+            primaryText = when {
+                installing -> "安装中…"
+                installed -> "已安装"
+                else -> "安装"
+            },
+            primaryEnabled = !installed && skillInstallingId == null,
+            primaryLoading = installing,
+            onPrimary = { installSkill(detailSkill) },
+        )
+    }
+
     // ===== 各市场独立的索引源选择（原生底部面板）=====
     MarketSourceSheet(
         show = sourceSheet,
@@ -1252,8 +1387,8 @@ internal fun PluginMarketPane(
         },
         onDismissRequest = { sourceSheet = false },
     )
-    val skillSourceOptions = remember(skillCatalog, selectedSkillSource.id) {
-        SkillMarketSources.ALL.map { source ->
+    val skillSourceOptions = remember(allSkillSources, selectedSkillSource.id, skillCatalog) {
+        allSkillSources.map { source ->
             val catalogInfo = if (source.id == selectedSkillSource.id && skillCatalog != null) {
                 "当前索引 ${skillCatalog!!.items.size} 个 Skill"
             } else {
@@ -1274,7 +1409,7 @@ internal fun PluginMarketPane(
         sources = skillSourceOptions,
         selectedId = selectedSkillSource.id,
         onSelect = { source ->
-            val picked = SkillMarketSources.byId(source.id)
+            val picked = allSkillSources.firstOrNull { it.id == source.id } ?: SkillMarketSources.ETA_OFFICIAL
             if (picked.id != selectedSkillSourceId) {
                 selectedSkillSourceId = picked.id
                 saveSelectedSkillSourceId(context, picked.id)
@@ -1287,7 +1422,13 @@ internal fun PluginMarketPane(
             }
             skillSourceSheet = false
         },
-        onAddSource = null,
+        onAddSource = {
+            skillSourceSheet = false
+            newSkillSourceName = ""
+            newSkillSourceUrl = ""
+            addSkillSourceDialog = true
+        },
+        addSourceSummary = "使用其他兼容 Eta 格式的 Skill 索引",
         onDismissRequest = { skillSourceSheet = false },
     )
 
@@ -1314,6 +1455,33 @@ internal fun PluginMarketPane(
             categoryId = null
             query = ""
             addSourceDialog = false
+        },
+    )
+
+    AddIndexSourceSheet(
+        show = addSkillSourceDialog,
+        name = newSkillSourceName,
+        url = newSkillSourceUrl,
+        title = "添加 Skill 索引源",
+        description = "填写名称和 https:// 开头的 Skill 市场索引地址（index.json），添加后可直接切换。",
+        urlPlaceholder = "索引地址（https://…/index.json）",
+        onNameChange = { newSkillSourceName = it },
+        onUrlChange = { newSkillSourceUrl = it },
+        onDismissRequest = { addSkillSourceDialog = false },
+        onConfirm = {
+            val id = "custom-skill-" + System.currentTimeMillis()
+            val created = SkillMarketSources.custom(id, newSkillSourceName.trim(), newSkillSourceUrl.trim())
+            customSkillSources = customSkillSources + created
+            saveCustomSkillSources(context, customSkillSources)
+            selectedSkillSourceId = id
+            saveSelectedSkillSourceId(context, id)
+            skillCatalog = null
+            skillError = null
+            skillWarning = null
+            categoryId = null
+            query = ""
+            showCount = 80
+            addSkillSourceDialog = false
         },
     )
 
@@ -1447,28 +1615,39 @@ private fun MarketKindSelector(
     var showPopup by remember { mutableStateOf(false) }
     val anchor = rememberGlassPopupAnchor()
     val overlayBackdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop()
-    val pillColor = MiuixTheme.colorScheme.surfaceContainerHigh
-    val textColor = MiuixTheme.colorScheme.onSurface
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (showPopup) 180f else 0f,
+        label = "marketKindChevron",
+    )
+    val colors = MiuixTheme.colorScheme
+    val isDark = colors.surface.luminance() < 0.5f
+    val contentColor = colors.primary
+    val bgColor = colors.primary.copy(
+        alpha = when {
+            isDark -> if (showPopup) 0.30f else 0.20f
+            showPopup -> 0.18f
+            else -> 0.11f
+        },
+    )
+    val borderColor = colors.primary.copy(alpha = if (isDark) 0.40f else 0.26f)
     val chipContent: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 44.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = selected.label,
                 style = MiuixTheme.textStyles.body1,
                 fontWeight = FontWeight.SemiBold,
-                color = textColor,
+                color = contentColor,
                 maxLines = 1,
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(1.dp))
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                imageVector = Icons.Rounded.ArrowDropDown,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = textColor,
+                modifier = Modifier
+                    .size(22.dp)
+                    .rotate(chevronRotation),
+                tint = contentColor,
             )
         }
     }
@@ -1478,30 +1657,23 @@ private fun MarketKindSelector(
                 .glassPopupAnchor(anchor = anchor, cornerRadius = 22.dp)
                 .heightIn(min = 44.dp)
                 .clip(CircleShape)
-                .background(pillColor, CircleShape)
+                .background(bgColor, CircleShape)
                 .border(
-                    width = 0.5.dp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                    width = 0.75.dp,
+                    color = borderColor,
                     shape = CircleShape,
                 )
-                .clickable(role = Role.Button) { showPopup = true }
+                .glassPress(interactionSource, enabled = true)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { showPopup = true },
+                )
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = selected.label,
-                style = MiuixTheme.textStyles.body1,
-                fontWeight = FontWeight.SemiBold,
-                color = textColor,
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(
-                imageVector = Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = textColor,
-            )
+            chipContent()
         }
         TopLayer {
             GlassTransformPopup(
@@ -1530,7 +1702,7 @@ private fun MarketKindSelector(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (isSelected) MiuixTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    if (isSelected) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
                                     else Color.Transparent,
                                 )
                                 .clickable(role = Role.Button) {
@@ -1572,6 +1744,7 @@ private fun MarketSourceSheet(
     onSelect: (PluginMarketSource) -> Unit,
     onAddSource: (() -> Unit)?,
     onDismissRequest: () -> Unit,
+    addSourceSummary: String = "使用其他 DSH 格式插件市场索引",
 ) {
     GlassBottomSheet(
         show = show,
@@ -1666,7 +1839,7 @@ private fun MarketSourceSheet(
                                 color = MiuixTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "使用其他 DSH 格式插件市场索引",
+                                text = addSourceSummary,
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
@@ -1687,13 +1860,16 @@ private fun AddIndexSourceSheet(
     onUrlChange: (String) -> Unit,
     onDismissRequest: () -> Unit,
     onConfirm: () -> Unit,
+    title: String = "添加索引源",
+    description: String = "填写名称和 https:// 开头的 DSH 格式市场索引地址，添加后可直接切换。",
+    urlPlaceholder: String = "索引地址（https://…/index.json）",
 ) {
     val valid = name.trim().isNotEmpty() && url.trim().startsWith("https://")
     GlassBottomSheet(
         show = show,
         backdrop = currentGlassOverlayBackdrop(),
         progressiveBlur = false,
-        title = "添加索引源",
+        title = title,
         onDismissRequest = onDismissRequest,
         insideMargin = DpSize(0.dp, 0.dp),
     ) { _ ->
@@ -1705,7 +1881,7 @@ private fun AddIndexSourceSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "填写名称和 https:// 开头的 DSH 格式市场索引地址，添加后可直接切换。",
+                text = description,
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -1719,7 +1895,7 @@ private fun AddIndexSourceSheet(
             PluginInputField(
                 value = url,
                 onValueChange = onUrlChange,
-                placeholder = "索引地址（https://…/index.json）",
+                placeholder = urlPlaceholder,
                 onSearch = { if (valid) onConfirm() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
@@ -1742,6 +1918,23 @@ private fun AddIndexSourceSheet(
 internal enum class MarketKind(val key: String, val label: String) {
     PLUGIN("plugin", "插件"),
     SKILL("skill", "Skill"),
+}
+
+private fun skillLanguageLabel(language: String): String = when (language.trim().lowercase()) {
+    "zh", "zh-cn", "zh-hans", "chinese" -> "中文"
+    "zh-tw", "zh-hant" -> "繁体中文"
+    "en", "en-us", "en-gb", "english" -> "English"
+    "ja", "jp" -> "日本語"
+    "ko", "kr" -> "한국어"
+    "" -> "未标注"
+    else -> language.trim()
+}
+
+private fun formatSkillFileSize(bytes: Long): String = when {
+    bytes <= 0L -> "未知大小"
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
 private fun skillScenarioLabel(scenario: String): String = when (scenario) {

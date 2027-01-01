@@ -101,6 +101,8 @@ internal fun PluginDetailSheet(
     managementContent: (@Composable () -> Unit)? = null,
     show: Boolean = model != null,
     onDismissFinished: (() -> Unit)? = null,
+    sheetTitle: String = "插件详情",
+    permissionsTitle: String = "将申请的能力与权限",
 ) {
     var lastModel by remember { mutableStateOf(model) }
     var lastPrimaryText by remember { mutableStateOf(primaryText) }
@@ -122,7 +124,7 @@ internal fun PluginDetailSheet(
         show = show,
         backdrop = io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop(),
         progressiveBlur = false,
-        title = "插件详情",
+        title = sheetTitle,
         onDismissRequest = onDismissRequest,
         onDismissFinished = onDismissFinished,
         insideMargin = DpSize(0.dp, 0.dp),
@@ -263,7 +265,7 @@ internal fun PluginDetailSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "将申请的能力与权限",
+                                text = permissionsTitle,
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )

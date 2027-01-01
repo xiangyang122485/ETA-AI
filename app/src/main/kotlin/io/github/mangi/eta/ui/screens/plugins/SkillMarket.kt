@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
 
-/** 一个可切换的 Skill 索引来源。 */
+/** 一个可切换的 Skill 索引来源，内置源走 GitHub raw/jsDelivr，自定义源直接读取 HTTPS index.json。 */
 internal data class SkillMarketSource(
     val id: String,
     val title: String,
@@ -24,9 +24,33 @@ internal data class SkillMarketSource(
     val branch: String,
     val indexFile: String,
     val url: String,
+    val indexUrl: String? = null,
+    val rawBaseOverride: String? = null,
+    val cdnBaseOverride: String? = null,
 ) {
-    val rawBase: String get() = "https://raw.githubusercontent.com/$repository/$branch"
-    val cdnBase: String get() = "https://cdn.jsdelivr.net/gh/$repository@$branch"
+    val rawBase: String
+        get() = rawBaseOverride ?: if (repository.isNotBlank()) {
+            "https://raw.githubusercontent.com/$repository/$branch"
+        } else {
+            indexUrl.orEmpty().substringBeforeLast('/', "")
+        }
+
+    val cdnBase: String
+        get() = cdnBaseOverride ?: if (repository.isNotBlank()) {
+            "https://cdn.jsdelivr.net/gh/$repository@$branch"
+        } else {
+            rawBase
+        }
+
+    /** 索引候选地址：自定义源优先直连填写的 URL，内置源先 raw 后 jsDelivr。 */
+    val indexUrls: List<String>
+        get() = buildList {
+            indexUrl?.takeIf { it.isNotBlank() }?.let(::add)
+            if (indexFile.isNotBlank()) {
+                if (rawBase.isNotBlank()) add("$rawBase/$indexFile")
+                if (cdnBase.isNotBlank() && cdnBase != rawBase) add("$cdnBase/$indexFile")
+            }
+        }.distinct()
 }
 
 internal object SkillMarketSources {
@@ -54,6 +78,38 @@ internal object SkillMarketSources {
 
     fun byId(id: String?): SkillMarketSource =
         ALL.firstOrNull { it.id == id } ?: ETA_OFFICIAL
+
+    /** 由用户填写的 HTTPS index.json 地址构造自定义索引源，兼容 GitHub raw 自动推导 jsDelivr 回退。 */
+    fun custom(id: String, title: String, indexUrl: String): SkillMarketSource {
+        val clean = indexUrl.trim()
+        val base = clean.substringBeforeLast('/', "")
+        val fileName = clean.substringAfterLast('/')
+        val github = Regex("^https://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
+            .matchEntire(clean)
+        val repository = github?.let { "${it.groupValues[1]}/${it.groupValues[2]}" }.orEmpty()
+        val branch = github?.groupValues?.get(3).orEmpty()
+        val cdnBase = github?.let { match ->
+            val directory = match.groupValues[4].substringBeforeLast('/', "")
+            buildString {
+                append("https://cdn.jsdelivr.net/gh/")
+                append(match.groupValues[1]).append('/').append(match.groupValues[2])
+                append('@').append(match.groupValues[3])
+                if (directory.isNotBlank()) append('/').append(directory)
+            }
+        }
+        return SkillMarketSource(
+            id = id,
+            title = title,
+            summary = "自定义索引 · $clean",
+            repository = repository,
+            branch = branch,
+            indexFile = fileName,
+            url = clean,
+            indexUrl = clean,
+            rawBaseOverride = base,
+            cdnBaseOverride = cdnBase,
+        )
+    }
 }
 
 /** Skill 市场条目，字段与 Eta 官方 / Maple Skills 的 index.json 对齐。 */
@@ -93,8 +149,10 @@ internal data class SkillMarketCatalog(
 internal object SkillMarketRepository {
     private const val CACHE_DIR = "eta-skill-market-cache"
 
-    private fun cacheFile(context: Context, source: SkillMarketSource): File =
-        File(File(context.applicationContext.filesDir, CACHE_DIR), "${source.id}.json")
+    private fun cacheFile(context: Context, source: SkillMarketSource): File {
+        val safeId = source.id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "skill_source" }
+        return File(File(context.applicationContext.filesDir, CACHE_DIR), "$safeId.json")
+    }
 
     suspend fun load(
         context: Context,
@@ -107,18 +165,33 @@ internal object SkillMarketRepository {
                 if (file.isFile) parseCatalog(file.readText(), source) else null
             }.getOrNull()
             val network = runCatching {
-                val rawUrl = "${source.rawBase}/${source.indexFile}" +
-                    if (force) "?t=${System.currentTimeMillis()}" else ""
-                val body = fetchText(rawUrl)
-                    ?: fetchText("${source.cdnBase}/${source.indexFile}")
-                    ?: error("网络不可用")
-                val catalog = parseCatalog(body, source)
+                val urls = source.indexUrls.mapIndexed { index, url ->
+                    if (force && index == 0) {
+                        url + if ('?' in url) "&t=${System.currentTimeMillis()}" else "?t=${System.currentTimeMillis()}"
+                    } else {
+                        url
+                    }
+                }
+                require(urls.isNotEmpty()) { "索引地址为空" }
+                var body: String? = null
+                var lastFailure: Throwable? = null
+                for (url in urls) {
+                    val attempt = runCatching { fetchText(url) }
+                    val value = attempt.getOrNull()
+                    if (!value.isNullOrBlank()) {
+                        body = value
+                        break
+                    }
+                    lastFailure = attempt.exceptionOrNull() ?: IllegalStateException("HTTP 请求失败")
+                }
+                val indexBody = body ?: error("网络不可用：${lastFailure?.message ?: "索引拉取失败"}")
+                val catalog = parseCatalog(indexBody, source)
                 val file = cacheFile(context, source)
                 file.parentFile?.mkdirs()
                 val tmp = File(file.parentFile, "${source.id}.json.tmp")
-                tmp.writeText(body)
+                tmp.writeText(indexBody)
                 if (!tmp.renameTo(file)) {
-                    file.writeText(body)
+                    file.writeText(indexBody)
                     tmp.delete()
                 }
                 catalog
@@ -186,7 +259,7 @@ internal object SkillMarketRepository {
             buildList { for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add) }
         }.orEmpty()
         return SkillMarketCatalog(
-            root.optString("repository").ifBlank { source.repository },
+            root.optString("repository").ifBlank { source.repository.ifBlank { source.title } },
             items,
             scenarios,
         )
