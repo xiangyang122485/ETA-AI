@@ -1094,8 +1094,17 @@ internal object EtaKernel {
         source?.activeExtensionsWithOwner(ExtensionPoints.MARKET_SOURCES).orEmpty()
 
     /** 当前启用插件贡献的 Agent 预设（带 ownerId 命名空间隔离）。 */
-    fun agentPresetContributions(source: PluginHost? = host): List<Pair<String, AgentPresetContribution>> =
-        source?.activeExtensionsWithOwner(ExtensionPoints.AGENT_PRESETS).orEmpty()
+    fun agentPresetContributions(source: PluginHost? = host): List<Pair<String, AgentPresetContribution>> {
+        val static = source?.activeExtensionsWithOwner(ExtensionPoints.AGENT_PRESETS).orEmpty()
+        if (source == null) return static
+        // DSH / Node 侧车插件运行时通过 ctx.agentPresets.register 提供的预设也强制进入同一个面板；
+        // 只要求所属 ETAP 包处于启用且仍有 sidecar_plugin 授权，不要求它额外声明 UI 或 agent_presets。
+        val dynamic = EtaSidecarManager.agentPresets().mapNotNull { preset ->
+            if (!source.isSidecarPluginOwnerActive(preset.ownerId)) return@mapNotNull null
+            preset.ownerId to preset.contribution
+        }
+        return static + dynamic
+    }
 
     fun themeContributions(source: PluginHost? = host): List<Pair<String, EtapThemeContribution>> =
         source?.activeExtensionsWithOwner(ExtensionPoints.THEMES).orEmpty()

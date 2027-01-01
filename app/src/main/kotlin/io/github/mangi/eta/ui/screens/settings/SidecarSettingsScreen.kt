@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -90,6 +91,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     var configText by remember { mutableStateOf("") }
     var configError by remember { mutableStateOf<SidecarPluginConfigRepository.ConfigError?>(null) }
     var configSaving by remember { mutableStateOf(false) }
+    var capabilitiesExpanded by remember { mutableStateOf(false) }
 
     val endpointField = rememberDraftTextFieldState(endpoint) { endpoint = it }
     val tokenField = rememberDraftTextFieldState(token) { token = it }
@@ -511,14 +513,22 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                         )
                     }
                     if (status.available && status.capabilities.isNotEmpty()) {
-                        Text(
-                            text = stringResource(
-                                R.string.eta_sidecar_status_capabilities,
-                                status.capabilities.sorted().joinToString(", "),
-                            ),
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "能力 ${status.capabilities.size} 项 · 点击${if (capabilitiesExpanded) "收起" else "展开"}",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { capabilitiesExpanded = !capabilitiesExpanded },
+                            )
+                            if (capabilitiesExpanded) {
+                                Text(
+                                    text = status.capabilities.sorted().joinToString("\n"),
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                        }
                     }
                     if (!status.lastError.isNullOrBlank()) {
                         Text(
@@ -540,7 +550,9 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
-        item(key = "eta_sidecar_plugins") {
+        val showSidecarPlugins = status.available &&
+            (plugins.isNotEmpty() || pluginsLoading || !pluginsError.isNullOrBlank() || !pluginMessage.isNullOrBlank())
+        if (showSidecarPlugins) item(key = "eta_sidecar_plugins") {
             SmallTitle(text = stringResource(R.string.eta_sidecar_plugins_section))
             Card(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
@@ -758,13 +770,13 @@ private fun SidecarPluginRow(
         )
         if (!plugin.error.isNullOrBlank()) {
             Text(
-                text = stringResource(R.string.eta_sidecar_plugin_error, plugin.error.orEmpty()),
+                text = stringResource(R.string.eta_sidecar_plugin_error, sidecarErrorLabel(plugin.error.orEmpty())),
                 fontSize = 12.sp,
                 color = StatusError,
             )
         } else if (!plugin.lastError.isNullOrBlank()) {
             Text(
-                text = stringResource(R.string.eta_sidecar_plugin_error, plugin.lastError.orEmpty()),
+                text = stringResource(R.string.eta_sidecar_plugin_error, sidecarErrorLabel(plugin.lastError.orEmpty())),
                 fontSize = 12.sp,
                 color = StatusError,
             )
@@ -792,4 +804,18 @@ private fun HostStateRow(label: String, ready: Boolean) {
             color = if (ready) MiuixTheme.colorScheme.primary else StatusError,
         )
     }
+}
+
+
+private fun sidecarErrorLabel(raw: String): String {
+    val code = raw.substringBefore(':').trim().uppercase()
+    val friendly = when {
+        code == "PLUGIN_SHADOW_FAILED" -> "插件运行隔离目录准备失败"
+        code == "PLUGIN_IMPORT_FAILED" -> "插件代码加载失败，可能缺少兼容依赖"
+        code.startsWith("PLUGIN_SETUP_TIMEOUT") || code == "PLUGIN_TIMEOUT" -> "插件启动超时"
+        code == "PLUGIN_SERVICE_UNAVAILABLE" -> "插件依赖的宿主服务不可用"
+        code == "PLUGIN_SERVICE_UNDECLARED" -> "插件声明了未提供的服务"
+        else -> raw
+    }
+    return if (friendly == raw) raw else "$friendly（$raw）"
 }

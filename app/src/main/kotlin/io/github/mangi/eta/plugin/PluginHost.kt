@@ -2187,6 +2187,15 @@ class PluginHost internal constructor(
         return action(ownerId, generation, feature)
     }
 
+    /** 侧车插件运行时贡献的权限边界：只看所属 ETAP 包是否启用并保有 sidecar_plugin 授权。 */
+    @Synchronized
+    fun isSidecarPluginOwnerActive(ownerId: String): Boolean {
+        val entry = entries[ownerId] ?: return false
+        return !safeModeActive && entry.state == PluginState.ENABLED &&
+            PluginCapability.SIDECAR_PLUGIN in entry.manifest.capabilities &&
+            PluginCapability.SIDECAR_PLUGIN in effectiveGrants(ownerId)
+    }
+
     private fun isContributionOwnerActive(ownerId: String, point: ExtensionPoint<*>): Boolean {
         val entry = entries[ownerId] ?: return false
         val required = point.capabilitiesFor(entry.external)

@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.kernel.EtaSidecarManager
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.agent.model.AgentPresetProfile
@@ -1232,7 +1233,8 @@ private fun AgentPresetChip(
                 ) {
                     val surfaceRevision by (EtaKernel.pluginHost()?.surfaceRevision ?: flowOf(0L))
                         .collectAsStateWithLifecycle(initialValue = 0L)
-                    val presets = remember(surfaceRevision) { AgentPresetCatalog.all() }
+                    val sidecarPresetRevision by EtaSidecarManager.presetRevision.collectAsStateWithLifecycle(initialValue = 0L)
+                    val presets = remember(surfaceRevision, sidecarPresetRevision) { AgentPresetCatalog.all() }
                     // GlassPopupSurface 外层已经带滚动容器，这里不能再套 verticalScroll：
                     // 嵌套滚动会收到无限高度约束并在打开 Agent 预设弹层时直接崩溃。
                     Column(

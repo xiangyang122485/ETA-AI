@@ -745,7 +745,19 @@ internal object EtapPackageLoader {
             val manifestJson = packageJson.getJSONObject("manifest")
             rejectUnsupportedTrustMetadata(packageJson)
             rejectUnsupportedTrustMetadata(manifestJson)
-            val manifest = PluginManifest.fromJson(manifestJson)
+            val parsedManifest = PluginManifest.fromJson(manifestJson)
+            // Agent 预设属于强位置能力：包只要提供了 agentPresets 载荷，就自动补齐 agent_presets 能力，
+            // 不再因为作者漏写 UI/能力声明而整包安装失败；反过来声明了能力但没有载荷时也不阻断安装。
+            val rawAgentPresetPayload = packageJson.optJSONArray("agentPresets")
+            val normalizedCapabilities = if (rawAgentPresetPayload != null && rawAgentPresetPayload.length() > 0) {
+                parsedManifest.capabilities + PluginCapability.AGENT_PRESETS
+            } else if (packageJson.has("agentPresets")) {
+                parsedManifest.capabilities - PluginCapability.AGENT_PRESETS
+            } else {
+                parsedManifest.capabilities
+            }
+            val manifest = if (normalizedCapabilities == parsedManifest.capabilities) parsedManifest
+            else parsedManifest.copy(capabilities = normalizedCapabilities)
             val runtimeQuota = EtapRuntimeQuotas.forRuntime(manifest.runtime)
             require(file.length() <= runtimeQuota.maxArchiveBytes) { "ETAP_ARCHIVE_SIZE_INVALID" }
             require(expanded[0] <= runtimeQuota.maxExpandedBytes) { "ETAP_EXPANDED_SIZE_INVALID" }

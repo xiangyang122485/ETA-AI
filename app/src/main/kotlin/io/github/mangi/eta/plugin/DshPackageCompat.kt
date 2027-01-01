@@ -24,6 +24,8 @@ internal object DshPackageCompat {
     private const val MAX_PROMPT_CHARS = 16_000
     private const val MAX_ID_LENGTH = 64
     private const val MAX_PATCH_CONFIG_BYTES = 32 * 1024
+    private const val DSH_AGENT_PRESET_PACKAGE = "@deepseek-ai/dsh-agent-preset"
+    private const val MAX_AGENT_PRESETS = 32
     private val CORDIS_BUILTIN_SERVICES = setOf("tools", "systemPrompt", "logger", "sessions", "agents", "subagents", "skills", "attachments", "connectors", "sessionProjections", "commands", "workingDirectory", "userInteraction", "tokenMeter", "bash", "bashEnv", "fs", "compact", "jobs", "tasks", "subprocess", "web", "workspaceRegistry", "sessionQuery", "sessionController", "pty", "goals", "terminals", "agentTeams", "llm")
 
     data class Conversion(
@@ -117,6 +119,10 @@ internal object DshPackageCompat {
                     .put("priority", 100),
             )
         }
+
+        // DSH 的 Agent 预设通过 cordis.patch.yml 里的 @deepseek-ai/dsh-agent-preset 挂载；
+        // 转换时必须把它们摘出来变成 ETAP 原生 agentPresets，否则预设永远不会出现在加号 → Agent 模式里。
+        val dshAgentPresets = extractDshAgentPresets(entries, rootPrefix, packageJson, idRoot)
 
         val scriptText = entries.entries
             .filter { it.key.startsWith("${rootPrefix}lib/") && it.key.endsWith(".js") }
@@ -259,6 +265,7 @@ internal object DshPackageCompat {
         if (prompts.length() > 0) capabilities.put(PluginCapability.PROMPT)
         if (cordisEntry != null) capabilities.put(PluginCapability.SIDECAR_PLUGIN)
         if (generatedTools.length() > 0) capabilities.put(PluginCapability.AGENT_TOOLS)
+        if (dshAgentPresets.length() > 0) capabilities.put(PluginCapability.AGENT_PRESETS)
         val manifest = JSONObject()
             .put("id", manifestId)
             .put("name", packageName.take(120))
@@ -273,6 +280,7 @@ internal object DshPackageCompat {
         val etap = JSONObject().put("manifest", manifest)
         if (skills.length() > 0) etap.put("skills", skills)
         if (prompts.length() > 0) etap.put("promptSegments", prompts)
+        if (dshAgentPresets.length() > 0) etap.put("agentPresets", dshAgentPresets)
         if (cordisEntry != null) {
             val dependencies = (packageJson.optJSONObject("dependencies")?.length() ?: 0) +
                 (packageJson.optJSONObject("optionalDependencies")?.length() ?: 0)
@@ -535,6 +543,214 @@ internal object DshPackageCompat {
         return false
     }
 
+    /**
+     * 从 DSH bundle 的补丁里提取 Agent 预设声明（`@deepseek-ai/dsh-agent-preset` 的 config）。
+     * 这里只做声明式扫描，不执行任何 JS；提取出的预设会直接进入 Eta 的 Agent 预设目录。
+     */
+    private fun extractDshAgentPresets(
+        entries: Map<String, String>,
+        rootPrefix: String,
+        packageJson: JSONObject,
+        idRoot: String,
+    ): JSONArray {
+        val result = JSONArray()
+        val candidates = LinkedHashSet<String>()
+        val declared = packageJson.optJSONObject("dsh")?.optJSONObject("bundle")?.opt("patch")
+        if (declared is String) candidates += declared
+        else if (declared is JSONArray) {
+            for (index in 0 until declared.length()) {
+                declared.optString(index).takeIf { it.isNotBlank() }?.let(candidates::add)
+            }
+        }
+        candidates += "cordis.patch.yml"
+        candidates += "dsh/cordis.patch.yml"
+        val usedIds = mutableSetOf<String>()
+        for (rawPath in candidates) {
+            val path = rawPath.trim().removePrefix("./")
+            if (path.isEmpty() || path.startsWith("/") || path.contains("..")) continue
+            val source = entries["${rootPrefix}$path"] ?: continue
+            val lines = source.lines()
+            var index = 0
+            while (index < lines.size) {
+                val line = lines[index]
+                val nameMatch = Regex("""^(\s*)name:\s*['"]?@deepseek-ai/dsh-agent-preset['"]?\s*(?:#.*)?$""").find(line)
+                if (nameMatch == null) {
+                    index += 1
+                    continue
+                }
+                val nameIndent = nameMatch.groupValues[1].length
+                var configStart = -1
+                var configEnd = -1
+                var inlineConfig: JSONObject? = null
+                var cursor = index + 1
+                while (cursor < lines.size) {
+                    val next = lines[cursor]
+                    if (next.isNotBlank()) {
+                        val indent = next.indexOfFirst { !it.isWhitespace() }
+                        if (indent < nameIndent) break
+                        if (indent == nameIndent) {
+                            val trimmed = next.trimStart()
+                            val configLine = Regex("""^config:\s*(.*)$""").find(trimmed)
+                            if (configLine != null) {
+                                val inline = configLine.groupValues[1].trim()
+                                if (inline.startsWith("{")) {
+                                    inlineConfig = runCatching { JSONObject(inline) }.getOrNull()
+                                    cursor += 1
+                                } else {
+                                    configStart = cursor + 1
+                                    var end = configStart
+                                    while (end < lines.size) {
+                                        val candidate = lines[end]
+                                        if (candidate.isNotBlank()) {
+                                            val candidateIndent = candidate.indexOfFirst { !it.isWhitespace() }
+                                            if (candidateIndent <= nameIndent) break
+                                        }
+                                        end += 1
+                                    }
+                                    configEnd = end
+                                    cursor = end
+                                }
+                                break
+                            }
+                        }
+                    }
+                    cursor += 1
+                }
+                val preset = when {
+                    inlineConfig != null -> buildDshAgentPreset(inlineConfig, result.length(), idRoot, usedIds)
+                    configStart >= 0 && configEnd > configStart ->
+                        buildDshAgentPreset(lines.subList(configStart, configEnd), result.length(), idRoot)
+                            ?.also { usedIds += it.getString("id") }
+                    else -> null
+                }
+                if (preset != null) result.put(preset)
+                index = if (configEnd >= 0) configEnd else cursor.coerceAtLeast(index + 1)
+            }
+        }
+        return result
+    }
+
+    private fun buildDshAgentPreset(
+        configLines: List<String>,
+        index: Int,
+        idRoot: String,
+        usedIds: MutableSet<String>,
+    ): JSONObject? {
+        val nonEmpty = configLines.filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+        if (nonEmpty.isEmpty()) return null
+        val baseIndent = nonEmpty.minOf { it.indexOfFirst { ch -> !ch.isWhitespace() } }
+        val scalars = LinkedHashMap<String, String>()
+        for (line in nonEmpty) {
+            val indent = line.indexOfFirst { ch -> !ch.isWhitespace() }
+            if (indent != baseIndent) continue
+            val trimmed = line.trimStart()
+            val match = Regex("""^([A-Za-z0-9_-]+):\s*(.*)$""").find(trimmed) ?: continue
+            val key = match.groupValues[1]
+            val rawValue = match.groupValues[2].substringBefore(" #").trim()
+            if (rawValue.isEmpty() || rawValue.startsWith("|") || rawValue.startsWith(">")) continue
+            scalars[key] = rawValue.trim('"', '\'')
+        }
+        val prefix = extractDshPersonaPrefix(nonEmpty)
+        val joined = nonEmpty.joinToString("\n")
+        val hasPluginsList = Regex("""(?m)^\s*-\s+(?:id|name):\s*\S""").containsMatchIn(joined)
+        val rawId = scalars["id"].orEmpty().ifBlank { "${idRoot}.preset$index" }
+        val safeId = normalizeDshPresetId(rawId, usedIds, index, idRoot)
+        val name = scalars["name"].orEmpty().ifBlank { safeId }.take(64)
+        val description = scalars["description"].orEmpty().ifBlank { "来自 DSH 插件的 Agent 预设" }.take(512)
+        val order = scalars["order"]?.toIntOrNull()?.coerceIn(0, 10_000) ?: (100 + index)
+        val result = JSONObject()
+            .put("id", safeId)
+            .put("name", name)
+            .put("description", description)
+            .put("order", order)
+        if (prefix.isNotBlank()) result.put("promptGuidance", prefix.take(MAX_PROMPT_CHARS))
+        if (hasPluginsList) {
+            val lower = joined.lowercase()
+            result.put("terminalTools", Regex("dsh-tool-(shell|bash|terminal)|dsh-bash\\b|dsh-terminal\\b|dsh-tool-exec").containsMatchIn(lower))
+            result.put("browserTools", Regex("dsh-tool-web|dsh-web-search|dsh-web-fetch|dsh-tool-fetch").containsMatchIn(lower))
+            result.put("subagentTools", Regex("dsh-subagent|dsh-tool-subagent|dsh-agent-team|dsh-workflow").containsMatchIn(lower))
+            result.put("deviceDirectTools", false)
+            result.put("deviceSensitiveReadTools", false)
+            result.put("deviceSensitiveActionTools", false)
+        }
+        return result
+    }
+
+    private fun buildDshAgentPreset(
+        config: JSONObject,
+        index: Int,
+        idRoot: String,
+        usedIds: MutableSet<String>,
+    ): JSONObject? {
+        val rawId = config.optString("id").trim().ifBlank { "${idRoot}.preset$index" }
+        val safeId = normalizeDshPresetId(rawId, usedIds, index, idRoot)
+        val name = config.optString("name").trim().ifBlank { safeId }.take(64)
+        val description = config.optString("description").trim().ifBlank { "来自 DSH 插件的 Agent 预设" }.take(512)
+        val order = config.optInt("order", 100 + index).coerceIn(0, 10_000)
+        val result = JSONObject().put("id", safeId).put("name", name)
+            .put("description", description).put("order", order)
+        val guidance = config.optString("promptGuidance").ifBlank { config.optString("prompt") }.trim()
+        if (guidance.isNotEmpty()) result.put("promptGuidance", guidance.take(MAX_PROMPT_CHARS))
+        listOf("terminalTools", "browserTools", "deviceDirectTools", "deviceSensitiveReadTools",
+            "deviceSensitiveActionTools", "subagentTools").forEach { key ->
+            if (config.has(key) && !config.isNull(key)) result.put(key, config.optBoolean(key))
+        }
+        return result
+    }
+
+    private fun extractDshPersonaPrefix(lines: List<String>): String {
+        var inline: String? = null
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            val trimmed = line.trimStart()
+            if (!trimmed.startsWith("prefix:")) { index += 1; continue }
+            val after = trimmed.removePrefix("prefix:").trim()
+            if (after.isNotEmpty() && !after.startsWith("|") && !after.startsWith(">")) {
+                inline = after.trim('"', '\'')
+                break
+            }
+            val prefixIndent = line.indexOfFirst { ch -> !ch.isWhitespace() }
+            val block = ArrayList<String>()
+            var cursor = index + 1
+            while (cursor < lines.size) {
+                val candidate = lines[cursor]
+                if (candidate.isNotBlank()) {
+                    val indent = candidate.indexOfFirst { !it.isWhitespace() }
+                    if (indent <= prefixIndent) break
+                }
+                block.add(candidate)
+                cursor += 1
+            }
+            val nonBlank = block.filter { it.isNotBlank() }
+            if (nonBlank.isNotEmpty()) {
+                val dedent = nonBlank.minOf { it.indexOfFirst { ch -> !ch.isWhitespace() } }
+                val text = block.joinToString("\n") { if (it.length >= dedent) it.drop(dedent) else it.trimStart() }
+                    .trim()
+                if (text.isNotEmpty()) return text
+            }
+            index = cursor
+        }
+        return inline.orEmpty()
+    }
+
+    private fun normalizeDshPresetId(raw: String, usedIds: MutableSet<String>, index: Int, idRoot: String): String {
+        var clean = raw.lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), "-")
+            .trim('.', '-', '_')
+            .take(56)
+            .trim('.', '-', '_')
+        if (clean.length < 2) clean = "preset$index"
+        if (!clean.first().isLetterOrDigit()) clean = "p$clean"
+        var candidate = clean.take(MAX_ID_LENGTH)
+        var suffix = 2
+        while (!usedIds.add(candidate)) {
+            val base = clean.take(48).trimEnd('.', '-', '_')
+            candidate = "${base}-${suffix++}".take(MAX_ID_LENGTH)
+        }
+        return candidate
+    }
+
     private fun extractBundlePatchConfig(
         entries: Map<String, String>,
         rootPrefix: String,
@@ -554,7 +770,7 @@ internal object DshPackageCompat {
             name == packageName || name == packageName.substringAfterLast('/') ||
                 (name.startsWith(".") && name.isNotEmpty()) ||
                 row.id == packageName || row.id == base
-        } ?: rows.singleOrNull { it.config != null }
+        } ?: rows.firstOrNull { it.config != null && !it.name.startsWith(DSH_AGENT_PRESET_PACKAGE) }
         val config = selected?.config ?: return null
         if (config.length() == 0) return null
         val size = config.toString().toByteArray(Charsets.UTF_8).size

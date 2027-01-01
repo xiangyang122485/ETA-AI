@@ -125,6 +125,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.content.FileProvider
 import io.github.mangi.eta.R
+import io.github.mangi.eta.kernel.EtaSidecarManager
 import io.github.mangi.eta.agent.model.AgentControlCatalog
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
@@ -402,7 +403,8 @@ internal fun AgentAttachmentPickerButton(
             .map { (_, item) -> item }
             .sortedWith(compareBy<ComposerMenuContribution> { it.order }.thenBy { it.id })
     }
-    val agentPresets = remember(surfaceRevision) { AgentPresetCatalog.all() }
+    val sidecarPresetRevision by EtaSidecarManager.presetRevision.collectAsStateWithLifecycle(initialValue = 0L)
+    val agentPresets = remember(surfaceRevision, sidecarPresetRevision) { AgentPresetCatalog.all() }
     val controlProfiles = remember(surfaceRevision) { AgentControlCatalog.all() }
     val controls = controlProfiles.map { c ->
         AgentControlUi(c.id, c.title, c.description, c.id in enabledAgentControlIds)

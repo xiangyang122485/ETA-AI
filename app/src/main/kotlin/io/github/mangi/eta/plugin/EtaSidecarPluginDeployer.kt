@@ -11,7 +11,6 @@ import org.json.JSONObject
  * 模块目录名由包 owner 与模块 id 组成，避免不同包之间因同名目录互相覆盖。
  */
 internal object EtaSidecarPluginDeployer {
-    const val SAMPLE_PLUGIN_ID = "eta.sample.text"
     const val MAX_DEPLOYED_PLUGINS = 32
 
     private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -41,18 +40,18 @@ internal object EtaSidecarPluginDeployer {
             get() = files.ifEmpty { mapOf("index.mjs" to script) }
     }
 
-    /** 返回相对 plugins 根目录的 `路径 -> 文本内容`；包含内置示例模块。 */
+    /**
+     * 返回相对 plugins 根目录的 `路径 -> 文本内容`。
+     * 只部署插件实际声明的侧车模块；不再偷偷塞入内置示例插件（旧示例目录会在同步时被清理）。
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun desiredFiles(
         bundles: List<Bundle>,
-        sampleManifest: String,
-        sampleScript: String,
+        sampleManifest: String = "",
+        sampleScript: String = "",
     ): Map<String, String> {
         val files = sortedMapOf<String, String>()
-        if (sampleManifest.isNotBlank() && sampleScript.isNotBlank()) {
-            files["$SAMPLE_PLUGIN_ID/plugin.json"] = sampleManifest
-            files["$SAMPLE_PLUGIN_ID/index.mjs"] = sampleScript
-        }
-        val usedIds = mutableSetOf(SAMPLE_PLUGIN_ID)
+        val usedIds = mutableSetOf<String>()
         val remaining = (MAX_DEPLOYED_PLUGINS - files.keys.map { it.substringBefore('/') }.toSet().size).coerceAtLeast(0)
         val accepted = bundles.asSequence()
             .filter { it.isValid() }
@@ -77,7 +76,7 @@ internal object EtaSidecarPluginDeployer {
     /** 返回相对 plugins 根目录的原生二进制文件（.node/.wasm），由宿主按字节写入 rootfs。 */
     fun desiredBinaryFiles(bundles: List<Bundle>): Map<String, ByteArray> {
         val files = sortedMapOf<String, ByteArray>()
-        val usedIds = mutableSetOf(SAMPLE_PLUGIN_ID)
+        val usedIds = mutableSetOf<String>()
         bundles.asSequence()
             .filter { it.isValid() && it.binaryFiles.isNotEmpty() }
             .sortedWith(compareBy<Bundle> { it.ownerId }.thenBy { it.pluginId })

@@ -7618,7 +7618,27 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
   const looseCommandsUi = createDshGoLooseRemote(dshGoCredentials);
   const mcpManagerService = createDshMcpManagerService(toolsFacade, track, meta);
   const connectorsRemoteService = createDshConnectorsRemoteService(mcpManagerService, meta);
-  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: agentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials, { connectors: connectorsRemoteService }), 'remote.connectors': connectorsRemoteService, 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: mcpManagerService, pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
+  const scopedAgentPresetsService = Object.create(agentPresetsService);
+  scopedAgentPresetsService.register = async (definition) => {
+    const source = definition && typeof definition === 'object' && !Array.isArray(definition) ? definition : {};
+    const enriched = Object.assign({}, source, {
+      owner: meta && meta.owner ? String(meta.owner) : null,
+      pluginId: meta && meta.id ? String(meta.id) : null,
+    });
+    const dispose = await agentPresetsService.register(enriched);
+    track(dispose);
+    return dispose;
+  };
+  scopedAgentPresetsService.list = () => agentPresetsService.list().filter((entry) =>
+    entry && entry.owner === (meta && meta.owner ? String(meta.owner) : null) &&
+    entry.pluginId === (meta && meta.id ? String(meta.id) : null));
+  scopedAgentPresetsService.unregister = (id) => {
+    const entry = agentPresetsService.get(id);
+    if (!entry || entry.owner !== (meta && meta.owner ? String(meta.owner) : null) ||
+      entry.pluginId !== (meta && meta.id ? String(meta.id) : null)) return false;
+    return agentPresetsService.unregister(id);
+  };
+  return { sessions: sessionsService, agents: agentsService, subagents: providersService, skills: skillsService, attachments: attachmentsService, connectors: connectorsService, sessionProjections: projectionsService, commands: commandsService, workingDirectory: workingDirectoryService, userInteraction: userInteractionService, userQuestions: userInteractionService, settings: settingsServiceAdapter, tokenMeter: tokenMeterService, bash: bashService, bashEnv: bashEnvService, fs: fsService, compact: compactService, compaction: compactService, sessionTitle: sessionTitleService, typert: typertService, jobs: jobsService, tasks: tasksService, subprocess: subprocessService, web: webService, workspaceRegistry: workspaceRegistryService, workspaceController: workspaceControllerService, sessionQuery: sessionQueryService, sessionController: sessionControllerService, pty: ptyService, terminals: terminalsService, goals: goalService, agentTeams: agentTeamsService, llm: llmService, credentials: dshGoCredentials, 'remote.credentials': dshGoCredentials, credentialsController: credentialsControllerService, settingsController: settingsControllerService, agentPresets: scopedAgentPresetsService, sessionData: sessionDataService, deepseekAuth: deepseekAuthService, 'connection.authentication': connectionAuthenticationService, 'connection:authentication': connectionAuthenticationService, locale: dshGoLocale, slots: dshGoUi.slots, webServer: dshGoUi.webServer, connection: connectionService, remote: createDshGoLooseRemote(dshGoCredentials, { connectors: connectorsRemoteService }), 'remote.connectors': connectorsRemoteService, 'remote.commands': looseCommandsUi, commandUi: looseCommandsUi, storageDomain: storageDomainService, invariants: invariantsService, dshGo: createDshGoService(meta, track), approval: approvalService, permissionPresets: permissionPresetsService, sandboxPolicy: sandboxPolicyService, configForms: configFormsService, cmdlineArgs: cmdlineArgsService, workspaces: workspacesService, mcpManager: mcpManagerService, pluginManager: createPluginManagerService(), storage: getDshStorageHub(), sessionPersistence: getSessionPersistenceService(), settingsSchema: settingsSchemaService, resources: resourcesService, modules: modulesService, loader: getLoaderService(), configEditor: getConfigEditorService(), agentDefaultModel: getAgentDefaultModelService(), shell: shellService, timer: timerService, 'std:timer': timerService };
 }
 
 function parseLoopbackHttpUrl(raw) {
@@ -13203,7 +13223,7 @@ async function reloadPlugins(params) {
   const targets = parseReloadTargets(params);
   if (!targets) {
     await loadPlugins(pluginsDir, { reset: true });
-    return { plugins: listPlugins(), count: pluginStates.length, mode: 'full', reloaded: [] };
+    return { plugins: listPlugins(), count: pluginStates.length, mode: 'full', reloaded: [], agentPresets: agentPresetsService.remoteExportList() };
   }
   const affected = new Set(targets);
   const affectedServices = new Set();
@@ -13229,7 +13249,7 @@ async function reloadPlugins(params) {
   const reloaded = Array.from(affected).sort();
   for (const pluginId of reloaded) await disposeRuntime(pluginId);
   await rebuildPluginGraph(pluginsDir);
-  return { plugins: listPlugins(), count: pluginStates.length, mode: 'incremental', reloaded };
+  return { plugins: listPlugins(), count: pluginStates.length, mode: 'incremental', reloaded, agentPresets: agentPresetsService.remoteExportList() };
 }
 
 let reloadQueue = Promise.resolve();
@@ -13929,7 +13949,7 @@ const server = http.createServer((req, res) => {
       } else if (method === 'js.eval') {
         send(res, 200, { ok: true, result: runEval(params) });
       } else if (method === 'plugins.list') {
-        send(res, 200, { ok: true, result: { plugins: listPlugins(), count: pluginStates.length, hostServices: createHostServiceSnapshot() } });
+        send(res, 200, { ok: true, result: { plugins: listPlugins(), count: pluginStates.length, hostServices: createHostServiceSnapshot(), agentPresets: agentPresetsService.remoteExportList() } });
       } else if (method === 'plugins.invoke') {
         send(res, 200, { ok: true, result: await invokePlugin(params) });
       } else if (method === 'plugins.invokeTool') {

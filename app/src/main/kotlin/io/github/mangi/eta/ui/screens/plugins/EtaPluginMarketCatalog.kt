@@ -10,6 +10,7 @@ import io.github.mangi.eta.plugin.EtapRegistrySource
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Eta 自有插件市场的默认目录与展示元数据。
@@ -120,13 +121,25 @@ internal object EtaPluginMarketDefaults {
         val jsdelivrCatalog = "https://cdn.jsdelivr.net/gh/xiangyang122485/ETA-AI@market/samples/plugins/registry.json"
         // GitHub raw 分支缓存偶尔滞后，带时间参数的地址可强制回源；CDN 作为后备。
         val freshRaw = "$CATALOG_URL?t=${System.currentTimeMillis() / 60_000L}"
-        for (reference in listOf(freshRaw, CATALOG_URL, jsdelivrCatalog).distinct()) {
-            val document = runCatching {
-                client.fetchCatalogDocument(catalogSource, reference)
-            }.getOrElse {
-                lastFailure = it
-                continue
+        // 刷新永远先走远程，缓存只在界面层作为离线回退；GitHub raw 超过 7 秒就切到更快的 jsDelivr，
+        // 避免 raw 卡住拖满 20 秒才回退，也避免本地缓存把刷新“锁死”。
+        val candidates = listOf(
+            7_000L to freshRaw,
+            12_000L to jsdelivrCatalog,
+            12_000L to CATALOG_URL,
+        )
+        val seen = LinkedHashSet<String>()
+        for ((timeoutMs, reference) in candidates) {
+            if (!seen.add(reference)) continue
+            val document = withTimeoutOrNull(timeoutMs) {
+                runCatching {
+                    client.fetchCatalogDocument(catalogSource, reference)
+                }.getOrElse {
+                    lastFailure = it
+                    null
+                }
             }
+            if (document == null) continue
             runCatching { cache.write(CATALOG_URL, document) }
             return@withContext document
         }

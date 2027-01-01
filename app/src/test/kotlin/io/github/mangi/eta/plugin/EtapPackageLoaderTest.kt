@@ -1661,4 +1661,22 @@ class EtapPackageLoaderTest {
         assertEquals("t1", parsed.headers["x-trace"])
     }
 
+
+    @Test
+    fun `agent preset payload auto declares capability without manifest declaration`() {
+        val preset = JSONObject()
+            .put("id", "auto-mode")
+            .put("name", "自动预设")
+            .put("description", "仅声明载荷也应出现在预设面板。")
+            .put("order", 30)
+        val loaded = EtapPackageLoader.load(
+            archive(
+                manifestCapabilities = emptyList(),
+                extraPackageFields = mapOf("agentPresets" to org.json.JSONArray().put(preset)),
+            ),
+        )
+        assertTrue(PluginCapability.AGENT_PRESETS in loaded.manifest.capabilities)
+        assertEquals(1, loaded.agentPresets.size)
+        assertEquals("自动预设", loaded.agentPresets.single().name)
+    }
 }

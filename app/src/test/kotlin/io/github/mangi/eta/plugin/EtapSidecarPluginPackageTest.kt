@@ -195,7 +195,7 @@ class EtapSidecarPluginPackageTest {
     }
 
     @Test
-    fun `deployer writes sample and namespaced plugin folders deterministically`() {
+    fun `deployer writes namespaced plugin folders deterministically without sample`() {
         val bundle = EtaSidecarPluginDeployer.Bundle(
             ownerId = "com.acme.tools",
             pluginId = "acme.echo",
@@ -215,8 +215,6 @@ class EtapSidecarPluginPackageTest {
         )
         assertEquals(
             setOf(
-                "eta.sample.text/plugin.json",
-                "eta.sample.text/index.mjs",
                 "pkg__com.acme.tools__acme.echo/plugin.json",
                 "pkg__com.acme.tools__acme.echo/package.json",
                 "pkg__com.acme.tools__acme.echo/index.mjs",
@@ -262,7 +260,7 @@ class EtapSidecarPluginPackageTest {
             sampleScript = "export default function setup() {}",
         )
         val digests = EtaSidecarPluginDeployer.pluginDigests(files)
-        assertEquals(setOf("eta.sample.text", "acme.one", "acme.two"), digests.keys)
+        assertEquals(setOf("acme.one", "acme.two"), digests.keys)
         val changed = files.toMutableMap()
         changed["pkg__com.acme.tools__acme.one/index.mjs"] = "export default function setup() { return 1; }"
         val next = EtaSidecarPluginDeployer.pluginDigests(changed)
@@ -383,7 +381,7 @@ class EtapSidecarPluginPackageTest {
         val files = EtaSidecarPluginDeployer.desiredFiles(bundles, "{}", "export default function setup() {}")
         val folders = files.keys.map { it.substringBefore('/') }.toSet()
         assertEquals(EtaSidecarPluginDeployer.MAX_DEPLOYED_PLUGINS, folders.size)
-        assertTrue("eta.sample.text" in folders)
+        assertFalse("eta.sample.text" in folders)
         assertFalse("pkg__com.acme.zzother__acme.plugin.00" in folders)
         assertTrue("pkg__com.acme.owner__acme.plugin.00" in folders)
     }

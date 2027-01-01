@@ -59,8 +59,6 @@ internal object EtaLinuxSidecarHost {
     private const val GUEST_HOST_TOKEN_FILE = "$HOST_DIR/host-token"
     private const val GUEST_PLUGINS_DIR = "$HOST_DIR/plugins"
     private const val GUEST_DATA_DIR = "$HOST_DIR/plugin-data"
-    private const val SAMPLE_MANIFEST_ASSET = "sidecar/plugins/eta.sample.text/plugin.json"
-    private const val SAMPLE_SCRIPT_ASSET = "sidecar/plugins/eta.sample.text/index.mjs"
     private const val GUEST_CWD = "/workspace"
     private const val DEFAULT_PORT = 17890
     private const val HEALTH_POLL_ATTEMPTS = 32
@@ -296,11 +294,7 @@ internal object EtaLinuxSidecarHost {
             hostTokenFile.setWritable(true, true)
         }
         val bundles = collectEtapSidecarBundles(app)
-        val desired = EtaSidecarPluginDeployer.desiredFiles(
-            bundles = bundles,
-            sampleManifest = readAsset(app, SAMPLE_MANIFEST_ASSET),
-            sampleScript = readAsset(app, SAMPLE_SCRIPT_ASSET),
-        )
+        val desired = EtaSidecarPluginDeployer.desiredFiles(bundles = bundles)
         val desiredBinary = EtaSidecarPluginDeployer.desiredBinaryFiles(bundles)
         val pluginsDir = File(dir, "plugins")
         if (!pluginsDir.isDirectory && !pluginsDir.mkdirs()) throw IOException("无法创建侧车插件目录")

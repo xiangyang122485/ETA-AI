@@ -1,5 +1,6 @@
 package io.github.mangi.eta.kernel
 
+import io.github.mangi.eta.plugin.AgentPresetContribution
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,6 +57,13 @@ data class EtaSidecarTool(
     val parametersJson: String,
 )
 
+/** 侧车插件运行时通过 agentPresets.register 注册的 Agent 预设；由宿主强制并入加号 → Agent 模式面板。 */
+data class EtaSidecarAgentPreset(
+    val ownerId: String,
+    val pluginId: String,
+    val contribution: AgentPresetContribution,
+)
+
 data class EtaSidecarStatus(
     val enabled: Boolean = false,
     val configured: Boolean = false,
@@ -82,9 +90,12 @@ class EtaSidecarRuntime(
     private var circuitOpenUntil = 0L
     private var pluginPromptSections: List<EtaSidecarPromptSection> = emptyList()
     private var pluginRuntimeTools: List<EtaSidecarTool> = emptyList()
+    private var pluginAgentPresets: List<EtaSidecarAgentPreset> = emptyList()
     private val rateWindows = HashMap<String, ArrayDeque<Long>>()
     private val _status = MutableStateFlow(EtaSidecarStatus())
     val status: StateFlow<EtaSidecarStatus> = _status.asStateFlow()
+    private val _presetRevision = MutableStateFlow(0L)
+    val presetRevision: StateFlow<Long> = _presetRevision.asStateFlow()
 
     /** 应用配置；返回 false 表示配置无效或注册失败，此时不会留下半注册状态。 */
     fun configure(
@@ -98,6 +109,7 @@ class EtaSidecarRuntime(
         circuitOpenUntil = 0L
         pluginPromptSections = emptyList()
         pluginRuntimeTools = emptyList()
+        resetPluginAgentPresetsLocked()
         rateWindows.clear()
         if (!config.enabled) {
             _status.value = EtaSidecarStatus(enabled = false)
@@ -166,6 +178,7 @@ class EtaSidecarRuntime(
                 recordFailureLocked()
                 pluginPromptSections = emptyList()
                 pluginRuntimeTools = emptyList()
+                resetPluginAgentPresetsLocked()
             }
             _status.value = statusFromHealthLocked(health)
         }
@@ -292,18 +305,33 @@ class EtaSidecarRuntime(
 
     fun runtimeTools(): List<EtaSidecarTool> = synchronized(lock) { pluginRuntimeTools }
 
+    fun agentPresets(): List<EtaSidecarAgentPreset> = synchronized(lock) { pluginAgentPresets }
+
+    private fun resetPluginAgentPresetsLocked() {
+        if (pluginAgentPresets.isNotEmpty()) {
+            pluginAgentPresets = emptyList()
+            _presetRevision.value += 1L
+        }
+    }
+
     private fun updatePromptSnapshotLocked(raw: String) {
         val snapshot = runCatching { parsePluginSnapshot(raw) }.getOrNull()
         pluginPromptSections = snapshot?.first ?: emptyList()
         pluginRuntimeTools = snapshot?.second ?: emptyList()
+        val nextPresets = snapshot?.third ?: emptyList()
+        if (nextPresets != pluginAgentPresets) {
+            pluginAgentPresets = nextPresets
+            _presetRevision.value += 1L
+        }
     }
 
-    private fun parsePluginSnapshot(raw: String): Pair<List<EtaSidecarPromptSection>, List<EtaSidecarTool>> {
+    private fun parsePluginSnapshot(raw: String): Triple<List<EtaSidecarPromptSection>, List<EtaSidecarTool>, List<EtaSidecarAgentPreset>> {
         val root = JSONObject(raw.trim())
         val payload = root.optJSONObject("result") ?: root
-        val plugins = payload.optJSONArray("plugins") ?: return emptyList<EtaSidecarPromptSection>() to emptyList()
+        val plugins = payload.optJSONArray("plugins") ?: return Triple(emptyList(), emptyList(), emptyList())
         val sections = ArrayList<EtaSidecarPromptSection>()
         val tools = ArrayList<EtaSidecarTool>()
+        val presets = ArrayList<EtaSidecarAgentPreset>()
         for (index in 0 until plugins.length()) {
             val plugin = plugins.optJSONObject(index) ?: continue
             if (plugin.optString("state") != "loaded") continue
@@ -343,13 +371,58 @@ class EtaSidecarRuntime(
                 )
             }
         }
+        val presetArray = payload.optJSONArray("agentPresets")
+        if (presetArray != null) {
+            for (index in 0 until presetArray.length()) {
+                if (presets.size >= MAX_SIDECAR_AGENT_PRESETS) break
+                val descriptor = presetArray.optJSONObject(index) ?: continue
+                val ownerId = descriptor.optString("owner").trim().takeIf { it.isNotEmpty() && it != "null" } ?: continue
+                val pluginId = descriptor.optString("pluginId").trim().takeIf { it.isNotEmpty() && it != "null" } ?: continue
+                val rawId = descriptor.optString("id").trim().ifEmpty { "preset$index" }
+                var normalizedId = rawId.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")
+                    .trim('.', '-', '_').take(56).trim('.', '-', '_')
+                if (normalizedId.length < 2) normalizedId = "preset$index"
+                if (!normalizedId.first().isLetterOrDigit()) normalizedId = "p$normalizedId"
+                val name = descriptor.optString("name").trim()
+                    .ifEmpty { descriptor.optString("title").trim() }
+                    .ifEmpty { normalizedId }
+                    .take(64)
+                val description = descriptor.optString("description").trim().take(512)
+                val order = descriptor.optInt("order", 100).coerceIn(0, 10_000)
+                fun triState(key: String): Boolean? =
+                    if (descriptor.has(key) && !descriptor.isNull(key)) descriptor.optBoolean(key) else null
+                val guidance = listOf("promptGuidance", "prompt", "systemPrompt", "guidance")
+                    .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotEmpty() } }
+                    ?: descriptor.optJSONObject("persona")?.optString("prefix").orEmpty().trim()
+                val contribution = runCatching {
+                    AgentPresetContribution(
+                        id = normalizedId,
+                        name = name,
+                        description = description,
+                        order = order,
+                        terminalTools = triState("terminalTools"),
+                        browserTools = triState("browserTools"),
+                        deviceDirectTools = triState("deviceDirectTools"),
+                        deviceSensitiveReadTools = triState("deviceSensitiveReadTools"),
+                        deviceSensitiveActionTools = triState("deviceSensitiveActionTools"),
+                        subagentTools = triState("subagentTools"),
+                        promptGuidance = guidance.take(16_000),
+                    )
+                }.getOrNull() ?: continue
+                presets += EtaSidecarAgentPreset(ownerId, pluginId, contribution)
+            }
+        }
         val orderedSections = sections
             .sortedWith(compareBy<EtaSidecarPromptSection> { it.ownerId }.thenBy { it.pluginId }.thenBy { it.order })
             .take(MAX_SIDECAR_PROMPT_SECTIONS)
         val orderedTools = tools
             .sortedWith(compareBy<EtaSidecarTool> { it.ownerId }.thenBy { it.pluginId }.thenBy { it.name })
             .take(MAX_SIDECAR_RUNTIME_TOOLS)
-        return orderedSections to orderedTools
+        val orderedPresets = presets
+            .distinctBy { it.ownerId to it.contribution.id }
+            .sortedWith(compareBy<EtaSidecarAgentPreset> { it.ownerId }.thenBy { it.contribution.order }.thenBy { it.contribution.id })
+            .take(MAX_SIDECAR_AGENT_PRESETS)
+        return Triple(orderedSections, orderedTools, orderedPresets)
     }
 
     private fun recordFailureLocked() {
@@ -386,6 +459,7 @@ class EtaSidecarRuntime(
         const val RATE_LIMIT_MAX = 240
         const val MAX_SIDECAR_PROMPT_SECTIONS = 64
         const val MAX_SIDECAR_RUNTIME_TOOLS = 128
+        const val MAX_SIDECAR_AGENT_PRESETS = 64
         private const val MAX_SIDECAR_TOOL_PARAMS_BYTES = 32 * 1024
         private val SIDECAR_TOOL_NAME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9_.-]{1,63}$")
         val PUBLIC_METHODS = setOf("node.info", "node.diagnostics", "node.logs", "sidecar.echo", "plugins.list", "plugins.invoke", "plugins.invokeTool", "plugins.reload", "llm.providers", "llm.models", "llm.stream", "dshgo.contributions", "dshgo.view", "dshgo.invoke", "dshgo.hooks", "dshgo.data", "dshgo.pending", "dshgo.client", "dshgo.media", "dshgo.mcpServers")
@@ -397,6 +471,7 @@ object EtaSidecarManager {
     internal val runtime: EtaSidecarRuntime = EtaSidecarRuntime()
 
     val status: StateFlow<EtaSidecarStatus> = runtime.status
+    val presetRevision: StateFlow<Long> = runtime.presetRevision
 
     fun currentConfig(): EtaSidecarConfig = runtime.currentConfig()
 
@@ -414,4 +489,6 @@ object EtaSidecarManager {
     fun promptSections(): List<EtaSidecarPromptSection> = runtime.promptSections()
 
     fun runtimeTools(): List<EtaSidecarTool> = runtime.runtimeTools()
+
+    fun agentPresets(): List<EtaSidecarAgentPreset> = runtime.agentPresets()
 }

@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -333,6 +334,67 @@ class DshPackageCompatTest {
             }
         }
         assertFalse(entries.keys.any { it.startsWith("sidecar/") })
-        assertFalse(entries.getValue("manifest.json").contains("sidecarPlugins"))
+        assertFalse(entries.getValue("manifest.json").contains("side
+    @Test
+    fun `dsh bundle patch agent preset is converted into native ETAP agentPresets`() {
+        val packageJson = JSONObject()
+            .put("name", "@acme/dsh-mode-preset")
+            .put("version", "1.0.0")
+            .put("type", "module")
+            .put("dsh", JSONObject().put("bundle", JSONObject().put("patch", "./cordis.patch.yml")))
+        val patch = """
+            - insert:
+                - id: preset-mode
+                  name: '@deepseek-ai/dsh-agent-preset'
+                  config:
+                    id: quietmode
+                    name: 安静模式
+                    description: 极简上下文
+                    order: 7
+                    plugins:
+                      - id: persona
+                        name: '@deepseek-ai/dsh-persona'
+                        config:
+                          prefix: |
+                            你是一个安静的助手。
+                            只回答问题本身。
+                      - id: tool-web
+                        name: '@deepseek-ai/dsh-tool-web'
+        """.trimIndent()
+        val file = File.createTempFile("dsh-preset-", ".zip")
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("package.json"))
+                zip.write(packageJson.toString().toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("index.js"))
+                zip.write("export const name = '@acme/dsh-mode-preset'".toByteArray())
+                zip.closeEntry()
+                zip.putNextEntry(ZipEntry("cordis.patch.yml"))
+                zip.write(patch.toByteArray())
+                zip.closeEntry()
+            }
+            val conversion = DshPackageCompat.convertIfNeeded(file.readBytes())
+            assertTrue(conversion.converted)
+            val zipFile = File.createTempFile("dsh-preset-out-", ".etap")
+            try {
+                zipFile.writeBytes(conversion.bytes)
+                val loaded = EtapPackageLoader.load(zipFile)
+                assertTrue(PluginCapability.AGENT_PRESETS in loaded.manifest.capabilities)
+                val preset = loaded.agentPresets.single()
+                assertEquals("quietmode", preset.id)
+                assertEquals("安静模式", preset.name)
+                assertEquals(7, preset.order)
+                assertEquals(true, preset.browserTools)
+                assertEquals(false, preset.terminalTools)
+                assertTrue(preset.promptGuidance.contains("安静的助手"))
+            } finally {
+                zipFile.delete()
+            }
+        } finally {
+            file.delete()
+        }
+    }
+carPlugins"))
     }
 }
