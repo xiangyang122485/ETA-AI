@@ -1,7 +1,8 @@
 name: Validate and import Eta uploads
 
 on:
-  pull_request_target:
+  pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - "submissions/**"
   push:
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   validate-pr:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted tooling (work)
@@ -50,6 +51,7 @@ jobs:
 
       - name: Comment validation result on PR
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
