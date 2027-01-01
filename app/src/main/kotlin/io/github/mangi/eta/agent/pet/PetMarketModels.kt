@@ -31,7 +31,8 @@ object PetLicensePolicy {
         val risk = provenanceRisk?.trim().orEmpty().lowercase()
 
         if (text.isNotEmpty()) {
-            val permissive = text.contains("无需授权") ||
+            // 明确“无需授权 / 公共领域 / CC0”优先放行，避免“授权”二字被误判成需作者授权。
+            val explicitPermissive = text.contains("无需授权") ||
                 text.contains("不需要授权") ||
                 text.contains("无需作者授权") ||
                 lower.contains("no permission required") ||
@@ -40,9 +41,8 @@ object PetLicensePolicy {
                 lower.contains("free to use") ||
                 lower.contains("public domain") ||
                 lower.contains("unlicense") ||
-                lower.contains("cc0") ||
-                Regex("(?i)(^|[^a-z])cc[- ]?by([^a-z]|$)").containsMatchIn(text)
-            if (permissive) return PetLicenseClass.OPEN
+                lower.contains("cc0")
+            if (explicitPermissive) return PetLicenseClass.OPEN
 
             if (lower.contains("licenseref-author-permission") ||
                 lower.contains("author permission") ||
@@ -71,7 +71,9 @@ object PetLicensePolicy {
                 text.contains("非商用")
             ) return PetLicenseClass.NONCOMMERCIAL
 
-            if (Regex("(?i)(^|[^a-z])mit([^a-z]|$)").containsMatchIn(text) ||
+            // 只有真正独立的 CC-BY / MIT / Apache / BSD 等宽松许可才归 OPEN；NC 已在上面拦截。
+            if (Regex("(?i)(^|[^a-z])cc[- ]?by([^a-z]|$)").containsMatchIn(text) ||
+                Regex("(?i)(^|[^a-z])mit([^a-z]|$)").containsMatchIn(text) ||
                 lower.contains("licenseref-mit") ||
                 Regex("(?i)(^|[^a-z])(apache|bsd)([^a-z]|$)").containsMatchIn(text) ||
                 lower.contains("gpl") ||
@@ -83,6 +85,10 @@ object PetLicensePolicy {
         }
 
         // Missing license field: inspect the description for explicit rights language.
+        if (desc.contains("no permission required") ||
+            desc.contains("无需授权") ||
+            desc.contains("without permission")
+        ) return PetLicenseClass.OPEN
         if (desc.contains("author permission") ||
             desc.contains("licenseref-author-permission") ||
             desc.contains("permission required") ||

@@ -37,8 +37,7 @@ internal object PetMoodBus {
                 is AgentOverlayStatus.HostedToolRunning -> PetMood.WORKING
                 AgentOverlayStatus.Paused,
                 AgentOverlayStatus.Stopping,
-                AgentOverlayStatus.Stopped,
-                -> PetMood.WAITING
+                AgentOverlayStatus.Stopped -> PetMood.WAITING
                 AgentOverlayStatus.GeneratingAnswer -> PetMood.THINKING
                 else -> PetMood.THINKING
             }
