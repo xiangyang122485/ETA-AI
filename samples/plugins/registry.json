@@ -816,6 +816,28 @@
         "publisher": "Eta DSH Ports"
       },
       "summary": "来自 DSH 的纯净聊天 Agent 预设：极小上下文、中文思维链，只保留联网搜索、打开网页、读取附件三个工具。"
+    },
+    {
+      "pluginId": "demo.eta.uploadtest",
+      "name": "Eta 上传链路测试插件",
+      "version": "1.0.0",
+      "archiveDigest": "bd275f5d2c651dda8aa8dcde731d92bbd03ce1aca012c2722a6b39a7bc1c5842",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/plugins/community/demo.eta.uploadtest/eta.etap",
+        "publisher": "Eta 社区投稿"
+      },
+      "summary": "验证 Eta 内上传与自动 PR 链路的最小 V8 插件",
+      "category": "extension",
+      "tags": [
+        "社区投稿",
+        "测试",
+        "V8"
+      ],
+      "highlights": [
+        "通过 Eta 上传 / Pull Request 投稿并经静态校验收录"
+      ],
+      "setupHint": "安装后到插件管理启用，并授予插件清单中声明的能力。"
     }
   ],
   "description": "Eta 官方 V8/ETAP 插件索引；分类、标签、亮点与详情文案全部由索引源声明。",

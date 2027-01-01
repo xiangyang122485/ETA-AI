@@ -5,7 +5,7 @@
   "repository": "xiangyang122485/ETA-AI",
   "branch": "market",
   "source": "Eta 官方 Skill 市场",
-  "count": 122,
+  "count": 123,
   "scenarios": [
     "general",
     "coding",
@@ -54,6 +54,12 @@
       "repository": "GitHub",
       "count": 5,
       "license": "各仓库自带许可证"
+    },
+    {
+      "id": "submissions",
+      "repository": "Eta 上传 / Pull Request 投稿",
+      "count": 1,
+      "license": "各投稿者自带许可证"
     }
   ],
   "items": [
@@ -11083,6 +11089,31 @@
         }
       ],
       "updated_at": "2027-01-01T10:55:04Z"
+    },
+    {
+      "id": "submissions/upload-e2e-skill",
+      "version": "1.0.0",
+      "author": "Eta E2E",
+      "slug": "upload-e2e-skill",
+      "name": "upload-e2e-skill",
+      "skill": "upload-e2e-skill",
+      "scenario": "general",
+      "description": "验证 Eta 上传与 PR 投稿链路的最小 Skill",
+      "tags": [
+        "社区投稿",
+        "测试"
+      ],
+      "language": "zh-CN",
+      "path": "skills/submissions/upload-e2e-skill",
+      "size": 215,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 215,
+          "sha256": "4fd48adc0ea2a674fc03124311d61ad89949a6efe1077b37b9b9962e18f72b2d"
+        }
+      ],
+      "updated_at": "2027-01-01T11:49:35Z"
     }
   ]
 }
