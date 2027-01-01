@@ -562,6 +562,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.Permissions -> stringResource(R.string.route_permissions)
     is AppRoute.SystemEnhance -> stringResource(R.string.route_system_enhancements)
     is AppRoute.Settings -> stringResource(R.string.route_settings)
+    is AppRoute.SecuritySettings -> stringResource(R.string.settings_security_entry_title)
     is AppRoute.TokenUsage -> stringResource(R.string.route_token_usage)
     is AppRoute.ConversationFlowSettings -> stringResource(R.string.conversation_flow_title)
     is AppRoute.WebSearchSettings -> stringResource(R.string.web_search_settings_title)
