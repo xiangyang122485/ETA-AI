@@ -1,8 +1,13 @@
 package io.github.mangi.eta.ui.components
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -63,6 +68,37 @@ internal fun TopBarActionButton(
             imageVector = icon,
             contentDescription = contentDescription,
             modifier = Modifier.size(28.dp),
+            tint = resolvedTint,
+        )
+    }
+}
+
+/**
+ * 无持久玻璃圆底的顶栏动作按钮：只保留点击水波与 44.dp 触控区，适合同一排多个图标时避免互相拥挤。
+ */
+@Composable
+internal fun TopBarPlainActionButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MiuixTheme.colorScheme.onSurface,
+    iconModifier: Modifier = Modifier,
+) {
+    val resolvedTint = if (enabled) tint else MiuixTheme.colorScheme.disabledOnSecondaryVariant
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .then(if (!enabled) Modifier.semantics { disabled() } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(26.dp).then(iconModifier),
             tint = resolvedTint,
         )
     }

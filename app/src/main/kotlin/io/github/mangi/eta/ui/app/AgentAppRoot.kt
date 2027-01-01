@@ -1299,7 +1299,10 @@ fun AgentAppRoot(
                         DeveloperPromptScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.ConversationFlowSettings>(swipeDismiss = activeSwipeDismiss) {
-                        ConversationFlowSettingsScreen(onBack = ::popRoute)
+                        ConversationFlowSettingsScreen(
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute,
+                        )
                     }
                     entry<AppRoute.WebSearchSettings>(swipeDismiss = activeSwipeDismiss) {
                         WebSearchSettingsScreen(onBack = ::popRoute)

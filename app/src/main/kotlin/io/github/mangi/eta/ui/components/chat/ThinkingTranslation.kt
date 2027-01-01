@@ -6,6 +6,8 @@ import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -35,8 +37,6 @@ internal sealed interface ThinkingTranslationState {
  * 就借用用户当前配置的模型翻译并缓存；不额外申请翻译 API Key，也不改动原始思考记录。
  */
 internal object ThinkingTranslationStore {
-    private const val PREFS = "eta_thinking_translation"
-    private const val KEY_AUTO = "auto_translate"
     private const val MAX_INPUT_CHARS = 24_000
     private const val CHUNK_CHARS = 4_000
 
@@ -45,13 +45,18 @@ internal object ThinkingTranslationStore {
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    fun autoEnabled(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_AUTO, true)
+    fun autoEnabled(context: Context): Boolean = runCatching {
+        val prefs = Prefs.localAgentPreferences()
+        val default = Prefs.Keys.BOOLEAN_DEFAULTS[Prefs.Keys.AGENT_THINKING_TRANSLATION] ?: true
+        prefs?.getBoolean(Prefs.Keys.AGENT_THINKING_TRANSLATION, default) ?: default
+    }.getOrDefault(true)
 
     fun setAutoEnabled(context: Context, enabled: Boolean) {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_AUTO, enabled).apply()
+        runCatching {
+            Prefs.localAgentPreferences()?.edit()
+                ?.putBoolean(Prefs.Keys.AGENT_THINKING_TRANSLATION, enabled)
+                ?.apply()
+        }
     }
 
     fun stateKey(messageId: String, content: String): String = "$messageId:${content.hashCode()}:${content.length}"
@@ -165,12 +170,27 @@ internal object ThinkingTranslationStore {
                 )
             )
             .put(JSONObject().put("role", "user").put("content", chunk))
-        val response = withTimeoutOrNull(60_000L) {
+        val capabilities = config.reasoningCapabilities
+        val mandatoryThinking = capabilities?.mandatory == true
+        val translationConfig = if (mandatoryThinking) {
+            val low = ReasoningEffort.LOW.takeIf { capabilities?.supportedEfforts?.contains(it) == true }
+            config.copy(
+                fastMode = false,
+                reasoningEffort = low ?: config.reasoningEffort,
+            )
+        } else {
+            config.copy(
+                thinkingEnabled = false,
+                reasoningEffort = ReasoningEffort.OFF,
+                fastMode = false,
+            )
+        }
+        val response = withTimeoutOrNull(90_000L) {
             withContext(Dispatchers.IO) {
                 val controller = AgentRunController()
                 val reply = provider.complete(
                     ProviderRequest(
-                        config = config,
+                        config = translationConfig,
                         messages = messages,
                         tools = JSONArray(),
                         purpose = ProviderRequestPurpose.TRANSCRIPT_REFINE,

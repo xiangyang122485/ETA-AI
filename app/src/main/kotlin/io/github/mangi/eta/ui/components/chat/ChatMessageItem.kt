@@ -97,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.pane.LocalDeleteParticleController
 import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
@@ -1371,7 +1372,18 @@ internal fun ThinkingRow(
     val targetLocale = configuration.locales[0]
     val targetLanguage = remember(targetLocale) { ThinkingTranslationStore.languageFor(targetLocale) }
     var showOriginal by rememberSaveable(message.id, message.content) { mutableStateOf(false) }
-    val autoTranslate = remember { ThinkingTranslationStore.autoEnabled(context) }
+    val agentPrefs = remember(context) { Prefs.localAgentPreferences() }
+    var autoTranslate by remember { mutableStateOf(ThinkingTranslationStore.autoEnabled(context)) }
+    DisposableEffect(agentPrefs) {
+        val targetPrefs = agentPrefs ?: return@DisposableEffect onDispose {}
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
+            if (key == Prefs.Keys.AGENT_THINKING_TRANSLATION) {
+                autoTranslate = ThinkingTranslationStore.autoEnabled(context)
+            }
+        }
+        targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     val translationKey = remember(message.id, message.content) {
         ThinkingTranslationStore.stateKey(message.id, message.content)
     }
@@ -1388,7 +1400,7 @@ internal fun ThinkingRow(
     val translated = (translationState as? ThinkingTranslationState.Done)?.text?.takeIf {
         !message.isStreaming && it.isNotBlank()
     }
-    val useTranslation = translated != null && !showOriginal
+    val useTranslation = autoTranslate && translated != null && !showOriginal
 
     val pulseAlpha = rememberActivePulse(
         active = message.isStreaming,

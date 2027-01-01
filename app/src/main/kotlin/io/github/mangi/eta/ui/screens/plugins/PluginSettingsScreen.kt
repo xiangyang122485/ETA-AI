@@ -79,6 +79,7 @@ import io.github.mangi.eta.ui.components.EtaWindowDialog
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.TopBarActionButton
+import io.github.mangi.eta.ui.components.TopBarPlainActionButton
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.plugin.GitHubDownloadMirror
 import io.github.mangi.eta.plugin.DshGoCommunitySource
@@ -1020,34 +1021,27 @@ internal fun PluginSettingsScreen(
         itemSpacing = 12.dp,
         actions = {
             if (!pluginSettingsPage && !mirrorPage) {
-                TopBarActionButton(
+                TopBarPlainActionButton(
                     icon = Icons.Rounded.FileUpload,
                     contentDescription = "上传插件或 Skill",
                     onClick = { MarketUploadBus.request(null) },
                 )
-                TopBarActionButton(
+                TopBarPlainActionButton(
                     icon = MiuixIcons.Glass.SettingsFill,
                     contentDescription = "插件设置",
                     onClick = { pluginSettingsPage = true },
                 )
-                GlassIconButton(
+                TopBarPlainActionButton(
+                    icon = MiuixIcons.Glass.Add,
+                    contentDescription = "安装插件",
                     onClick = { showAddMenu = true },
-                    backdrop = null,
                     modifier = Modifier.glassPopupAnchor(
                         anchor = addAnchor,
-                        cornerRadius = GlassTopAppBarDefaults.ButtonSize / 2,
+                        cornerRadius = 22.dp,
                         floating = true,
                     ),
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.Glass.Add,
-                        contentDescription = "安装插件",
-                        modifier = Modifier
-                            .size(28.dp)
-                            .glassPopupAnchorContent(addAnchor),
-                        tint = MiuixTheme.colorScheme.onSurface,
-                    )
-                }
+                    iconModifier = Modifier.glassPopupAnchorContent(addAnchor),
+                )
             }
         },
         topBarBottomContent = { backdrop ->

@@ -3741,6 +3741,7 @@ internal class AgentAppState(
                 isStreaming = false,
                 thinkingEnabled = reasoningEffort.enablesReasoning,
                 reasoningEffort = reasoningEffort,
+                agentPresetId = AgentPresetCatalog.find(Prefs.defaultAgentPresetId()).id,
             )
 
         fun newConversationId(): String = "conv-${UUID.randomUUID()}"

@@ -1905,10 +1905,14 @@
     <string name="conversation_dock_connectors">Connectors</string>
     <string name="conversation_flow_assistant_name">Eta\'s name</string>
     <string name="conversation_flow_assistant_name_summary">Used when Eta refers to itself; empty keeps the default name.</string>
+    <string name="conversation_flow_default_agent_preset">Default agent preset for new chats</string>
+    <string name="conversation_flow_default_agent_preset_summary">Agent preset used when starting a new chat; presets contributed by plugins also appear here.</string>
     <string name="conversation_flow_group_composer">Composer</string>
     <string name="conversation_flow_group_context">Memory and characters</string>
+    <string name="conversation_flow_group_context_window">Context</string>
     <string name="conversation_flow_group_identity">Names and greeting</string>
     <string name="conversation_flow_group_instructions">Instructions</string>
+    <string name="conversation_flow_group_new_session">New chat</string>
     <string name="conversation_flow_group_reply">Reply</string>
     <string name="conversation_flow_not_set">Not set</string>
     <string name="conversation_flow_send_mode">Send while Eta is replying</string>
@@ -1923,8 +1927,10 @@
     <string name="conversation_flow_send_mode_system_summary">Keep messages queued and choose interrupt, guide, or queue on each queued message.</string>
     <string name="conversation_flow_show_file_changes">Show file modifications</string>
     <string name="conversation_flow_show_file_changes_summary">Show write and edit steps in the conversation; files are still modified when hidden.</string>
-    <string name="conversation_flow_summary">Thinking, context compaction, answer style and memory entry</string>
+    <string name="conversation_flow_summary">Thinking and translation, new-chat preset, context, reply style, memory and characters</string>
     <string name="conversation_flow_text_counter">%1$d / %2$d characters</string>
+    <string name="conversation_flow_thinking_translation">Auto-translate thinking</string>
+    <string name="conversation_flow_thinking_translation_summary">When finished thinking is mostly in another language, translate it with the current model; you can still view the original.</string>
     <string name="conversation_flow_title">Conversation flow</string>
     <string name="conversation_flow_user_appellation">How Eta addresses you</string>
     <string name="conversation_flow_user_appellation_summary">Used in replies; empty leaves it unset.</string>

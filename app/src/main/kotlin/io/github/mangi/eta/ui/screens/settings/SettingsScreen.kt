@@ -572,42 +572,6 @@ private fun SettingsPageContent(
                     startAction = { SettingsIcon(Icons.Rounded.Insights) },
                     onClick = { onNavigate(AppRoute.TokenUsage) },
                 )
-                SwitchPref(
-                    context = context,
-                    prefs = agentPrefs,
-                    title = stringResource(R.string.ui_deep_thinking_enabled_by_default_c032d6),
-                    key = Prefs.Keys.AGENT_THINKING_ENABLED,
-                    icon = Icons.Rounded.Psychology,
-                    history = enhancementHistory,
-                )
-                if (effortOptions.size > 1) {
-                    GlassDropdownPreference(
-                        title = defaultEffortTitle,
-                        items = effortLabels,
-                        selectedIndex = selectedEffortIndex,
-                        backdrop = currentGlassOverlayBackdrop(),
-                        enabled = defaultEffortEnabled,
-                        onSelectedIndexChange = onDefaultEffortSelect,
-                        startAction = {
-                            SettingsIcon(
-                                icon = Icons.Rounded.Tune,
-                                enabled = defaultEffortEnabled,
-                            )
-                        },
-                    )
-                } else {
-                    BasicComponent(
-                        title = defaultEffortTitle,
-                        summary = defaultEffortUnsupported,
-                        startAction = {
-                            SettingsIcon(
-                                icon = Icons.Rounded.Tune,
-                                enabled = false,
-                            )
-                        },
-                        enabled = false,
-                    )
-                }
             }
         }
 
@@ -616,29 +580,11 @@ private fun SettingsPageContent(
         }
         item(key = "section_conversation_memory") {
             SettingsGroupCard {
-                SwitchPref(
-                    context = context,
-                    prefs = agentPrefs,
-                    title = stringResource(R.string.settings_auto_compaction),
-                    key = Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
-                    icon = Icons.Rounded.Compress,
-                    history = enhancementHistory,
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.conversation_title_settings_title),
-                    startAction = { SettingsIcon(Icons.Rounded.AutoAwesome) },
-                    onClick = { onNavigate(AppRoute.ConversationTitleSettings) },
-                )
                 ArrowPreference(
                     title = stringResource(R.string.conversation_flow_title),
                     summary = stringResource(R.string.conversation_flow_summary),
                     startAction = { SettingsIcon(Icons.Rounded.Psychology) },
                     onClick = { onNavigate(AppRoute.ConversationFlowSettings) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.ui_memory_b55ff5),
-                    startAction = { SettingsIcon(Icons.AutoMirrored.Rounded.MenuBook) },
-                    onClick = { onNavigate(AppRoute.Memory) },
                 )
             }
         }
@@ -688,11 +634,6 @@ private fun SettingsPageContent(
                     title = stringResource(R.string.agent_team_title),
                     startAction = { SettingsIcon(Icons.Rounded.AccountTree) },
                     onClick = { onNavigate(AppRoute.AgentTeam) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.conversation_dock_characters),
-                    startAction = { SettingsIcon(Icons.Rounded.SportsBar) },
-                    onClick = { onNavigate(AppRoute.Characters) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.route_evolution),

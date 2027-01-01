@@ -50,6 +50,8 @@ internal object Prefs {
         const val AGENT_THINKING_ENABLED = "agent_thinking_enabled"
         const val AGENT_DEFAULT_REASONING_EFFORT = "agent_default_reasoning_effort"
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
+        const val AGENT_THINKING_TRANSLATION = "agent_thinking_translation"
+        const val AGENT_DEFAULT_AGENT_PRESET = "agent_default_agent_preset"
         const val AGENT_IME_ISOLATION = "agent_ime_isolation"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
         /** 智能体团队模式：开启后主代理获得共享任务板与团队协作工具。 */
@@ -147,6 +149,7 @@ internal object Prefs {
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS to true,
             AGENT_THINKING_ENABLED to true,
             AGENT_AUTO_COMPACTION_ENABLED to true,
+            AGENT_THINKING_TRANSLATION to true,
             AGENT_IME_ISOLATION to true,
             AGENT_SUBAGENT_ENABLED to true,
             AGENT_TEAM_MODE to false,
@@ -173,6 +176,7 @@ internal object Prefs {
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
             AGENT_THINKING_ENABLED,
             AGENT_AUTO_COMPACTION_ENABLED,
+            AGENT_THINKING_TRANSLATION,
             AGENT_IME_ISOLATION,
             AGENT_SUBAGENT_ENABLED,
             AGENT_TEAM_MODE,
@@ -313,6 +317,13 @@ internal object Prefs {
         val parsed = ReasoningEffort.fromWireValue(raw)
         return if (parsed != null && parsed != ReasoningEffort.OFF) parsed else ReasoningEffort.DEFAULT
     }
+
+    /** 新会话默认 Agent 预设 id；没有保存过时回落到标准预设。 */
+    fun defaultAgentPresetId(
+        preferences: SharedPreferences? = localAgent ?: remote,
+    ): String = runCatching {
+        preferences?.getString(Keys.AGENT_DEFAULT_AGENT_PRESET, null)
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "standard"
 
     fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)
 

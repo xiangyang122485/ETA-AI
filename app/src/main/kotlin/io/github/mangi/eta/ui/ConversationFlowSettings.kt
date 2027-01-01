@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsBar
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.SwipeUp
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,6 +32,8 @@ import io.github.mangi.eta.ui.components.AgentTextPref
 import io.github.mangi.eta.ui.components.AgentSendModePref
 import io.github.mangi.eta.ui.components.AgentPromptPresetPref
 import io.github.mangi.eta.ui.components.AgentApprovalPref
+import io.github.mangi.eta.ui.components.AgentPresetDefaultPref
+import io.github.mangi.eta.ui.components.DefaultThinkingStrengthPref
 
 
 
@@ -41,6 +44,7 @@ import io.github.mangi.eta.ui.components.AgentApprovalPref
  */
 @Composable
 internal fun ConversationFlowSettingsScreen(
+    onNavigate: (AppRoute) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -50,6 +54,12 @@ internal fun ConversationFlowSettingsScreen(
         title = stringResource(R.string.conversation_flow_title),
         onBack = onBack,
     ) {
+        item(key = "conversation_flow_new_session") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_new_session))
+            SettingsGroupCard {
+                AgentPresetDefaultPref(prefs = agentPrefs)
+            }
+        }
         item(key = "conversation_flow_reply") {
             SmallTitle(stringResource(R.string.conversation_flow_group_reply))
             SettingsGroupCard {
@@ -61,12 +71,14 @@ internal fun ConversationFlowSettingsScreen(
                     icon = Icons.Rounded.Psychology,
                     iconTint = SettingsIconColors.Blue,
                 )
+                DefaultThinkingStrengthPref(prefs = agentPrefs)
                 SwitchPref(
                     context = context,
                     prefs = agentPrefs,
-                    title = stringResource(R.string.settings_auto_compaction),
-                    key = Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
-                    icon = Icons.Rounded.Layers,
+                    title = stringResource(R.string.conversation_flow_thinking_translation),
+                    summary = stringResource(R.string.conversation_flow_thinking_translation_summary),
+                    key = Prefs.Keys.AGENT_THINKING_TRANSLATION,
+                    icon = Icons.Rounded.Language,
                     iconTint = SettingsIconColors.Blue,
                 )
                 AgentPromptPresetPref(prefs = agentPrefs)
@@ -88,6 +100,39 @@ internal fun ConversationFlowSettingsScreen(
                     key = Prefs.Keys.AGENT_FAST_MODE,
                     icon = Icons.Rounded.Bolt,
                     iconTint = SettingsIconColors.Blue,
+                )
+            }
+        }
+        item(key = "conversation_flow_context_window") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_context_window))
+            SettingsGroupCard {
+                SwitchPref(
+                    context = context,
+                    prefs = agentPrefs,
+                    title = stringResource(R.string.settings_auto_compaction),
+                    key = Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
+                    icon = Icons.Rounded.Layers,
+                    iconTint = SettingsIconColors.Blue,
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.conversation_title_settings_title),
+                    startAction = { SettingsIcon(Icons.Rounded.AutoAwesome) },
+                    onClick = { onNavigate(AppRoute.ConversationTitleSettings) },
+                )
+            }
+        }
+        item(key = "conversation_flow_context") {
+            SmallTitle(stringResource(R.string.conversation_flow_group_context))
+            SettingsGroupCard {
+                ArrowPreference(
+                    title = stringResource(R.string.ui_memory_b55ff5),
+                    startAction = { SettingsIcon(Icons.AutoMirrored.Rounded.MenuBook) },
+                    onClick = { onNavigate(AppRoute.Memory) },
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.conversation_dock_characters),
+                    startAction = { SettingsIcon(Icons.Rounded.SportsBar) },
+                    onClick = { onNavigate(AppRoute.Characters) },
                 )
             }
         }

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.SwipeUp
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
@@ -82,6 +83,7 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.boot.AutostartVerification
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.AgentPromptPreset
 import io.github.mangi.eta.config.AgentApprovalMode
 import io.github.mangi.eta.config.AgentSendMode
@@ -89,7 +91,10 @@ import io.github.mangi.eta.config.LinkBrowserTarget
 import io.github.mangi.eta.config.PowerAssistantTarget
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.DiagnosticFileLog
+import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.repository.ProviderRepository
+import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
@@ -103,8 +108,10 @@ import io.github.mangi.eta.ui.components.LanguagePreference
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.StatusWarning
+import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -497,6 +504,181 @@ internal fun AgentPromptPresetPref(prefs: SharedPreferences?) {
             }
         },
     )
+}
+
+/**
+ * 默认思考强度：跟随当前选中的模型能力列出可选档位；没有能力信息时给出不可用提示。
+ */
+@Composable
+internal fun DefaultThinkingStrengthPref(prefs: SharedPreferences?) {
+    val context = LocalContext.current
+    val initialProviders = remember { ProviderRepository.cachedProviders() }
+    val initialProviderId = remember { RuntimeConfigRepository.cachedSelectedProviderId() }
+    val initialModelId = remember { RuntimeConfigRepository.cachedSelectedModelId() }
+    val providers by ProviderRepository.providersFlow().collectAsState(initial = initialProviders)
+    val selectedProviderId by RuntimeConfigRepository.selectedProviderIdFlow()
+        .collectAsState(initial = initialProviderId)
+    val selectedModelId by RuntimeConfigRepository.selectedModelIdFlow()
+        .collectAsState(initial = initialModelId)
+    val pickerState = remember(providers, selectedProviderId, selectedModelId) {
+        AgentModelPickerProjector.project(providers, selectedProviderId, selectedModelId)
+    }
+    val effectivePrimary = remember(providers, pickerState.selectedModel?.id) {
+        providers.enabledModel(pickerState.selectedModel?.id)
+    }
+    val capabilities = remember(effectivePrimary) {
+        effectivePrimary?.let { (provider, model) ->
+            RuntimeConfigRepository.reasoningCapabilities(provider, model)
+        }
+    }
+    val options = remember(capabilities) {
+        capabilities?.selectableEfforts?.filter { it != ReasoningEffort.OFF }.orEmpty()
+    }
+    val providerDefaultLabel = stringResource(R.string.conversation_title_settings_reasoning_provider_default)
+    val labels = remember(options, providerDefaultLabel, context) {
+        options.map { effort ->
+            when (effort) {
+                ReasoningEffort.DEFAULT -> providerDefaultLabel
+                else -> context.getString(reasoningEffortLabelRes(effort))
+            }
+        }
+    }
+    var savedEffort by remember(prefs) { mutableStateOf(Prefs.defaultReasoningEffort(prefs)) }
+    DisposableEffect(prefs) {
+        val targetPrefs = prefs ?: return@DisposableEffect onDispose {}
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
+            if (key == Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT) {
+                savedEffort = Prefs.defaultReasoningEffort(changedPrefs)
+            }
+        }
+        targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val effectiveSelected = remember(capabilities, savedEffort) {
+        capabilities?.normalize(savedEffort) ?: ReasoningEffort.DEFAULT
+    }
+    val selectedIndex = remember(options, effectiveSelected) {
+        options.indexOf(effectiveSelected).takeIf { it >= 0 } ?: 0
+    }
+    val thinkingKey = Prefs.Keys.AGENT_THINKING_ENABLED
+    val thinkingFallback = Prefs.Keys.BOOLEAN_DEFAULTS[thinkingKey] ?: true
+    var thinkingEnabled by remember(prefs) {
+        mutableStateOf(prefs?.getBoolean(thinkingKey, thinkingFallback) ?: thinkingFallback)
+    }
+    DisposableEffect(prefs) {
+        val targetPrefs = prefs ?: return@DisposableEffect onDispose {}
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
+            if (key == thinkingKey) {
+                thinkingEnabled = changedPrefs.getBoolean(thinkingKey, thinkingFallback)
+            }
+        }
+        targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val title = stringResource(R.string.settings_default_reasoning_effort)
+    val enabled = prefs != null && thinkingEnabled && options.size > 1
+    if (options.size > 1) {
+        EtaOverlayDropdownPreference(
+            title = title,
+            items = labels,
+            selectedIndex = selectedIndex,
+            enabled = enabled,
+            startAction = { SettingsIcon(icon = Icons.Rounded.Tune, enabled = enabled) },
+            onSelectedIndexChange = { index ->
+                val picked = options.getOrNull(index)
+                val targetPrefs = prefs
+                if (picked != null && targetPrefs != null) {
+                    if (targetPrefs.edit().putString(Prefs.Keys.AGENT_DEFAULT_REASONING_EFFORT, picked.wireValue).commit()) {
+                        savedEffort = picked
+                    } else {
+                        Toast.makeText(
+                            context.applicationContext,
+                            context.getString(R.string.settings_write_failed),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+        )
+    } else {
+        BasicComponent(
+            title = title,
+            summary = stringResource(R.string.conversation_title_settings_reasoning_unsupported),
+            startAction = { SettingsIcon(icon = Icons.Rounded.Tune, enabled = false) },
+            enabled = false,
+        )
+    }
+}
+
+/**
+ * 新会话默认 Agent 预设：选项来自当前启用的插件贡献（含内置的标准/创造/聊天），
+ * 只影响之后新建的会话，已有会话继续使用各自绑定的预设。
+ */
+@Composable
+internal fun AgentPresetDefaultPref(prefs: SharedPreferences?) {
+    val context = LocalContext.current
+    val writeFailed = stringResource(R.string.settings_write_failed)
+    val pluginHost = EtaKernel.pluginHost()
+    val revision by (pluginHost?.surfaceRevision ?: flowOf(0L)).collectAsState(initial = 0L)
+    val profiles = remember(revision) {
+        AgentPresetCatalog.all().ifEmpty { listOf(AgentPresetCatalog.find(null)) }
+    }
+    var selectedId by remember(prefs) { mutableStateOf(Prefs.defaultAgentPresetId(prefs)) }
+    DisposableEffect(prefs) {
+        val targetPrefs = prefs ?: return@DisposableEffect onDispose {}
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { changedPrefs, key ->
+            if (key == Prefs.Keys.AGENT_DEFAULT_AGENT_PRESET) {
+                selectedId = Prefs.defaultAgentPresetId(changedPrefs)
+            }
+        }
+        targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { targetPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val selected = remember(profiles, selectedId) {
+        profiles.firstOrNull { it.id == selectedId } ?: AgentPresetCatalog.find(selectedId)
+    }
+    val selectedIndex = profiles.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)
+    var showInfo by remember { mutableStateOf(false) }
+    EtaOverlayDropdownPreference(
+        title = stringResource(R.string.conversation_flow_default_agent_preset),
+        summary = selected.description.ifBlank { stringResource(R.string.conversation_flow_default_agent_preset_summary) },
+        items = profiles.map { profile ->
+            if (profile.id.startsWith("plugin:")) "${profile.name} · 插件" else profile.name
+        },
+        selectedIndex = selectedIndex,
+        enabled = prefs != null,
+        infoAction = { showInfo = true },
+        startAction = {
+            SettingsIcon(
+                icon = Icons.Rounded.AutoAwesome,
+                tint = SettingsIconColors.Blue,
+                enabled = prefs != null,
+            )
+        },
+        onSelectedIndexChange = { index ->
+            val picked = profiles.getOrNull(index)
+            val targetPrefs = prefs
+            if (picked != null && targetPrefs != null) {
+                if (putStringSync(targetPrefs, Prefs.Keys.AGENT_DEFAULT_AGENT_PRESET, picked.id)) {
+                    selectedId = picked.id
+                } else {
+                    Toast.makeText(
+                        context.applicationContext,
+                        writeFailed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        },
+    )
+    if (showInfo) {
+        ItemDescriptionDialog(
+            show = showInfo,
+            title = stringResource(R.string.conversation_flow_default_agent_preset),
+            description = stringResource(R.string.conversation_flow_default_agent_preset_summary),
+            onDismiss = { showInfo = false },
+        )
+    }
 }
 
 @Composable

@@ -1779,10 +1779,14 @@
     <string name="conversation_dock_connectors">連接器</string>
     <string name="conversation_flow_assistant_name">Eta 的名字</string>
     <string name="conversation_flow_assistant_name_summary">Eta 自稱時使用；留空則保持預設名字。</string>
+    <string name="conversation_flow_default_agent_preset">新會話的 Agent 預設</string>
+    <string name="conversation_flow_default_agent_preset_summary">新建會話預設使用的 Agent 預設；外掛提供的預設也會列在這裡。</string>
     <string name="conversation_flow_group_composer">輸入與過程</string>
     <string name="conversation_flow_group_context">記憶與角色</string>
+    <string name="conversation_flow_group_context_window">上下文</string>
     <string name="conversation_flow_group_identity">稱呼與歡迎語</string>
     <string name="conversation_flow_group_instructions">指令</string>
+    <string name="conversation_flow_group_new_session">新會話</string>
     <string name="conversation_flow_group_reply">回答</string>
     <string name="conversation_flow_not_set">未設定</string>
     <string name="conversation_flow_send_mode">模型回覆期間傳送</string>
@@ -1797,8 +1801,10 @@
     <string name="conversation_flow_send_mode_system_summary">新訊息先入列，在排隊訊息上逐條選擇打斷、引導或排隊。</string>
     <string name="conversation_flow_show_file_changes">顯示檔案修改過程</string>
     <string name="conversation_flow_show_file_changes_summary">在對話中顯示寫入與編輯檔案的步驟；關閉後檔案仍會被修改。</string>
-    <string name="conversation_flow_summary">思考、上下文壓縮、回答風格與記憶入口</string>
+    <string name="conversation_flow_summary">思考與翻譯、新會話預設、上下文、回答風格與記憶角色入口</string>
     <string name="conversation_flow_text_counter">%1$d / %2$d 個字元</string>
+    <string name="conversation_flow_thinking_translation">思考內容自動翻譯</string>
+    <string name="conversation_flow_thinking_translation_summary">思考完成後若主要是其他語言，自動用目前模型翻譯；仍可隨時查看原文。</string>
     <string name="conversation_flow_title">對話流</string>
     <string name="conversation_flow_user_appellation">Eta 對你的稱呼</string>
     <string name="conversation_flow_user_appellation_summary">回覆中用來稱呼你；留空則不使用專門稱呼。</string>
