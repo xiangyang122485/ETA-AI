@@ -5,7 +5,7 @@
   "repository": "xiangyang122485/ETA-AI",
   "branch": "market",
   "source": "Eta 官方 Skill 市场",
-  "count": 117,
+  "count": 122,
   "scenarios": [
     "general",
     "coding",
@@ -48,6 +48,12 @@
       "repository": "npm",
       "count": 0,
       "license": "各包自带许可证"
+    },
+    {
+      "id": "github-community",
+      "repository": "GitHub",
+      "count": 5,
+      "license": "各仓库自带许可证"
     }
   ],
   "items": [
@@ -10872,6 +10878,211 @@
         }
       ],
       "updated_at": "2026-12-10T14:25:53Z"
+    },
+    {
+      "id": "github-community/gh-eta-plugin-divination-bazi-reading",
+      "version": "2261407e0a23",
+      "author": "mevies",
+      "slug": "gh-eta-plugin-divination-bazi-reading",
+      "name": "bazi-reading",
+      "skill": "gh-eta-plugin-divination-bazi-reading",
+      "scenario": "general",
+      "description": "专业四柱八字解命规程（总则 v2.1）：实战优先；以盲派八字（巾箱秘术）为核心主读（月令提纲、日柱×月令诀言、年时字碰字、做功为优先、六亲/宫位、十二长生引月令/配偶星引夫妻宫、合化重气、岁运加字）；以《滴天髓》（天干专论/十干体象 + 气势）与《拦江网》（现行《穷通宝鉴》题名系统；用神参考）为两条独立辅助线，其余从属；互校、去芜存真、古籍优先（文献轴）、实战验证（实践出真知）；从此八字按此方式断。强制先调用 divination 插件的 bazi_chart 获取确定性四柱/藏干/十神/大运/流年与原典，采用「先引原典、再译白话」风格，严禁心算排盘或编造古籍。",
+      "tags": [
+        "GitHub",
+        "agent-plugin",
+        "daliuren",
+        "eta-plugin",
+        "iching",
+        "liuyao",
+        "mcp",
+        "ziwei-doushu"
+      ],
+      "language": "zh-CN",
+      "path": "skills/github-community/gh-eta-plugin-divination-bazi-reading",
+      "size": 60743,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 26667,
+          "sha256": "740d26c5b89fda86873ad0ca81cd88f3d688415a5c364290d41f445f9f9779e3"
+        },
+        {
+          "path": "references/classics.md",
+          "size": 21115,
+          "sha256": "2e3bdfc7e27189ba29ad25d17c20764838795e62d91b4ee631715f07c86969da"
+        },
+        {
+          "path": "references/library.md",
+          "size": 12961,
+          "sha256": "741ecb605b344d9bd03c2d35ad520ac11f2f51f4f77f9c0e9362a270f83769ee"
+        }
+      ],
+      "updated_at": "2027-01-01T10:55:04Z"
+    },
+    {
+      "id": "github-community/gh-eta-plugin-divination-daliuren-reading",
+      "version": "2261407e0a23",
+      "author": "mevies",
+      "slug": "gh-eta-plugin-divination-daliuren-reading",
+      "name": "daliuren-reading",
+      "skill": "gh-eta-plugin-divination-daliuren-reading",
+      "scenario": "general",
+      "description": "正统大六壬解课规程（《壬归》八门提纲、《大六壬指南》九宗门课经、凌福之《毕法赋》体系）。当用户请求起六壬课、大六壬占事、正时/报数活时起课、看天地盘四课三传十二天将，或复盘大六壬历史课例时触发。强制调用 divination 插件的 daliuren_cast 获取 100% 确定性式盘与原典短句，执行「先引原典、再译白话」双层解课，严禁自行心算月将、寄宫、涉害深浅或杜撰伪古文。",
+      "tags": [
+        "GitHub",
+        "agent-plugin",
+        "daliuren",
+        "eta-plugin",
+        "iching",
+        "liuyao",
+        "mcp",
+        "ziwei-doushu"
+      ],
+      "language": "zh-CN",
+      "path": "skills/github-community/gh-eta-plugin-divination-daliuren-reading",
+      "size": 32560,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 15727,
+          "sha256": "3797cb8da1350ee650ccdde80d4cd152e0b0e92422ce22fec5cba48a745ed0cd"
+        },
+        {
+          "path": "references/classics.md",
+          "size": 12106,
+          "sha256": "e0a7fffd0214fc897c606df1c70e94d752847c669eeab608b20fd256974e563a"
+        },
+        {
+          "path": "references/library.md",
+          "size": 4727,
+          "sha256": "d79a9e573937a4b1d4ca0fc3f23ddc82961ab6aa74f306ed39e9d7a18f21e0dc"
+        }
+      ],
+      "updated_at": "2027-01-01T10:55:04Z"
+    },
+    {
+      "id": "github-community/gh-eta-plugin-divination-liuyao-reading",
+      "version": "2261407e0a23",
+      "author": "mevies",
+      "slug": "gh-eta-plugin-divination-liuyao-reading",
+      "name": "liuyao-reading",
+      "skill": "gh-eta-plugin-divination-liuyao-reading",
+      "scenario": "general",
+      "description": "专业六爻断卦规程（心源主读 v1.0）：以云飛《六爻心源》三象合一、先格局验卦后取用、病药定吉凶、旺衰定程度、取象辨细节、应期推步/直告为核心；王虎应现代实战补足；古籍与《周易》辞象校真。当用户请求摇卦、起六爻、铜钱/报数/时间起卦、日家卦每日行事宜忌，或复盘历史六爻卦例时触发。强制调用 divination 插件的 liuyao_cast 获取确定性排盘与古籍原典；采用「先引原典/证据、再译白话」双层风格；严禁心算排盘、开头就只取用神硬套、或杜撰伪古文。",
+      "tags": [
+        "GitHub",
+        "agent-plugin",
+        "daliuren",
+        "eta-plugin",
+        "iching",
+        "liuyao",
+        "mcp",
+        "ziwei-doushu"
+      ],
+      "language": "zh-CN",
+      "path": "skills/github-community/gh-eta-plugin-divination-liuyao-reading",
+      "size": 49263,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 28337,
+          "sha256": "dd14870f313b86b1e423c3facca9ef8daa2f3b021e4d256767a1e4f5171b3b5f"
+        },
+        {
+          "path": "references/classics.md",
+          "size": 11258,
+          "sha256": "fa91e10869bb0b5bc2e329eb6221d8c986a9e1a277edc2383a7e0c7389b9225f"
+        },
+        {
+          "path": "references/library.md",
+          "size": 9668,
+          "sha256": "12e9ca89b7945216d812c7f13f541af9218bf42cea890ead29f8f8b959ab5563"
+        }
+      ],
+      "updated_at": "2027-01-01T10:55:04Z"
+    },
+    {
+      "id": "github-community/gh-eta-plugin-divination-meihua-reading",
+      "version": "2261407e0a23",
+      "author": "mevies",
+      "slug": "gh-eta-plugin-divination-meihua-reading",
+      "name": "meihua-reading",
+      "skill": "gh-eta-plugin-divination-meihua-reading",
+      "scenario": "general",
+      "description": "专业梅花体用断卦规程（心易主读 v1.0）：以《皇极观物心易》（明李学诗纂，现代整理本）为主要参考，体用为骨架、十应三要为全术、卦辞与外应可破体用；以通行梅花体用排盘做确定性脚手架，周易卦爻辞单列参考；本书独有的先天策数、后天轨数、测字暂不入引擎。当用户请求梅花易数、时间/数字/手动起卦、看体用互变、十应三要或复盘梅花卦例时触发。强制调用 meihua_cast 获取确定性盘面与原文索引；采用「先原典/证据，再白话」双层风格；严禁心算排盘、只算体用就下结论、或把策数轨数说成已实现。",
+      "tags": [
+        "GitHub",
+        "agent-plugin",
+        "daliuren",
+        "eta-plugin",
+        "iching",
+        "liuyao",
+        "mcp",
+        "ziwei-doushu"
+      ],
+      "language": "zh-CN",
+      "path": "skills/github-community/gh-eta-plugin-divination-meihua-reading",
+      "size": 40832,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 19775,
+          "sha256": "c6929e05eaf8a4296399e08eb654c09dffabaf84342e6fed21a38ae5215eb565"
+        },
+        {
+          "path": "references/classics.md",
+          "size": 14676,
+          "sha256": "289d71fe3c4f3a17573799546823e647364cab57b630d7844e04e53ed4a32f45"
+        },
+        {
+          "path": "references/library.md",
+          "size": 6381,
+          "sha256": "897d88c14b784e5fcf49fc148b8f011cb4cb7963badfcdc7a33f86ed73064dd5"
+        }
+      ],
+      "updated_at": "2027-01-01T10:55:04Z"
+    },
+    {
+      "id": "github-community/gh-eta-plugin-divination-ziwei-reading",
+      "version": "2261407e0a23",
+      "author": "mevies",
+      "slug": "gh-eta-plugin-divination-ziwei-reading",
+      "name": "ziwei-reading",
+      "skill": "gh-eta-plugin-divination-ziwei-reading",
+      "scenario": "general",
+      "description": "专业紫微斗数本命与流运解盘规程（三合格局、四化叠宫与《紫微斗数全书》原典赋文体系）。当用户请求排紫微斗数命盘、分析个人格局性格与事业财运、推算流年/流月/流日/流时运势、管理多人物生辰档案，或执行每日/每月紫微运势自动化时触发。强制调用 divination 插件的 ziwei_chart 获取真太阳时确定性星盘与古籍赋文，采用「先引原典、再译白话」双层解盘风格，严禁心算安星或杜撰伪古赋。",
+      "tags": [
+        "GitHub",
+        "agent-plugin",
+        "daliuren",
+        "eta-plugin",
+        "iching",
+        "liuyao",
+        "mcp",
+        "ziwei-doushu"
+      ],
+      "language": "zh-CN",
+      "path": "skills/github-community/gh-eta-plugin-divination-ziwei-reading",
+      "size": 39199,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 18834,
+          "sha256": "0fc7897c39c9b4832703a6f93a08741a8ae2f6bbea50d6a952b2640d4f67c02f"
+        },
+        {
+          "path": "references/classics.md",
+          "size": 16299,
+          "sha256": "2bd74630bab5924d126e1ca664c8adaacaa39a998022b75b4bbaee736ff70029"
+        },
+        {
+          "path": "references/library.md",
+          "size": 4066,
+          "sha256": "27cb2811a5cd5e96d31bc55428c11c9e3810f0cb2f0d2607036a005ae47de713"
+        }
+      ],
+      "updated_at": "2027-01-01T10:55:04Z"
     }
   ]
 }
