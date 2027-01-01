@@ -4017,4 +4017,7 @@
   <string name="thinking_translation_show_original">查看原文</string>
   <string name="thinking_translation_show_translation">查看譯文</string>
   <string name="thinking_translation_failed">翻譯失敗 · 重試</string>
+  <string name="mcp_catalog_name_quark_scan">夸克掃描王</string>
+  <string name="mcp_catalog_desc_quark_scan">夸克掃描王官方 MCP，支援 OCR 文字辨識、文件掃描、格式轉換與證件照生成。</string>
+  <string name="mcp_catalog_hint_quark_scan">夸克掃描王官方遠端 MCP，支援 OCR、文件掃描、格式轉換與證件照等能力。請到夸克掃描王開放平台申請「AI Agent 接入」的 API Key；Key 僅限個人使用，請勿洩露。</string>
 </resources>

@@ -3135,6 +3135,21 @@ internal object McpConnectorCatalog {
             color = 0xFF3395FF,
             hint = "主要面向支持 Razorpay 的商户地区，需要商户账号授权。",
         ),
+        McpConnectorEntry(
+            id = "quark_scan",
+            nameRes = R.string.mcp_catalog_name_quark_scan,
+            descriptionRes = R.string.mcp_catalog_desc_quark_scan,
+            category = McpConnectorCategory.OFFICE,
+            domestic = true,
+            auth = McpConnectorAuth.URL_KEY,
+            endpoint = "https://scan-mcp.quark.cn/mcp",
+            keyParam = "aiApiKey",
+            monogram = "夸",
+            color = 0xFF5A63F5,
+            hintRes = R.string.mcp_catalog_hint_quark_scan,
+            keywords = listOf("夸克扫描王", "夸克扫描", "扫描王", "OCR", "文字识别"),
+            tokenUrl = "https://scan.quark.cn/business/center",
+        ),
         // 邮箱按服务商单列：每家的服务器、端口和验证方式都不一样，通用条目等于什么都不预设。
         // 每条是一个独立的 stdio 进程，环境变量里已经填好 IMAP/SMTP 主机与端口，用户只补
         // 邮箱地址和授权码/应用专用密码；凭证不进目录、不进日志。

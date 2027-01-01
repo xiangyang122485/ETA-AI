@@ -605,4 +605,16 @@ class McpConnectorCatalogTest {
             ),
         )
     }
+
+    @Test
+    fun quarkScanUsesGenericUrlKeyAuth() {
+        val quark = requireNotNull(McpConnectorCatalog.byId("quark_scan"))
+        assertEquals(McpConnectorCategory.OFFICE, quark.category)
+        assertEquals(McpConnectorAuth.URL_KEY, quark.auth)
+        assertEquals("https://scan-mcp.quark.cn/mcp", quark.endpoint)
+        assertEquals("aiApiKey", quark.keyParam)
+        assertTrue(quark.domestic)
+        assertTrue(quark.tokenUrl.startsWith("https://scan.quark.cn/"))
+        assertTrue(quark.keywords.contains("夸克扫描王"))
+    }
 }

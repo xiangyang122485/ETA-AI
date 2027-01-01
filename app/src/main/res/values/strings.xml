@@ -4078,4 +4078,7 @@
   <string name="thinking_translation_show_original">Show original</string>
   <string name="thinking_translation_show_translation">Show translation</string>
   <string name="thinking_translation_failed">Translation failed · Retry</string>
+  <string name="mcp_catalog_name_quark_scan">Quark Scan</string>
+  <string name="mcp_catalog_desc_quark_scan">Official Quark Scan MCP for OCR, document scanning, format conversion and ID photos.</string>
+  <string name="mcp_catalog_hint_quark_scan">Official Quark Scan remote MCP. Apply for an AI Agent API Key in the Quark Scan open platform; the key is personal and must not be shared.</string>
 </resources>
