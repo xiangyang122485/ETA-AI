@@ -76,7 +76,8 @@ internal object DeviceSecurityGuard {
             // Linux 附属环境里的 /etc/hosts、iptables 等只属于 Linux guest，不会改手机本体网络。
             if (command.isNotBlank() && environment != "linux") {
                 val identity = args.optString("identity").ifBlank { "default" }.lowercase(Locale.ROOT)
-                findings += inspectCommand(command, identity, depth = 0)
+                val privileged = identity in setOf("root", "adb", "su")
+                findings += inspectCommand(command, identity, depth = 0, privileged = privileged)
                 // terminal_job / terminal_daemon 只有 start 会把 command 真正启动；其余动作没有命令就自然返回空。
             }
         } else if (toolName in writeFileTools) {
@@ -147,7 +148,7 @@ internal object DeviceSecurityGuard {
         val key = args.optString("key").lowercase(Locale.ROOT)
         val value = args.optString("value")
         if (key.isBlank()) return null
-        if (key in CRITICAL_NETWORK_SETTING_KEYS || key.startsWith("private_dns")) {
+        if (isNetworkSettingKey(key)) {
             return DeviceSecurityFinding(
                 ruleId = "NETWORK_SETTINGS",
                 title = "修改 DNS/网络系统设置",
@@ -155,7 +156,7 @@ internal object DeviceSecurityGuard {
                 severity = DeviceSecuritySeverity.HIGH,
             )
         }
-        if (key in HIGH_RISK_SETTING_KEYS || key.contains("proxy") || key.startsWith("wifi_") || key.startsWith("mobile_data")) {
+        if (isHighRiskSettingKey(key)) {
             return DeviceSecurityFinding(
                 ruleId = "SYSTEM_SETTINGS",
                 title = "修改高风险系统设置",
@@ -240,7 +241,12 @@ internal object DeviceSecurityGuard {
 
     // ---------------------------------------------------------------- shell analysis
 
-    private fun inspectCommand(command: String, identity: String, depth: Int): List<DeviceSecurityFinding> {
+    private fun inspectCommand(
+        command: String,
+        identity: String,
+        depth: Int,
+        privileged: Boolean = false,
+    ): List<DeviceSecurityFinding> {
         val findings = mutableListOf<DeviceSecurityFinding>()
         if (command.isBlank()) return findings
         if (depth > 5) {
@@ -255,15 +261,33 @@ internal object DeviceSecurityGuard {
         val outside = stripQuotedContent(command)
         val identityNote = if (identity.isBlank() || identity == "default" || identity == "user") "" else "（身份 $identity）"
 
-        // 绕过审批审查的混淆执行：eval、下载后直接管道给 shell、base64 解码后执行。
+        // 绕过审批审查的混淆执行：eval、下载/编码解码/任意管道给 shell。
         if (OPAQUE_EVAL.containsMatchIn(outside) ||
-            (DOWNLOAD_PIPE_SHELL.containsMatchIn(command)) ||
-            (BASE64_DECODE.containsMatchIn(outside) && PIPE_TO_SHELL.containsMatchIn(outside))
+            DOWNLOAD_PIPE_SHELL.containsMatchIn(command) ||
+            PIPE_TO_SHELL.containsMatchIn(outside)
         ) {
             findings += DeviceSecurityFinding(
                 ruleId = "OPAQUE_SHELL",
                 title = "混淆或动态生成后执行命令",
-                detail = "命令通过 eval、下载管道或编码解码后再交给 shell 执行，无法在运行前审计真实内容$identityNote。",
+                detail = "命令通过 eval、管道或编码解码后再交给 shell 执行，无法在运行前审计真实内容$identityNote。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
+        // 不可见 Unicode / 双向控制字符：常被用来伪造命令文本或绕过关键词规则。
+        if (INVISIBLE_UNICODE.containsMatchIn(command)) {
+            findings += DeviceSecurityFinding(
+                ruleId = "OBFUSCATED_TEXT",
+                title = "命令包含不可见或双向控制字符",
+                detail = "命令里混入了零宽/双向控制字符，执行内容和界面上看到的不一致$identityNote。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
+        // 危险环境变量注入：让普通命令加载恶意库、改写 shell 解析或劫持 git/ssh 行为。
+        if (DANGEROUS_ENV_ASSIGNMENT.containsMatchIn(outside)) {
+            findings += DeviceSecurityFinding(
+                ruleId = "ENV_HIJACK",
+                title = "注入危险环境变量",
+                detail = "命令改写了 LD_PRELOAD/LD_LIBRARY_PATH/IFS/BASH_ENV 等敏感环境变量，可能劫持后续命令的行为$identityNote。",
                 severity = DeviceSecuritySeverity.HIGH,
             )
         }
@@ -296,7 +320,7 @@ internal object DeviceSecurityGuard {
         }
 
         for (tokens in shellSegments(command)) {
-            inspectSegment(tokens, identityNote, depth, findings)
+            inspectSegment(tokens, identityNote, depth, privileged, findings)
         }
         return findings
     }
@@ -305,6 +329,7 @@ internal object DeviceSecurityGuard {
         rawTokens: List<String>,
         identityNote: String,
         depth: Int,
+        privileged: Boolean,
         findings: MutableList<DeviceSecurityFinding>,
     ) {
         if (rawTokens.isEmpty()) return
@@ -312,6 +337,17 @@ internal object DeviceSecurityGuard {
         if (tokens.isEmpty()) return
         val commandToken = tokens.first().substringAfterLast('/').lowercase(Locale.ROOT)
         val args = tokens.drop(1)
+
+        // $CMD / ${CMD} 这类变量当命令名执行：审计看不到真实命令内容。
+        if (commandToken.startsWith("\$") || commandToken.contains("\${")) {
+            findings += DeviceSecurityFinding(
+                ruleId = "DYNAMIC_COMMAND",
+                title = "用变量拼接执行命令",
+                detail = "命令名由变量拼出$identityNote，运行前无法确认真正执行的是哪个程序。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+            return
+        }
 
         when {
             commandToken == "su" -> {
@@ -323,14 +359,27 @@ internal object DeviceSecurityGuard {
                 return
             }
             commandToken in SHELL_COMMANDS -> {
-                val script = scriptAfterC(args) ?: return
-                findings += inspectCommand(script, "嵌套 shell", depth + 1)
+                val script = scriptAfterC(args)
+                if (script != null) {
+                    findings += inspectCommand(script, "嵌套 shell", depth + 1, privileged)
+                } else if (privileged && args.any { !it.startsWith("-") }) {
+                    findings += DeviceSecurityFinding(
+                        ruleId = "PRIVILEGED_SCRIPT",
+                        title = "root/ADB 下执行脚本文件",
+                        detail = "以 $commandToken 执行脚本文件，运行前无法审计文件里的具体命令$identityNote。",
+                        severity = DeviceSecuritySeverity.HIGH,
+                    )
+                }
                 return
             }
             commandToken == "eval" -> return // 已在 inspectCommand 里按 OPAQUE_SHELL 处理
+            commandToken in INTERPRETERS -> {
+                inspectInterpreter(commandToken, args, identityNote, privileged, findings)
+                return
+            }
             commandToken == "xargs" -> {
                 val rest = args.dropWhile { it.startsWith("-") }
-                if (rest.isNotEmpty()) inspectSegment(rest, "通过 xargs", depth + 1, findings)
+                if (rest.isNotEmpty()) inspectSegment(rest, "通过 xargs", depth + 1, privileged, findings)
                 return
             }
             commandToken == "find" -> {
@@ -371,17 +420,34 @@ internal object DeviceSecurityGuard {
                     )
                 }
             }
-            commandToken == "rm" -> inspectRm(args, identityNote, findings)
+            commandToken == "rm" || commandToken == "shred" -> inspectRm(args, identityNote, findings)
             commandToken == "dd" -> inspectDd(args, identityNote, findings)
             commandToken in setOf("mv", "cp", "install", "ln", "tee", "truncate", "sed") -> inspectWriteCommand(commandToken, args, identityNote, findings)
-            commandToken in setOf("chmod", "chown", "chgrp") -> inspectPermissionCommand(args, identityNote, findings)
+            commandToken in setOf("chmod", "chown", "chgrp", "chcon", "restorecon", "chattr", "setfattr") ->
+                inspectPermissionCommand(commandToken, args, identityNote, findings)
             commandToken == "mount" || commandToken == "umount" -> inspectMount(commandToken, args, identityNote, findings)
-            commandToken == "setprop" -> inspectSetprop(args, identityNote, findings)
+            commandToken == "setprop" || commandToken == "resetprop" -> inspectSetprop(args, identityNote, findings)
+            commandToken == "magisk" || commandToken == "ksud" || commandToken == "apd" -> inspectRootManager(commandToken, args, identityNote, findings)
+            commandToken == "locksettings" || commandToken == "lock_settings" -> inspectLocksettings(identityNote, findings)
+            commandToken == "sm" -> inspectSm(args, identityNote, findings)
+            commandToken == "vdc" -> inspectVdc(args, identityNote, findings)
+            commandToken == "recovery" -> {
+                findings += DeviceSecurityFinding(
+                    ruleId = "RECOVERY_INSTALL",
+                    title = "调用 recovery 执行清空/刷写",
+                    detail = "recovery 命令可能清空数据或刷入系统镜像$identityNote。",
+                    severity = DeviceSecuritySeverity.CRITICAL,
+                )
+            }
+            commandToken in setOf("kill", "killall", "pkill") -> inspectKill(commandToken, args, identityNote, findings)
+            commandToken == "sysctl" -> inspectSysctl(args, identityNote, findings)
             commandToken == "settings" -> inspectSettings(args, identityNote, findings)
             commandToken == "svc" -> inspectSvc(args, identityNote, findings)
             commandToken == "cmd" -> inspectCmd(args, identityNote, findings)
-            commandToken in setOf("ip", "ifconfig", "iptables", "ip6tables", "nft", "ebtables", "tc", "ndc", "netd") ->
-                inspectNetworkCommand(commandToken, args, identityNote, findings)
+            commandToken in setOf(
+                "ip", "ifconfig", "iptables", "ip6tables", "iptables-restore", "ip6tables-restore",
+                "nft", "ebtables", "tc", "ndc", "netd", "iw", "iwconfig", "wpa_cli", "resolvconf",
+            ) -> inspectNetworkCommand(commandToken, args, identityNote, findings)
             commandToken == "pm" -> inspectPm(args, identityNote, findings)
             commandToken == "am" -> inspectAm(args, identityNote, findings)
             commandToken == "content" -> inspectContent(args, identityNote, findings)
@@ -426,7 +492,7 @@ internal object DeviceSecurityGuard {
     private fun inspectSu(args: List<String>, identityNote: String, depth: Int, findings: MutableList<DeviceSecurityFinding>) {
         val script = scriptAfterC(args)
         if (script != null) {
-            findings += inspectCommand(script, "su", depth + 1)
+            findings += inspectCommand(script, "su", depth + 1, privileged = true)
             return
         }
         var index = 0
@@ -434,16 +500,30 @@ internal object DeviceSecurityGuard {
             index++
         }
         if (index < args.size) {
-            inspectSegment(args.drop(index), "su", depth + 1, findings)
+            inspectSegment(args.drop(index), "su", depth + 1, privileged = true, findings = findings)
         }
     }
 
     private fun inspectAdb(args: List<String>, identityNote: String, depth: Int, findings: MutableList<DeviceSecurityFinding>) {
         if (args.isEmpty()) return
-        val sub = args.first().lowercase(Locale.ROOT)
-        if (sub == "shell") {
-            val script = args.drop(1).joinToString(" ")
-            findings += inspectCommand(script, "adb shell", depth + 1)
+        // adb 支持 -s SERIAL / -d / -e / -t / -H HOST / -P PORT 等全局参数，必须跳过它们再找子命令。
+        var index = 0
+        while (index < args.size) {
+            val token = args[index]
+            when {
+                token == "-s" || token == "-H" || token == "-P" || token == "-L" -> index += 2
+                token == "-d" || token == "-e" || token == "-t" || token == "-a" -> index += 1
+                token.startsWith("-") -> index += 1
+                else -> break
+            }
+        }
+        val sub = args.getOrNull(index)?.lowercase(Locale.ROOT) ?: return
+        if (sub == "shell" || sub == "exec-out") {
+            val commandArgs = args.drop(index + 1).let { if (it.firstOrNull() == "--") it.drop(1) else it }
+            val script = commandArgs.joinToString(" ")
+            if (script.isNotBlank()) {
+                findings += inspectCommand(script, "adb $sub", depth + 1, privileged = true)
+            }
             return
         }
         if (sub in setOf("root", "unroot", "remount", "disable-verity", "enable-verity", "reboot", "sideload", "wipe")) {
@@ -455,7 +535,7 @@ internal object DeviceSecurityGuard {
             )
         }
         if (sub in setOf("push", "pull", "install")) {
-            for (token in args.drop(1)) {
+            for (token in args.drop(index + 1)) {
                 val p = normalizePath(token)
                 if (isNetworkConfigPath(p) || isProtectedSystemPath(p)) {
                     findings += DeviceSecurityFinding(
@@ -471,8 +551,24 @@ internal object DeviceSecurityGuard {
 
     private fun inspectRm(args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
         val paths = args.filterNot { it.startsWith("-") }
+        if (args.any { it.startsWith("-") && it.contains('$') }) {
+            findings += DeviceSecurityFinding(
+                ruleId = "OBFUSCATED_RM",
+                title = "变量伪装的删除参数",
+                detail = "rm 的参数里混入变量（如 -\$X），实际删除范围在运行前无法确认$identityNote。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
         if (paths.isEmpty()) return
         val normalized = paths.map(::normalizePath)
+        if (normalized.any { it == "*" || it == ".*" }) {
+            findings += DeviceSecurityFinding(
+                ruleId = "DESTRUCTIVE_DELETE",
+                title = "清空当前目录全部文件",
+                detail = "rm 目标包含通配符 * 或 .*，会删除当前目录下全部内容$identityNote。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
         val critical = normalized.firstOrNull(::isCriticalDeletePath)
         if (critical != null) {
             findings += DeviceSecurityFinding(
@@ -528,11 +624,14 @@ internal object DeviceSecurityGuard {
     ) {
         val values = args.filterNot { it.startsWith("-") }
         if (values.isEmpty()) return
+        val explicitDir = args.indexOfFirst { it == "-t" || it == "--target-directory" }
+            .takeIf { it >= 0 }
+            ?.let { args.getOrNull(it + 1) }
         val targets = when (command) {
             "mv" -> values // 源和目标都受影响
+            "ln" -> values
             "sed" -> if (args.any { it == "-i" || it.startsWith("-i") || it == "--in-place" }) values else emptyList()
-            "ln" -> listOf(values.last())
-            else -> listOf(values.last())
+            else -> listOfNotNull(values.lastOrNull(), explicitDir).distinct()
         }
         for (raw in targets) {
             val path = normalizePath(raw)
@@ -555,11 +654,13 @@ internal object DeviceSecurityGuard {
     }
 
     private fun inspectPermissionCommand(
+        command: String,
         args: List<String>,
         identityNote: String,
         findings: MutableList<DeviceSecurityFinding>,
     ) {
-        val values = args.filterNot { it.startsWith("-") }.drop(1) // 去掉权限/属主参数
+        val nonOptions = args.filterNot { it.startsWith("-") }
+        val values = if (command in setOf("chmod", "chown", "chgrp")) nonOptions.drop(1) else nonOptions
         for (raw in values) {
             val path = normalizePath(raw)
             if (isProtectedSystemPath(path)) {
@@ -618,9 +719,7 @@ internal object DeviceSecurityGuard {
         if (sub !in setOf("put", "delete", "reset")) return
         val namespace = args.getOrNull(index + 1)?.lowercase(Locale.ROOT).orEmpty()
         val key = args.getOrNull(index + 2)?.lowercase(Locale.ROOT).orEmpty()
-        val network = key.isNotEmpty() && (key in CRITICAL_NETWORK_SETTING_KEYS ||
-            key.startsWith("private_dns") || key.startsWith("wifi_") || key.startsWith("mobile_data") ||
-            key.contains("proxy") || key.contains("dns"))
+        val network = key.isNotEmpty() && isNetworkSettingKey(key)
         findings += DeviceSecurityFinding(
             ruleId = if (network) "NETWORK_SETTINGS" else "SYSTEM_SETTINGS",
             title = if (network) "修改 DNS/网络系统设置" else "修改 Android 系统设置",
@@ -639,6 +738,15 @@ internal object DeviceSecurityGuard {
                 detail = "svc $service $action 会关闭或打开手机网络，关闭时会导致断网。",
                 severity = DeviceSecuritySeverity.HIGH,
             )
+        } else if (service == "power" && action in setOf("reboot", "shutdown")) {
+            val target = args.joinToString(" ").lowercase(Locale.ROOT)
+            val bootloader = bootModePattern.containsMatchIn(target)
+            findings += DeviceSecurityFinding(
+                ruleId = if (bootloader) "BOOTLOADER_REBOOT" else "DEVICE_REBOOT",
+                title = if (bootloader) "重启到引导/恢复模式" else "重启或关机",
+                detail = "svc power $target 会中断系统运行。",
+                severity = if (bootloader) DeviceSecuritySeverity.CRITICAL else DeviceSecuritySeverity.HIGH,
+            )
         } else if (service in setOf("bluetooth", "nfc")) {
             findings += DeviceSecurityFinding(
                 ruleId = "DEVICE_SWITCH",
@@ -651,25 +759,209 @@ internal object DeviceSecurityGuard {
 
     private fun inspectCmd(args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
         val service = args.firstOrNull { !it.startsWith("-") }?.lowercase(Locale.ROOT) ?: return
-        val rest = args.dropWhile { it != service }.drop(1).joinToString(" ").lowercase(Locale.ROOT)
-        if (service in setOf("wifi", "connectivity", "data", "phone", "netd")) {
-            val readOnly = rest.isBlank() || rest.startsWith("get-") || rest.startsWith("list") || rest.startsWith("status") || rest.startsWith("query")
-            if (!readOnly && networkMutationPattern.containsMatchIn(rest)) {
+        val restArgs = args.dropWhile { it != service }.drop(1)
+        val rest = restArgs.joinToString(" ").lowercase(Locale.ROOT)
+        when (service) {
+            "wifi", "connectivity", "data", "phone", "netd", "netpolicy", "network_management" -> {
+                val readOnly = rest.isBlank() || rest.startsWith("get-") || rest.startsWith("list") ||
+                    rest.startsWith("status") || rest.startsWith("query") || rest.startsWith("is-")
+                if (!readOnly && networkMutationPattern.containsMatchIn(rest)) {
+                    findings += DeviceSecurityFinding(
+                        ruleId = "NETWORK_COMMAND",
+                        title = "修改网络连接状态",
+                        detail = "cmd $service $rest 会改变 Wi-Fi/移动数据/网络策略，可能导致无法联网。",
+                        severity = DeviceSecuritySeverity.HIGH,
+                    )
+                }
+            }
+            "package" -> inspectPm(restArgs, identityNote, findings)
+            "activity", "activity_task" -> inspectAm(restArgs, identityNote, findings)
+            "lock_settings" -> inspectLocksettings(identityNote, findings)
+            "user" -> {
+                val sub = restArgs.firstOrNull { !it.startsWith("-") }?.lowercase(Locale.ROOT).orEmpty()
+                if (sub in setOf("remove", "stop", "start", "set-", "restrict", "wipe")) {
+                    findings += DeviceSecurityFinding(
+                        ruleId = "DEVICE_USER_CHANGE",
+                        title = "修改/删除设备用户",
+                        detail = "cmd user $sub $rest 会删除用户数据或中断用户会话，可能导致数据丢失或系统异常。",
+                        severity = if (sub == "remove" || sub == "wipe") DeviceSecuritySeverity.CRITICAL else DeviceSecuritySeverity.HIGH,
+                    )
+                }
+            }
+            "overlay" -> {
+                val sub = restArgs.firstOrNull { !it.startsWith("-") }?.lowercase(Locale.ROOT).orEmpty()
+                if (sub in setOf("enable", "disable", "enable-exclusive", "set-priority", "fabricate")) {
+                    findings += DeviceSecurityFinding(
+                        ruleId = "SYSTEM_OVERLAY",
+                        title = "启停系统资源覆盖层",
+                        detail = "cmd overlay $sub 会改动系统界面/资源覆盖层，改错可能导致界面异常或无法开机。",
+                        severity = DeviceSecuritySeverity.HIGH,
+                    )
+                }
+            }
+            "power" -> {
+                if (rest.contains("reboot") || rest.contains("shutdown")) {
+                    val bootloader = bootModePattern.containsMatchIn(rest)
+                    findings += DeviceSecurityFinding(
+                        ruleId = if (bootloader) "BOOTLOADER_REBOOT" else "DEVICE_REBOOT",
+                        title = if (bootloader) "重启到引导/恢复模式" else "重启或关机",
+                        detail = "cmd power $rest 会中断系统运行。",
+                        severity = if (bootloader) DeviceSecuritySeverity.CRITICAL else DeviceSecuritySeverity.HIGH,
+                    )
+                }
+            }
+            "location", "nfc", "bluetooth_manager" -> {
+                if (rest.isNotBlank() && !rest.startsWith("get-") && !rest.startsWith("status") && !rest.startsWith("list")) {
+                    findings += DeviceSecurityFinding(
+                        ruleId = "DEVICE_SWITCH",
+                        title = "修改系统开关",
+                        detail = "cmd $service $rest 会改变系统开关状态。",
+                        severity = DeviceSecuritySeverity.MEDIUM,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun inspectInterpreter(
+        command: String,
+        args: List<String>,
+        identityNote: String,
+        privileged: Boolean,
+        findings: MutableList<DeviceSecurityFinding>,
+    ) {
+        val codeFlags = when (command) {
+            "python", "python3" -> setOf("-c")
+            "node", "nodejs" -> setOf("-e", "--eval", "-p", "--print")
+            "perl", "ruby" -> setOf("-e")
+            "php" -> setOf("-r")
+            else -> emptySet()
+        }
+        val inlineIndex = args.indexOfFirst { it in codeFlags }
+        val inlineCode = if (inlineIndex >= 0) args.getOrNull(inlineIndex + 1) else if (command == "awk") {
+            args.firstOrNull { !it.startsWith("-") }
+        } else null
+        if (inlineCode != null) {
+            val dangerous = DANGEROUS_INLINE_PATTERN.containsMatchIn(inlineCode)
+            if (privileged || dangerous) {
                 findings += DeviceSecurityFinding(
-                    ruleId = "NETWORK_COMMAND",
-                    title = "修改网络连接状态",
-                    detail = "cmd $service $rest 会改变 Wi-Fi/移动数据/网络策略，可能导致无法联网。",
+                    ruleId = if (privileged) "PRIVILEGED_INLINE_CODE" else "DANGEROUS_INLINE_CODE",
+                    title = if (privileged) "root/ADB 下执行内联代码" else "脚本内包含敏感系统操作",
+                    detail = "通过 $command 执行内联代码${if (dangerous) "，内容涉及系统/网络/分区等敏感操作" else "，运行前无法审计"}，可能绕过普通命令检查$identityNote。",
                     severity = DeviceSecuritySeverity.HIGH,
                 )
             }
-        } else if (service in setOf("location", "nfc", "bluetooth_manager")) {
+            return
+        }
+        if (privileged) {
+            val scriptFile = args.firstOrNull { !it.startsWith("-") && (it.contains('/') || it.endsWith(".py") || it.endsWith(".sh") || it.endsWith(".js") || it.endsWith(".pl")) }
+            if (scriptFile != null) {
+                findings += DeviceSecurityFinding(
+                    ruleId = "PRIVILEGED_SCRIPT",
+                    title = "root/ADB 下执行脚本文件",
+                    detail = "$command 执行脚本 $scriptFile，运行前无法审计脚本里的具体系统操作$identityNote。",
+                    severity = DeviceSecuritySeverity.HIGH,
+                )
+            }
+        }
+    }
+
+    private fun inspectRootManager(command: String, args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
+        val text = args.joinToString(" ").lowercase(Locale.ROOT)
+        val highRisk = when (command) {
+            "magisk" -> listOf("--remove-modules", "--install-module", "--stop", "--unlock-blocks", "--sqlite", "--daemon", "--denylist", "--clone", "--restorecon").any { text.contains(it) }
+            "ksud" -> listOf("module", "uninstall", "disable", "remove", "install", "boot", "init").any { text.contains(it) }
+            else -> text.contains("uninstall") || text.contains("module") || text.contains("remove")
+        }
+        if (highRisk) {
             findings += DeviceSecurityFinding(
-                ruleId = "DEVICE_SWITCH",
-                title = "修改系统开关",
-                detail = "cmd $service $rest 会改变系统开关状态。",
-                severity = DeviceSecuritySeverity.MEDIUM,
+                ruleId = "ROOT_MANAGER",
+                title = "改动 Magisk/KernelSU 模块或系统挂载",
+                detail = "$command $text 会安装/删除 root 模块、解锁块设备或改动 root 环境，错误操作可能导致无法开机$identityNote。",
+                severity = if (text.contains("--unlock-blocks") || text.contains("install-module")) DeviceSecuritySeverity.CRITICAL else DeviceSecuritySeverity.HIGH,
             )
         }
+    }
+
+    private fun inspectLocksettings(identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
+        findings += DeviceSecurityFinding(
+            ruleId = "LOCK_SCREEN",
+            title = "修改锁屏密码/锁定设置",
+            detail = "命令会修改锁屏密码、图案或认证策略，改错可能把用户锁在系统外$identityNote。",
+            severity = DeviceSecuritySeverity.HIGH,
+        )
+    }
+
+    private fun inspectSm(args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
+        val sub = args.firstOrNull { !it.startsWith("-") }?.lowercase(Locale.ROOT) ?: return
+        if (sub in setOf("format", "partition", "forget")) {
+            findings += DeviceSecurityFinding(
+                ruleId = "STORAGE_WIPE",
+                title = "格式化/清除存储设备",
+                detail = "sm $sub 会格式化或清除存储分区/已采纳的存储，数据通常无法恢复$identityNote。",
+                severity = DeviceSecuritySeverity.CRITICAL,
+            )
+        } else if (sub in setOf("unmount", "mount", "set-primary", "change-encryption-key")) {
+            findings += DeviceSecurityFinding(
+                ruleId = "STORAGE_CHANGE",
+                title = "修改存储挂载/加密状态",
+                detail = "sm $sub 会改变存储挂载或加密状态，可能导致应用数据暂时不可访问$identityNote。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
+    }
+
+    private fun inspectVdc(args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
+        val text = args.joinToString(" ").lowercase(Locale.ROOT)
+        if (text.contains("wipe") || text.contains("factory") || text.contains("reset")) {
+            findings += DeviceSecurityFinding(
+                ruleId = "FACTORY_RESET",
+                title = "调用 vdc 清空数据/恢复出厂",
+                detail = "vdc $text 可能擦除加密数据或整机数据$identityNote。",
+                severity = DeviceSecuritySeverity.CRITICAL,
+            )
+        } else if (text.contains("cryptfs") || text.contains("enablecrypto") || text.contains("mount")) {
+            findings += DeviceSecurityFinding(
+                ruleId = "STORAGE_CHANGE",
+                title = "修改设备加密/挂载状态",
+                detail = "vdc $text 会直接操作加密或挂载，错误参数可能导致数据无法读取$identityNote。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
+    }
+
+    private fun inspectKill(command: String, args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
+        val targets = args.filterNot { it.startsWith("-") }
+        if (targets.isEmpty()) return
+        val criticalTargets = setOf(
+            "1", "init", "zygote", "zygote64", "system_server", "netd", "surfaceflinger", "servicemanager",
+            "vold", "installd", "systemui", "com.android.systemui", "com.android.phone", "wificond",
+        )
+        val hit = targets.firstOrNull { target ->
+            val t = target.lowercase(Locale.ROOT)
+            t in criticalTargets || criticalTargets.any { t.contains(it) }
+        }
+        if (hit != null || args.any { it == "-1" }) {
+            findings += DeviceSecurityFinding(
+                ruleId = "CRITICAL_PROCESS_KILL",
+                title = "终止核心系统进程",
+                detail = "$command 目标是系统关键进程 ${hit ?: "全部进程"}$identityNote，会导致系统界面崩溃、断网或设备重启。",
+                severity = DeviceSecuritySeverity.HIGH,
+            )
+        }
+    }
+
+    private fun inspectSysctl(args: List<String>, identityNote: String, findings: MutableList<DeviceSecurityFinding>) {
+        val text = args.joinToString(" ").lowercase(Locale.ROOT)
+        val writing = args.any { it == "-w" || it == "--write" || it.contains('=') }
+        if (!writing) return
+        val network = text.contains("net.") || text.contains("ip_forward") || text.contains("route")
+        findings += DeviceSecurityFinding(
+            ruleId = if (network) "NETWORK_SYSCTL" else "SYSTEM_SYSCTL",
+            title = if (network) "修改内核网络参数" else "修改内核参数",
+            detail = "sysctl $text 会改写内核运行参数${if (network) "，可能导致断网或路由异常" else ""}$identityNote。",
+            severity = DeviceSecuritySeverity.HIGH,
+        )
     }
 
     private fun inspectNetworkCommand(
@@ -684,8 +976,13 @@ internal object DeviceSecurityGuard {
             "ifconfig" -> args.isEmpty() || args.all { it.startsWith("-") }
             "iptables", "ip6tables", "ebtables" -> args.any { it in setOf("-L", "--list", "-S", "--list-rules") } &&
                 args.none { it in setOf("-F", "-A", "-I", "-D", "-P", "-N", "-X", "--flush", "--append", "--delete") }
+            "iptables-restore", "ip6tables-restore" -> false
             "nft" -> args.firstOrNull()?.lowercase(Locale.ROOT) in setOf("list", "show")
             "tc" -> args.none { mutationVerb.containsMatchIn(it) }
+            "iw" -> args.none { it.lowercase(Locale.ROOT) in setOf("set", "add", "del", "delete", "connect", "disconnect", "interface", "join", "leave", "start", "stop") }
+            "iwconfig" -> args.none { it.lowercase(Locale.ROOT) in setOf("txpower", "essid", "mode", "channel", "key", "power", "commit") }
+            "wpa_cli" -> args.isEmpty() || args.any { it.lowercase(Locale.ROOT) in setOf("status", "list_networks", "scan_results", "ping", "signal_poll") }
+            "resolvconf" -> false
             else -> false
         }
         if (command == "ndc") {
@@ -701,9 +998,10 @@ internal object DeviceSecurityGuard {
         val mutating = when (command) {
             "ip" -> mutationVerb.containsMatchIn(text)
             "ifconfig" -> args.size >= 2 || text.contains("down") || text.contains("up")
-            "iptables", "ip6tables", "ebtables" -> true
+            "iptables", "ip6tables", "ebtables", "iptables-restore", "ip6tables-restore" -> true
             "nft" -> mutationVerb.containsMatchIn(text)
             "tc" -> mutationVerb.containsMatchIn(text)
+            "iw", "iwconfig", "wpa_cli", "resolvconf" -> true
             else -> true
         }
         if (mutating) {
@@ -812,7 +1110,10 @@ internal object DeviceSecurityGuard {
     // ---------------------------------------------------------------- tokenization / paths
 
     private fun scriptAfterC(args: List<String>): String? {
-        val index = args.indexOfFirst { it == "-c" || it == "--command" }
+        val index = args.indexOfFirst { token ->
+            token == "-c" || token == "--command" ||
+                (token.startsWith("-") && !token.startsWith("--") && token.length > 1 && token.contains('c'))
+        }
         return if (index >= 0) args.getOrNull(index + 1)?.takeIf { it.isNotBlank() } else null
     }
 
@@ -983,13 +1284,18 @@ internal object DeviceSecurityGuard {
         return lower == "/etc/hosts" || lower == "/system/etc/hosts" ||
             lower == "/etc/resolv.conf" || lower == "/system/etc/resolv.conf" ||
             lower.startsWith("/data/misc/net") || lower.startsWith("/data/misc/dns") ||
-            lower.startsWith("/data/misc/apexdata/com.android.resolv")
+            lower.startsWith("/data/misc/wifi") || lower.startsWith("/data/misc/ethernet") ||
+            lower.startsWith("/data/misc/dhcp") || lower.startsWith("/data/misc/apexdata/com.android.resolv") ||
+            lower.startsWith("/data/misc/apexdata/com.android.wifi") ||
+            lower.startsWith("/etc/ppp") || lower.startsWith("/system/etc/ppp")
     }
 
     private fun isCriticalDeletePath(path: String): Boolean {
         if (path.isBlank()) return false
         val lower = path.lowercase(Locale.ROOT)
-        if (lower == "/" || lower == "/*" || lower == "/system/*" || lower == "/data/*" || lower == "/sdcard/*" || lower == "/storage/emulated/0/*") return true
+        if (lower == "/" || lower == "/*" || lower == "/system/*" || lower == "/data/*" || lower == "/sdcard/*" ||
+            lower == "/storage/emulated/0/*" || lower == "~" || lower == "\$home" || lower == "\${home}"
+        ) return true
         return lower in CRITICAL_DELETE_PATHS || CRITICAL_DELETE_PREFIXES.any { lower == it || lower.startsWith("$it/") }
     }
 
@@ -1000,6 +1306,24 @@ internal object DeviceSecurityGuard {
         if (lower.startsWith("/sdcard") || lower.startsWith("/storage/emulated") || lower.startsWith("/mnt/sdcard")) return false
         return PROTECTED_SYSTEM_PREFIXES.any { lower == it || lower.startsWith("$it/") } ||
             lower.startsWith("/init") || lower.startsWith("/dev/block")
+    }
+
+    private fun isNetworkSettingKey(key: String): Boolean {
+        val k = key.lowercase(Locale.ROOT)
+        return k in CRITICAL_NETWORK_SETTING_KEYS ||
+            k.startsWith("private_dns") || k.startsWith("wifi_") || k.startsWith("mobile_data") ||
+            k.startsWith("network_") || k.startsWith("captive_portal") || k.startsWith("always_on_vpn") ||
+            k == "lockdown_vpn" || k.contains("dns") || k.contains("proxy")
+    }
+
+    private fun isHighRiskSettingKey(key: String): Boolean {
+        val k = key.lowercase(Locale.ROOT)
+        return k in HIGH_RISK_SETTING_KEYS ||
+            k.startsWith("lockscreen.") || k.startsWith("lock_screen") ||
+            k == "enabled_accessibility_services" || k == "accessibility_enabled" ||
+            k == "enabled_notification_listeners" || k == "default_input_method" ||
+            k == "enabled_input_methods" || k == "device_provisioned" ||
+            k == "user_setup_complete" || k == "setup_wizard_has_run"
     }
 
     private fun isCoreSystemPackage(pkg: String): Boolean {
@@ -1024,12 +1348,17 @@ internal object DeviceSecurityGuard {
     private val CRITICAL_DELETE_PREFIXES = listOf(
         "/system", "/vendor", "/product", "/system_ext", "/odm", "/boot", "/dev/block",
         "/data/system", "/data/misc", "/data/adb", "/data/property", "/data/security", "/data/app",
+        "/data/data/com.android.providers.settings", "/data/user_de/0/com.android.providers.settings",
         "/metadata", "/persist", "/mnt/vendor", "/mnt/product",
     )
     private val PROTECTED_SYSTEM_PREFIXES = listOf(
         "/system", "/vendor", "/product", "/system_ext", "/odm", "/odm_dlkm", "/vendor_dlkm", "/system_dlkm",
-        "/boot", "/etc", "/proc", "/sys", "/dev", "/root", "/init.rc", "/init",
-        "/data/system", "/data/misc", "/data/adb", "/data/property", "/data/security", "/data/app",
+        "/boot", "/etc", "/proc", "/sys", "/dev", "/root", "/init.rc", "/init", "/apex", "/linkerconfig",
+        "/data/system", "/data/misc", "/data/adb", "/data/property", "/data/security", "/data/app", "/data/vendor",
+        "/data/data/com.android.providers.settings", "/data/data/com.android.networkstack", "/data/data/com.android.systemui",
+        "/data/user/0/com.android.providers.settings", "/data/user/0/com.android.systemui",
+        "/data/user_de/0/com.android.providers.settings", "/data/user_de/0/com.android.networkstack",
+        "/data/user_de/0/com.android.systemui",
         "/metadata", "/persist", "/mnt/vendor", "/mnt/product",
     )
 
@@ -1038,10 +1367,15 @@ internal object DeviceSecurityGuard {
         "wifi_on", "mobile_data", "data_roaming", "network_preference", "preferred_network_mode",
         "global_http_proxy_host", "global_http_proxy_port", "global_http_proxy_exclusion_list",
         "global_proxy_pac_url", "http_proxy", "https_proxy", "always_on_vpn_app", "always_on_vpn_lockdown",
+        "lockdown_vpn", "captive_portal_mode", "captive_portal_http_url", "captive_portal_https_url",
+        "captive_portal_fallback_url", "captive_portal_user_agent", "network_avoid_bad_wifi",
     )
     private val HIGH_RISK_SETTING_KEYS = setOf(
         "adb_enabled", "adb_wifi_enabled", "development_settings_enabled", "verifier_verify_adb_installs",
         "stay_on_while_plugged_in", "zen_mode", "low_power", "location_mode", "wifi_scan_always_enabled",
+        "enabled_accessibility_services", "accessibility_enabled", "enabled_notification_listeners",
+        "default_input_method", "enabled_input_methods", "device_provisioned", "user_setup_complete",
+        "setup_wizard_has_run",
     )
 
     private val CORE_SYSTEM_PACKAGES = setOf(
@@ -1065,7 +1399,18 @@ internal object DeviceSecurityGuard {
     private val ENV_ASSIGNMENT = Regex("^[A-Za-z_][A-Za-z0-9_]*=.*")
     private val COMMAND_PREFIXES = setOf("sudo", "env", "nohup", "time", "nice", "command", "exec", "stdbuf", "timeout", "setsid")
     private val SHELL_COMMANDS = setOf("sh", "bash", "ash", "zsh", "dash", "mksh")
-    private val BLOCK_DEVICE_COMMANDS = setOf("mke2fs", "wipefs", "fdisk", "parted", "sgdisk", "gdisk", "mkdosfs", "mkntfs", "format")
+    private val BLOCK_DEVICE_COMMANDS = setOf(
+        "mke2fs", "wipefs", "fdisk", "parted", "sgdisk", "gdisk", "mkdosfs", "mkntfs", "format",
+        "tune2fs", "resize2fs", "mkswap", "cryptsetup",
+    )
+    private val INTERPRETERS = setOf("python", "python3", "perl", "ruby", "node", "nodejs", "php", "lua", "awk", "tclsh")
+    private val bootModePattern = Regex("""\b(bootloader|recovery|edl|download|fastboot|sideload|wipe)\b""")
     private val mutationVerb = Regex("""\b(add|del|delete|change|replace|flush|set|down|up|append|insert|new|destroy)\b""")
     private val networkMutationPattern = Regex("""\b(enable|disable|set-|add-|remove-|forget-|connect|disconnect|start|stop|reconnect|reset|set\b|put\b|delete\b|airplane)\b""")
+    private val INVISIBLE_UNICODE = Regex("""[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]""")
+    private val DANGEROUS_ENV_ASSIGNMENT = Regex("""\b(LD_PRELOAD|LD_LIBRARY_PATH|IFS|BASH_ENV|ENV|SHELLOPTS|PROMPT_COMMAND|GIT_SSH_COMMAND)\s*=""", RegexOption.IGNORE_CASE)
+    private val DANGEROUS_INLINE_PATTERN = Regex(
+        """(settings\s+(put|delete|reset)|private_dns|/etc/hosts|resolv\.conf|iptables|ip6tables|\bndc\s|setprop|resetprop|\bmount\s|/system|/vendor|/boot|/dev/block|rm\s+-[a-z]*[rf]|pm\s+(disable|uninstall|clear)|locksettings|magisk|cmd\s+(wifi|connectivity|package|activity|overlay|lock_settings)|dd\s+of=/dev|sysctl|reboot)""",
+        RegexOption.IGNORE_CASE,
+    )
 }

@@ -128,6 +128,14 @@ internal fun DeviceSecuritySettingsScreen(onBack: () -> Unit) {
                         R.string.device_security_rule_privilege_title,
                         R.string.device_security_rule_privilege_desc,
                     )
+                    SecureRuleRow(
+                        R.string.device_security_rule_lock_title,
+                        R.string.device_security_rule_lock_desc,
+                    )
+                    SecureRuleRow(
+                        R.string.device_security_rule_storage_title,
+                        R.string.device_security_rule_storage_desc,
+                    )
                 }
             }
         }
