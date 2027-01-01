@@ -31,6 +31,11 @@ jobs:
       - name: Scan npm for eta-plugin and eta-skill packages
         run: python3 source/tools/market/scan_npm.py --repo-dir market
 
+      - name: Scan GitHub for Eta plugins and Skills
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 source/tools/market/scan_github.py --repo-dir market
+
       - name: Commit and push market changes
         working-directory: market
         run: |
