@@ -551,14 +551,6 @@ internal fun LinuxEnvironmentScreen(
                 }
             }
         }
-        item(key = "package-history-card") {
-            val records = remember(selectedDistribution, backend, busyTarget, resultMessage) {
-                LinuxPackageInstallLog.recent(
-                    LinuxEnvironmentPaths.rootfsDir(appContext, selectedDistribution, backend),
-                )
-            }
-            LinuxPackageHistorySection(records)
-        }
         item(key = "files-title") {
             SmallTitle(stringResource(R.string.linux_environment_files))
         }
