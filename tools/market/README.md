@@ -6,6 +6,8 @@
 - Skill：要求包内有 `SKILL.md`，限制文件数量和总大小，将文件同步到 `skills/community/<slug>/` 并生成逐文件 SHA-256 条目。
 - 结果直接写入 `market` 分支的 `samples/plugins/registry.json` 和 `skills/index.json`；不需要服务器或 PR。
 
+`scan_github.py` 通过 GitHub Search API 发现仓库（topics / 名称 / 描述 / README，含 `ETA X`、`ETA AI` 及大小写、空格、`-`、`_`、`.`、`/` 变体），读取 Release `.etap` 或仓库内 `.etap` / `SKILL.md`，每次扫描都更新版本号与摘要。需要 `GITHUB_TOKEN`（Actions 内置的 `github.token` 即可，读取公开仓库不需要用户登录）。
+
 本地试运行：
 
 ```bash

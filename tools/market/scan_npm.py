@@ -26,17 +26,25 @@ from pathlib import Path
 NPM_REGISTRY = "https://registry.npmmirror.com"
 NPM_FALLBACK = "https://registry.npmjs.org"
 AUTO_PUBLISHER = "Eta npm 社区"
-PLUGIN_KEYWORDS = {"eta-plugin", "eta-plugins", "eta_plugin", "eta-etap", "etap"}
-SKILL_KEYWORDS = {"eta-skill", "eta-skills", "eta_skill", "eta-skill-package"}
+ETA_KEYWORDS = {"eta-x", "eta-ai", "eta_ai", "etax", "etaai", "eta_x"}
+PLUGIN_KEYWORDS = {"eta-plugin", "eta-plugins", "eta_plugin", "eta-etap", "etap"} | ETA_KEYWORDS
+SKILL_KEYWORDS = {"eta-skill", "eta-skills", "eta_skill", "eta-skill-package"} | ETA_KEYWORDS
 PLUGIN_QUERIES = [
     "keywords:eta-plugin", "keywords:eta-plugins", "keywords:eta-etap", "keywords:etap",
+    "keywords:eta-x", "keywords:eta-ai", "keywords:etax", "keywords:etaai",
     "eta-plugin", "eta plugin", "eta 插件", "eta插件", "etap plugin", "etap 插件",
+    "eta x", "eta-x", "eta_x", "etax", "eta ai", "eta-ai", "eta_ai", "etaai",
 ]
 SKILL_QUERIES = [
     "keywords:eta-skill", "keywords:eta-skills", "keywords:eta-skill-package",
+    "keywords:eta-x", "keywords:eta-ai", "keywords:etax", "keywords:etaai",
     "eta-skill", "eta skill", "eta 技能", "eta技能",
+    "eta x", "eta-x", "eta_x", "etax", "eta ai", "eta-ai", "eta_ai", "etaai",
 ]
-ETA_SIGNAL = re.compile(r"(?<![a-z0-9])(eta|etap|eta-plugin|eta-skill)(?![a-z0-9])", re.IGNORECASE)
+ETA_SIGNAL = re.compile(
+    r"(?<![a-z0-9])(?:etax|etaai|etap|eta-plugin|eta-skill|eta[\s._\-/·]*(?:x|ai))(?:[\s._\-]*(?:plugin|skill))?(?![a-z0-9])",
+    re.IGNORECASE,
+)
 MAX_TARBALL = 32 * 1024 * 1024
 MAX_ETAP = 32 * 1024 * 1024
 MAX_EXPANDED = 64 * 1024 * 1024
@@ -367,10 +375,11 @@ def clean_skill_files(files: dict[str, bytes]) -> dict[str, bytes]:
 
 def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[dict]:
     existing_items: list[dict] = [item for item in existing_doc.get("items", []) if isinstance(item, dict)]
-    official_items = [item for item in existing_items if not str(item.get("id", "")).startswith("community/")]
-    old_community = {str(item.get("id")): item for item in existing_items if str(item.get("id", "")).startswith("community/")}
+    item_prefix = "npm-community/"
+    official_items = [item for item in existing_items if not str(item.get("id", "")).startswith(item_prefix)]
+    old_community = {str(item.get("id")): item for item in existing_items if str(item.get("id", "")).startswith(item_prefix)}
     scenarios = [str(item) for item in existing_doc.get("scenarios", []) if isinstance(item, str)]
-    community_root = repo_dir / "skills" / "community"
+    community_root = repo_dir / "skills" / "npm-community"
     if community_root.exists():
         shutil.rmtree(community_root)
     community_root.mkdir(parents=True, exist_ok=True)
@@ -424,9 +433,10 @@ def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[di
             author = str(info["meta"].get("author") or package_json.get("author") or "community").strip()
             if isinstance(package_json.get("author"), dict):
                 author = str(package_json["author"].get("name") or "community").strip()
-            item_id = f"community/{slug}"
+            item_id = f"npm-community/{slug}"
             item = {
                 "id": item_id,
+                "version": version,
                 "author": author or "community",
                 "slug": slug,
                 "name": info["name"] or slug,
@@ -435,7 +445,7 @@ def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[di
                 "description": info["description"][:500],
                 "tags": tags,
                 "language": language or "zh-CN",
-                "path": f"skills/community/{slug}",
+                "path": f"skills/npm-community/{slug}",
                 "size": total_size,
                 "files": file_rows,
                 "updated_at": now,
@@ -481,7 +491,7 @@ def main() -> int:
         document["count"] = len(items)
         sources = document.get("sources") if isinstance(document.get("sources"), list) else []
         sources = [s for s in sources if not (isinstance(s, dict) and s.get("id") == "npm-community")]
-        sources.append({"id": "npm-community", "repository": "npm", "count": len([i for i in items if str(i.get("id", "")).startswith("community/")]), "license": "各包自带许可证"})
+        sources.append({"id": "npm-community", "repository": "npm", "count": len([i for i in items if str(i.get("id", "")).startswith("npm-community/")]), "license": "各包自带许可证"})
         document["sources"] = sources
         skills_index_path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         log(f"skills index updated: {len(items)} total")

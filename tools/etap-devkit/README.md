@@ -36,7 +36,9 @@ python3 tools/etap-devkit/publish.py skill ./my-skill \
 
 - `keywords` 包含 `eta-skill`、`eta-skills`、`eta-skill-package`；
 - `package.json` 带 `etaSkill` 对象，或 `eta.skill` 字段；
-- 包名以 `eta-skill-` 开头、或在名称/描述/README 说明中出现独立的 `Eta` / `eta skill` / `eta 技能` 字样，并且包内有 `SKILL.md`。
+- 包名以 `eta-skill-` 开头、或在名称/描述/README 说明中出现 `Eta` / `eta skill` / `eta 技能` / `ETA X` / `ETA AI` 及其分隔符变体，并且包内有 `SKILL.md`。
+
+GitHub 仓库带 `eta-skill` / `eta-ai` / `eta-x` 等 topic，或名称/描述中出现 `eta skill`、`eta 技能`、`eta-plugin`、`ETA X`、`ETA AI` 等 Eta 专属信号时，会读取仓库中的 `SKILL.md` 目录；纯 ETAP 电气工程软件仓库不会被误收。
 
 扫描器会把文件复制到 `market` 分支的 `skills/community/<slug>/`，并在 `skills/index.json` 中生成逐文件 SHA-256 条目。
 
