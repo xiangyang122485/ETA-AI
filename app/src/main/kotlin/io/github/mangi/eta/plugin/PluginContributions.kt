@@ -633,15 +633,22 @@ internal interface ContextSourceBinding {
 }
 
 /**
- * Eta 系统提示词的可覆盖分段 id。
+ * Eta 系统提示词的可覆盖分段 id（对齐 DSH 的命名系统段思路）。
  * V8/ETAP 插件在 Agent 预设里用 promptOverrides 声明要替换哪一段，也可以多段，
  * 或用 systemPrompt / promptOverrides["all"] 完整覆盖系统提示词。
+ * persona_prefix/persona_suffix 对应 DSH 的 deployment:persona-prefix/suffix：默认只覆盖人设段，
+ * 不动 core、safety、tool_usage、screen、environment 与各工具段；core 只含身份与通用行为，不含工具使用说明。
  * 这里只定义运行时段名，不保存提示词正文；内置正文始终留在宿主代码中，插件停用后自动恢复。
  */
 object AgentPromptSegmentIds {
     const val ALL = "all"
     const val PLATFORM = "platform"
+    const val PERSONA_PREFIX = "persona_prefix"
+    const val PERSONA_SUFFIX = "persona_suffix"
     const val CORE = "core"
+    const val SAFETY = "safety"
+    const val TOOL_USAGE = "tool_usage"
+    const val SCREEN = "screen"
     const val ENVIRONMENT = "environment"
     const val IDENTITY = "identity"
     const val TERMINAL = "terminal"
@@ -659,7 +666,8 @@ object AgentPromptSegmentIds {
     const val EXTRA = "extra"
 
     val canonicalIds: Set<String> = setOf(
-        ALL, PLATFORM, CORE, ENVIRONMENT, IDENTITY, TERMINAL, WEB_SEARCH, BROWSER, SUBAGENT,
+        ALL, PLATFORM, PERSONA_PREFIX, PERSONA_SUFFIX, CORE, SAFETY, TOOL_USAGE, SCREEN,
+        ENVIRONMENT, IDENTITY, TERMINAL, WEB_SEARCH, BROWSER, SUBAGENT,
         ROLEPLAY, MEMORY, KNOWLEDGE, SKILLS, EVOLUTION, RICH_MEDIA, MCP, USER_INSTRUCTIONS, EXTRA,
     )
 
@@ -673,6 +681,21 @@ object AgentPromptSegmentIds {
         "core_body" to CORE,
         "rules" to CORE,
         "base" to CORE,
+        "deployment_persona_prefix" to PERSONA_PREFIX,
+        "deployment_persona_suffix" to PERSONA_SUFFIX,
+        "persona_prefix" to PERSONA_PREFIX,
+        "persona_suffix" to PERSONA_SUFFIX,
+        "hard_boundary" to SAFETY,
+        "hardboundary" to SAFETY,
+        "security_boundary" to SAFETY,
+        "boundary" to SAFETY,
+        "tool_rules" to TOOL_USAGE,
+        "tool_calling" to TOOL_USAGE,
+        "tool_guidance" to TOOL_USAGE,
+        "tools" to TOOL_USAGE,
+        "screen_rules" to SCREEN,
+        "gui" to SCREEN,
+        "device_ui" to SCREEN,
         "run_environment" to ENVIRONMENT,
         "env" to ENVIRONMENT,
         "names" to IDENTITY,
@@ -697,7 +720,7 @@ object AgentPromptSegmentIds {
     )
 
     fun canonical(raw: String): String? {
-        val normalized = raw.trim().lowercase().replace('-', '_')
+        val normalized = raw.trim().lowercase().replace('-', '_').replace(':', '_')
         if (normalized in canonicalIds) return normalized
         return aliases[normalized]
     }

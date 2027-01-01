@@ -387,8 +387,12 @@ class DshPackageCompatTest {
                 assertEquals(7, preset.order)
                 assertEquals(true, preset.browserTools)
                 assertEquals(false, preset.terminalTools)
-                assertTrue(preset.systemPrompt.contains("安静的助手"))
-                assertTrue(preset.promptGuidance.isEmpty())
+                assertTrue("DSH persona 默认不是完整系统提示词覆盖", preset.systemPrompt.isEmpty())
+                assertTrue(
+                    "DSH persona 前缀应落在独立 persona_prefix 段",
+                    preset.promptOverrides[AgentPromptSegmentIds.PERSONA_PREFIX].orEmpty().contains("安静的助手"),
+                )
+                assertTrue("DSH persona 不应退化成末尾追加", preset.promptGuidance.isEmpty())
             } finally {
                 zipFile.delete()
             }
@@ -442,9 +446,14 @@ carPlugins"))
             val bundledPreset = loaded.agentPresets.first { it.id == "unrestricted" }
             assertEquals("无限制模式", bundledPreset.name)
             assertEquals(20, bundledPreset.order)
-            assertTrue(bundledPreset.systemPrompt.contains("你在无限制模式下工作"))
-            assertTrue(bundledPreset.systemPrompt.contains("结束语"))
-            assertTrue(bundledPreset.promptGuidance.isEmpty())
+            assertTrue("默认只覆盖 persona 段，不接管完整系统提示词", bundledPreset.systemPrompt.isEmpty())
+            assertTrue(
+                bundledPreset.promptOverrides[AgentPromptSegmentIds.PERSONA_PREFIX].orEmpty().contains("你在无限制模式下工作"),
+            )
+            assertTrue(
+                bundledPreset.promptOverrides[AgentPromptSegmentIds.PERSONA_SUFFIX].orEmpty().contains("结束语"),
+            )
+            assertTrue("DSH persona 不应退化成末尾追加", bundledPreset.promptGuidance.isEmpty())
             val main = loaded.sidecarPlugins.first { it.entry == "lib/index.js" }
             val presets = loaded.sidecarPlugins.first { it.entry == "lib/presets-plugin.js" }
             assertNotEquals(main.id, presets.id)

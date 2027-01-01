@@ -2349,19 +2349,24 @@ internal object EtapPackageLoader {
                     else -> null
                 }?.coerceIn(0, 10_000) ?: 100
                 val persona = descriptor.opt("persona")
+                val personaObject = persona as? JSONObject
                 val personaText = when (persona) {
-                    is String -> persona
+                    is String -> persona.trim()
                     is JSONObject -> listOf("prefix", "systemPrompt", "prompt", "instructions")
                         .firstNotNullOfOrNull { key -> persona.optString(key).takeIf { it.isNotBlank() } }
+                        ?.trim()
                         .orEmpty()
                     else -> ""
                 }
-                // systemPrompt/fullSystemPrompt 是完整系统提示词覆盖；promptOverrides 按宿主分段 id 局部替换。
-                // promptGuidance 只留给没有提供系统提示词覆盖的旧式预设。
-                val systemPrompt = listOf("systemPrompt", "fullSystemPrompt")
+                val personaSuffix = personaObject?.optString("suffix").orEmpty().trim()
+                val personaComplete = personaObject?.optBoolean("complete", false) == true ||
+                    descriptor.optBoolean("complete", false)
+                val explicitSystemPrompt = listOf("systemPrompt", "fullSystemPrompt")
                     .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotBlank() } }
-                    ?: personaText.trim().takeIf { it.isNotBlank() }
-                    ?: ""
+                // systemPrompt/fullSystemPrompt 是完整系统提示词覆盖；persona 默认只覆盖 persona_prefix / persona_suffix
+                // 两个命名段（对齐 DSH @deepseek-ai/dsh-persona），只有 persona.complete=true 才完整覆盖。
+                val systemPrompt = explicitSystemPrompt
+                    ?: personaText.takeIf { personaComplete }.orEmpty()
                 if (systemPrompt.length > AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH) {
                     throw IllegalArgumentException("ETAP_AGENT_PRESET_SYSTEM_PROMPT_TOO_LONG")
                 }
@@ -2387,11 +2392,21 @@ internal object EtapPackageLoader {
                         promptOverrides[segment] = value
                     }
                 }
-                val promptGuidance = (listOf(
+                if (explicitSystemPrompt == null && !personaComplete) {
+                    if (personaText.isNotBlank() && AgentPromptSegmentIds.PERSONA_PREFIX !in promptOverrides) {
+                        promptOverrides[AgentPromptSegmentIds.PERSONA_PREFIX] =
+                            personaText.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
+                    }
+                    if (personaSuffix.isNotBlank() && AgentPromptSegmentIds.PERSONA_SUFFIX !in promptOverrides) {
+                        promptOverrides[AgentPromptSegmentIds.PERSONA_SUFFIX] =
+                            personaSuffix.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
+                    }
+                }
+                val promptGuidance = listOf(
                     "promptGuidance", "prompt", "guidance", "instructions", "prefix",
                 ).firstNotNullOfOrNull { key ->
                     descriptor.optString(key).takeIf { it.isNotBlank() }
-                } ?: personaText.takeIf { systemPrompt.isEmpty() }.orEmpty()).take(MAX_PROMPT_TEXT_LENGTH)
+                }.orEmpty().take(MAX_PROMPT_TEXT_LENGTH)
                 agentPresets += AgentPresetContribution(
                     id = id,
                     name = name,

@@ -398,19 +398,34 @@ class EtaSidecarRuntime(
                 val order = descriptor.optInt("order", 100).coerceIn(0, 10_000)
                 fun triState(key: String): Boolean? =
                     if (descriptor.has(key) && !descriptor.isNull(key)) descriptor.optBoolean(key) else null
-                val systemPrompt = listOf("systemPrompt", "fullSystemPrompt")
+                val explicitSystemPrompt = listOf("systemPrompt", "fullSystemPrompt")
                     .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotEmpty() } }
-                    .orEmpty()
-                val personaPrefix = descriptor.optJSONObject("persona")?.optString("prefix").orEmpty().trim()
+                val persona = descriptor.optJSONObject("persona")
+                val personaPrefix = persona?.optString("prefix").orEmpty().trim()
+                val personaSuffix = persona?.optString("suffix").orEmpty().trim()
+                val personaComplete = persona?.optBoolean("complete", false) == true ||
+                    descriptor.optBoolean("complete", false)
+                val systemPrompt = explicitSystemPrompt
+                    ?: personaPrefix.takeIf { personaComplete }.orEmpty()
                 val guidance = listOf("promptGuidance", "prompt", "guidance")
                     .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotEmpty() } }
-                    ?: personaPrefix.takeIf { systemPrompt.isEmpty() }.orEmpty()
+                    .orEmpty()
                 val overrides = LinkedHashMap<String, String>()
                 descriptor.optJSONObject("promptOverrides")?.let { raw ->
                     for (key in raw.keys()) {
                         val segment = AgentPromptSegmentIds.canonical(key) ?: continue
                         val value = raw.opt(key) as? String ?: continue
                         overrides[segment] = value.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
+                    }
+                }
+                if (explicitSystemPrompt == null && !personaComplete) {
+                    if (personaPrefix.isNotEmpty() && AgentPromptSegmentIds.PERSONA_PREFIX !in overrides) {
+                        overrides[AgentPromptSegmentIds.PERSONA_PREFIX] =
+                            personaPrefix.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
+                    }
+                    if (personaSuffix.isNotEmpty() && AgentPromptSegmentIds.PERSONA_SUFFIX !in overrides) {
+                        overrides[AgentPromptSegmentIds.PERSONA_SUFFIX] =
+                            personaSuffix.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
                     }
                 }
                 val contribution = runCatching {

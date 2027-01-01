@@ -763,13 +763,12 @@ internal object DshPackageCompat {
                 .put("description", description)
                 .put("order", order)
             val lines = agentYaml?.lines().orEmpty()
-            // DSH 预设的 persona 全文就是该 Agent 的完整系统提示词：写入 systemPrompt 完整覆盖，
-            // 不再作为 promptGuidance 追加到 Eta 内置提示词末尾。
-            val persona = listOf(
-                extractDshPersonaField(lines, "prefix").trim(),
-                extractDshPersonaField(lines, "suffix").trim(),
-            ).filter { it.isNotEmpty() }.joinToString("\n").trim()
-            if (persona.isNotEmpty()) preset.put("systemPrompt", persona.take(MAX_SYSTEM_PROMPT_CHARS))
+            // 对齐 DSH：@deepseek-ai/dsh-persona 默认只覆盖 deployment:persona-prefix / suffix 两个同名段，
+            // 不替换核心规则、运行环境、安全边界与工具使用说明；只有显式 complete: true 才成为完整系统提示词。
+            val personaPrefix = extractDshPersonaField(lines, "prefix").trim()
+            val personaSuffix = extractDshPersonaField(lines, "suffix").trim()
+            val personaComplete = extractDshPersonaComplete(lines)
+            applyDshPersona(preset, personaPrefix, personaSuffix, personaComplete)
             if (!agentYaml.isNullOrBlank()) {
                 val lower = agentYaml.lowercase()
                 val hasRows = Regex("(?m)^\\s*-\\s+(id|name|type):\\s*\\S").containsMatchIn(agentYaml)
@@ -828,15 +827,17 @@ internal object DshPackageCompat {
             .put("name", name)
             .put("description", description)
             .put("order", order)
-        val fullPrompt = listOf(
+        val explicitFullPrompt = listOf(
             scalars["systemPrompt"].orEmpty().trim(),
             scalars["fullSystemPrompt"].orEmpty().trim(),
             scalars["prompt"].orEmpty().trim(),
-            scalars["promptGuidance"].orEmpty().trim(),
-            prefix.trim(),
-            suffix.trim(),
-        ).firstOrNull { it.isNotEmpty() }.orEmpty()
-        if (fullPrompt.isNotEmpty()) result.put("systemPrompt", fullPrompt.take(MAX_SYSTEM_PROMPT_CHARS))
+        ).firstOrNull { it.isNotEmpty() }
+        val personaComplete = scalars["complete"]?.equals("true", ignoreCase = true) == true ||
+            extractDshPersonaComplete(nonEmpty)
+        applyDshPersona(result, prefix, suffix, personaComplete, explicitFullPrompt)
+        scalars["promptGuidance"]?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            result.put("promptGuidance", it.take(16_000))
+        }
         if (hasPluginsList) {
             val lower = joined.lowercase()
             result.put("terminalTools", Regex("dsh-tool-(shell|bash|terminal)|dsh-bash\\b|dsh-terminal\\b|dsh-tool-exec").containsMatchIn(lower))
@@ -862,19 +863,60 @@ internal object DshPackageCompat {
         val order = config.optInt("order", 100 + index).coerceIn(0, 10_000)
         val result = JSONObject().put("id", safeId).put("name", name)
             .put("description", description).put("order", order)
-        val guidance = listOf(
+        val explicitFullPrompt = listOf(
             config.optString("systemPrompt").trim(),
             config.optString("fullSystemPrompt").trim(),
             config.optString("prompt").trim(),
-            config.optString("promptGuidance").trim(),
-        ).firstOrNull { it.isNotEmpty() }.orEmpty()
-        if (guidance.isNotEmpty()) result.put("systemPrompt", guidance.take(MAX_SYSTEM_PROMPT_CHARS))
+        ).firstOrNull { it.isNotEmpty() }
+        val persona = config.optJSONObject("persona")
+        val prefix = (persona?.optString("prefix") ?: config.optString("prefix")).trim()
+        val suffix = (persona?.optString("suffix") ?: config.optString("suffix")).trim()
+        val personaComplete = persona?.optBoolean("complete", false) == true || config.optBoolean("complete", false)
+        applyDshPersona(result, prefix, suffix, personaComplete, explicitFullPrompt)
+        config.optString("promptGuidance").trim().takeIf { it.isNotEmpty() }?.let {
+            result.put("promptGuidance", it.take(16_000))
+        }
         listOf("terminalTools", "browserTools", "deviceDirectTools", "deviceSensitiveReadTools",
             "deviceSensitiveActionTools", "subagentTools").forEach { key ->
             if (config.has(key) && !config.isNull(key)) result.put(key, config.optBoolean(key))
         }
         return result
     }
+
+    /**
+     * DSH 语义：persona 插件注册的是 deployment:persona-prefix / deployment:persona-suffix 两个命名段。
+     * 默认写入 promptOverrides，仅覆盖这两个段；显式 complete: true 才完整覆盖系统提示词。
+     */
+    private fun applyDshPersona(
+        preset: JSONObject,
+        prefix: String,
+        suffix: String,
+        complete: Boolean,
+        explicitFullPrompt: String? = null,
+    ) {
+        val full = explicitFullPrompt?.trim()?.takeIf { it.isNotEmpty() }
+        if (full != null) {
+            preset.put("systemPrompt", full.take(MAX_SYSTEM_PROMPT_CHARS))
+            return
+        }
+        if (complete) {
+            prefix.trim().takeIf { it.isNotEmpty() }?.let {
+                preset.put("systemPrompt", it.take(MAX_SYSTEM_PROMPT_CHARS))
+            }
+            return
+        }
+        val overrides = preset.optJSONObject("promptOverrides") ?: JSONObject()
+        prefix.trim().takeIf { it.isNotEmpty() }?.let {
+            overrides.put(AgentPromptSegmentIds.PERSONA_PREFIX, it.take(MAX_SYSTEM_PROMPT_CHARS))
+        }
+        suffix.trim().takeIf { it.isNotEmpty() }?.let {
+            overrides.put(AgentPromptSegmentIds.PERSONA_SUFFIX, it.take(MAX_SYSTEM_PROMPT_CHARS))
+        }
+        if (overrides.length() > 0) preset.put("promptOverrides", overrides)
+    }
+
+    private fun extractDshPersonaComplete(lines: List<String>): Boolean =
+        Regex("(?im)^\\s*complete:\\s*true\\b").containsMatchIn(lines.joinToString("\n"))
 
     private fun extractDshPersonaField(lines: List<String>, field: String): String {
         var inline: String? = null
