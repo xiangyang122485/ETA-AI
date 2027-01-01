@@ -121,5 +121,5 @@ internal object EtapPackageLoader {
     ): List<ConnectorCatalogContribution> = EtapPackageParser.parseConnectorCatalogEntries(entriesJson, maxEntries)
 
     internal fun buildSidecarToolScript(pluginId: String, tool: String): String =
-        EtapPackageSupport.buildSidecarToolScript(pluginId, tool)
+        buildSidecarToolScript(pluginId, tool)
 }

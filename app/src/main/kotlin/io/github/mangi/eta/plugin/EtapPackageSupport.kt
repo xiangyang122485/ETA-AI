@@ -29,9 +29,14 @@ import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_AGENT_PRESETS
+import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_EXPANDED_BYTES
+import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_JSON_DEPTH
+import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_PROMPT_TEXT_LENGTH
+import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_THEME_ASSET_BYTES
+import io.github.mangi.eta.plugin.EtapPackageLoader.MAX_THEME_ASSET_DIMENSION
 
 
-internal object EtapPackageSupport {
     internal const val MANIFEST_ENTRY = "manifest.json"
     internal val SCRIPT_PATH = Regex("^(tools|hooks|events)/[a-zA-Z0-9._-]{1,80}\\.js$")
     internal val PROVIDER_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
@@ -350,4 +355,3 @@ internal fun String.isPublicRuntimeHost(): Boolean {
 }
 
 internal val RUNTIME_PRIVATE_172 = Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.")
-}
