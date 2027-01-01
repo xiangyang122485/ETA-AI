@@ -42,6 +42,12 @@
       "commit": "49f948faa9258a0c61caceaf225e179651397431",
       "license": "各包内 LICENSE 文件",
       "count": 25
+    },
+    {
+      "id": "npm-community",
+      "repository": "npm",
+      "count": 0,
+      "license": "各包自带许可证"
     }
   ],
   "items": [
