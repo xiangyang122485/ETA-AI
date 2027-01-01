@@ -1131,8 +1131,21 @@ internal object EtaKernel {
             if (!source.isSidecarPluginOwnerActive(preset.ownerId)) return@mapNotNull null
             preset.ownerId to preset.contribution
         }
-        return static + dynamic
+        val merged = LinkedHashMap<Pair<String, String>, Pair<String, AgentPresetContribution>>()
+        for ((ownerId, preset) in static + dynamic) {
+            val key = ownerId to preset.id
+            val previous = merged[key]
+            if (previous == null || agentPresetRichness(preset) > agentPresetRichness(previous.second)) {
+                merged[key] = ownerId to preset
+            }
+        }
+        return merged.values.toList()
     }
+
+    private fun agentPresetRichness(preset: AgentPresetContribution): Int =
+        (if (preset.systemPrompt.isNotBlank()) 1000 else 0) +
+            preset.promptOverrides.size * 100 +
+            (if (preset.promptGuidance.isNotBlank()) 10 else 0)
 
     fun themeContributions(source: PluginHost? = host): List<Pair<String, EtapThemeContribution>> =
         source?.activeExtensionsWithOwner(ExtensionPoints.THEMES).orEmpty()

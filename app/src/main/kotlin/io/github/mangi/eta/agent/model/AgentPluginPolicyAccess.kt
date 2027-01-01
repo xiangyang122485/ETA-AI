@@ -29,6 +29,8 @@ internal object AgentPluginPolicyAccess {
         val pluginId: String,
         val name: String,
         val text: String,
+        val order: Int = 0,
+        val complete: Boolean = false,
     )
 
     internal class PolicySnapshot<T : Any> internal constructor(
@@ -227,6 +229,8 @@ internal object AgentPluginPolicyAccess {
                     pluginId = section.pluginId,
                     name = section.name,
                     text = section.text,
+                    order = section.order,
+                    complete = section.complete,
                 )
             }
         }

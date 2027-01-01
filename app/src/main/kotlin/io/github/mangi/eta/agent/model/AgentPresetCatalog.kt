@@ -56,6 +56,7 @@ object AgentPresetCatalog {
     ): List<AgentPresetProfile> =
         contributions.map { (ownerId, preset) -> profile(ownerId, preset) }
             .sortedWith(compareBy<AgentPresetProfile> { it.order }.thenBy { it.id })
+            .distinctBy { it.id }
 
     /** 当前启用插件（含内置插件）贡献的全部预设，宿主不再内置任何写死的预设列表。 */
     fun all(): List<AgentPresetProfile> =

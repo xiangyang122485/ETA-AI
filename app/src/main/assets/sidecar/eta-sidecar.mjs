@@ -3941,6 +3941,31 @@ const cloneAgentPresetJson = (value) => {
   const agentPresetState = { legacyEnabled: false };
   const agentPresetAvailability = (entry) => entry && entry.availability === 'legacy' ? 'legacy'
     : entry && entry.availability === 'hidden' ? 'hidden' : 'visible';
+  function dshPersonaFromPreset(row) {
+    const found = [];
+    const visit = (value) => {
+      if (Array.isArray(value)) { value.forEach(visit); return; }
+      if (!value || typeof value !== 'object') return;
+      const name = String(value.name || value.id || value.package || '');
+      if (/(^|[/@])dsh-persona(?:$|[\/@])/.test(name)) {
+        const cfg = value.config && typeof value.config === 'object' ? value.config : value;
+        if (cfg && (typeof cfg.prefix === 'string' || typeof cfg.suffix === 'string' || cfg.complete === true)) found.push(cfg);
+      }
+      for (const key of ['plugins', 'children', 'rows']) {
+        if (Array.isArray(value[key])) visit(value[key]);
+      }
+    };
+    visit(row && row.plugins);
+    if (!found.length) return null;
+    const merged = {};
+    for (const cfg of found) {
+      if (typeof cfg.prefix === 'string') merged.prefix = cfg.prefix;
+      if (typeof cfg.suffix === 'string') merged.suffix = cfg.suffix;
+      if (cfg.complete === true) merged.complete = true;
+    }
+    return Object.keys(merged).length ? merged : null;
+  }
+
   const agentPresetsService = {
     list() {
       return Array.from(agentPresetStore.values())
@@ -4025,7 +4050,12 @@ const cloneAgentPresetJson = (value) => {
         .filter((row) => agentPresetAvailability(row) !== 'hidden')
         .map((row) => {
           const { plugins: _plugins, availability: _availability, ...published } = row;
-          return { ...published, isDefault: row.id === defaultId };
+          const persona = dshPersonaFromPreset(row);
+          return {
+            ...published,
+            ...(persona && !published.persona ? { persona } : {}),
+            isDefault: row.id === defaultId,
+          };
         });
     },
     /** 与最新 DSH 一致：返回 { presets, legacyIds?, legacyEnabled?, unavailable? } 名单对象。 */
@@ -8109,8 +8139,9 @@ async function instantiateCordisPlugin(meta, mod, serviceValues, eventBus) {
           const entry = {
             name: typeof section.name === 'string' ? section.name.slice(0, 80) : node.meta.name || meta.id,
             order: Number.isFinite(Number(section.order)) ? Number(section.order) : 0,
-            text: resolvedText.slice(0, 8000),
+            text: resolvedText.slice(0, 32000),
             textFn,
+            complete: section.complete === true,
           };
           promptSections.push(entry);
           let active = true;

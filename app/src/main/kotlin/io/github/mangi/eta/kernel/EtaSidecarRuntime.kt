@@ -47,6 +47,7 @@ data class EtaSidecarPromptSection(
     val name: String,
     val order: Int,
     val text: String,
+    val complete: Boolean = false,
 )
 
 /** 侧车插件运行时注册的工具；由 plugins.list / plugins.reload 快照缓存，供宿主按权限生成 Agent 工具绑定。 */
@@ -343,14 +344,15 @@ class EtaSidecarRuntime(
             if (promptArray != null) {
                 for (sectionIndex in 0 until promptArray.length()) {
                     val section = promptArray.optJSONObject(sectionIndex) ?: continue
-                    val text = section.optString("text").trim().take(4_000)
+                    val text = section.optString("text").trim().take(32_000)
                     if (text.isEmpty()) continue
                     sections += EtaSidecarPromptSection(
                         ownerId = ownerId,
                         pluginId = pluginId,
                         name = section.optString("name").trim().ifEmpty { "section" },
-                        order = section.optInt("order", 0),
+                        order = section.optInt("order", 0).coerceIn(-100_000, 100_000),
                         text = text,
+                        complete = section.optBoolean("complete", false),
                     )
                 }
             }
