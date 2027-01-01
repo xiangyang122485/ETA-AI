@@ -168,8 +168,9 @@ def release_etap_asset(release: dict | None) -> dict | None:
     return None
 
 
-def scan_repo_plugins(repo: dict, tree: list[dict], reserved: set[str], seen_ids: set[str], release: dict | None, commit_sha: str) -> list[dict]:
+def scan_repo_plugins(repo: dict, tree: list[dict], reserved: set[str], seen_ids: set[str], release: dict | None, commit_sha: str, blocklist: dict | None = None) -> list[dict]:
     full = repo["full_name"]
+    blocklist = blocklist or {"packages": set(), "pluginIds": set()}
     branch = repo.get("default_branch") or "main"
     owner = str((repo.get("owner") or {}).get("login") or "github")
     candidates: list[tuple[str, bytes, str, str]] = []
@@ -200,6 +201,9 @@ def scan_repo_plugins(repo: dict, tree: list[dict], reserved: set[str], seen_ids
                 raise ValueError("manifest_missing")
             info = npm.validate_etap(data, str(manifest.get("version") or ""))
             if info["id"] in reserved or info["id"] in seen_ids:
+                continue
+            if npm.is_blocked(blocklist, plugin_id=info["id"]):
+                log(f"github plugin blocked: {info['id']} <- {full}/{path}")
                 continue
             seen_ids.add(info["id"])
             topics = [str(t).strip() for t in (repo.get("topics") or []) if str(t).strip()]
@@ -327,6 +331,7 @@ def main() -> int:
     skills_index_path = repo_dir / "skills" / "index.json"
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     skills_doc = json.loads(skills_index_path.read_text(encoding="utf-8"))
+    blocklist = npm.load_blocklist(repo_dir)
     existing_candidates = [c for c in registry.get("candidates", []) if isinstance(c, dict)]
     base_candidates = [c for c in existing_candidates if not str((c.get("source") or {}).get("publisher") or "").startswith(AUTO_PREFIX)]
     reserved_ids = {str(c.get("pluginId")) for c in base_candidates if isinstance(c, dict)}
@@ -350,6 +355,9 @@ def main() -> int:
         if full.lower() == "xiangyang122485/eta-ai":
             continue
         try:
+            if npm.is_blocked(blocklist, full):
+                log(f"github repo blocked: {full}")
+                continue
             branch_payload = api_json(f"/repos/{full}/commits/{urllib.parse.quote(repo.get('default_branch') or 'main', safe='')}")
             commit_sha = str(branch_payload.get("sha") or "") if isinstance(branch_payload, dict) else ""
             tree = repo_tree(full, repo.get("default_branch") or "main")
@@ -357,7 +365,7 @@ def main() -> int:
             version = str(release.get("tag_name") or "").strip().lstrip("vV") if release else commit_sha[:12]
             if not version:
                 version = commit_sha[:12] or "0.0.0"
-            new_plugins.extend(scan_repo_plugins(repo, tree, reserved_ids, seen_ids, release, commit_sha))
+            new_plugins.extend(scan_repo_plugins(repo, tree, reserved_ids, seen_ids, release, commit_sha, blocklist))
             # Respect search API pacing while keeping a single run bounded.
             if index and index % 8 == 0:
                 time.sleep(2)

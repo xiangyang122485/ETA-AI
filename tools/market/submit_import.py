@@ -29,6 +29,7 @@ from pathlib import Path
 import scan_npm as npm
 
 PLUGIN_PUBLISHER = "Eta 社区投稿"
+SUBMISSION_HIGHLIGHT = "通过 Eta 上传 / Pull Request 投稿并经静态校验收录"
 SKILL_PREFIX = "submissions/"
 SKILL_SOURCE_ID = "submissions"
 DEFAULT_CATEGORY = "extension"
@@ -94,6 +95,14 @@ def read_plugin_dir(directory: Path) -> dict:
     category = safe_string(meta.get("category"), 40)
     if not ALLOWED_CATEGORY_RE.fullmatch(category):
         category = DEFAULT_CATEGORY
+    publisher = safe_string(meta.get("publisher"), 80) or PLUGIN_PUBLISHER
+    proof = meta.get("publisherProof")
+    if proof is not None:
+        if not isinstance(proof, dict) or not str(proof.get("keyId") or "").strip() or not str(proof.get("signatureBase64") or "").strip():
+            raise ValueError("submission.json 的 publisherProof 必须包含 keyId 与 signatureBase64")
+        if publisher == PLUGIN_PUBLISHER:
+            raise ValueError("附带 publisherProof 时必须在 submission.json 填写 publisher（与签名中的发布者名称一致）")
+        proof = {"keyId": str(proof["keyId"]).strip(), "signatureBase64": str(proof["signatureBase64"]).strip()}
     return {
         "kind": "plugin",
         "dir": directory,
@@ -102,6 +111,8 @@ def read_plugin_dir(directory: Path) -> dict:
         "version": version,
         "summary": safe_string(meta.get("summary"), 500) or info["summary"] or f"{info['name']}（Eta 社区投稿）",
         "author": safe_string(meta.get("author"), 60) or "community",
+        "publisher": publisher,
+        "publisherProof": proof,
         "tags": tags,
         "category": category,
         "data": data,
@@ -222,7 +233,11 @@ def import_plugins(submissions: list[dict], repo_dir: Path, repository: str) -> 
     for candidate in candidates:
         publisher = str((candidate.get("source") or {}).get("publisher") or "")
         plugin_id = str(candidate.get("pluginId") or "")
-        if plugin_id in submitted and publisher == PLUGIN_PUBLISHER:
+        highlights = [str(h) for h in (candidate.get("highlights") or [])]
+        was_submission = publisher == PLUGIN_PUBLISHER or SUBMISSION_HIGHLIGHT in highlights or any(
+            "Pull Request 投稿" in line or "Eta 上传" in line for line in highlights
+        )
+        if plugin_id in submitted and was_submission:
             continue
         kept.append(candidate)
 
@@ -242,7 +257,18 @@ def import_plugins(submissions: list[dict], repo_dir: Path, repository: str) -> 
         )
         category = item["category"] if item["category"] in category_ids else DEFAULT_CATEGORY
         tags = list(dict.fromkeys(["社区投稿", *item["tags"]]))[:8]
-        added.append({
+        publisher = item["publisher"]
+        proof = None
+        if item.get("publisherProof") is not None:
+            publisher_keys = npm.load_publisher_keys(repo_dir)
+            proof = npm.verify_package_proof(
+                item["publisherProof"],
+                package_name=plugin_id, plugin_id=plugin_id, version=item["version"],
+                archive_digest=item["digest"], publisher=publisher, keys=publisher_keys,
+            )
+            if proof is None:
+                raise ValueError(f"投稿 {plugin_id} 的发布者签名无法验证：公钥未在 market 分支 publisher_keys.json 登记、已吊销或发布者名称不一致")
+        entry = {
             "pluginId": plugin_id,
             "name": item["name"],
             "version": item["version"],
@@ -250,15 +276,18 @@ def import_plugins(submissions: list[dict], repo_dir: Path, repository: str) -> 
             "source": {
                 "kind": "remote",
                 "reference": raw_url,
-                "publisher": PLUGIN_PUBLISHER,
+                "publisher": publisher,
             },
             "summary": item["summary"][:500],
             "category": category,
             "tags": tags,
-            "highlights": ["通过 Eta 上传 / Pull Request 投稿并经静态校验收录"],
-            "setupHint": "安装后到插件管理启用，并授予插件清单中声明的能力。",
-        })
-        log(f"plugin import ok: {plugin_id}@{item['version']}")
+            "highlights": [SUBMISSION_HIGHLIGHT + ("（发布者签名已验证）" if proof else "（发布者未签名）")],
+            "setupHint": "安装后到插件管理启用，并按插件清单逐项授予能力。",
+        }
+        if proof is not None:
+            entry["publisherProof"] = proof
+        added.append(entry)
+        log(f"plugin import ok: {plugin_id}@{item['version']} publisher={publisher} signed={proof is not None}")
 
     document["candidates"] = kept + sorted(added, key=lambda c: str(c.get("pluginId", "")))
     registry_path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

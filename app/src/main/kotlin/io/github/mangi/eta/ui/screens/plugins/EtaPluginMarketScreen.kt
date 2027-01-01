@@ -360,12 +360,20 @@ private fun EtaPluginMarketHome(
                 val installed = ownerStatus != null || installedVersion != null
                 val upToDate = installed && installedVersion == candidate.version
                 item(key = "market_${candidate.pluginId}_${candidate.version}") {
+                    val signatureVerified = remember(catalog, candidate.pluginId, candidate.version) {
+                        val current = catalog ?: return@remember false
+                        runCatching {
+                            EtapPublisherSignatureVerifier(PersistentEtapPublisherTrustStore(context))
+                                .verify(current, candidate)
+                        }.getOrDefault(false)
+                    }
                     MarketPluginCard(
                         candidate = candidate,
                         catalog = catalog,
                         installed = installed,
                         upToDate = upToDate,
                         busy = busy,
+                        signatureVerified = signatureVerified,
                         onOpen = { detailCandidate = candidate },
                         onInstall = { prepareInstall(candidate) },
                         onOpenManager = onOpenManager,
@@ -473,6 +481,8 @@ private fun EtaPluginMarketHome(
             val capabilityLabels = flow.request.manifest.capabilities.sorted().map {
                 stringResource(pluginCapabilityLabelRes(it))
             }
+            val usesSidecar = flow.request.manifest.runtimeProfile != "v8" ||
+                flow.request.manifest.capabilities.any { it.equals("sidecar_plugin", ignoreCase = true) }
             EtaWindowDialog(
                 show = true,
                 title = stringResource(R.string.plugins_market_security_title),
@@ -492,6 +502,7 @@ private fun EtaPluginMarketHome(
                         publisher = flow.candidate.source.publisher,
                         signatureVerified = signatureVerified,
                         capabilityLabels = capabilityLabels,
+                        usesSidecar = usesSidecar,
                     )
                     if (!signatureVerified) {
                         Text(
@@ -611,6 +622,7 @@ private fun MarketSecuritySummary(
     publisher: String,
     signatureVerified: Boolean,
     capabilityLabels: List<String>,
+    usesSidecar: Boolean = false,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -645,6 +657,13 @@ private fun MarketSecuritySummary(
                 },
                 ok = true,
             )
+            if (usesSidecar) {
+                Text(
+                    text = stringResource(R.string.plugins_market_sidecar_warning),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.error,
+                )
+            }
         }
     }
 }
@@ -674,6 +693,7 @@ private fun MarketPluginCard(
     installed: Boolean,
     upToDate: Boolean,
     busy: Boolean,
+    signatureVerified: Boolean = false,
     onOpen: () -> Unit,
     onInstall: () -> Unit,
     onOpenManager: () -> Unit,
@@ -714,6 +734,20 @@ private fun MarketPluginCard(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (signatureVerified) R.string.plugins_market_signature_verified_short
+                            else R.string.plugins_market_signature_unsigned_short,
+                        ),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (signatureVerified) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
                 if (installed) {

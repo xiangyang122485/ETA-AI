@@ -4096,4 +4096,5 @@
   <string name="mcp_catalog_name_quark_scan">Quark Scan</string>
   <string name="mcp_catalog_desc_quark_scan">Official Quark Scan MCP for OCR, document scanning, format conversion and ID photos.</string>
   <string name="mcp_catalog_hint_quark_scan">Official Quark Scan remote MCP. Apply for an AI Agent API Key in the Quark Scan open platform; the key is personal and must not be shared.</string>
+    <string name="plugins_market_sidecar_warning">This plugin uses a Node/Python sidecar and runs code outside the V8 sandbox. Enable only if you trust the publisher.</string>
 </resources>

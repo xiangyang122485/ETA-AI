@@ -64,42 +64,19 @@ data class EtapRegistryCandidate(
 ) {
     val effectiveArchiveSource: EtapRegistrySource get() = archiveSource ?: source
 
+    /**
+     * 发布者证明绑定不可变的包身份字段，不依赖目录元数据：
+     * 同一份签名可以在 npm 包内生成，并被市场扫描器原样搬运到索引。
+     */
     fun signedPayload(catalog: EtapRegistryCatalog): ByteArray {
-        val baseFields = listOf(
+        val fields = listOf(
             "ETA-ETAP-PUBLISHER-PROOF",
-            "1",
-            catalog.schemaVersion.toString(),
-            catalog.id,
-            catalog.source.kind,
-            catalog.source.reference,
-            catalog.source.publisher,
+            "2",
             pluginId,
-            name,
             version,
             archiveDigest,
-            source.kind,
-            source.reference,
             source.publisher,
-            effectiveArchiveSource.kind,
-            effectiveArchiveSource.reference,
-            summary,
-        )
-        // 保持旧签名载荷不变；只有索引实际携带展示元数据时才追加到签名范围。
-        val metadataFields = if (category.isNotEmpty() || tags.isNotEmpty() || highlights.isNotEmpty() ||
-            tryPrompt != null || setupHint.isNotEmpty()
-        ) {
-            listOf(
-                "META-1",
-                category,
-                tags.joinToString("\n"),
-                highlights.joinToString("\n"),
-                tryPrompt.orEmpty(),
-                setupHint,
-            )
-        } else {
-            emptyList()
-        }
-        val fields = (baseFields + metadataFields).map { it.toByteArray(Charsets.UTF_8) }
+        ).map { it.toByteArray(Charsets.UTF_8) }
         val output = java.io.ByteArrayOutputStream()
         java.io.DataOutputStream(output).use { data ->
             fields.forEach { field ->

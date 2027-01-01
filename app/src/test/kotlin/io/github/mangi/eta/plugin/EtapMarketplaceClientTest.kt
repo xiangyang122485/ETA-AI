@@ -70,7 +70,9 @@ class EtapMarketplaceClientTest {
         ))
         val verifier = EtapPublisherSignatureVerifier(trust)
         assertTrue(verifier.verify(catalog, signed))
-        assertFalse(verifier.verify(catalog.copy(source = catalog.source.copy(reference = "https://other.example/catalog.json")), signed))
+        // 目录元数据变化不影响证明；包身份字段被替换则必须失败。
+        assertTrue(verifier.verify(catalog.copy(source = catalog.source.copy(reference = "https://other.example/catalog.json")), signed))
+        assertFalse(verifier.verify(catalog, signed.copy(archiveDigest = "b".repeat(64))))
         assertFalse(verifier.verify(catalog, signed.copy(source = signed.source.copy(publisher = "publisher.two"))))
         trust.revoke("key.one")
         assertFalse(verifier.verify(catalog, signed))

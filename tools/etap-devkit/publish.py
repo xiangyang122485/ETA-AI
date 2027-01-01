@@ -127,6 +127,25 @@ def publish_plugin(args: argparse.Namespace) -> int:
         "files": ["eta.etap", "README.md"],
         "license": "MIT",
     }
+    if args.publisher_proof:
+        proof_path = args.publisher_proof.resolve()
+        proof = json.loads(proof_path.read_text(encoding="utf-8"))
+        import hashlib
+        digest = hashlib.sha256(etap.read_bytes()).hexdigest()
+        publisher = str(proof.get("publisher") or "").strip()
+        if proof.get("format") != 2 or proof.get("algorithm") != "Ed25519":
+            raise ValueError("publisher-proof.json 不是兼容的 format 2 Ed25519 证明")
+        if proof.get("pluginId") != manifest["id"] or proof.get("version") != version or proof.get("archiveDigest") != digest:
+            raise ValueError("publisher-proof.json 与当前 .etap 的插件 ID、版本或 SHA-256 不一致；请重新签名")
+        if not publisher or not proof.get("keyId") or not proof.get("signatureBase64"):
+            raise ValueError("publisher-proof.json 缺少 publisher/keyId/signatureBase64")
+        package_json["etaPublisher"] = publisher
+        package_json["etaPublisherProof"] = {
+            "keyId": str(proof["keyId"]),
+            "signatureBase64": str(proof["signatureBase64"]),
+        }
+        package_json["files"].append("publisher-proof.json")
+        shutil.copyfile(proof_path, destination / "publisher-proof.json")
     (destination / "package.json").write_text(json.dumps(package_json, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (destination / "README.md").write_text(
         f"# {manifest.get('name') or package_name}\n\n{summary}\n\n"
@@ -196,6 +215,7 @@ def main() -> int:
     plugin.add_argument("--summary")
     plugin.add_argument("--category", default="extension")
     plugin.add_argument("--tags", help="逗号分隔标签")
+    plugin.add_argument("--publisher-proof", type=Path, help="publisher.py sign 生成的证明文件")
     plugin.add_argument("--out", type=Path)
     plugin.add_argument("--publish", action="store_true", help="执行 npm publish")
     plugin.set_defaults(func=publish_plugin)

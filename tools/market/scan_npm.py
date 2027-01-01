@@ -23,12 +23,17 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import etap_signature
+
 NPM_REGISTRY = "https://registry.npmmirror.com"
 NPM_FALLBACK = "https://registry.npmjs.org"
 AUTO_PUBLISHER = "Eta npm 社区"
+AUTO_HIGHLIGHT = "通过 npm 显式声明自动发现并经静态校验收录"
 ETA_KEYWORDS = {"eta-x", "eta-ai", "eta_ai", "etax", "etaai", "eta_x"}
-PLUGIN_KEYWORDS = {"eta-plugin", "eta-plugins", "eta_plugin", "eta-etap", "etap"} | ETA_KEYWORDS
-SKILL_KEYWORDS = {"eta-skill", "eta-skills", "eta_skill", "eta-skill-package"} | ETA_KEYWORDS
+# 只有明确声明 Eta 插件/Skill 的关键词或结构化字段才允许自动收录；
+# 包名、描述、README 中的模糊词只用于搜索召回，不作为收录依据。
+PLUGIN_KEYWORDS = {"eta-plugin", "eta-plugins", "eta_plugin", "eta-etap", "etap"}
+SKILL_KEYWORDS = {"eta-skill", "eta-skills", "eta_skill", "eta-skill-package"}
 PLUGIN_QUERIES = [
     "keywords:eta-plugin", "keywords:eta-plugins", "keywords:eta-etap", "keywords:etap",
     "keywords:eta-x", "keywords:eta-ai", "keywords:etax", "keywords:etaai",
@@ -96,6 +101,136 @@ def is_eta_signal(*values: object) -> bool:
         if isinstance(value, dict) and any(is_eta_signal(item) for item in value.values()):
             return True
     return False
+
+
+def load_market_json(repo_dir: Path, name: str) -> dict:
+    path = repo_dir / "samples" / "plugins" / name
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        log(f"market config invalid: {name}: {exc}")
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def load_blocklist(repo_dir: Path) -> dict:
+    raw = load_market_json(repo_dir, "blocklist.json")
+    return {
+        "packages": {str(item).strip().lower() for item in raw.get("blockedPackages", []) if str(item).strip()},
+        "pluginIds": {str(item).strip() for item in raw.get("blockedPluginIds", []) if str(item).strip()},
+    }
+
+
+def is_blocked(blocklist: dict, package_name: str = "", plugin_id: str = "") -> bool:
+    return (package_name and package_name.lower() in blocklist.get("packages", set())) or (
+        plugin_id and plugin_id in blocklist.get("pluginIds", set())
+    )
+
+
+def load_publisher_keys(repo_dir: Path) -> dict[str, dict]:
+    raw = load_market_json(repo_dir, "publisher_keys.json")
+    items = raw.get("keys") if isinstance(raw.get("keys"), list) else []
+    keys: dict[str, dict] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        key_id = str(item.get("keyId") or "").strip()
+        publisher = str(item.get("publisher") or "").strip()
+        public_key = str(item.get("publicKeyBase64") or "").strip()
+        if key_id and publisher and public_key:
+            keys[key_id] = {
+                "keyId": key_id,
+                "publisher": publisher,
+                "publicKeyBase64": public_key,
+                "revoked": bool(item.get("revoked", False)),
+            }
+    return keys
+
+
+def explicit_declaration(package_json: dict, meta: dict, extra: dict | None, kind: str) -> str | None:
+    keywords = package_json.get("keywords") or meta.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [keywords]
+    keywords_lower = {str(k).strip().lower() for k in keywords}
+    allowed = PLUGIN_KEYWORDS if kind == "plugin" else SKILL_KEYWORDS
+    if keywords_lower & allowed:
+        return "keyword"
+    for source in (package_json, meta, extra or {}):
+        if not isinstance(source, dict):
+            continue
+        eta = source.get("eta")
+        if isinstance(eta, dict):
+            fields = ("etap", "entry", "plugin") if kind == "plugin" else ("skill", "id", "name")
+            if any(eta.get(field) for field in fields):
+                return "eta"
+        if kind == "plugin" and (source.get("etaPlugin") or source.get("etap") or source.get("etapEntry")):
+            return "declared"
+        if kind == "skill" and (source.get("etaSkill") or source.get("etaSkillEntry")):
+            return "declared"
+    return None
+
+
+def is_auto_entry(item: dict) -> bool:
+    if not isinstance(item, dict):
+        return False
+    publisher = str((item.get("source") or {}).get("publisher") or "")
+    if publisher == AUTO_PUBLISHER:
+        return True
+    highlights = item.get("highlights") if isinstance(item.get("highlights"), list) else []
+    return any("自动发现" in str(line) and "npm" in str(line) for line in highlights)
+
+
+def package_publisher(package_json: dict, meta: dict) -> str:
+    for source in (package_json, meta):
+        if not isinstance(source, dict):
+            continue
+        explicit = source.get("etaPublisher")
+        if isinstance(explicit, str) and explicit.strip():
+            return explicit.strip()[:80]
+        author = source.get("author")
+        if isinstance(author, dict):
+            author = author.get("name")
+        if isinstance(author, str) and author.strip():
+            return author.strip().split("<", 1)[0].strip()[:80] or AUTO_PUBLISHER
+    return AUTO_PUBLISHER
+
+
+def package_proof(package_json: dict, files: dict[str, bytes]) -> dict | None:
+    raw = package_json.get("etaPublisherProof") or package_json.get("publisherProof")
+    if isinstance(raw, dict):
+        return raw
+    for name in ("publisher-proof.json", "etap-publisher-proof.json"):
+        if name in files:
+            try:
+                parsed = json.loads(files[name].decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError):
+                return {"invalid": True}
+            return parsed if isinstance(parsed, dict) else {"invalid": True}
+    return None
+
+
+def verify_package_proof(proof: dict | None, *, package_name: str, plugin_id: str, version: str,
+                         archive_digest: str, publisher: str, keys: dict[str, dict]) -> dict | None:
+    if proof is None:
+        return None
+    if proof.get("invalid") or not isinstance(proof.get("keyId"), str) or not isinstance(proof.get("signatureBase64"), str):
+        raise ValueError("publisher_proof_invalid")
+    key = keys.get(proof["keyId"])
+    if key is None:
+        log(f"publisher proof ignored (unknown key): {package_name} keyId={proof['keyId']}")
+        return None
+    if key.get("revoked"):
+        log(f"publisher proof ignored (revoked key): {package_name} keyId={proof['keyId']}")
+        return None
+    if key.get("publisher") != publisher:
+        log(f"publisher proof ignored (publisher mismatch): {package_name} key={key.get('publisher')} package={publisher}")
+        return None
+    if not etap_signature.verify_proof(proof, plugin_id=plugin_id, version=version, archive_digest=archive_digest,
+                                        publisher=publisher, public_key_base64=str(key["publicKeyBase64"])):
+        raise ValueError("publisher_proof_invalid")
+    return {"keyId": proof["keyId"], "signatureBase64": proof["signatureBase64"]}
 
 
 def search_packages(queries: list[str], limit: int = 160) -> list[dict]:
@@ -202,26 +337,8 @@ def npm_reference(name: str, version: str, entry: str) -> str:
     )
 
 
-def package_signal(package_json: dict, meta: dict, extra: dict | None = None) -> bool:
-    keywords = package_json.get("keywords") or meta.get("keywords") or []
-    if isinstance(keywords, str):
-        keywords = [keywords]
-    keywords_lower = {str(k).strip().lower() for k in keywords}
-    if keywords_lower & (PLUGIN_KEYWORDS | SKILL_KEYWORDS):
-        return True
-    eta = package_json.get("eta") if isinstance(package_json.get("eta"), dict) else meta.get("eta")
-    if isinstance(eta, dict) and any(eta.get(k) for k in ("etap", "entry", "plugin", "skill", "id", "name")):
-        return True
-    if package_json.get("etap") or package_json.get("etaPlugin") or package_json.get("etaSkill"):
-        return True
-    if extra and any(extra.get(k) for k in ("eta", "etap", "etaPlugin", "etaSkill")):
-        return True
-    return is_eta_signal(
-        package_json.get("name"), package_json.get("description"), package_json.get("displayName"),
-        package_json.get("homepage"), package_json.get("author"), package_json.get("etaCategory"),
-        meta.get("name"), meta.get("description"), meta.get("displayName"),
-    )
-
+def package_signal(package_json: dict, meta: dict, extra: dict | None = None, kind: str = "plugin") -> bool:
+    return explicit_declaration(package_json, meta, extra, kind) is not None
 
 def manifest_entry(meta: dict, package_json: dict) -> str:
     candidates: list[str] = []
@@ -245,15 +362,15 @@ def manifest_entry(meta: dict, package_json: dict) -> str:
             return cleaned
     return "eta.etap"
 
-def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict]) -> list[dict]:
+def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict],
+                 blocklist: dict | None = None, publisher_keys: dict[str, dict] | None = None) -> list[dict]:
+    blocklist = blocklist or {"packages": set(), "pluginIds": set()}
+    publisher_keys = publisher_keys or {}
     curated_ids = {
         str(item.get("pluginId"))
         for item in existing
-        if (item.get("source") or {}).get("publisher") != AUTO_PUBLISHER
-        and isinstance(item.get("source"), dict)
+        if isinstance(item.get("source"), dict) and not is_auto_entry(item)
     }
-    # Also keep curated entries when a legacy publisher label differs from the auto label.
-    curated_ids |= set()
     results: list[dict] = []
     seen_ids: set[str] = set()
     for row in rows[:140]:
@@ -268,9 +385,9 @@ def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict])
                 raise ValueError("dist_tarball_missing")
             files = safe_extract_tar(fetch(tarball_url), MAX_TARBALL)
             package_json = json.loads(files.get("package.json", b"{}").decode("utf-8"))
-            readme_text = files.get("README.md", b"")[:32_000].decode("utf-8", "replace")
-            signal = package_signal(package_json, meta, row.get("package")) or is_eta_signal(readme_text)
-            if not signal:
+            if is_blocked(blocklist, name):
+                raise ValueError("blocked_package")
+            if not package_signal(package_json, meta, row.get("package"), "plugin"):
                 raise ValueError("not_declared_as_eta_plugin")
             entry = manifest_entry(meta, package_json)
             if not ENTRY_RE.fullmatch(entry):
@@ -286,6 +403,8 @@ def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict])
                 else:
                     raise ValueError("etap_entry_missing")
             info = validate_etap(etap_bytes, version)
+            if is_blocked(blocklist, name, info["id"]):
+                raise ValueError("blocked_plugin")
             if info["id"] in curated_ids or info["id"] in seen_ids:
                 continue
             seen_ids.add(info["id"])
@@ -297,24 +416,33 @@ def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict])
             requested_category = str(package_json.get("etaCategory") or "").strip()
             if requested_category and any(c.get("id") == requested_category for c in categories):
                 category = requested_category
-            entry_url = urllib.parse.quote(entry, safe="")
-            results.append({
+            digest = hashlib.sha256(etap_bytes).hexdigest()
+            publisher = package_publisher(package_json, meta)
+            proof = verify_package_proof(
+                package_proof(package_json, files),
+                package_name=name, plugin_id=info["id"], version=version,
+                archive_digest=digest, publisher=publisher, keys=publisher_keys,
+            )
+            candidate = {
                 "pluginId": info["id"],
                 "name": info["name"] or name,
                 "version": version,
-                "archiveDigest": hashlib.sha256(etap_bytes).hexdigest(),
+                "archiveDigest": digest,
                 "source": {
                     "kind": "npm",
                     "reference": npm_reference(name, version, entry),
-                    "publisher": AUTO_PUBLISHER,
+                    "publisher": publisher,
                 },
                 "summary": summary[:500],
                 "category": category,
                 "tags": (["社区"] + tags)[:8],
-                "highlights": ["通过 npm 关键词 eta-plugin 自动发现并经静态校验收录"],
-                "setupHint": "安装后到插件管理启用，并授予插件清单中声明的能力。",
-            })
-            log(f"plugin ok: {info['id']}@{version} <- {name}")
+                "highlights": [AUTO_HIGHLIGHT + ("（发布者签名已验证）" if proof else "（发布者未签名）")],
+                "setupHint": "安装后到插件管理启用，并按插件清单逐项授予能力。",
+            }
+            if proof is not None:
+                candidate["publisherProof"] = proof
+            results.append(candidate)
+            log(f"plugin ok: {info['id']}@{version} <- {name} publisher={publisher} signed={proof is not None}")
         except Exception as exc:  # noqa: BLE001
             log(f"plugin skip: {name}@{version}: {exc}")
     return results
@@ -373,7 +501,7 @@ def clean_skill_files(files: dict[str, bytes]) -> dict[str, bytes]:
     return allowed if "SKILL.md" in allowed else {}
 
 
-def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[dict]:
+def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path, blocklist: dict | None = None) -> list[dict]:
     existing_items: list[dict] = [item for item in existing_doc.get("items", []) if isinstance(item, dict)]
     item_prefix = "npm-community/"
     official_items = [item for item in existing_items if not str(item.get("id", "")).startswith(item_prefix)]
@@ -386,6 +514,7 @@ def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[di
     results: list[dict] = []
     used_slugs: set[str] = set()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    blocklist = blocklist or {"packages": set(), "pluginIds": set()}
     for row in rows[:140]:
         name = row["name"]
         version = row["version"]
@@ -398,9 +527,9 @@ def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[di
                 raise ValueError("dist_tarball_missing")
             files = safe_extract_tar(fetch(tarball_url), MAX_TARBALL)
             package_json = json.loads(files.get("package.json", b"{}").decode("utf-8"))
-            readme_text = files.get("README.md", b"")[:32_000].decode("utf-8", "replace")
-            signal = package_signal(package_json, meta, row.get("package")) or is_eta_signal(readme_text)
-            if not signal:
+            if is_blocked(blocklist, name):
+                raise ValueError("blocked_package")
+            if not package_signal(package_json, meta, row.get("package"), "skill"):
                 raise ValueError("not_declared_as_eta_skill")
             info = skill_metadata(package_json, files)
             cleaned = clean_skill_files(files)
@@ -472,13 +601,15 @@ def main() -> int:
     registry_path = repo / "samples" / "plugins" / "registry.json"
     skills_index_path = repo / "skills" / "index.json"
 
+    blocklist = load_blocklist(repo)
+    publisher_keys = load_publisher_keys(repo)
     if not args.skip_plugins and registry_path.exists():
         document = json.loads(registry_path.read_text(encoding="utf-8"))
         candidates = [c for c in document.get("candidates", []) if isinstance(c, dict)]
-        curated = [c for c in candidates if (c.get("source") or {}).get("publisher") != AUTO_PUBLISHER]
+        curated = [c for c in candidates if not is_auto_entry(c)]
         categories = document.get("categories") if isinstance(document.get("categories"), list) else []
         rows = search_packages(PLUGIN_QUERIES) if not args.skip_plugins else []
-        auto = scan_plugins(rows, categories, candidates)
+        auto = scan_plugins(rows, categories, candidates, blocklist, publisher_keys)
         document["candidates"] = curated + sorted(auto, key=lambda c: str(c.get("pluginId", "")))
         registry_path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         log(f"registry updated: {len(curated)} curated + {len(auto)} npm community")
@@ -486,7 +617,7 @@ def main() -> int:
     if not args.skip_skills and skills_index_path.exists():
         document = json.loads(skills_index_path.read_text(encoding="utf-8"))
         rows = search_packages(SKILL_QUERIES) if not args.skip_skills else []
-        items = scan_skills(rows, document, repo)
+        items = scan_skills(rows, document, repo, blocklist)
         document["items"] = items
         document["count"] = len(items)
         sources = document.get("sources") if isinstance(document.get("sources"), list) else []

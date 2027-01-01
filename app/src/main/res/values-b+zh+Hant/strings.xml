@@ -4035,4 +4035,5 @@
   <string name="mcp_catalog_name_quark_scan">夸克掃描王</string>
   <string name="mcp_catalog_desc_quark_scan">夸克掃描王官方 MCP，支援 OCR 文字辨識、文件掃描、格式轉換與證件照生成。</string>
   <string name="mcp_catalog_hint_quark_scan">夸克掃描王官方遠端 MCP，支援 OCR、文件掃描、格式轉換與證件照等能力。請到夸克掃描王開放平台申請「AI Agent 接入」的 API Key；Key 僅限個人使用，請勿洩露。</string>
+    <string name="plugins_market_sidecar_warning">此外掛使用 Node/Python 側車，會在 V8 沙箱之外執行程式碼；僅在你信任發佈者時啟用。</string>
 </resources>

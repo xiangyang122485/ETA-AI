@@ -1782,6 +1782,9 @@ internal fun PluginSettingsScreen(
                     summary = buildString {
                         appendLine("Verified package ID: ${registryRequest.manifest.id}")
                         appendLine("Runtime: ${registryRequest.manifest.runtime} · ${registryRequest.manifest.runtimeProfile}")
+                        if (registryRequest.manifest.runtimeProfile != "v8" || registryRequest.manifest.capabilities.any { it.equals("sidecar_plugin", ignoreCase = true) }) {
+                            appendLine("Sidecar risk: runs Node/Python code outside the V8 sandbox; enable only if you trust the publisher.")
+                        }
                         appendLine("Capabilities: ${registryRequest.manifest.capabilities.sorted().joinToString().ifEmpty { "none" }}")
                         appendLine("Dependencies: ${registryRequest.manifest.requires.sorted().joinToString().ifEmpty { "none" }}")
                         appendLine("Runtime requirements: ${registryRequest.manifest.runtimeRequirements.joinToString { requirement ->
