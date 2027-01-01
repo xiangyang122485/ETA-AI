@@ -69,7 +69,7 @@ internal object SkillMarketSources {
     val ETA_OFFICIAL = SkillMarketSource(
         id = "eta_official",
         title = "Eta 官方 Skill 市场",
-        summary = "官方精选 117 个 Skill · 覆盖编程、办公、设计、学习、写作、效率等分类",
+        summary = "官方精选与 npm / GitHub 自动收录 · 逐文件 SHA-256 校验",
         repository = "xiangyang122485/ETA-AI",
         branch = "market",
         indexFile = "skills/index.json",
@@ -138,6 +138,7 @@ internal data class SkillMarketItem(
     val path: String,
     val files: List<SkillMarketFile>,
     val updatedAt: String,
+    val version: String = "",
 )
 
 internal data class SkillMarketFile(
@@ -271,6 +272,7 @@ internal object SkillMarketRepository {
                         path = path.trim('/'),
                         files = files,
                         updatedAt = obj.optString("updated_at"),
+                        version = obj.optString("version").trim(),
                     )
                 )
             }

@@ -1095,7 +1095,11 @@ internal fun PluginMarketPane(
                 MarketPluginCard(
                     title = item.name,
                     summary = item.description.ifBlank { item.id },
-                    meta = "by ${item.author} · ${skillScenarioLabel(item.scenario)}" +
+                    meta = listOfNotNull(
+                        "by ${item.author}",
+                        item.version.takeIf { it.isNotBlank() }?.let { "v$it" },
+                        skillScenarioLabel(item.scenario),
+                    ).joinToString(" · ") +
                         if (item.tags.isNotEmpty()) " · " + item.tags.take(3).joinToString(" · ") else "",
                     accent = accentFor(item.id),
                     actionText = when {
@@ -1331,9 +1335,12 @@ internal fun PluginMarketPane(
         val installed = skillItemInstalled(detailSkill)
         val installing = skillInstallingId == detailSkill.id
         val hashedFiles = detailSkill.files.count { it.sha256.isNotBlank() }
-        val badge = when (selectedSkillSource.id) {
-            SkillMarketSources.ETA_OFFICIAL.id -> "Eta 官方 Skill 市场"
-            SkillMarketSources.MAPLE.id -> "Maple Skills"
+        val badge = when {
+            selectedSkillSource.id == SkillMarketSources.ETA_OFFICIAL.id &&
+                (detailSkill.path.startsWith("skills/github-community/") || detailSkill.path.startsWith("skills/npm-community/")) ->
+                "Eta 官方市场 · 社区收录"
+            selectedSkillSource.id == SkillMarketSources.ETA_OFFICIAL.id -> "Eta 官方 Skill 市场"
+            selectedSkillSource.id == SkillMarketSources.MAPLE.id -> "Maple Skills"
             else -> "自定义索引"
         }
         val skillModel = PluginDetailModel(
@@ -1344,11 +1351,12 @@ internal fun PluginMarketPane(
                 .joinToString(" · "),
             badge = badge,
             accent = accentFor(detailSkill.id),
-            stats = listOf(
-                PluginDetailStat("文件", "${detailSkill.files.size} 个"),
-                PluginDetailStat("语言", skillLanguageLabel(detailSkill.language)),
-                PluginDetailStat("更新", detailSkill.updatedAt.substringBefore('T').ifBlank { "未知" }),
-            ),
+            stats = buildList {
+                add(PluginDetailStat("文件", "${detailSkill.files.size} 个"))
+                if (detailSkill.version.isNotBlank()) add(PluginDetailStat("版本", detailSkill.version))
+                add(PluginDetailStat("语言", skillLanguageLabel(detailSkill.language)))
+                add(PluginDetailStat("更新", detailSkill.updatedAt.substringBefore('T').ifBlank { "未知" }))
+            },
             description = detailSkill.description.ifBlank { "暂无简介" },
             tags = (listOf(skillScenarioLabel(detailSkill.scenario)) + detailSkill.tags).distinct().take(8),
             checkTitle = if (hashedFiles > 0 && hashedFiles == detailSkill.files.size) {
@@ -1375,6 +1383,7 @@ internal fun PluginMarketPane(
                 add("索引来源" to selectedSkillSource.title)
                 add("作者" to detailSkill.author)
                 add("标识" to detailSkill.skill)
+                if (detailSkill.version.isNotBlank()) add("版本" to detailSkill.version)
                 add("分类" to skillScenarioLabel(detailSkill.scenario))
                 add("语言" to skillLanguageLabel(detailSkill.language))
                 add("目录" to detailSkill.path)
