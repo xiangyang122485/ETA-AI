@@ -52,7 +52,8 @@ jobs:
         run: |
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
           echo "APK: $APK"
-          keytool -printcert -jarfile "$APK"
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner | sort | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
