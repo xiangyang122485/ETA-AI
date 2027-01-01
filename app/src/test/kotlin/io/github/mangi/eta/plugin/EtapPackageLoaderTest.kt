@@ -854,6 +854,8 @@ class EtapPackageLoaderTest {
             .put("browserTools", true)
             .put("deviceDirectTools", false)
             .put("promptGuidance", "Focus on plugin authoring.")
+            .put("systemPrompt", "Complete override prompt.")
+            .put("promptOverrides", JSONObject().put("core", "Override core.").put("terminal", "Override terminal."))
         val loaded = EtapPackageLoader.load(
             archive(
                 manifestCapabilities = listOf(PluginCapability.AGENT_PRESETS),
@@ -880,6 +882,9 @@ class EtapPackageLoaderTest {
         assertEquals("Creator Plus", active.second.name)
         assertEquals(true, active.second.terminalTools)
         assertEquals(false, active.second.deviceDirectTools)
+        assertEquals("Complete override prompt.", active.second.systemPrompt)
+        assertEquals("Override core.", active.second.promptOverrides["core"])
+        assertEquals("Override terminal.", active.second.promptOverrides["terminal"])
         host.disable("test.plugin")
         assertTrue(EtaKernel.agentPresetContributions(host).isEmpty())
     }

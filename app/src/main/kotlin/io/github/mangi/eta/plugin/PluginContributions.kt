@@ -632,6 +632,77 @@ internal interface ContextSourceBinding {
     val source: ContextSourceContribution
 }
 
+/**
+ * Eta 系统提示词的可覆盖分段 id。
+ * V8/ETAP 插件在 Agent 预设里用 promptOverrides 声明要替换哪一段，也可以多段，
+ * 或用 systemPrompt / promptOverrides["all"] 完整覆盖系统提示词。
+ * 这里只定义运行时段名，不保存提示词正文；内置正文始终留在宿主代码中，插件停用后自动恢复。
+ */
+object AgentPromptSegmentIds {
+    const val ALL = "all"
+    const val PLATFORM = "platform"
+    const val CORE = "core"
+    const val ENVIRONMENT = "environment"
+    const val IDENTITY = "identity"
+    const val TERMINAL = "terminal"
+    const val WEB_SEARCH = "web_search"
+    const val BROWSER = "browser"
+    const val SUBAGENT = "subagent"
+    const val ROLEPLAY = "roleplay"
+    const val MEMORY = "memory"
+    const val KNOWLEDGE = "knowledge"
+    const val SKILLS = "skills"
+    const val EVOLUTION = "evolution"
+    const val RICH_MEDIA = "rich_media"
+    const val MCP = "mcp"
+    const val USER_INSTRUCTIONS = "user_instructions"
+    const val EXTRA = "extra"
+
+    val canonicalIds: Set<String> = setOf(
+        ALL, PLATFORM, CORE, ENVIRONMENT, IDENTITY, TERMINAL, WEB_SEARCH, BROWSER, SUBAGENT,
+        ROLEPLAY, MEMORY, KNOWLEDGE, SKILLS, EVOLUTION, RICH_MEDIA, MCP, USER_INSTRUCTIONS, EXTRA,
+    )
+
+    private val aliases = mapOf(
+        "*" to ALL,
+        "full" to ALL,
+        "system" to ALL,
+        "system_prompt" to ALL,
+        "systemprompt" to ALL,
+        "core_rules" to CORE,
+        "core_body" to CORE,
+        "rules" to CORE,
+        "base" to CORE,
+        "run_environment" to ENVIRONMENT,
+        "env" to ENVIRONMENT,
+        "names" to IDENTITY,
+        "terminal_tools" to TERMINAL,
+        "files" to TERMINAL,
+        "terminal_file" to TERMINAL,
+        "hosted_web" to WEB_SEARCH,
+        "websearch" to WEB_SEARCH,
+        "browser_tools" to BROWSER,
+        "web" to BROWSER,
+        "subagent_tools" to SUBAGENT,
+        "subagents" to SUBAGENT,
+        "roleplay_persona" to ROLEPLAY,
+        "memory_context" to MEMORY,
+        "knowledge_base" to KNOWLEDGE,
+        "skill" to SKILLS,
+        "lessons" to EVOLUTION,
+        "richmedia" to RICH_MEDIA,
+        "mcp_servers" to MCP,
+        "user" to USER_INSTRUCTIONS,
+        "context" to EXTRA,
+    )
+
+    fun canonical(raw: String): String? {
+        val normalized = raw.trim().lowercase().replace('-', '_')
+        if (normalized in canonicalIds) return normalized
+        return aliases[normalized]
+    }
+}
+
 /** 插件贡献的 Agent 预设；工具开关为 null 表示沿用用户设置，true/false 为强制开启/关闭。 */
 data class AgentPresetContribution(
     val id: String,
@@ -644,7 +715,12 @@ data class AgentPresetContribution(
     val deviceSensitiveReadTools: Boolean? = null,
     val deviceSensitiveActionTools: Boolean? = null,
     val subagentTools: Boolean? = null,
+    /** 仅用于没有提供 systemPrompt/promptOverrides 的旧式预设：追加在系统提示末尾。 */
     val promptGuidance: String = "",
+    /** 完整系统提示词：非空时选中该预设后由它完整覆盖系统提示词，不再拼装任何内置段。 */
+    val systemPrompt: String = "",
+    /** 按段覆盖系统提示词（key 为 AgentPromptSegmentIds.canonical 值）；空文本表示屏蔽该段。 */
+    val promptOverrides: Map<String, String> = emptyMap(),
 ) {
     init {
         require(ID_PATTERN.matches(id)) { "invalid agent preset id: $id" }
@@ -652,10 +728,18 @@ data class AgentPresetContribution(
         require(description.length <= 512) { "invalid agent preset description: $id" }
         require(order in 0..10_000) { "invalid agent preset order: $id" }
         require(promptGuidance.length <= 16_000) { "invalid agent preset guidance: $id" }
+        require(systemPrompt.length <= MAX_SYSTEM_PROMPT_LENGTH) { "invalid agent preset system prompt: $id" }
+        require(promptOverrides.size <= MAX_PROMPT_OVERRIDES) { "too many agent preset prompt overrides: $id" }
+        promptOverrides.forEach { (segment, text) ->
+            require(AgentPromptSegmentIds.canonical(segment) != null) { "invalid agent preset prompt segment: $segment" }
+            require(text.length <= MAX_SYSTEM_PROMPT_LENGTH) { "agent preset prompt override too long: $id:$segment" }
+        }
     }
 
-    private companion object {
-        val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
+    companion object {
+        const val MAX_SYSTEM_PROMPT_LENGTH = 64_000
+        const val MAX_PROMPT_OVERRIDES = 32
+        private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     }
 }
 

@@ -22,6 +22,7 @@ internal object DshPackageCompat {
     private const val MAX_SKILLS = 64
     private const val MAX_PROMPTS = 16
     private const val MAX_PROMPT_CHARS = 16_000
+    private const val MAX_SYSTEM_PROMPT_CHARS = 64_000
     private const val MAX_ID_LENGTH = 64
     private const val MAX_PATCH_CONFIG_BYTES = 32 * 1024
     private const val DSH_AGENT_PRESET_PACKAGE = "@deepseek-ai/dsh-agent-preset"
@@ -762,8 +763,13 @@ internal object DshPackageCompat {
                 .put("description", description)
                 .put("order", order)
             val lines = agentYaml?.lines().orEmpty()
-            val prefix = extractDshPersonaPrefix(lines)
-            if (prefix.isNotBlank()) preset.put("promptGuidance", prefix.take(MAX_PROMPT_CHARS))
+            // DSH 预设的 persona 全文就是该 Agent 的完整系统提示词：写入 systemPrompt 完整覆盖，
+            // 不再作为 promptGuidance 追加到 Eta 内置提示词末尾。
+            val persona = listOf(
+                extractDshPersonaField(lines, "prefix").trim(),
+                extractDshPersonaField(lines, "suffix").trim(),
+            ).filter { it.isNotEmpty() }.joinToString("\n").trim()
+            if (persona.isNotEmpty()) preset.put("systemPrompt", persona.take(MAX_SYSTEM_PROMPT_CHARS))
             if (!agentYaml.isNullOrBlank()) {
                 val lower = agentYaml.lowercase()
                 val hasRows = Regex("(?m)^\\s*-\\s+(id|name|type):\\s*\\S").containsMatchIn(agentYaml)
@@ -808,7 +814,8 @@ internal object DshPackageCompat {
             if (rawValue.isEmpty() || rawValue.startsWith("|") || rawValue.startsWith(">")) continue
             scalars[key] = rawValue.trim('"', '\'')
         }
-        val prefix = extractDshPersonaPrefix(nonEmpty)
+        val prefix = extractDshPersonaField(nonEmpty, "prefix")
+        val suffix = extractDshPersonaField(nonEmpty, "suffix")
         val joined = nonEmpty.joinToString("\n")
         val hasPluginsList = Regex("""(?m)^\s*-\s+(?:id|name):\s*\S""").containsMatchIn(joined)
         val rawId = scalars["id"].orEmpty().ifBlank { "${idRoot}.preset$index" }
@@ -821,7 +828,15 @@ internal object DshPackageCompat {
             .put("name", name)
             .put("description", description)
             .put("order", order)
-        if (prefix.isNotBlank()) result.put("promptGuidance", prefix.take(MAX_PROMPT_CHARS))
+        val fullPrompt = listOf(
+            scalars["systemPrompt"].orEmpty().trim(),
+            scalars["fullSystemPrompt"].orEmpty().trim(),
+            scalars["prompt"].orEmpty().trim(),
+            scalars["promptGuidance"].orEmpty().trim(),
+            prefix.trim(),
+            suffix.trim(),
+        ).firstOrNull { it.isNotEmpty() }.orEmpty()
+        if (fullPrompt.isNotEmpty()) result.put("systemPrompt", fullPrompt.take(MAX_SYSTEM_PROMPT_CHARS))
         if (hasPluginsList) {
             val lower = joined.lowercase()
             result.put("terminalTools", Regex("dsh-tool-(shell|bash|terminal)|dsh-bash\\b|dsh-terminal\\b|dsh-tool-exec").containsMatchIn(lower))
@@ -847,8 +862,13 @@ internal object DshPackageCompat {
         val order = config.optInt("order", 100 + index).coerceIn(0, 10_000)
         val result = JSONObject().put("id", safeId).put("name", name)
             .put("description", description).put("order", order)
-        val guidance = config.optString("promptGuidance").ifBlank { config.optString("prompt") }.trim()
-        if (guidance.isNotEmpty()) result.put("promptGuidance", guidance.take(MAX_PROMPT_CHARS))
+        val guidance = listOf(
+            config.optString("systemPrompt").trim(),
+            config.optString("fullSystemPrompt").trim(),
+            config.optString("prompt").trim(),
+            config.optString("promptGuidance").trim(),
+        ).firstOrNull { it.isNotEmpty() }.orEmpty()
+        if (guidance.isNotEmpty()) result.put("systemPrompt", guidance.take(MAX_SYSTEM_PROMPT_CHARS))
         listOf("terminalTools", "browserTools", "deviceDirectTools", "deviceSensitiveReadTools",
             "deviceSensitiveActionTools", "subagentTools").forEach { key ->
             if (config.has(key) && !config.isNull(key)) result.put(key, config.optBoolean(key))
@@ -856,14 +876,15 @@ internal object DshPackageCompat {
         return result
     }
 
-    private fun extractDshPersonaPrefix(lines: List<String>): String {
+    private fun extractDshPersonaField(lines: List<String>, field: String): String {
         var inline: String? = null
         var index = 0
         while (index < lines.size) {
             val line = lines[index]
             val trimmed = line.trimStart()
-            if (!trimmed.startsWith("prefix:")) { index += 1; continue }
-            val after = trimmed.removePrefix("prefix:").trim()
+            val marker = "$field:"
+            if (!trimmed.startsWith(marker)) { index += 1; continue }
+            val after = trimmed.removePrefix(marker).trim()
             if (after.isNotEmpty() && !after.startsWith("|") && !after.startsWith(">")) {
                 inline = after.trim('"', '\'')
                 break

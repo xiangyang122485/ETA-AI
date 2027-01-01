@@ -21,6 +21,10 @@ data class AgentPresetProfile(
     val subagentTools: Boolean? = null,
     /** 追加到系统提示词末尾的模式说明；空字符串不追加。 */
     val promptGuidance: String = "",
+    /** 完整系统提示词；非空时选中该预设后由它完整覆盖系统提示词。 */
+    val systemPrompt: String = "",
+    /** 按段覆盖系统提示词（key 为 AgentPromptSegmentIds.canonical 值）；空文本表示屏蔽该段。 */
+    val promptOverrides: Map<String, String> = emptyMap(),
 )
 
 object AgentPresetCatalog {
@@ -43,6 +47,8 @@ object AgentPresetCatalog {
             deviceSensitiveActionTools = preset.deviceSensitiveActionTools,
             subagentTools = preset.subagentTools,
             promptGuidance = preset.promptGuidance,
+            systemPrompt = preset.systemPrompt,
+            promptOverrides = preset.promptOverrides,
         )
 
     private fun sortedProfiles(
@@ -66,6 +72,11 @@ object AgentPresetCatalog {
                 val (ownerId, preset) = legacy.single()
                 return profile(ownerId, preset)
             }
+        }
+        // 预设所属插件被停用/卸载/替换后，会话里残留的 plugin:* id 不能成为悬空覆盖：
+        // 优先回退到内置标准预设，内置提示词原样恢复。
+        contributions.firstOrNull { (_, preset) -> preset.id == DEFAULT_ID }?.let { (ownerId, preset) ->
+            return profile(ownerId, preset)
         }
         return profiles.firstOrNull() ?: AgentPresetProfile(
             id = id?.takeIf { it.isNotBlank() } ?: DEFAULT_ID,

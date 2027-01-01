@@ -2356,11 +2356,42 @@ internal object EtapPackageLoader {
                         .orEmpty()
                     else -> ""
                 }
+                // systemPrompt/fullSystemPrompt 是完整系统提示词覆盖；promptOverrides 按宿主分段 id 局部替换。
+                // promptGuidance 只留给没有提供系统提示词覆盖的旧式预设。
+                val systemPrompt = listOf("systemPrompt", "fullSystemPrompt")
+                    .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotBlank() } }
+                    ?: personaText.trim().takeIf { it.isNotBlank() }
+                    ?: ""
+                if (systemPrompt.length > AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH) {
+                    throw IllegalArgumentException("ETAP_AGENT_PRESET_SYSTEM_PROMPT_TOO_LONG")
+                }
+                val promptOverrides = LinkedHashMap<String, String>()
+                val rawOverrides = descriptor.opt("promptOverrides")
+                if (rawOverrides != null && rawOverrides != JSONObject.NULL) {
+                    require(rawOverrides is JSONObject) { "ETAP_AGENT_PRESET_PROMPT_OVERRIDES_INVALID" }
+                    require(rawOverrides.length() <= AgentPresetContribution.MAX_PROMPT_OVERRIDES) {
+                        "ETAP_AGENT_PRESET_PROMPT_OVERRIDES_INVALID"
+                    }
+                    for (rawKey in rawOverrides.keys()) {
+                        val segment = AgentPromptSegmentIds.canonical(rawKey)
+                        require(segment != null) { "ETAP_AGENT_PRESET_PROMPT_SEGMENT_INVALID" }
+                        require(segment !in promptOverrides) { "ETAP_AGENT_PRESET_PROMPT_SEGMENT_DUPLICATE" }
+                        val value = rawOverrides.opt(rawKey)
+                        require(value is String) { "ETAP_AGENT_PRESET_PROMPT_OVERRIDE_TEXT_INVALID" }
+                        require(value.length <= AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH) {
+                            "ETAP_AGENT_PRESET_PROMPT_OVERRIDE_TEXT_INVALID"
+                        }
+                        require(segment != AgentPromptSegmentIds.ALL || value.isNotBlank()) {
+                            "ETAP_AGENT_PRESET_PROMPT_OVERRIDE_TEXT_INVALID"
+                        }
+                        promptOverrides[segment] = value
+                    }
+                }
                 val promptGuidance = (listOf(
-                    "promptGuidance", "prompt", "guidance", "systemPrompt", "instructions", "prefix",
+                    "promptGuidance", "prompt", "guidance", "instructions", "prefix",
                 ).firstNotNullOfOrNull { key ->
                     descriptor.optString(key).takeIf { it.isNotBlank() }
-                } ?: personaText).take(MAX_PROMPT_TEXT_LENGTH)
+                } ?: personaText.takeIf { systemPrompt.isEmpty() }.orEmpty()).take(MAX_PROMPT_TEXT_LENGTH)
                 agentPresets += AgentPresetContribution(
                     id = id,
                     name = name,
@@ -2373,6 +2404,8 @@ internal object EtapPackageLoader {
                     deviceSensitiveActionTools = optPresetTriState(descriptor, "deviceSensitiveActionTools"),
                     subagentTools = optPresetTriState(descriptor, "subagentTools"),
                     promptGuidance = promptGuidance,
+                    systemPrompt = systemPrompt,
+                    promptOverrides = promptOverrides,
                 )
             }
             val agentControlJson = packageJson.optJSONArray("agentControls") ?: org.json.JSONArray()

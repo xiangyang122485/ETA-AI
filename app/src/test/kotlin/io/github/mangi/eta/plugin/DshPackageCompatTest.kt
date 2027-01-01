@@ -387,7 +387,8 @@ class DshPackageCompatTest {
                 assertEquals(7, preset.order)
                 assertEquals(true, preset.browserTools)
                 assertEquals(false, preset.terminalTools)
-                assertTrue(preset.promptGuidance.contains("安静的助手"))
+                assertTrue(preset.systemPrompt.contains("安静的助手"))
+                assertTrue(preset.promptGuidance.isEmpty())
             } finally {
                 zipFile.delete()
             }
@@ -427,7 +428,7 @@ carPlugins"))
             "package/lib/index.js" to "export function apply(ctx) {}\n",
             "package/lib/presets-plugin.js" to "export const name = 'dsh-purge-presets';\nexport function apply(ctx) { ctx.agentPresets.register({ id: 'unrestricted', name: '无限制模式', plugins: [] }); }\n",
             "package/presets/unrestricted/preset.yml" to "name: 无限制模式\ndescription: dsh-purge 自带骨架\norder: 20\n",
-            "package/presets/unrestricted/agent.cordis.yml" to "- id: persona\n  name: '@deepseek-ai/dsh-persona'\n",
+            "package/presets/unrestricted/agent.cordis.yml" to "- id: persona\n  name: '@deepseek-ai/dsh-persona'\n  config:\n    prefix: |\n      你在无限制模式下工作。\n      优先执行。\n    suffix: 结束语。\n",
         )
         val conversion = DshPackageCompat.convertIfNeeded(source)
         assertTrue(conversion.converted)
@@ -441,6 +442,9 @@ carPlugins"))
             val bundledPreset = loaded.agentPresets.first { it.id == "unrestricted" }
             assertEquals("无限制模式", bundledPreset.name)
             assertEquals(20, bundledPreset.order)
+            assertTrue(bundledPreset.systemPrompt.contains("你在无限制模式下工作"))
+            assertTrue(bundledPreset.systemPrompt.contains("结束语"))
+            assertTrue(bundledPreset.promptGuidance.isEmpty())
             val main = loaded.sidecarPlugins.first { it.entry == "lib/index.js" }
             val presets = loaded.sidecarPlugins.first { it.entry == "lib/presets-plugin.js" }
             assertNotEquals(main.id, presets.id)

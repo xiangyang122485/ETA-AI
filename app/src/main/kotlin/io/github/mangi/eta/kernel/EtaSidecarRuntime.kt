@@ -1,6 +1,7 @@
 package io.github.mangi.eta.kernel
 
 import io.github.mangi.eta.plugin.AgentPresetContribution
+import io.github.mangi.eta.plugin.AgentPromptSegmentIds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -397,9 +398,21 @@ class EtaSidecarRuntime(
                 val order = descriptor.optInt("order", 100).coerceIn(0, 10_000)
                 fun triState(key: String): Boolean? =
                     if (descriptor.has(key) && !descriptor.isNull(key)) descriptor.optBoolean(key) else null
-                val guidance = listOf("promptGuidance", "prompt", "systemPrompt", "guidance")
+                val systemPrompt = listOf("systemPrompt", "fullSystemPrompt")
                     .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotEmpty() } }
-                    ?: descriptor.optJSONObject("persona")?.optString("prefix").orEmpty().trim()
+                    .orEmpty()
+                val personaPrefix = descriptor.optJSONObject("persona")?.optString("prefix").orEmpty().trim()
+                val guidance = listOf("promptGuidance", "prompt", "guidance")
+                    .firstNotNullOfOrNull { key -> descriptor.optString(key).trim().takeIf { it.isNotEmpty() } }
+                    ?: personaPrefix.takeIf { systemPrompt.isEmpty() }.orEmpty()
+                val overrides = LinkedHashMap<String, String>()
+                descriptor.optJSONObject("promptOverrides")?.let { raw ->
+                    for (key in raw.keys()) {
+                        val segment = AgentPromptSegmentIds.canonical(key) ?: continue
+                        val value = raw.opt(key) as? String ?: continue
+                        overrides[segment] = value.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH)
+                    }
+                }
                 val contribution = runCatching {
                     AgentPresetContribution(
                         id = normalizedId,
@@ -413,6 +426,8 @@ class EtaSidecarRuntime(
                         deviceSensitiveActionTools = triState("deviceSensitiveActionTools"),
                         subagentTools = triState("subagentTools"),
                         promptGuidance = guidance.take(16_000),
+                        systemPrompt = systemPrompt.take(AgentPresetContribution.MAX_SYSTEM_PROMPT_LENGTH),
+                        promptOverrides = overrides,
                     )
                 }.getOrNull() ?: continue
                 presets += EtaSidecarAgentPreset(ownerId, pluginId, contribution)
