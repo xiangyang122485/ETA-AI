@@ -166,7 +166,14 @@ internal object DshPackageCompat {
                     val searchable = if (segments.firstOrNull() == "node_modules") segments.drop(1) else segments
                     if (searchable.any { it in excludedDirectories }) return@filter false
                     val extension = relative.substringAfterLast('.', "").lowercase()
-                    if (extension !in setOf("js", "mjs", "cjs", "json", "node", "wasm")) return@filter false
+                    val codeExtension = extension in setOf("js", "mjs", "cjs", "json", "node", "wasm")
+                    // DSH 插件常在运行时直接读取包内 presets/、templates/ 等资源（例如自带的
+                    // preset.yml / agent.cordis.yml），这些文件必须随侧车模块一起部署，否则
+                    // 子插件虽然加载成功，注册预设时会因为读不到定义而失败。
+                    val runtimeResource = extension in setOf("yml", "yaml", "md", "txt", "toml", "html", "css", "svg") &&
+                        (relative.startsWith("presets/") || relative.startsWith("templates/") ||
+                            relative.startsWith("resources/") || relative.startsWith("assets/"))
+                    if (!codeExtension && !runtimeResource) return@filter false
                     val fileName = relative.substringAfterLast('/')
                     if (fileName == "package-lock.json" || fileName == "npm-shrinkwrap.json") return@filter false
                     true
@@ -292,20 +299,84 @@ internal object DshPackageCompat {
                 .distinct()
                 .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
                 .toList()
-            val requires = extractInjectRequires(ownSourceText)
-            val pluginJson = JSONObject()
-                .put("id", cordisPluginId)
-                .put("entry", "sidecar/module/$cordisEntry")
-                .put("compat", "cordis")
-                .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS)
-            val patchConfig = extractBundlePatchConfig(entries, rootPrefix, packageJson)
-            if (patchConfig != null) pluginJson.put("config", patchConfig)
-            if (provides.isNotEmpty()) pluginJson.put("provides", JSONArray(provides))
-            if (requires.isNotEmpty()) pluginJson.put("requires", JSONArray(requires))
-            if (dependencies > 0) {
-                pluginJson.put("installDependencies", true).put("allowInstallScripts", true)
+            val patchRows = extractBundlePatchRows(entries, rootPrefix, packageJson)
+            val mainRow = patchRows.firstOrNull { rowMatchesMainPackage(row, packageName, base) }
+            val patchConfig = mainRow?.config ?: extractBundlePatchConfig(entries, rootPrefix, packageJson)
+            val sidecarPlugins = JSONArray()
+            val usedSidecarIds = LinkedHashSet<String>()
+            val usedSidecarEntries = LinkedHashSet<String>()
+            fun addSidecarPlugin(
+                pluginId: String,
+                entryRelative: String,
+                config: JSONObject?,
+                requires: List<String>,
+                providesList: List<String>,
+                installDependencies: Boolean,
+            ) {
+                if (sidecarPlugins.length() >= EtapPackageLoader.MAX_SIDECAR_PLUGINS) return
+                if (entryRelative !in moduleFiles || !usedSidecarIds.add(pluginId)) return
+                usedSidecarEntries += entryRelative
+                val pluginJson = JSONObject()
+                    .put("id", pluginId)
+                    .put("entry", "sidecar/module/$entryRelative")
+                    .put("compat", "cordis")
+                    .put("timeoutMs", EtapPackageLoader.MAX_SIDECAR_TIMEOUT_MS)
+                if (config != null && config.length() > 0 &&
+                    config.toString().toByteArray(Charsets.UTF_8).size <= MAX_PATCH_CONFIG_BYTES
+                ) {
+                    pluginJson.put("config", config)
+                }
+                val serviceProvides = providesList.map { it.trim() }
+                    .filter { it.isNotEmpty() && it !in CORDIS_BUILTIN_SERVICES }
+                    .distinct()
+                    .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
+                val serviceRequires = requires.map { it.trim() }
+                    .filter { it.isNotEmpty() && it !in CORDIS_BUILTIN_SERVICES }
+                    .distinct()
+                    .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
+                if (serviceProvides.isNotEmpty()) pluginJson.put("provides", JSONArray(serviceProvides))
+                if (serviceRequires.isNotEmpty()) pluginJson.put("requires", JSONArray(serviceRequires))
+                if (installDependencies) {
+                    pluginJson.put("installDependencies", true).put("allowInstallScripts", true)
+                }
+                sidecarPlugins.put(pluginJson)
             }
-            etap.put("sidecarPlugins", JSONArray().put(pluginJson))
+            fun providesFrom(source: String): List<String> =
+                Regex("\\bctx\\.provide\\(\\s*['\"]([A-Za-z][A-Za-z0-9._-]{0,79})['\"]")
+                    .findAll(source)
+                    .map { it.groupValues[1] }
+                    .filterNot { it in CORDIS_BUILTIN_SERVICES }
+                    .distinct()
+                    .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
+                    .toList()
+            val mainRequires = (extractInjectRequires(ownSourceText) + mainRow?.inject.orEmpty()).distinct()
+            addSidecarPlugin(
+                pluginId = cordisPluginId,
+                entryRelative = cordisEntry,
+                config = patchConfig,
+                requires = mainRequires,
+                providesList = provides.ifEmpty { providesFrom(ownSourceText) },
+                installDependencies = dependencies > 0,
+            )
+            var subIndex = 0
+            for (row in patchRows) {
+                if (row.disabled) continue
+                val entryRelative = resolvePatchRowEntry(row.name, packageName, packageJson, base, moduleFiles) ?: continue
+                if (entryRelative == cordisEntry || entryRelative in usedSidecarEntries) continue
+                if (sidecarPlugins.length() >= EtapPackageLoader.MAX_SIDECAR_PLUGINS) break
+                val rowId = row.id.ifBlank { row.name.substringAfterLast('/').ifBlank { "sub$subIndex" } }
+                val pluginId = sidecarPluginId(baseId, rowId, subIndex++, usedSidecarIds)
+                val entrySource = moduleFiles[entryRelative].orEmpty()
+                addSidecarPlugin(
+                    pluginId = pluginId,
+                    entryRelative = entryRelative,
+                    config = row.config,
+                    requires = (extractInjectRequires(entrySource) + row.inject).distinct(),
+                    providesList = providesFrom(entrySource),
+                    installDependencies = dependencies > 0,
+                )
+            }
+            etap.put("sidecarPlugins", sidecarPlugins)
             if (generatedTools.length() > 0) etap.put("sidecarTools", generatedTools)
         }
 
@@ -762,26 +833,37 @@ internal object DshPackageCompat {
         return candidate
     }
 
+    private fun extractBundlePatchRows(
+        entries: Map<String, String>,
+        rootPrefix: String,
+        packageJson: JSONObject,
+    ): List<PatchRow> {
+        val declared = packageJson.optJSONObject("dsh")?.optJSONObject("bundle")?.optString("patch").orEmpty()
+        val candidates = listOf(declared, "cordis.patch.yml", "dsh/cordis.patch.yml", "cordis.patch.yaml")
+            .map { it.trim().removePrefix("./") }
+            .filter { it.isNotEmpty() && !it.startsWith("/") && !it.contains("..") }
+            .distinct()
+        val source = candidates.firstNotNullOfOrNull { entries["${rootPrefix}$it"] } ?: return emptyList()
+        return parsePatchRows(source)
+    }
+
+    private fun rowMatchesMainPackage(row: PatchRow, packageName: String, base: String): Boolean {
+        val name = row.name.removePrefix("./")
+        return name == packageName || name == packageName.substringAfterLast('/') ||
+            (name.startsWith(".") && name.isNotEmpty()) ||
+            row.id == packageName || row.id == base
+    }
+
     private fun extractBundlePatchConfig(
         entries: Map<String, String>,
         rootPrefix: String,
         packageJson: JSONObject,
     ): JSONObject? {
-        val declared = packageJson.optJSONObject("dsh")?.optJSONObject("bundle")?.optString("patch").orEmpty()
-        val candidates = listOf(declared, "cordis.patch.yml", "dsh/cordis.patch.yml")
-            .map { it.trim().removePrefix("./") }
-            .filter { it.isNotEmpty() && !it.startsWith("/") && !it.contains("..") }
-            .distinct()
-        val source = candidates.firstNotNullOfOrNull { entries["${rootPrefix}$it"] } ?: return null
         val packageName = packageJson.optString("name").trim()
         val base = sanitizeBase(packageName)
-        val rows = parsePatchRows(source)
-        val selected = rows.firstOrNull { row ->
-            val name = row.name.removePrefix("./")
-            name == packageName || name == packageName.substringAfterLast('/') ||
-                (name.startsWith(".") && name.isNotEmpty()) ||
-                row.id == packageName || row.id == base
-        } ?: rows.firstOrNull { it.config != null && !it.name.startsWith(DSH_AGENT_PRESET_PACKAGE) }
+        val rows = extractBundlePatchRows(entries, rootPrefix, packageJson)
+        val selected = rows.firstOrNull { row -> rowMatchesMainPackage(row, packageName, base) }
+            ?: rows.firstOrNull { it.config != null && !it.name.startsWith(DSH_AGENT_PRESET_PACKAGE) }
         val config = selected?.config ?: return null
         if (config.length() == 0) return null
         val size = config.toString().toByteArray(Charsets.UTF_8).size
@@ -789,7 +871,101 @@ internal object DshPackageCompat {
         return config
     }
 
-    private data class PatchRow(val id: String, val name: String, val config: JSONObject?)
+    /**
+     * 把 cordis.patch.yml 某一行（形如 `dsh-purge-community/presets-plugin`）解析成包内真实入口。
+     * 子路径优先按 package.json exports 解析，再退回 lib/<subpath>.js 等常见布局。
+     */
+    private fun resolvePatchRowEntry(
+        rowNameRaw: String,
+        packageName: String,
+        packageJson: JSONObject,
+        base: String,
+        moduleFiles: Map<String, String>,
+    ): String? {
+        val rowName = rowNameRaw.trim().removePrefix("./")
+        if (rowName.isEmpty()) return null
+        val entry: String? = when {
+            rowName == packageName || rowName == packageName.substringAfterLast('/') || rowName == base ->
+                packageEntryCandidates(packageJson).firstOrNull { it in moduleFiles }
+                    ?: listOf("lib/index.js", "lib/index.mjs", "index.js").firstOrNull { it in moduleFiles }
+            rowName.startsWith("$packageName/") -> {
+                val sub = rowName.removePrefix("$packageName/").trim('/')
+                if (sub.isEmpty() || sub.contains("..")) return null
+                val fromExports = resolvePackageExport(packageJson.opt("exports"), "./$sub")
+                    ?.removePrefix("./")
+                    ?.takeIf { isSafeBundlePath(it) }
+                val candidates = listOfNotNull(fromExports) + listOf(
+                    "lib/$sub.js", "lib/$sub.mjs", "lib/$sub/index.js", "$sub.js", "$sub.mjs", "dist/$sub.js",
+                )
+                candidates.firstOrNull { it in moduleFiles }
+            }
+            rowName.startsWith("./") || (rowName.startsWith(".") && !rowName.startsWith("..")) -> {
+                rowName.removePrefix("./").takeIf { isSafeBundlePath(it) && it in moduleFiles }
+            }
+            else -> null
+        }
+        return entry?.takeIf { isSafeBundlePath(it) && it in moduleFiles && it.substringAfterLast('.', "") in setOf("js", "mjs", "cjs") }
+    }
+
+    private fun resolvePackageExport(exports: Any?, subpath: String): String? {
+        if (exports == null || exports == JSONObject.NULL) return null
+        if (exports is String) return if (subpath == ".") resolveExportTarget(exports) else null
+        if (exports is JSONArray) return if (subpath == ".") resolveExportTarget(exports) else null
+        if (exports !is JSONObject) return null
+        val keys = exports.keys()
+        val keyList = ArrayList<String>()
+        while (keys.hasNext()) keyList += keys.next()
+        val hasSubpathKeys = keyList.any { it.startsWith(".") }
+        if (!hasSubpathKeys) return if (subpath == ".") resolveExportTarget(exports) else null
+        if (exports.has(subpath)) resolveExportTarget(exports.opt(subpath))?.let { return it }
+        for (key in keyList) {
+            if (!key.startsWith(".") || !key.contains("*")) continue
+            val prefix = key.substringBefore("*")
+            val suffix = key.substringAfter("*")
+            if (subpath.startsWith(prefix) && subpath.endsWith(suffix) && subpath.length >= prefix.length + suffix.length) {
+                val middle = subpath.substring(prefix.length, subpath.length - suffix.length)
+                resolveExportTarget(exports.opt(key))?.let { return it.replace("*", middle) }
+            }
+        }
+        return null
+    }
+
+    private fun resolveExportTarget(target: Any?, depth: Int = 0): String? {
+        if (depth > 6 || target == null || target == JSONObject.NULL) return null
+        return when (target) {
+            is String -> target.trim().takeIf { it.startsWith("./") }
+            is JSONArray -> (0 until target.length()).firstNotNullOfOrNull { resolveExportTarget(target.opt(it), depth + 1) }
+            is JSONObject -> listOf("default", "import", "node", "module", "browser", "require")
+                .firstNotNullOfOrNull { key -> if (target.has(key)) resolveExportTarget(target.opt(key), depth + 1) else null }
+            else -> null
+        }
+    }
+
+    private fun sidecarPluginId(baseId: String, rowId: String, index: Int, used: Set<String>): String {
+        var clean = rowId.lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), "-")
+            .trim('.', '-', '_')
+            .take(26)
+            .trim('.', '-', '_')
+        if (clean.isEmpty()) clean = "sub$index"
+        val prefix = "dsh.${baseId.take(28).trim('.', '-', '_')}."
+        var candidate = (prefix + clean).take(64).trimEnd('.', '-', '_')
+        if (candidate.length < 2) candidate = "dsh.sub$index"
+        var suffix = 2
+        while (candidate in used) {
+            val tail = "-${suffix++}"
+            candidate = candidate.take(64 - tail.length).trimEnd('.', '-', '_') + tail
+        }
+        return candidate
+    }
+
+    private data class PatchRow(
+        val id: String,
+        val name: String,
+        val config: JSONObject?,
+        val inject: List<String> = emptyList(),
+        val disabled: Boolean = false,
+    )
 
     private fun parsePatchRows(source: String): List<PatchRow> {
         val lines = source.lines()
@@ -817,19 +993,51 @@ internal object DshPackageCompat {
                 rowLines.add(next)
                 rowIndex += 1
             }
+            val nonEmptyRowLines = rowLines.filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+            val fieldIndent = nonEmptyRowLines.minOfOrNull { it.indexOfFirst { ch -> !ch.isWhitespace() } } ?: -1
             var config: JSONObject? = null
             var configIndent = -1
-            for (rowLine in rowLines) {
+            var inject = ArrayList<String>()
+            var disabled = false
+            var fieldCursor = 0
+            while (fieldCursor < nonEmptyRowLines.size) {
+                val rowLine = nonEmptyRowLines[fieldCursor]
                 val trimmed = rowLine.trimStart()
                 val currentIndent = rowLine.length - trimmed.length
-                val field = Regex("^(id|name|config):\\s*(.*)$").find(trimmed)
-                if (configIndent < 0 && field != null) {
-                    when (field.groupValues[1]) {
-                        "id" -> id = field.groupValues[2].trim().trim('"', '\'')
-                        "name" -> name = field.groupValues[2].trim().trim('"', '\'')
-                        "config" -> configIndent = currentIndent
+                if (currentIndent == fieldIndent) {
+                    val field = Regex("^(id|name|inject|disabled|config):\\s*(.*)$").find(trimmed)
+                    if (field != null) {
+                        when (field.groupValues[1]) {
+                            "id" -> if (id.isEmpty()) id = field.groupValues[2].trim().trim('"', '\'')
+                            "name" -> if (name.isEmpty()) name = field.groupValues[2].trim().trim('"', '\'')
+                            "disabled" -> disabled = field.groupValues[2].trim().trim('"', '\'').lowercase() in setOf("true", "yes", "1")
+                            "inject" -> {
+                                val raw = field.groupValues[2].trim()
+                                if (raw.startsWith("[")) {
+                                    val inner = raw.removePrefix("[").substringBefore("]")
+                                    inject.addAll(inner.split(',').map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() })
+                                } else if (raw.isEmpty()) {
+                                    var child = fieldCursor + 1
+                                    while (child < nonEmptyRowLines.size) {
+                                        val candidate = nonEmptyRowLines[child]
+                                        val candidateTrimmed = candidate.trimStart()
+                                        val candidateIndent = candidate.length - candidateTrimmed.length
+                                        if (candidateIndent <= fieldIndent) break
+                                        if (candidateTrimmed.startsWith("- ")) {
+                                            val value = candidateTrimmed.removePrefix("- ").trim().trim('"', '\'')
+                                            if (value.isNotEmpty()) inject += value
+                                        }
+                                        child += 1
+                                    }
+                                } else {
+                                    inject += raw.trim('"', '\'')
+                                }
+                            }
+                            "config" -> if (configIndent < 0) configIndent = currentIndent
+                        }
                     }
                 }
+                fieldCursor += 1
             }
             if (configIndent >= 0) {
                 val configLines = ArrayList<String>()
@@ -840,7 +1048,9 @@ internal object DshPackageCompat {
                 }
                 config = parseYamlMapping(configLines)?.takeIf { it.length() > 0 }
             }
-            if (id.isNotEmpty() || name.isNotEmpty() || config != null) rows.add(PatchRow(id, name, config))
+            if (id.isNotEmpty() || name.isNotEmpty() || config != null) {
+                rows.add(PatchRow(id, name, config, inject.distinct(), disabled))
+            }
             index = rowIndex
         }
         return rows

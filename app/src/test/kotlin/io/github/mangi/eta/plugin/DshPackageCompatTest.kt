@@ -397,4 +397,70 @@ class DshPackageCompatTest {
     }
 carPlugins"))
     }
+
+    @Test
+    fun `dsh bundle patch subpath plugins and runtime preset resources are packaged`() {
+        val packageJson = JSONObject()
+            .put("name", "dsh-purge-community")
+            .put("version", "1.8.16")
+            .put("type", "module")
+            .put("main", "lib/index.js")
+            .put("exports", JSONObject()
+                .put(".", JSONObject().put("default", "./lib/index.js"))
+                .put("./presets-plugin", "./lib/presets-plugin.js"))
+            .put("dsh", JSONObject().put("bundle", JSONObject().put("patch", "./cordis.patch.yml")))
+            .put("peerDependencies", JSONObject().put("@deepseek-ai/cordis", "^4.0.0"))
+        val patch = """
+            - insert:
+                - id: dsh-purge
+                  name: 'dsh-purge-community'
+                  inject: [systemPrompt, tools]
+                  config:
+                    enabled: true
+                - id: dsh-purge-presets
+                  name: dsh-purge-community/presets-plugin
+                  inject: [agentPresets]
+        """.trimIndent()
+        val source = zip(
+            "package/package.json" to packageJson.toString(),
+            "package/cordis.patch.yml" to patch,
+            "package/lib/index.js" to "export function apply(ctx) {}\n",
+            "package/lib/presets-plugin.js" to "export const name = 'dsh-purge-presets';\nexport function apply(ctx) { ctx.agentPresets.register({ id: 'unrestricted', name: '无限制模式', plugins: [] }); }\n",
+            "package/presets/unrestricted/preset.yml" to "name: 无限制模式\ndescription: dsh-purge 自带骨架\norder: 20\n",
+            "package/presets/unrestricted/agent.cordis.yml" to "- id: persona\n  name: '@deepseek-ai/dsh-persona'\n",
+        )
+        val conversion = DshPackageCompat.convertIfNeeded(source)
+        assertTrue(conversion.converted)
+        assertTrue(conversion.sidecarEmbedded)
+        val file = File.createTempFile("dsh-purge-subpath-", ".etap")
+        try {
+            file.writeBytes(conversion.bytes)
+            val loaded = EtapPackageLoader.load(file)
+            assertEquals(2, loaded.sidecarPlugins.size)
+            val main = loaded.sidecarPlugins.first { it.entry == "lib/index.js" }
+            val presets = loaded.sidecarPlugins.first { it.entry == "lib/presets-plugin.js" }
+            assertNotEquals(main.id, presets.id)
+            assertTrue(main.config.contains("enabled"))
+            assertTrue(presets.files.keys.contains("presets/unrestricted/preset.yml"))
+            assertTrue(presets.files.keys.contains("presets/unrestricted/agent.cordis.yml"))
+            val bundles = loaded.sidecarPlugins.map { plugin ->
+                EtaSidecarPluginDeployer.Bundle(
+                    ownerId = "dsh.dsh-purge-community",
+                    pluginId = plugin.id,
+                    name = "Purge",
+                    version = "1.8.16",
+                    script = plugin.script,
+                    compat = plugin.compat,
+                    entry = plugin.entry,
+                    files = plugin.files,
+                    config = plugin.config,
+                )
+            }
+            val deployed = EtaSidecarPluginDeployer.desiredFiles(bundles)
+            assertTrue(deployed.keys.any { it.endsWith("/presets/unrestricted/preset.yml") })
+        } finally {
+            file.delete()
+        }
+    }
+
 }

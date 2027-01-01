@@ -657,11 +657,12 @@ internal object EtapPackageLoader {
     private val PROVIDER_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val MULTIMODAL_PROVIDER_SCRIPT_PATH = Regex("^providers/[a-zA-Z0-9._-]{1,80}\\.js$")
     private val SIDECAR_SCRIPT_PATH = Regex("^sidecar/[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
-    private val SIDECAR_ANY_FILE = Regex("^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
+    // 侧车模块除 JS/JSON 外还需携带运行时读取的资源（DSH 插件自带的 presets/*.yml 等）。
+    private val SIDECAR_ANY_FILE = Regex("^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json|ya?ml|md|txt|toml|html|css|svg)$")
     private val SIDECAR_ANY_BINARY = Regex("^sidecar/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(node|wasm)$")
     private val SIDECAR_DIRECTORY_PATH = Regex("^sidecar/([A-Za-z0-9@._+-]{1,80}/)+$")
     private val SIDECAR_RELATIVE_ENTRY = Regex("^[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
-    private val SIDECAR_RELATIVE_FILE = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
+    private val SIDECAR_RELATIVE_FILE = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json|ya?ml|md|txt|toml|html|css|svg)$")
     private val SIDECAR_RELATIVE_BINARY = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(node|wasm)$")
     private val SIDECAR_PLUGIN_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val SIDECAR_TOOL_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
@@ -1911,7 +1912,6 @@ internal object EtapPackageLoader {
                 (PluginCapability.SIDECAR_PLUGIN in manifest.capabilities || sidecarPluginsJson.length() == 0)
             ) { "ETAP_SIDECAR_PLUGIN_COUNT_INVALID" }
             val sidecarPluginIds = mutableSetOf<String>()
-            val sidecarBundleFolders = mutableSetOf<String>()
             var sidecarTotalBytes = 0
             val sidecarPlugins = (0 until sidecarPluginsJson.length()).map { index ->
                 val item = sidecarPluginsJson.getJSONObject(index)
@@ -1931,7 +1931,9 @@ internal object EtapPackageLoader {
                 val script: String
                 if (relativePath.contains('/')) {
                     val folder = relativePath.substringBefore('/')
-                    require(sidecarBundleFolders.add(folder)) { "ETAP_SIDECAR_PLUGIN_ENTRY_INVALID" }
+                    // 同一个 DSH 转换包可能包含多个子插件入口（例如主入口 + presets-plugin），
+                    // 它们共享同一份 sidecar/module 运行树；允许同一个包内多个侧车插件复用该目录，
+                    // 每个插件仍各自校验入口路径并拿到完整模块集合。
                     val prefix = "sidecar/$folder/"
                     val modulePaths = entries.keys.filter { it.startsWith(prefix) }.sorted()
                     require(modulePaths.size in 1..MAX_SIDECAR_BUNDLE_FILES && scriptPath in modulePaths) {
@@ -1948,10 +1950,11 @@ internal object EtapPackageLoader {
                         val relative = modulePath.removePrefix(prefix)
                         val isBinary = relative.endsWith(".node") || relative.endsWith(".wasm")
                         require((if (isBinary) SIDECAR_RELATIVE_BINARY.matches(relative) else SIDECAR_RELATIVE_FILE.matches(relative)) &&
-                            isSafeSidecarRelativePath(relative) && usedEntries.add(modulePath)
+                            isSafeSidecarRelativePath(relative)
                         ) {
                             "ETAP_SIDECAR_PLUGIN_BUNDLE_INVALID"
                         }
+                        usedEntries += modulePath
                         val limit = if (isBinary) MAX_SIDECAR_BINARY_BYTES else MAX_SIDECAR_SCRIPT_BYTES
                         val bytes = readBounded(zip.getInputStream(entries.getValue(modulePath)), limit, expanded)
                         bundleBytes += bytes.size

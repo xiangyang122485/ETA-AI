@@ -16,7 +16,7 @@ internal object EtaSidecarPluginDeployer {
     private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9._-]{1,79}$")
     private val ENTRY_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs)$")
-    private val FILE_PATTERN = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json)$")
+    private val FILE_PATTERN = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(mjs|js|cjs|json|ya?ml|md|txt|toml|html|css|svg)$")
     private val BINARY_FILE_PATTERN = Regex("^[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}(/[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}){0,10}\\.(node|wasm)$")
 
     data class Bundle(
