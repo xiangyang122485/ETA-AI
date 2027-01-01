@@ -4038,7 +4038,7 @@
     <string name="plugins_market_sidecar_warning">此外掛使用 Node/Python 側車，會在 V8 沙箱之外執行程式碼；僅在你信任發佈者時啟用。</string>
     <string name="settings_security_title">安全</string>
     <string name="settings_security_entry_title">裝置安全保護</string>
-    <string name="settings_security_entry_summary">攔截或確認可能破壞網路與系統的 root/ADB 命令</string>
+    <string name="settings_security_entry_summary">預設關閉。開啟後攔截或確認可能破壞網路與系統的 root/ADB 命令</string>
     <string name="device_security_screen_title">裝置安全保護</string>
     <string name="device_security_group_mode">保護模式</string>
     <string name="device_security_mode_conservative">保守模式</string>
@@ -4047,7 +4047,7 @@
     <string name="device_security_mode_balanced_desc">直接攔截不可逆破壞（分割區格式化、刪除系統目錄）；修改 DNS/網路、寫入系統檔案、停用核心應用前彈窗確認。</string>
     <string name="device_security_mode_aggressive">激進模式</string>
     <string name="device_security_mode_aggressive_desc">不直接攔截；不可逆破壞與高風險操作都需要你確認後才放行。適合清楚自己在做什麼的使用者。</string>
-    <string name="device_security_group_rules">內建安全規則</string>
+    <string name="device_security_group_rules">內建安全規則（開啟後生效）</string>
     <string name="device_security_rule_network_title">網路與 DNS 保護</string>
     <string name="device_security_rule_network_desc">DNS/私人 DNS、hosts、resolv.conf、已儲存 Wi-Fi 設定、iptables/路由、強制入口網站與 Wi-Fi/行動數據開關等可能導致斷網的改動。</string>
     <string name="device_security_rule_system_title">系統分割區與開機保護</string>
@@ -4065,10 +4065,15 @@
     <string name="device_security_rule_privilege_title">Root 與 ADB 邊界</string>
     <string name="device_security_rule_privilege_desc">高危 adb root/remount/reboot、對核心系統套件執行 pm/am/cmd 操作、SELinux、sysctl、核心模組、鎖定畫面設定以及終止核心系統程序。</string>
     <string name="device_security_note_title">獨立於存取審批</string>
-    <string name="device_security_note_summary">在存取審批和自動審查之前執行；即使開啟完全存取，該攔截的仍會攔截，高風險操作仍會彈窗確認。</string>
+    <string name="device_security_note_summary">僅在總開關開啟後生效。它在存取審批和自動審查之前執行；開啟狀態下，即使使用完全存取，該攔截的仍會攔截，高風險操作仍會彈窗確認。</string>
     <string name="agent_approval_category_device_security">裝置安全保護：可能傷害手機的敏感操作</string>
     <string name="device_security_rule_lock_title">鎖定畫面與帳戶保護</string>
     <string name="device_security_rule_lock_desc">locksettings / cmd lock_settings、鎖定畫面密碼與裝置管理員設定，防止 AI 改鎖定畫面把使用者鎖在手機外。</string>
     <string name="device_security_rule_storage_title">儲存與恢復原廠保護</string>
     <string name="device_security_rule_storage_desc">sm format/partition/forget、vdc wipe、recovery 恢復原廠、am MASTER_CLEAR 以及整個分割區清空操作。</string>
+    <string name="device_security_group_switch">總開關</string>
+    <string name="device_security_enabled_title">啟用裝置安全保護</string>
+    <string name="device_security_enabled_summary">預設關閉。只有你手動開啟後，內建規則才會攔截或確認可能傷害手機的 root/ADB 操作。</string>
+    <string name="device_security_disabled_title">裝置安全保護未開啟</string>
+    <string name="device_security_disabled_summary">目前所有內建規則均不生效。需要時請先開啟上方總開關，再選擇保護模式。</string>
 </resources>

@@ -79,6 +79,9 @@ internal object Prefs {
         /** 审批档位；值是 [AgentApprovalMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
         const val AGENT_APPROVAL_MODE = "agent_approval_mode"
 
+        /** 设备安全保护总开关；默认关闭，必须由用户显式开启后内置规则才生效。 */
+        const val AGENT_DEVICE_SECURITY_ENABLED = "agent_device_security_enabled"
+
         /** 设备安全保护档位；值是 [DeviceSecurityMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
         const val AGENT_DEVICE_SECURITY_MODE = "agent_device_security_mode"
 
@@ -165,6 +168,7 @@ internal object Prefs {
             AGENT_EVOLUTION_SELF_RULES_ENABLED to true,
             AGENT_SHOW_FILE_CHANGES to true,
             AGENT_APPROVAL_AUTO_REVIEW to false,
+            AGENT_DEVICE_SECURITY_ENABLED to false,
             AGENT_FAST_MODE to false,
             APP_BOOT_AUTOSTART to false,
         )
@@ -193,6 +197,7 @@ internal object Prefs {
             AGENT_SHOW_FILE_CHANGES,
             AGENT_APPROVAL_AUTO_REVIEW,
             AGENT_FAST_MODE,
+            AGENT_DEVICE_SECURITY_ENABLED,
         )
     }
 
@@ -258,6 +263,12 @@ internal object Prefs {
         AgentApprovalMode.resolve(
             runCatching { preferences?.getString(Keys.AGENT_APPROVAL_MODE, null) }.getOrNull(),
         )
+
+    /** 设备安全保护总开关；默认关闭，只有用户显式开启后规则才会生效。 */
+    fun deviceSecurityEnabled(): Boolean = deviceSecurityEnabled(localAgent)
+
+    fun deviceSecurityEnabled(preferences: SharedPreferences?): Boolean =
+        runCatching { preferences?.getBoolean(Keys.AGENT_DEVICE_SECURITY_ENABLED, false) }.getOrNull() ?: false
 
     /** 当前设备安全保护档位；只读本地配置，没写过或值非法时按默认档（均衡）。 */
     fun deviceSecurityMode(): DeviceSecurityMode = deviceSecurityMode(localAgent)

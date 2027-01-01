@@ -4099,7 +4099,7 @@
     <string name="plugins_market_sidecar_warning">This plugin uses a Node/Python sidecar and runs code outside the V8 sandbox. Enable only if you trust the publisher.</string>
     <string name="settings_security_title">Security</string>
     <string name="settings_security_entry_title">Device security protection</string>
-    <string name="settings_security_entry_summary">Block or confirm root/ADB commands that may break networking or the system</string>
+    <string name="settings_security_entry_summary">Default off. After you enable it, block or confirm root/ADB commands that may break networking or the system</string>
     <string name="device_security_screen_title">Device security protection</string>
     <string name="device_security_group_mode">Protection mode</string>
     <string name="device_security_mode_conservative">Conservative</string>
@@ -4108,7 +4108,7 @@
     <string name="device_security_mode_balanced_desc">Blocks irreversible damage outright (partition formatting, deleting system directories); asks before DNS/network changes, system file writes and core app changes.</string>
     <string name="device_security_mode_aggressive">Aggressive</string>
     <string name="device_security_mode_aggressive_desc">Does not block outright; irreversible damage and high-risk actions require your explicit confirmation. For users who know exactly what they are doing.</string>
-    <string name="device_security_group_rules">Built-in rules</string>
+    <string name="device_security_group_rules">Built-in rules (active after enabling)</string>
     <string name="device_security_rule_network_title">Network and DNS protection</string>
     <string name="device_security_rule_network_desc">DNS/private DNS, hosts, resolv.conf, saved Wi-Fi configs, iptables/routing, captive portal and Wi-Fi/mobile data switches that may cut off connectivity.</string>
     <string name="device_security_rule_system_title">System partition and boot protection</string>
@@ -4126,10 +4126,15 @@
     <string name="device_security_rule_privilege_title">Root and ADB boundaries</string>
     <string name="device_security_rule_privilege_desc">High-risk adb root/remount/reboot, pm/am/cmd actions on core packages, SELinux, sysctl, kernel modules, locksettings and killing core system processes.</string>
     <string name="device_security_note_title">Independent of access approval</string>
-    <string name="device_security_note_summary">Runs before access approval and auto review. Even with Full access enabled, blocked actions stay blocked and high-risk confirmations still appear.</string>
+    <string name="device_security_note_summary">Rules only take effect after the master switch is turned on. They run before access approval and auto review; while enabled, blocked actions stay blocked and high-risk confirmations still appear even under Full access.</string>
     <string name="agent_approval_category_device_security">Device security protection: an action that could harm the phone</string>
     <string name="device_security_rule_lock_title">Lock screen and account protection</string>
     <string name="device_security_rule_lock_desc">locksettings / cmd lock_settings, lock-screen password changes and device admin changes that could lock the user out of the phone.</string>
     <string name="device_security_rule_storage_title">Storage and factory-reset protection</string>
     <string name="device_security_rule_storage_desc">sm format/partition/forget, vdc wipe, recovery factory reset, am MASTER_CLEAR and whole-partition deletion.</string>
+    <string name="device_security_group_switch">Master switch</string>
+    <string name="device_security_enabled_title">Enable device security protection</string>
+    <string name="device_security_enabled_summary">Off by default. Only after you turn this on do the built-in rules block or confirm root/ADB actions that could harm the phone.</string>
+    <string name="device_security_disabled_title">Device security protection is off</string>
+    <string name="device_security_disabled_summary">None of the built-in rules apply right now. Turn on the master switch above, then choose a protection mode.</string>
 </resources>

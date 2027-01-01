@@ -15,14 +15,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Security
 import io.github.mangi.eta.R
 import io.github.mangi.eta.config.DeviceSecurityMode
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.ui.components.EtaRadioButtonPreference
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.SwitchPref
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 设备安全保护：独立于访问审批的三档规则。
@@ -36,10 +40,14 @@ internal fun DeviceSecuritySettingsScreen(onBack: () -> Unit) {
     val prefs = remember { Prefs.localAgentPreferences() }
     val writeFailed = stringResource(R.string.settings_write_failed)
     var mode by remember(prefs) { mutableStateOf(Prefs.deviceSecurityMode(prefs)) }
+    var securityEnabled by remember(prefs) { mutableStateOf(Prefs.deviceSecurityEnabled(prefs)) }
     DisposableEffect(prefs) {
         val target = prefs ?: return@DisposableEffect onDispose {}
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
-            if (key == Prefs.Keys.AGENT_DEVICE_SECURITY_MODE) mode = Prefs.deviceSecurityMode(changed)
+            when (key) {
+                Prefs.Keys.AGENT_DEVICE_SECURITY_MODE -> mode = Prefs.deviceSecurityMode(changed)
+                Prefs.Keys.AGENT_DEVICE_SECURITY_ENABLED -> securityEnabled = Prefs.deviceSecurityEnabled(changed)
+            }
         }
         target.registerOnSharedPreferenceChangeListener(listener)
         onDispose { target.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -57,7 +65,41 @@ internal fun DeviceSecuritySettingsScreen(onBack: () -> Unit) {
         title = stringResource(R.string.device_security_screen_title),
         onBack = onBack,
     ) {
-        item(key = "device_security_mode") {
+        item(key = "device_security_master_switch") {
+            SmallTitle(stringResource(R.string.device_security_group_switch))
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                SwitchPref(
+                    context = context,
+                    prefs = prefs,
+                    title = stringResource(R.string.device_security_enabled_title),
+                    summary = stringResource(R.string.device_security_enabled_summary),
+                    key = Prefs.Keys.AGENT_DEVICE_SECURITY_ENABLED,
+                    icon = Icons.Rounded.Security,
+                    iconTint = MiuixTheme.colorScheme.primary,
+                )
+            }
+        }
+        if (!securityEnabled) {
+            item(key = "device_security_disabled") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    BasicComponent(
+                        title = stringResource(R.string.device_security_disabled_title),
+                        summary = stringResource(R.string.device_security_disabled_summary),
+                    )
+                }
+            }
+        }
+        if (securityEnabled) item(key = "device_security_mode") {
             SmallTitle(stringResource(R.string.device_security_group_mode))
             Card(
                 modifier = Modifier

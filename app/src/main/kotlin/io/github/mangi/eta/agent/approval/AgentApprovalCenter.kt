@@ -107,6 +107,7 @@ internal object AgentApprovalCenter {
         pluginName: String? = null,
         pluginRisk: PluginToolRisk? = null,
         approvedByAutoReview: Boolean = false,
+        securityEnabled: Boolean = Prefs.deviceSecurityEnabled(),
         securityMode: DeviceSecurityMode = Prefs.deviceSecurityMode(),
         onWait: (Long) -> Unit = {},
     ): AgentModelClient.ToolResult? {
@@ -145,7 +146,11 @@ internal object AgentApprovalCenter {
                     "不要重复提交同一条，改用虚拟屏内的路径继续，或把这一处缺口如实告诉用户后结束本轮。",
             )
         }
-        val securityFinding = DeviceSecurityGuard.evaluate(effectiveCall.name, effectiveCall.argumentsJson)
+        val securityFinding = if (securityEnabled) {
+            DeviceSecurityGuard.evaluate(effectiveCall.name, effectiveCall.argumentsJson)
+        } else {
+            null
+        }
         if (securityFinding != null) {
             when (DeviceSecurityGuard.actionFor(securityMode, securityFinding.severity)) {
                 DeviceSecurityDecision.BLOCK -> {

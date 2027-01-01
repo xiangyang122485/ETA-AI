@@ -4071,7 +4071,7 @@
     <string name="plugins_market_sidecar_warning">此插件使用 Node/Python 侧车，会在 V8 沙箱之外运行代码；仅在你信任发布者时启用。</string>
     <string name="settings_security_title">安全</string>
     <string name="settings_security_entry_title">设备安全保护</string>
-    <string name="settings_security_entry_summary">拦截或确认可能破坏网络与系统的 root/ADB 命令</string>
+    <string name="settings_security_entry_summary">默认关闭。开启后拦截或确认可能破坏网络与系统的 root/ADB 命令</string>
     <string name="device_security_screen_title">设备安全保护</string>
     <string name="device_security_group_mode">保护模式</string>
     <string name="device_security_mode_conservative">保守模式</string>
@@ -4080,7 +4080,7 @@
     <string name="device_security_mode_balanced_desc">直接拦截不可逆破坏（分区格式化、删除系统目录）；修改 DNS/网络、写入系统文件、停用核心应用前弹窗确认。</string>
     <string name="device_security_mode_aggressive">激进模式</string>
     <string name="device_security_mode_aggressive_desc">不直接拦截；不可逆破坏与高风险操作都需要你确认后才放行。适合清楚自己在做什么的用户。</string>
-    <string name="device_security_group_rules">内置安全规则</string>
+    <string name="device_security_group_rules">内置安全规则（开启后生效）</string>
     <string name="device_security_rule_network_title">网络与 DNS 保护</string>
     <string name="device_security_rule_network_desc">DNS/私人 DNS、hosts、resolv.conf、已保存 Wi-Fi 配置、iptables/路由、强制门户与 Wi-Fi/移动数据开关等可能导致断网的改动。</string>
     <string name="device_security_rule_system_title">系统分区与引导保护</string>
@@ -4098,10 +4098,15 @@
     <string name="device_security_rule_privilege_title">Root 与 ADB 边界</string>
     <string name="device_security_rule_privilege_desc">高危 adb root/remount/reboot、对核心系统包执行 pm/am/cmd 操作、SELinux、sysctl、内核模块、锁屏设置以及终止核心系统进程。</string>
     <string name="device_security_note_title">独立于访问审批</string>
-    <string name="device_security_note_summary">在访问审批和自动审查之前执行；即使开启完全访问，该拦截的仍会拦截，高风险操作仍会弹窗确认。</string>
+    <string name="device_security_note_summary">仅在总开关开启后生效。它在访问审批和自动审查之前执行；开启状态下，即使使用完全访问，该拦截的仍会拦截，高风险操作仍会弹窗确认。</string>
     <string name="agent_approval_category_device_security">设备安全保护：可能伤害手机的敏感操作</string>
     <string name="device_security_rule_lock_title">锁屏与账户保护</string>
     <string name="device_security_rule_lock_desc">locksettings / cmd lock_settings、锁屏密码与设备管理器设置，防止 AI 改锁屏把用户锁在手机外。</string>
     <string name="device_security_rule_storage_title">存储与恢复出厂保护</string>
     <string name="device_security_rule_storage_desc">sm format/partition/forget、vdc wipe、recovery 恢复出厂、am MASTER_CLEAR 以及整分区清空操作。</string>
+    <string name="device_security_group_switch">总开关</string>
+    <string name="device_security_enabled_title">启用设备安全保护</string>
+    <string name="device_security_enabled_summary">默认关闭。只有你手动打开后，内置规则才会拦截或确认可能伤害手机的 root/ADB 操作。</string>
+    <string name="device_security_disabled_title">设备安全保护未开启</string>
+    <string name="device_security_disabled_summary">当前所有内置规则均不生效。需要时请先打开上方总开关，再选择保护模式。</string>
 </resources>
