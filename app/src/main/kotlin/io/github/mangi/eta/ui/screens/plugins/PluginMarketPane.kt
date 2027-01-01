@@ -2,12 +2,10 @@ package io.github.mangi.eta.ui.screens.plugins
 
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,14 +35,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +94,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -100,13 +103,15 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
-import top.yukonga.miuix.kmp.glass.GlassTransformPopup
-import top.yukonga.miuix.kmp.glass.glassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPress
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorRow
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorValue
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Surface
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -1611,128 +1616,96 @@ private fun MarketKindSelector(
     onSelect: (MarketKind) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showPopup by remember { mutableStateOf(false) }
+    // 直接复用 Miuix 原生 GlassDropdownPopup 锚点下拉与 DropdownArrowEndAction 箭头，
+    // 外层只套与搜索框同款玻璃底色的紧凑胶囊，避免自绘高饱和标签破坏原生视觉。
+    var expanded by remember { mutableStateOf(false) }
+    val present = remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(false) }
     val anchor = rememberGlassPopupAnchor()
-    val overlayBackdrop = currentGlassOverlayBackdrop() ?: rememberLayerBackdrop()
-    val interactionSource = remember { MutableInteractionSource() }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (showPopup) 180f else 0f,
-        label = "marketKindChevron",
-    )
-    val colors = MiuixTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val contentColor = colors.primary
-    val bgColor = colors.primary.copy(
-        alpha = when {
-            isDark -> if (showPopup) 0.30f else 0.20f
-            showPopup -> 0.18f
-            else -> 0.11f
-        },
-    )
-    val borderColor = colors.primary.copy(alpha = if (isDark) 0.40f else 0.26f)
-    val chipContent: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = selected.label,
-                style = MiuixTheme.textStyles.body1,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(1.dp))
-            Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(22.dp)
-                    .rotate(chevronRotation),
-                tint = contentColor,
-            )
+    var triggerBounds by remember { mutableStateOf(Rect.Zero) }
+    val backdrop = currentGlassOverlayBackdrop()
+    val haptics = LocalHapticFeedback.current
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val actionColor = MiuixTheme.colorScheme.onSurfaceVariantActions
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            // 先以收起状态组合一帧，保证形变从锚点矩形开始，不会中途卡一下。
+            withFrameNanos { }
+            shown = true
+        } else {
+            shown = false
+            if (present.value) {
+                delay(MarketKindPopupExitDelayMs)
+                present.value = false
+            }
         }
     }
+
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
-                .glassPopupAnchor(anchor = anchor, cornerRadius = 22.dp)
-                .heightIn(min = 44.dp)
+                .glassPopupAnchorRow(anchor)
+                .onGloballyPositioned { triggerBounds = it.boundsInWindow() }
+                .height(44.dp)
+                .width(92.dp)
                 .clip(CircleShape)
-                .background(bgColor, CircleShape)
-                .border(
-                    width = 0.75.dp,
-                    color = borderColor,
-                    shape = CircleShape,
-                )
-                .glassPress(interactionSource, enabled = true)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = { showPopup = true },
-                )
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .background(glassOverlayFieldBackgroundColor(), CircleShape)
+                .clickable(role = Role.DropdownList) {
+                    if (!expanded) present.value = true
+                    expanded = !expanded
+                    if (expanded) haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                }
+                .padding(start = 14.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            chipContent()
-        }
-        TopLayer {
-            GlassTransformPopup(
-                show = showPopup,
-                onDismissRequest = { showPopup = false },
-                anchor = anchor,
-                backdrop = overlayBackdrop,
-                horizontalAlignment = Alignment.End,
-                sizing = GlassPopupSizing(
-                    minWidth = 180.dp,
-                    maxWidth = 240.dp,
-                    maxHeight = 220.dp,
-                ),
-                anchorContent = { chipContent() },
+            Text(
+                text = selected.label,
+                style = MiuixTheme.textStyles.body2,
+                color = actionColor,
+                maxLines = 1,
+            )
+            Row(
+                modifier = Modifier.glassPopupAnchorValue(anchor),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                DropdownArrowEndAction(actionColor = actionColor)
+            }
+        }
+        if (present.value) {
+            TopLayer {
+                GlassDropdownPopup(
+                    show = shown,
+                    onDismissRequest = { expanded = false },
+                    anchorBounds = triggerBounds,
+                    backdrop = backdrop,
+                    anchor = anchor,
+                    sizing = GlassPopupSizing(
+                        minWidth = 180.dp,
+                        maxWidth = 240.dp,
+                        maxHeight = 220.dp,
+                    ),
+                    visuals = GlassPopupDefaults.visuals(),
                 ) {
                     MarketKind.entries.forEach { kind ->
-                        val isSelected = kind == selected
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isSelected) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                    else Color.Transparent,
-                                )
-                                .clickable(role = Role.Button) {
-                                    showPopup = false
-                                    onSelect(kind)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = kind.label,
-                                style = MiuixTheme.textStyles.body1,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isSelected) {
-                                Text(
-                                    text = "✓",
-                                    style = MiuixTheme.textStyles.title4,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MiuixTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                        GlassPopupItem(
+                            text = kind.label,
+                            selected = kind == selected,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                expanded = false
+                                currentOnSelect(kind)
+                            },
+                        )
                     }
                 }
             }
         }
     }
 }
+
+private const val MarketKindPopupExitDelayMs = 420L
 
 @Composable
 private fun MarketSourceSheet(
