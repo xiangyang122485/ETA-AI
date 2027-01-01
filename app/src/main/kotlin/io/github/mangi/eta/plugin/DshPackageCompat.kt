@@ -300,7 +300,7 @@ internal object DshPackageCompat {
                 .take(EtapPackageLoader.MAX_SIDECAR_SERVICES)
                 .toList()
             val patchRows = extractBundlePatchRows(entries, rootPrefix, packageJson)
-            val mainRow = patchRows.firstOrNull { rowMatchesMainPackage(row, packageName, baseId) }
+            val mainRow = patchRows.firstOrNull { row -> rowMatchesMainPackage(row, packageName, baseId) }
             val patchConfig = mainRow?.config ?: extractBundlePatchConfig(entries, rootPrefix, packageJson)
             val sidecarPlugins = JSONArray()
             val usedSidecarIds = LinkedHashSet<String>()
