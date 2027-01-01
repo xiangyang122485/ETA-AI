@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "kind": "mcp-connectors",
-  "version": 3,
+  "version": 4,
   "updated_at": "2027-01-01",
   "items": [
     {
@@ -3559,6 +3559,21 @@
       "headersTemplate": "",
       "endpoint": "https://mcp.razorpay.com/mcp",
       "hint": "主要面向支持 Razorpay 的商户地区，需要商户账号授权。"
+    },
+    {
+      "id": "quark_scan",
+      "name": "夸克扫描王",
+      "description": "夸克扫描王官方 MCP，支持 OCR 文字识别、文件扫描、格式转换与证件照生成。",
+      "category": "OFFICE",
+      "auth": "URL_KEY",
+      "monogram": "夸",
+      "color": 4284113909,
+      "headersTemplate": "",
+      "endpoint": "https://scan-mcp.quark.cn/mcp",
+      "keyParam": "aiApiKey",
+      "tokenUrl": "https://scan.quark.cn/business/center",
+      "hint": "夸克扫描王官方远程 MCP，支持 OCR、文件扫描、格式转换与证件照等能力。请到夸克扫描王开放平台申请「AI Agent 接入」的 API Key；Key 仅限个人使用，请勿泄露。",
+      "domestic": true
     }
   ]
 }
