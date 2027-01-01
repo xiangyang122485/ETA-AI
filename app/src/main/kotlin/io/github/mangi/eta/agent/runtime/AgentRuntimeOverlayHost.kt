@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.runtime
 
+import io.github.mangi.eta.agent.pet.PetMoodBus
+
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Point
@@ -109,6 +111,7 @@ internal class AgentRuntimeOverlayHost(
         get() = state.value
         set(value) {
             state.value = value
+            PetMoodBus.publish(value)
         }
 
     val virtualDisplayActive: Boolean

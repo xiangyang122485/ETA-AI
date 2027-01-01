@@ -1,28 +1,42 @@
 package io.github.mangi.eta.ui.screens.settings
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pets
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +50,7 @@ import io.github.mangi.eta.agent.pet.PetMarketRepository
 import io.github.mangi.eta.agent.pet.PetMarketSource
 import io.github.mangi.eta.agent.pet.PetMarketStore
 import io.github.mangi.eta.agent.pet.PetOverlayService
+import io.github.mangi.eta.agent.pet.PetPreviewLoader
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SettingsTextField
@@ -43,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -69,6 +85,12 @@ internal fun PetSettingsScreen(onBack: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
+    var showCount by remember { mutableStateOf(60) }
+    var overlaySizeDp by remember { mutableStateOf(store.overlaySizeDp()) }
+
+    LaunchedEffect(query, filters, refreshToken) {
+        showCount = 60
+    }
 
     fun toast(message: String) {
         Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
@@ -98,7 +120,8 @@ internal fun PetSettingsScreen(onBack: () -> Unit) {
         }
         store.setSelectedPetId(pet.id)
         selectedId = pet.id
-        PetOverlayService.stop(context)
+        // 不要 stop 后立刻 start：停止是异步的，可能把刚拉起的新悬浮窗一起销毁。
+        // 服务自己会根据宠物和尺寸变化重建悬浮窗。
         PetOverlayService.start(context)
         store.setOverlayEnabled(true)
         overlayEnabled = true
@@ -182,7 +205,7 @@ internal fun PetSettingsScreen(onBack: () -> Unit) {
             item.description.contains(query, ignoreCase = true) ||
             item.sourceName.contains(query, ignoreCase = true)
     }
-    val visibleItems = matchedItems.take(100)
+    val visibleItems = matchedItems.take(showCount)
 
     ScaffoldPage(title = "宠物", onBack = onBack) {
         item(key = "pet_overlay") {
@@ -200,12 +223,26 @@ internal fun PetSettingsScreen(onBack: () -> Unit) {
                     )
                     SwitchPreference(
                         title = "显示桌面宠物",
-                        summary = if (overlayEnabled) "已开启悬浮窗" else "默认关闭，开启时需要授予悬浮窗权限",
+                        summary = if (overlayEnabled) "已开启悬浮窗 · 会跟随 Eta 思考、执行、等待和报错状态" else "默认关闭，开启时需要授予悬浮窗权限",
                         checked = overlayEnabled,
                         onCheckedChange = { checked ->
                             if (checked) startOverlay(store.selectedPet()) else stopOverlay()
                         },
                     )
+                    Text("宠物大小")
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(80 to "小", 104 to "中", 136 to "大").forEach { (sizeDp, label) ->
+                            TextButton(
+                                text = if (overlaySizeDp == sizeDp) "✓ $label" else label,
+                                onClick = {
+                                    store.setOverlaySizeDp(sizeDp)
+                                    overlaySizeDp = sizeDp
+                                    if (overlayEnabled) startOverlay(store.selectedPet())
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -328,7 +365,7 @@ internal fun PetSettingsScreen(onBack: () -> Unit) {
                         when {
                             loading -> "正在加载市场目录…"
                             catalog.errors.isNotEmpty() -> "部分源加载失败：${catalog.errors.joinToString("；")}"
-                            else -> "显示 ${visibleItems.size} / ${matchedItems.size} 个（最多显示 100 个）"
+                            else -> "显示 ${visibleItems.size} / ${matchedItems.size} 个"
                         },
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -362,6 +399,17 @@ internal fun PetSettingsScreen(onBack: () -> Unit) {
                         }
                     },
                 )
+            }
+        }
+
+        if (visibleItems.size < matchedItems.size) {
+            item(key = "pet_load_more") {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    TextButton(
+                        text = "加载更多（还有 ${matchedItems.size - visibleItems.size} 个）",
+                        onClick = { showCount += 60 },
+                    )
+                }
             }
         }
 
@@ -441,29 +489,34 @@ private fun PetMarketItemCard(
 ) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = item.name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "${item.sourceName} · ${item.author.ifBlank { "未知作者" }}",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "许可：${licenseBadge(item.license, item.licenseRaw)}" +
-                    if (item.risk) " · 风险：${item.riskNote.ifBlank { "疑似同人/IP" }}" else "",
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (item.description.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = item.description,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PetPreviewImage(url = item.previewUrl.ifBlank { item.imageUrl })
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${item.sourceName} · ${item.author.ifBlank { "未知作者" }}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "许可：${licenseBadge(item.license, item.licenseRaw)}" +
+                            if (item.risk) " · 风险：${item.riskNote.ifBlank { "疑似同人/IP" }}" else "",
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (item.description.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = item.description,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -483,6 +536,36 @@ private fun PetMarketItemCard(
                     TextButton(text = "查看原页", onClick = onOpenPage)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PetPreviewImage(url: String) {
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = url) {
+        value = if (url.isBlank()) null else PetPreviewLoader.load(url)
+    }
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x1A808080)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val frame = bitmap
+        if (frame != null) {
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxWidth(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Pets,
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+            )
         }
     }
 }

@@ -93,7 +93,7 @@ class PetMarketRepository(private val context: Context) {
                     sourceId = "local",
                     sourceName = "本地导入",
                     slug = "local-${System.currentTimeMillis()}",
-                    name = "本地宠物",
+                    name = "",
                 ),
                 petJsonBytes = pair.first,
                 spriteBytes = pair.second,
@@ -148,7 +148,7 @@ class PetMarketRepository(private val context: Context) {
     }
 
     private fun loadCodexHub(source: PetMarketSource): List<PetMarketItem> {
-        val root = json.parseToJsonElement(fetchText(source.url + "?limit=50")).jsonObject
+        val root = json.parseToJsonElement(fetchText(source.url + if (source.url.contains('?')) "&limit=50" else "?limit=50")).jsonObject
         val array = root["items"] as? JsonArray ?: JsonArray(emptyList())
         return array.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
@@ -174,6 +174,7 @@ class PetMarketRepository(private val context: Context) {
                 riskNote = PetLicensePolicy.riskNote(license, description, provenance),
                 pageUrl = "https://codexpethub.com/pets/$slug",
                 imageUrl = absolute("https://codexpethub.com", obj.stringOr("spritesheet_url")),
+                previewUrl = absolute("https://codexpethub.com", obj.stringOr("thumb_url")),
                 downloadMode = if (manifest.isNotBlank()) "manifest" else "none",
                 downloadUrl = manifest,
             )
@@ -190,9 +191,12 @@ class PetMarketRepository(private val context: Context) {
             val name = obj.stringOr("displayName").ifBlank { slug }
             val author = obj.stringOr("submittedBy")
             val description = obj.stringOr("description")
-            val sprite = obj.stringOr("spritesheetUrl")
-            val petJson = obj.stringOr("petJsonUrl")
-            val zip = obj.stringOr("zipUrl")
+            val sprite = absolute("https://petdex.dev", obj.stringOr("spritesheetUrl"))
+            val petJson = absolute("https://petdex.dev", obj.stringOr("petJsonUrl"))
+            val zip = absolute("https://petdex.dev", obj.stringOr("zipUrl"))
+            val license = obj.stringOr("license").ifBlank { obj.stringOr("licenseName") }
+            val provenance = obj.stringOr("provenanceRisk").ifBlank { obj.stringOr("provenance_risk") }
+            val risk = PetLicensePolicy.riskFlag(license, description, provenance)
             PetMarketItem(
                 key = "${source.id}:$slug",
                 sourceId = source.id,
@@ -201,12 +205,13 @@ class PetMarketRepository(private val context: Context) {
                 name = name,
                 author = author,
                 description = description,
-                licenseRaw = "",
-                licenseClass = PetLicenseClass.UNLICENSED.id,
-                risk = false,
-                riskNote = "",
+                licenseRaw = license,
+                licenseClass = PetLicensePolicy.classify(license, description, provenance).id,
+                risk = risk,
+                riskNote = PetLicensePolicy.riskNote(license, description, provenance),
                 pageUrl = "https://petdex.dev/pets/$slug",
-                imageUrl = sprite,
+                // Petdex 清单不提供独立缩略图，不要把整张 1536×1872 精灵图当卡片预览下载。
+                imageUrl = "",
                 downloadMode = if (petJson.isNotBlank() && sprite.isNotBlank()) "pair" else if (zip.isNotBlank()) "zip" else "none",
                 downloadUrl = zip,
                 petJsonUrl = petJson,
@@ -216,7 +221,7 @@ class PetMarketRepository(private val context: Context) {
     }
 
     private fun loadOpenPets(source: PetMarketSource): List<PetMarketItem> {
-        val root = json.parseToJsonElement(fetchText(source.url + "?limit=80")).jsonObject
+        val root = json.parseToJsonElement(fetchText(source.url + if (source.url.contains('?')) "&limit=80" else "?limit=80")).jsonObject
         val array = root["pets"] as? JsonArray ?: JsonArray(emptyList())
         return array.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
@@ -240,6 +245,7 @@ class PetMarketRepository(private val context: Context) {
                 riskNote = PetLicensePolicy.riskNote(license, description, ""),
                 pageUrl = "https://openpets.sh/pets/$slug",
                 imageUrl = absolute("https://openpets.sh", obj.stringOr("spritesheetUrl")),
+                previewUrl = absolute("https://openpets.sh", obj.stringOr("previewUrl")),
                 // OpenPets download endpoints require a one-time ticket issued by its own app.
                 downloadMode = "none",
             )
@@ -273,6 +279,7 @@ class PetMarketRepository(private val context: Context) {
                 riskNote = if (risk) "同人/IP" else "",
                 pageUrl = "https://codexpet.top/pets/$slug",
                 imageUrl = absolute("https://codexpet.top", obj.stringOr("previewImage")),
+                previewUrl = absolute("https://codexpet.top", obj.stringOr("previewImage")),
                 downloadMode = "pair",
                 petJsonUrl = "$rawBase/pet.json",
                 spriteUrl = "$rawBase/spritesheet.webp",
@@ -326,6 +333,7 @@ class PetMarketRepository(private val context: Context) {
                 riskNote = PetLicensePolicy.riskNote(license, description, provenance),
                 pageUrl = obj.stringOr("pageUrl"),
                 imageUrl = obj.stringOr("imageUrl"),
+                previewUrl = obj.stringOr("previewUrl").ifBlank { obj.stringOr("imageUrl") },
                 downloadMode = downloadMode,
                 downloadUrl = zip,
                 petJsonUrl = petJson,
@@ -391,6 +399,14 @@ class PetMarketRepository(private val context: Context) {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(spriteBytes, 0, spriteBytes.size, opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) throw IOException("精灵图无法解码")
+        // Codex Pet 固定 8x9 图集；单元格为纵向矩形（标准 192x208），拒不合理的图片以免显示错乱或超大位图。
+        if (opts.outWidth < 8 || opts.outHeight < 9) throw IOException("精灵图尺寸过小，需要 8×9 图集")
+        if (opts.outWidth % 8 != 0 || opts.outHeight % 9 != 0) throw IOException("精灵图尺寸需为 8×9 网格")
+        val cellW = opts.outWidth / 8
+        val cellH = opts.outHeight / 9
+        if (cellW < 32 || cellH < 32) throw IOException("精灵图单元格过小")
+        val cellRatio = cellW.toDouble() / cellH.toDouble()
+        if (cellRatio < 0.75 || cellRatio > 1.15) throw IOException("精灵图单元格比例不符合 Codex Pet 规范")
 
         val name = item.name.ifBlank { meta.stringOr("displayName").ifBlank { meta.stringOr("name") } }
         val author = item.author.ifBlank { meta.stringOr("author") }
@@ -437,11 +453,21 @@ class PetMarketRepository(private val context: Context) {
         headers.forEach { (k, v) -> builder.header(k, v) }
         client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body ?: throw IOException("空响应")
-            if (body.contentLength() > MAX_SPRITE_BYTES) throw IOException("文件过大")
-            val bytes = body.bytes()
-            if (bytes.size > MAX_SPRITE_BYTES) throw IOException("文件过大")
-            return bytes
+            if (response.body.contentLength() > MAX_SPRITE_BYTES) throw IOException("文件过大")
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16384)
+            var total = 0
+            response.body.byteStream().use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_SPRITE_BYTES) throw IOException("文件过大")
+                    out.write(buf, 0, n)
+                }
+            }
+            if (total == 0) throw IOException("空响应")
+            return out.toByteArray()
         }
     }
 

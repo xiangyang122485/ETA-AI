@@ -58,7 +58,8 @@ internal class BoundedRootCommandExecutor(
         if (!rootAvailable()) return Result.failed("ROOT_REQUIRED")
         val envelope = RootCommandEnvelope(command)
         val process = runCatching {
-            ProcessBuilder(RootAccess.suBinary, "-c", envelope.script)
+            // 上游 4.0.3：用 su -mm 切入全局挂载命名空间，避免 App 数据隔离导致看不到其他应用目录。
+            ProcessBuilder(RootAccess.suBinary, "-mm", "-c", envelope.script)
                 .redirectErrorStream(false)
                 .start()
         }.getOrElse {

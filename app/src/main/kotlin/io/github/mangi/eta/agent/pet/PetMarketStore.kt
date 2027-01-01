@@ -51,6 +51,20 @@ class PetMarketStore(context: Context) {
         prefs.edit().putBoolean(KEY_OVERLAY_ENABLED, enabled).apply()
     }
 
+    fun overlayX(): Int = prefs.getInt(KEY_OVERLAY_X, -1)
+
+    fun overlayY(): Int = prefs.getInt(KEY_OVERLAY_Y, -1)
+
+    fun setOverlayPosition(x: Int, y: Int) {
+        prefs.edit().putInt(KEY_OVERLAY_X, x).putInt(KEY_OVERLAY_Y, y).apply()
+    }
+
+    fun overlaySizeDp(): Int = prefs.getInt(KEY_OVERLAY_SIZE, 104).coerceIn(72, 152)
+
+    fun setOverlaySizeDp(sizeDp: Int) {
+        prefs.edit().putInt(KEY_OVERLAY_SIZE, sizeDp.coerceIn(72, 152)).apply()
+    }
+
     fun selectedPet(): InstalledPet? = selectedPetId()?.let { id -> installed().firstOrNull { it.id == id } }
 
     fun petsDir(): File = File(appContext.filesDir, "pet_packs").apply { mkdirs() }
@@ -80,6 +94,9 @@ class PetMarketStore(context: Context) {
         private const val KEY_INSTALLED = "installed_v1"
         private const val KEY_SELECTED = "selected_pet"
         private const val KEY_OVERLAY_ENABLED = "overlay_enabled"
+        private const val KEY_OVERLAY_X = "overlay_x"
+        private const val KEY_OVERLAY_Y = "overlay_y"
+        private const val KEY_OVERLAY_SIZE = "overlay_size_dp"
 
         fun safeId(value: String): String =
             value.trim().lowercase().replace(Regex("[^a-z0-9._-]+"), "-").trim('-').ifBlank { "pet" }.take(64)

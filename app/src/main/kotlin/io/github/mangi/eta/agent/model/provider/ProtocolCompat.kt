@@ -248,6 +248,49 @@ internal object ProtocolCompat {
         return minOf(requestedMaxTokens, max(floor, room))
     }
 
+    private const val ESTIMATED_IMAGE_TOKENS = 1_600
+
+    /**
+     * 统计序列化请求负载的文本字符数，跳过内联图片 Base64（data:image/... 或裸 base64 长串），
+     * 按每张图固定视觉预算折算，避免多张截图把 max_tokens 误压到下限。
+     */
+    fun estimateInputBudgetChars(value: Any?): Int {
+        var textChars = 0L
+        var imageCount = 0
+        fun walk(v: Any?) {
+            when (v) {
+                null, org.json.JSONObject.NULL -> Unit
+                is org.json.JSONObject -> {
+                    val keys = v.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val child = v.opt(key)
+                        if (child is String && isInlineImageString(child)) {
+                            imageCount++
+                        } else {
+                            walk(child)
+                        }
+                    }
+                }
+                is org.json.JSONArray -> {
+                    for (i in 0 until v.length()) walk(v.opt(i))
+                }
+                is String -> textChars += v.length
+                else -> textChars += v.toString().length
+            }
+        }
+        walk(value)
+        return (textChars + imageCount.toLong() * ESTIMATED_IMAGE_TOKENS * 4L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun isInlineImageString(value: String): Boolean {
+        val trimmed = value.trimStart()
+        return (trimmed.length > 128 && trimmed.startsWith("data:image/", ignoreCase = true)) ||
+            (trimmed.length > 4096 && trimmed.startsWith("/9j/")) ||
+            (trimmed.length > 4096 && trimmed.startsWith("iVBORw0KGgo"))
+    }
+
     /**
      * 按上下文窗口与估算输入字符长度裁切可选的最大输出上限。
      *

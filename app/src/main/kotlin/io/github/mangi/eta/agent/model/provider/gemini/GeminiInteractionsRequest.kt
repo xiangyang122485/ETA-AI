@@ -72,7 +72,7 @@ internal object GeminiInteractionsRequest {
         generation.remove("thinking_summaries")
         if (!generation.has("max_output_tokens") && !generation.has("maxOutputTokens")) {
             val estimatedChars = system.length +
-                body.optJSONArray("input")?.toString().orEmpty().length +
+                ProtocolCompat.estimateInputBudgetChars(body.optJSONArray("input")) +
                 converted.toString().length
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,

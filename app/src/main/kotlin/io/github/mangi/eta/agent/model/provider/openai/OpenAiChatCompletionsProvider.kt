@@ -218,7 +218,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         tools: JSONArray,
     ) {
         if (request.has("max_tokens") || request.has("max_completion_tokens")) return
-        val estimatedChars = messages.toString().length + tools.toString().length
+        val estimatedChars = ProtocolCompat.estimateInputBudgetChars(messages) + tools.toString().length
         ProtocolCompat.resolveMaxOutputTokens(
             requestedMaxTokens = config.knownMaxOutputTokens,
             contextWindow = config.knownContextWindow,

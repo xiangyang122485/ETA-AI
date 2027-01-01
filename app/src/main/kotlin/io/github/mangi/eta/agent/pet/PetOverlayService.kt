@@ -28,6 +28,13 @@ import androidx.core.content.ContextCompat
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.MainActivity
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 class PetOverlayService : Service() {
@@ -37,6 +44,10 @@ class PetOverlayService : Service() {
     private var petView: PetSpriteView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var currentPetId: String? = null
+    private var currentSizeDp: Int = 0
+    private var moodJob: Job? = null
+    private var startJob: Job? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,8 +75,32 @@ class PetOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        showOrUpdatePet(pet)
+        ensureMoodCollector()
+        startJob?.cancel()
+        startJob = serviceScope.launch {
+            val sizeDp = store.overlaySizeDp()
+            val existing = petView
+            if (existing != null && currentPetId == pet.id && currentSizeDp == sizeDp) {
+                existing.setMood(PetMoodBus.mood.value)
+                return@launch
+            }
+            val bitmap = withContext(Dispatchers.IO) { loadSprite(pet) }
+            if (bitmap == null) {
+                toast("宠物图片加载失败，请重新安装")
+                store.setOverlayEnabled(false)
+                stopSelf()
+                return@launch
+            }
+            showOrUpdatePet(pet, bitmap, sizeDp)
+        }
         return START_STICKY
+    }
+
+    private fun ensureMoodCollector() {
+        if (moodJob?.isActive == true) return
+        moodJob = serviceScope.launch {
+            PetMoodBus.mood.collect { mood -> petView?.setMood(mood) }
+        }
     }
 
     private fun startForegroundSafely() {
@@ -102,21 +137,14 @@ class PetOverlayService : Service() {
         startForeground(NOTIFICATION_ID, notification)
     }
 
-    private fun showOrUpdatePet(pet: InstalledPet) {
-        val bitmap = loadSprite(pet) ?: run {
-            toast("宠物图片加载失败，请重新安装")
-            store.setOverlayEnabled(false)
-            stopSelf()
-            return
-        }
+    private fun showOrUpdatePet(pet: InstalledPet, bitmap: Bitmap, sizeDp: Int) {
         val existing = petView
-        if (existing != null && currentPetId == pet.id) {
-            existing.setSprite(bitmap)
-            return
-        }
         existing?.let { runCatching { windowManager?.removeView(it) } }
-        val size = dp(104)
+        val size = dp(sizeDp)
         val view = PetSpriteView(this, bitmap)
+        val metrics = resources.displayMetrics
+        val initialX = store.overlayX().takeIf { it >= 0 }?.coerceIn(0, (metrics.widthPixels - size).coerceAtLeast(0)) ?: dp(18)
+        val initialY = store.overlayY().takeIf { it >= 0 }?.coerceIn(0, (metrics.heightPixels - size).coerceAtLeast(0)) ?: dp(260)
         val params = WindowManager.LayoutParams(
             size,
             (size * 208f / 192f).toInt(),
@@ -125,20 +153,26 @@ class PetOverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(18)
-            y = dp(260)
+            x = initialX
+            y = initialY
         }
         view.onWindowDrag = { dx, dy ->
             val p = layoutParams
             if (p != null) {
-                p.x += dx
-                p.y += dy
+                val metricsNow = resources.displayMetrics
+                p.x = (p.x + dx).coerceIn(0, (metricsNow.widthPixels - size).coerceAtLeast(0))
+                p.y = (p.y + dy).coerceIn(0, (metricsNow.heightPixels - params.height).coerceAtLeast(0))
                 runCatching { windowManager?.updateViewLayout(view, p) }
             }
+        }
+        view.onWindowDragEnd = {
+            layoutParams?.let { store.setOverlayPosition(it.x, it.y) }
         }
         petView = view
         layoutParams = params
         currentPetId = pet.id
+        currentSizeDp = sizeDp
+        view.setMood(PetMoodBus.mood.value)
         runCatching { windowManager?.addView(view, params) }.onFailure {
             toast("无法显示桌面宠物：${it.message ?: "未知错误"}")
             store.setOverlayEnabled(false)
@@ -154,8 +188,11 @@ class PetOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         petView?.let { runCatching { windowManager?.removeView(it) } }
         petView = null
+        layoutParams = null
+        currentPetId = null
         super.onDestroy()
     }
 
@@ -189,10 +226,12 @@ private class PetSpriteView(context: Context, sprite: Bitmap) : View(context) {
     private var row = 0
     private var frames = 6
     private var frame = 0
-    private var showingReaction = false
+    private var mood = PetMood.IDLE
+    private var reactionToken = 0
     private val srcRect = Rect()
     private val dstRect = Rect()
     var onWindowDrag: ((Int, Int) -> Unit)? = null
+    var onWindowDragEnd: (() -> Unit)? = null
 
     private var downRawX = 0f
     private var downRawY = 0f
@@ -223,7 +262,7 @@ private class PetSpriteView(context: Context, sprite: Bitmap) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         handler.postDelayed(ticker, FRAME_MS)
-        playState(0, 6, null)
+        applyMood()
     }
 
     override fun onDetachedFromWindow() {
@@ -231,20 +270,48 @@ private class PetSpriteView(context: Context, sprite: Bitmap) : View(context) {
         super.onDetachedFromWindow()
     }
 
-    private fun playState(newRow: Int, newFrames: Int, durationMs: Long?) {
-        row = newRow
+    private fun playRow(newRow: Int, newFrames: Int) {
+        row = newRow.coerceIn(0, 8)
         frames = newFrames.coerceIn(1, 8)
         frame = 0
-        showingReaction = durationMs != null
         invalidate()
-        if (durationMs != null) {
-            handler.postDelayed({
-                if (showingReaction) {
-                    showingReaction = false
-                    playState(0, 6, null)
-                }
-            }, durationMs)
+    }
+
+    fun setMood(newMood: PetMood) {
+        mood = newMood
+        applyMood()
+    }
+
+    private fun applyMood() {
+        reactionToken++
+        handler.removeCallbacksAndMessages(null)
+        when (mood) {
+            PetMood.IDLE -> playRow(0, 6)
+            PetMood.THINKING -> playRow(8, 6)
+            PetMood.WORKING -> playRow(7, 6)
+            PetMood.WAITING -> playRow(6, 6)
+            PetMood.ERROR -> playRow(5, 8)
+            PetMood.HAPPY -> {
+                // A finished run is a transient celebration; settle back to idle afterwards.
+                mood = PetMood.IDLE
+                playTransient(3, 4, 2200L)
+            }
         }
+        if (isAttachedToWindow) handler.postDelayed(ticker, FRAME_MS)
+    }
+
+    private fun playTransient(newRow: Int, newFrames: Int, durationMs: Long) {
+        val token = ++reactionToken
+        handler.removeCallbacksAndMessages(null)
+        playRow(newRow, newFrames)
+        handler.postDelayed(ticker, FRAME_MS)
+        handler.postDelayed({
+            if (token == reactionToken) {
+                reactionToken++
+                handler.removeCallbacksAndMessages(null)
+                applyMood()
+            }
+        }, durationMs)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -281,8 +348,10 @@ private class PetSpriteView(context: Context, sprite: Bitmap) : View(context) {
             }
             MotionEvent.ACTION_UP -> {
                 if (!moved) {
-                    // Tap reaction: row 3 is waving (4 frames).
-                    playState(3, 4, 1600L)
+                    // Tap reaction: row 3 is waving (4 frames), then return to the runtime mood.
+                    playTransient(3, 4, 1600L)
+                } else {
+                    onWindowDragEnd?.invoke()
                 }
                 return true
             }
