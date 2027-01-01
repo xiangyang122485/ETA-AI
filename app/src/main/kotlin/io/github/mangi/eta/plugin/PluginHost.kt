@@ -83,6 +83,8 @@ class PluginHost internal constructor(
     private val secretStore: EtapPluginSecretStore = MemoryEtapPluginSecretStore(),
     private val networkRequestBroker: ((String, () -> Boolean, (String) -> ByteArray?) -> String)? = null,
     private val isolatedModuleScriptExecutor: ((String, Long, String, String, Map<String, String>, () -> Boolean) -> String)? = null,
+    /** 侧车类插件的启用集合变化时通知宿主重新部署/热重载辅内核插件。 */
+    private val onSidecarPluginsChanged: (() -> Unit)? = null,
 ) {
     private val audioUploads = java.util.concurrent.ConcurrentHashMap<String, AudioUploadGrant>()
     private val documentUploads = java.util.concurrent.ConcurrentHashMap<String, DocumentUploadGrant>()
@@ -669,6 +671,13 @@ class PluginHost internal constructor(
         entry.enablingGeneration = null
         entry.state = PluginState.ENABLED
         mutableSurfaceRevision.value += 1L
+        notifySidecarPluginsChanged(entry)
+    }
+
+    private fun notifySidecarPluginsChanged(entry: Entry) {
+        if (entry.state != PluginState.ENABLED && entry.state != PluginState.DISABLED && entry.state != PluginState.CRASHED) return
+        if (!entry.external || PluginCapability.SIDECAR_PLUGIN !in entry.manifest.capabilities) return
+        runCatching { onSidecarPluginsChanged?.invoke() }
     }
 
     @Synchronized
@@ -691,11 +700,13 @@ class PluginHost internal constructor(
             clearOwnedResources(id)
             entry.state = PluginState.DISABLED
             mutableSurfaceRevision.value += 1L
+            notifySidecarPluginsChanged(entry)
             return
         }
         tearDown(entry, revokeActivation = true, disablePreference = true)
         entry.state = PluginState.DISABLED
         mutableSurfaceRevision.value += 1L
+        notifySidecarPluginsChanged(entry)
     }
 
     /**
@@ -2502,6 +2513,7 @@ class PluginHost internal constructor(
             entry.state = PluginState.CRASHED
             store.setEnabled(id, false)
             logger("plugin host: $id disabled after ${entry.crashCount} crash(es)")
+            notifySidecarPluginsChanged(entry)
         }
         // 只有短时间内连续崩溃（崩溃循环）才进入全局安全模式；几个小时里零散出现的几次失败
         // 不应把整机所有插件一并停用。

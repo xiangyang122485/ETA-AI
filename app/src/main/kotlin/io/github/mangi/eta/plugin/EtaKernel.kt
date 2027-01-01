@@ -1487,6 +1487,7 @@ internal object EtaKernel {
                     }.getOrDefault(emptyMap()),
                 )
             },
+            onSidecarPluginsChanged = { SidecarSettingsRepository.schedulePluginRefresh() },
         )
         pluginHostRef = pluginHost
         val repository = EtapPackageRepository(File(appContext.filesDir, "plugins/etap"))

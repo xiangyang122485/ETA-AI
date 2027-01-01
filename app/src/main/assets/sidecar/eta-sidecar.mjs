@@ -3933,6 +3933,138 @@ function createDshConnectorsRemoteService(mcpManager, meta) {
   return service;
 }
 
+const cloneAgentPresetJson = (value) => {
+  try { return JSON.parse(JSON.stringify(value === undefined ? null : value)); } catch { return null; }
+};
+  const agentPresetStore = new Map();
+  const agentPresetSelections = new WeakMap();
+  const agentPresetState = { legacyEnabled: false };
+  const agentPresetAvailability = (entry) => entry && entry.availability === 'legacy' ? 'legacy'
+    : entry && entry.availability === 'hidden' ? 'hidden' : 'visible';
+  const agentPresetsService = {
+    list() {
+      return Array.from(agentPresetStore.values())
+        .map((entry) => cloneAgentPresetJson(entry))
+        .sort((a, b) => (Number.isFinite(Number(a.order)) ? Number(a.order) : Number.POSITIVE_INFINITY) -
+          (Number.isFinite(Number(b.order)) ? Number(b.order) : Number.POSITIVE_INFINITY) ||
+          String(a.id).localeCompare(String(b.id)));
+    },
+    get(id) { return cloneAgentPresetJson(agentPresetStore.get(String(id))); },
+    async register(definition) {
+      const source = definition && typeof definition === 'object' && !Array.isArray(definition)
+        ? cloneAgentPresetJson(definition) : {};
+      const id = String((source && source.id) || '').trim();
+      if (!id) throw new Error('Preset id must not be empty');
+      if (agentPresetStore.has(id)) throw new Error(`Duplicate agent preset: ${id}`);
+      const name = typeof source.name === 'string' && source.name.trim() ? source.name.trim() : id;
+      const description = typeof source.description === 'string' ? source.description : '';
+      const order = Number(source.order);
+      const plugins = Array.isArray(source.plugins) ? source.plugins : [];
+      const entry = {
+        ...source,
+        id,
+        name,
+        title: source.title || name,
+        description,
+        ...(Number.isFinite(order) ? { order } : {}),
+        plugins,
+      };
+      agentPresetStore.set(id, entry);
+      return async () => { if (agentPresetStore.get(id) === entry) agentPresetStore.delete(id); };
+    },
+    unregister(id) { return agentPresetStore.delete(String(id)); },
+    async select(agent, agentPreset) {
+      const value = String(agentPreset || '');
+      if (agent && typeof agent === 'object') agentPresetSelections.set(agent, value);
+      return value;
+    },
+    presetForSession(session) { return session && typeof session === 'object' ? (agentPresetSelections.get(session) || null) : null; },
+    async resolve(agentPreset) {
+      const wanted = String(agentPreset || '').trim() || agentPresetsService.defaultId;
+      if (!wanted || !agentPresetStore.has(wanted)) throw new Error(`Unknown agent preset: ${agentPreset || ''}`);
+      return cloneAgentPresetJson(agentPresetStore.get(wanted));
+    },
+    async mount(agentCtx, agentPreset) {
+      const wanted = String(agentPreset || '').trim() || agentPresetsService.defaultId;
+      if (!wanted) throw new Error('No default agent preset is configured.');
+      if (!agentPresetStore.has(wanted)) throw new Error(`Unknown agent preset: ${wanted}`);
+      if (agentCtx && typeof agentCtx === 'object') agentPresetSelections.set(agentCtx, wanted);
+      return { id: wanted };
+    },
+    composedPreset(agentCtx) {
+      return agentCtx && typeof agentCtx === 'object' ? agentPresetSelections.get(agentCtx) : undefined;
+    },
+    composeFrom(childCtx, parentCtx) {
+      const value = agentPresetsService.composedPreset(parentCtx);
+      if (value && childCtx && typeof childCtx === 'object') agentPresetSelections.set(childCtx, value);
+      return value;
+    },
+    acquireScope(id) {
+      const key = String(id || '').trim();
+      return { id: key, ctx: null, async dispose() {} };
+    },
+    serviceFor() { return undefined; },
+    remoteLabel(agentCtx) {
+      const id = agentPresetsService.composedPreset(agentCtx);
+      return id ? { id } : null;
+    },
+    readDocument(agentPreset) {
+      const entry = agentPresetStore.get(String(agentPreset || ''));
+      if (!entry) throw new Error(`Unknown agent preset: ${agentPreset || ''}`);
+      return {
+        agentPreset: entry.id,
+        content: '',
+        ...(entry.name ? { name: entry.name } : {}),
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+      };
+    },
+    /** Eta 宿主侧车协议：返回扁平数组，hidden 之外的预设（含 legacy）一律强制展示。 */
+    hostList() {
+      const defaultId = agentPresetsService.defaultId;
+      return agentPresetsService.list()
+        .filter((row) => agentPresetAvailability(row) !== 'hidden')
+        .map((row) => {
+          const { plugins: _plugins, availability: _availability, ...published } = row;
+          return { ...published, isDefault: row.id === defaultId };
+        });
+    },
+    /** 与最新 DSH 一致：返回 { presets, legacyIds?, legacyEnabled?, unavailable? } 名单对象。 */
+    async remoteExportList() {
+      const rows = agentPresetsService.list();
+      const defaultId = agentPresetsService.defaultId;
+      const legacyIds = [];
+      const unavailable = {};
+      const presets = [];
+      for (const row of rows) {
+        const availability = agentPresetAvailability(row);
+        if (availability === 'legacy') legacyIds.push(row.id);
+        if (availability === 'hidden' || (availability === 'legacy' && !agentPresetState.legacyEnabled)) {
+          unavailable[row.id] = {
+            id: row.id,
+            ...(row.name ? { name: row.name } : {}),
+            ...(row.description !== undefined ? { description: row.description } : {}),
+          };
+          continue;
+        }
+        const { plugins: _plugins, availability: _availability, ...published } = row;
+        presets.push({ ...published, isDefault: row.id === defaultId });
+      }
+      return {
+        presets,
+        ...(legacyIds.length ? { legacyIds, legacyEnabled: agentPresetState.legacyEnabled } : {}),
+        ...(Object.keys(unavailable).length ? { unavailable } : {}),
+      };
+    },
+    get defaultId() {
+      for (const entry of agentPresetStore.values()) {
+        if (agentPresetAvailability(entry) === 'visible') return String(entry.id);
+      }
+      return undefined;
+    },
+    get legacyEnabled() { return agentPresetState.legacyEnabled; },
+    set legacyEnabled(value) { agentPresetState.legacyEnabled = !!value; },
+  };
+
 function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
   const shared = store || pluginHostStore;
   const track = (disposer) => {
@@ -6960,134 +7092,6 @@ function createHostServiceAdapters(meta, store, trackDisposer, toolsFacade) {
     },
     async set(ref, value) { dshGoCredentials.set(String(ref), String(value)); },
     async unset(ref) { dshGoCredentials.unset(String(ref)); },
-  };
-  const agentPresetStore = new Map();
-  const agentPresetSelections = new WeakMap();
-  const agentPresetState = { legacyEnabled: false };
-  const agentPresetAvailability = (entry) => entry && entry.availability === 'legacy' ? 'legacy'
-    : entry && entry.availability === 'hidden' ? 'hidden' : 'visible';
-  const agentPresetsService = {
-    list() {
-      return Array.from(agentPresetStore.values())
-        .map((entry) => cloneJson(entry))
-        .sort((a, b) => (Number.isFinite(Number(a.order)) ? Number(a.order) : Number.POSITIVE_INFINITY) -
-          (Number.isFinite(Number(b.order)) ? Number(b.order) : Number.POSITIVE_INFINITY) ||
-          String(a.id).localeCompare(String(b.id)));
-    },
-    get(id) { return cloneJson(agentPresetStore.get(String(id))); },
-    async register(definition) {
-      const source = definition && typeof definition === 'object' && !Array.isArray(definition)
-        ? cloneJson(definition) : {};
-      const id = String((source && source.id) || '').trim();
-      if (!id) throw new Error('Preset id must not be empty');
-      if (agentPresetStore.has(id)) throw new Error(`Duplicate agent preset: ${id}`);
-      const name = typeof source.name === 'string' && source.name.trim() ? source.name.trim() : id;
-      const description = typeof source.description === 'string' ? source.description : '';
-      const order = Number(source.order);
-      const plugins = Array.isArray(source.plugins) ? source.plugins : [];
-      const entry = {
-        ...source,
-        id,
-        name,
-        title: source.title || name,
-        description,
-        ...(Number.isFinite(order) ? { order } : {}),
-        plugins,
-      };
-      agentPresetStore.set(id, entry);
-      return async () => { if (agentPresetStore.get(id) === entry) agentPresetStore.delete(id); };
-    },
-    unregister(id) { return agentPresetStore.delete(String(id)); },
-    async select(agent, agentPreset) {
-      const value = String(agentPreset || '');
-      if (agent && typeof agent === 'object') agentPresetSelections.set(agent, value);
-      return value;
-    },
-    presetForSession(session) { return session && typeof session === 'object' ? (agentPresetSelections.get(session) || null) : null; },
-    async resolve(agentPreset) {
-      const wanted = String(agentPreset || '').trim() || agentPresetsService.defaultId;
-      if (!wanted || !agentPresetStore.has(wanted)) throw new Error(`Unknown agent preset: ${agentPreset || ''}`);
-      return cloneJson(agentPresetStore.get(wanted));
-    },
-    async mount(agentCtx, agentPreset) {
-      const wanted = String(agentPreset || '').trim() || agentPresetsService.defaultId;
-      if (!wanted) throw new Error('No default agent preset is configured.');
-      if (!agentPresetStore.has(wanted)) throw new Error(`Unknown agent preset: ${wanted}`);
-      if (agentCtx && typeof agentCtx === 'object') agentPresetSelections.set(agentCtx, wanted);
-      return { id: wanted };
-    },
-    composedPreset(agentCtx) {
-      return agentCtx && typeof agentCtx === 'object' ? agentPresetSelections.get(agentCtx) : undefined;
-    },
-    composeFrom(childCtx, parentCtx) {
-      const value = agentPresetsService.composedPreset(parentCtx);
-      if (value && childCtx && typeof childCtx === 'object') agentPresetSelections.set(childCtx, value);
-      return value;
-    },
-    acquireScope(id) {
-      const key = String(id || '').trim();
-      return { id: key, ctx: null, async dispose() {} };
-    },
-    serviceFor() { return undefined; },
-    remoteLabel(agentCtx) {
-      const id = agentPresetsService.composedPreset(agentCtx);
-      return id ? { id } : null;
-    },
-    readDocument(agentPreset) {
-      const entry = agentPresetStore.get(String(agentPreset || ''));
-      if (!entry) throw new Error(`Unknown agent preset: ${agentPreset || ''}`);
-      return {
-        agentPreset: entry.id,
-        content: '',
-        ...(entry.name ? { name: entry.name } : {}),
-        ...(entry.description !== undefined ? { description: entry.description } : {}),
-      };
-    },
-    /** Eta 宿主侧车协议：返回扁平数组，hidden 之外的预设（含 legacy）一律强制展示。 */
-    hostList() {
-      const defaultId = agentPresetsService.defaultId;
-      return agentPresetsService.list()
-        .filter((row) => agentPresetAvailability(row) !== 'hidden')
-        .map((row) => {
-          const { plugins: _plugins, availability: _availability, ...published } = row;
-          return { ...published, isDefault: row.id === defaultId };
-        });
-    },
-    /** 与最新 DSH 一致：返回 { presets, legacyIds?, legacyEnabled?, unavailable? } 名单对象。 */
-    async remoteExportList() {
-      const rows = agentPresetsService.list();
-      const defaultId = agentPresetsService.defaultId;
-      const legacyIds = [];
-      const unavailable = {};
-      const presets = [];
-      for (const row of rows) {
-        const availability = agentPresetAvailability(row);
-        if (availability === 'legacy') legacyIds.push(row.id);
-        if (availability === 'hidden' || (availability === 'legacy' && !agentPresetState.legacyEnabled)) {
-          unavailable[row.id] = {
-            id: row.id,
-            ...(row.name ? { name: row.name } : {}),
-            ...(row.description !== undefined ? { description: row.description } : {}),
-          };
-          continue;
-        }
-        const { plugins: _plugins, availability: _availability, ...published } = row;
-        presets.push({ ...published, isDefault: row.id === defaultId });
-      }
-      return {
-        presets,
-        ...(legacyIds.length ? { legacyIds, legacyEnabled: agentPresetState.legacyEnabled } : {}),
-        ...(Object.keys(unavailable).length ? { unavailable } : {}),
-      };
-    },
-    get defaultId() {
-      for (const entry of agentPresetStore.values()) {
-        if (agentPresetAvailability(entry) === 'visible') return String(entry.id);
-      }
-      return undefined;
-    },
-    get legacyEnabled() { return agentPresetState.legacyEnabled; },
-    set legacyEnabled(value) { agentPresetState.legacyEnabled = !!value; },
   };
   const sessionStateDefinitions = new Map();
   const sessionDataSubjectEvents = (subject) => {

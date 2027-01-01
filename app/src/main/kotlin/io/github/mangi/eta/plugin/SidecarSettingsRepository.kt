@@ -40,6 +40,7 @@ internal object SidecarSettingsRepository {
     private val _checking = MutableStateFlow(false)
     val checking: StateFlow<Boolean> = _checking.asStateFlow()
     private val pendingChecks = java.util.concurrent.atomic.AtomicInteger(0)
+    private val pendingPluginRefresh = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile private var preferences: SharedPreferences? = null
     @Volatile private var appContextRef: Context? = null
@@ -150,6 +151,23 @@ internal object SidecarSettingsRepository {
                 refreshHealthNow(app)
             } finally {
                 if (pendingChecks.decrementAndGet() == 0) _checking.value = false
+            }
+        }
+    }
+
+    /**
+     * 侧车类插件启停后调用：合并短时间内的多次变化，重新核对插件摘要并热重载侧车插件，
+     * 让 DSH 插件在 ctx.agentPresets.register() 中注册的预设立刻回传到宿主的面板。
+     */
+    fun schedulePluginRefresh() {
+        if (appContextRef == null) return
+        if (!pendingPluginRefresh.compareAndSet(false, true)) return
+        healthExecutor.execute {
+            try {
+                Thread.sleep(300L)
+                refreshHealthAsync()
+            } finally {
+                pendingPluginRefresh.set(false)
             }
         }
     }

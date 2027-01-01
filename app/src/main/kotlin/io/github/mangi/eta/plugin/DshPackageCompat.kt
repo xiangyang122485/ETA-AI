@@ -563,7 +563,17 @@ internal object DshPackageCompat {
             }
         }
         candidates += "cordis.patch.yml"
+        candidates += "cordis.patch.yaml"
         candidates += "dsh/cordis.patch.yml"
+        candidates += "dsh/cordis.patch.yaml"
+        // 兜底：有些 DSH 包把 patch 放在 dsh.bundle.patch 未声明或自定义目录里，
+        // 直接扫描包内所有 *.patch.yml / *.patch.yaml；只有挂载 @deepseek-ai/dsh-agent-preset 的行才会被提取。
+        entries.keys.asSequence()
+            .filter { it.startsWith(rootPrefix) }
+            .map { it.removePrefix(rootPrefix) }
+            .filter { !it.contains("node_modules/") && (it.endsWith(".patch.yml") || it.endsWith(".patch.yaml")) }
+            .take(16)
+            .forEach { candidates += it }
         val usedIds = mutableSetOf<String>()
         for (rawPath in candidates) {
             val path = rawPath.trim().removePrefix("./")
@@ -618,6 +628,7 @@ internal object DshPackageCompat {
                 }
                 val preset = when {
                     inlineConfig != null -> buildDshAgentPreset(inlineConfig, result.length(), idRoot, usedIds)
+                        ?.also { usedIds += it.getString("id") }
                     configStart >= 0 && configEnd > configStart ->
                         buildDshAgentPreset(lines.subList(configStart, configEnd), result.length(), idRoot, usedIds)
                             ?.also { usedIds += it.getString("id") }

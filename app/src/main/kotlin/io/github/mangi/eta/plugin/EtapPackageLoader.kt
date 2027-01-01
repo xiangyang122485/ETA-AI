@@ -672,6 +672,38 @@ internal object EtapPackageLoader {
     private val RESOURCE_FILE_PATH = Regex("^((resources|skills|references|ui)/|assets/docs/)([A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}/)*[A-Za-z0-9@][A-Za-z0-9@._+-]{0,79}\\.(md|markdown|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|properties|conf|csv|tsv|xml|html?|css|svg|sql|sh|bash|zsh|py|js|mjs|cjs|ts)$", RegexOption.IGNORE_CASE)
     private val RESOURCE_DIRECTORY_PATH = Regex("^((resources|skills|references|ui)/|assets/docs/)([A-Za-z0-9@._+-]{1,80}/)*$", RegexOption.IGNORE_CASE)
     private val V8_MODULE_DIRECTORY_PATH = Regex("^(lib|modules|node_modules)/([A-Za-z0-9@._-]+/)*$")
+    /**
+     * 兼容 V8 插件与 DSH 社区包常见的三种 agentPresets 写法：
+     * 数组、{ presets: [...] }、以 id 为 key 的对象映射，以及单个描述对象。
+     */
+    private fun agentPresetPayloadArray(packageJson: JSONObject): JSONArray? {
+        val container = when {
+            packageJson.has("agentPresets") -> packageJson
+            else -> packageJson.optJSONObject("manifest")?.takeIf { it.has("agentPresets") } ?: return null
+        }
+        return when (val value = container.opt("agentPresets")) {
+            is JSONArray -> value
+            is JSONObject -> {
+                val nested = value.optJSONArray("presets")
+                if (nested != null) return nested
+                if (value.has("id") || value.has("name") || value.has("title")) {
+                    return JSONArray().put(value)
+                }
+                val result = JSONArray()
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val item = value.opt(key) as? JSONObject ?: continue
+                    val copy = JSONObject(item.toString())
+                    if (copy.optString("id").isBlank()) copy.put("id", key)
+                    result.put(copy)
+                }
+                result
+            }
+            else -> null
+        }
+    }
+
     private val PAYLOAD_ID = Regex("^[a-z0-9][a-z0-9._-]{1,63}$")
     private val EXECUTION_BACKEND_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     private val BROWSER_PROVIDER_ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
@@ -751,18 +783,19 @@ internal object EtapPackageLoader {
             // 不再因为作者漏写 UI/能力声明而整包安装失败；反过来声明了能力但没有载荷时也不阻断安装。
             // 旧版 DSH 转换器曾把 @deepseek-ai/dsh-agent-preset 的 config 混进 sidecarPlugins.config，
             // 这里同样把残留的 id/name/description/order 预设配置恢复为原生 agentPresets。
-            val legacyPresetPayload = if (packageJson.has("agentPresets")) JSONArray()
+            val explicitPresetArray = agentPresetPayloadArray(packageJson)
+            val explicitPresetPayload = explicitPresetArray?.let { array ->
+                (0 until array.length()).any { array.opt(it) is JSONObject }
+            } == true
+            val legacyPresetPayload = if (explicitPresetArray != null) JSONArray()
             else extractLegacyDshAgentPresets(packageJson, parsedManifest.id, parsedManifest.name)
-            val rawAgentPresetPayload = packageJson.optJSONArray("agentPresets")
             val presetPayloadCount = when {
-                rawAgentPresetPayload != null -> maxOf(rawAgentPresetPayload.length(), legacyPresetPayload.length())
-                packageJson.has("agentPresets") -> 0
+                explicitPresetPayload -> maxOf(1, legacyPresetPayload.length())
+                explicitPresetArray != null -> legacyPresetPayload.length()
                 else -> legacyPresetPayload.length()
             }
             val normalizedCapabilities = if (presetPayloadCount > 0) {
                 parsedManifest.capabilities + PluginCapability.AGENT_PRESETS
-            } else if (packageJson.has("agentPresets")) {
-                parsedManifest.capabilities - PluginCapability.AGENT_PRESETS
             } else {
                 parsedManifest.capabilities
             }
@@ -2265,69 +2298,79 @@ internal object EtapPackageLoader {
             require((PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == promptPresets.isNotEmpty()) {
                 "ETAP_PROMPT_PRESET_CAPABILITY_MISMATCH"
             }
-            val explicitAgentPresetJson = packageJson.optJSONArray("agentPresets")
-            require(!packageJson.has("agentPresets") || explicitAgentPresetJson != null) {
-                "ETAP_AGENT_PRESETS_PAYLOAD_INVALID"
-            }
-            val legacyAgentPresetJson = if (packageJson.has("agentPresets")) JSONArray()
+            val explicitAgentPresetJson = explicitPresetArray
+            val legacyAgentPresetJson = if (explicitPresetArray != null) JSONArray()
             else extractLegacyDshAgentPresets(packageJson, manifest.id, manifest.name)
             val agentPresetJson = when {
                 explicitAgentPresetJson != null && explicitAgentPresetJson.length() > 0 -> explicitAgentPresetJson
                 legacyAgentPresetJson.length() > 0 -> legacyAgentPresetJson
-                explicitAgentPresetJson != null -> explicitAgentPresetJson
                 else -> JSONArray()
             }
-            require(agentPresetJson.length() <= MAX_AGENT_PRESETS &&
-                (PluginCapability.AGENT_PRESETS in manifest.capabilities || agentPresetJson.length() == 0)
-            ) { "ETAP_AGENT_PRESET_COUNT_INVALID" }
-            fun optTriState(descriptor: JSONObject, key: String): Boolean? =
-                if (descriptor.has(key) && !descriptor.isNull(key)) descriptor.getBoolean(key) else null
             val agentPresetIds = mutableSetOf<String>()
-            val agentPresets = (0 until agentPresetJson.length()).map { index ->
-                val descriptor = agentPresetJson.getJSONObject(index)
-                // 与 DSH 官方 Agent 预设声明保持一致：id 必需，name/description 可省略；
-                // 同时兼容 V8 插件常用的 title/prompt/systemPrompt/persona 写法，
-                // 避免作者漏写一个展示字段或沿用 DSH 风格字段就整包安装失败。
-                requireKeys(
-                    descriptor,
-                    setOf(
-                        "id", "name", "description", "order", "title",
-                        "terminalTools", "browserTools", "deviceDirectTools",
-                        "deviceSensitiveReadTools", "deviceSensitiveActionTools", "subagentTools", "promptGuidance",
-                        "prompt", "guidance", "systemPrompt", "persona", "plugins", "availability",
-                    ),
-                    setOf("id"),
-                )
-                val id = descriptor.getString("id")
-                val name = descriptor.optString("name").trim()
-                    .ifEmpty { descriptor.optString("title").trim() }
-                    .ifEmpty { id }
-                val description = descriptor.optString("description").trim()
-                val order = descriptor.optInt("order", 100)
-                val promptGuidance = listOf("promptGuidance", "prompt", "guidance", "systemPrompt")
-                    .firstNotNullOfOrNull { key -> descriptor.optString(key).takeIf { it.isNotBlank() } }
-                    ?: descriptor.optJSONObject("persona")?.optString("prefix").orEmpty()
-                require(PAYLOAD_ID.matches(id) && agentPresetIds.add(id)) { "ETAP_AGENT_PRESET_ID_INVALID" }
-                require(name.isNotBlank() && name.length <= 64) { "ETAP_AGENT_PRESET_NAME_INVALID" }
-                require(description.length <= 512) { "ETAP_AGENT_PRESET_DESCRIPTION_INVALID" }
-                require(order in 0..10_000) { "ETAP_AGENT_PRESET_ORDER_INVALID" }
-                require(promptGuidance.length <= MAX_PROMPT_TEXT_LENGTH) { "ETAP_AGENT_PRESET_GUIDANCE_INVALID" }
-                AgentPresetContribution(
+            fun optPresetTriState(descriptor: JSONObject, key: String): Boolean? {
+                fun read(source: JSONObject?): Boolean? {
+                    if (source == null || !source.has(key) || source.isNull(key)) return null
+                    return runCatching { source.getBoolean(key) }.getOrNull()
+                }
+                return read(descriptor) ?: read(descriptor.optJSONObject("tools"))
+            }
+            fun normalizePresetId(raw: String, fallbackIndex: Int): String {
+                var candidate = raw.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")
+                    .trim('.', '-', '_').take(64).trim('.', '-', '_')
+                if (candidate.length < 2) candidate = "preset$fallbackIndex"
+                if (!candidate.first().isLetterOrDigit()) candidate = ("p$candidate").take(64)
+                return candidate
+            }
+            val agentPresets = ArrayList<AgentPresetContribution>()
+            val presetLimit = minOf(agentPresetJson.length(), MAX_AGENT_PRESETS)
+            for (index in 0 until presetLimit) {
+                val descriptor = agentPresetJson.optJSONObject(index) ?: continue
+                val declaredId = descriptor.optString("id").trim()
+                val declaredName = descriptor.optString("name").trim().takeIf { it.isNotEmpty() }
+                    ?: descriptor.optString("title").trim().takeIf { it.isNotEmpty() }
+                    ?: declaredId.ifEmpty { "preset$index" }
+                val baseId = normalizePresetId(declaredId.ifEmpty { declaredName }, index)
+                var id = baseId
+                var suffix = 2
+                while (!agentPresetIds.add(id)) {
+                    val suffixText = "-$suffix"
+                    id = baseId.take(64 - suffixText.length).trimEnd('.', '-', '_') + suffixText
+                    suffix += 1
+                }
+                val name = declaredName.take(64).ifBlank { id }
+                val description = descriptor.optString("description").trim().take(512)
+                val rawOrder = descriptor.opt("order")
+                val order = when (rawOrder) {
+                    is Number -> rawOrder.toDouble().takeIf { it.isFinite() }?.toInt()
+                    is String -> rawOrder.trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt()
+                    else -> null
+                }?.coerceIn(0, 10_000) ?: 100
+                val persona = descriptor.opt("persona")
+                val personaText = when (persona) {
+                    is String -> persona
+                    is JSONObject -> listOf("prefix", "systemPrompt", "prompt", "instructions")
+                        .firstNotNullOfOrNull { key -> persona.optString(key).takeIf { it.isNotBlank() } }
+                        .orEmpty()
+                    else -> ""
+                }
+                val promptGuidance = (listOf(
+                    "promptGuidance", "prompt", "guidance", "systemPrompt", "instructions", "prefix",
+                ).firstNotNullOfOrNull { key ->
+                    descriptor.optString(key).takeIf { it.isNotBlank() }
+                } ?: personaText).take(MAX_PROMPT_TEXT_LENGTH)
+                agentPresets += AgentPresetContribution(
                     id = id,
                     name = name,
                     description = description,
                     order = order,
-                    terminalTools = optTriState(descriptor, "terminalTools"),
-                    browserTools = optTriState(descriptor, "browserTools"),
-                    deviceDirectTools = optTriState(descriptor, "deviceDirectTools"),
-                    deviceSensitiveReadTools = optTriState(descriptor, "deviceSensitiveReadTools"),
-                    deviceSensitiveActionTools = optTriState(descriptor, "deviceSensitiveActionTools"),
-                    subagentTools = optTriState(descriptor, "subagentTools"),
+                    terminalTools = optPresetTriState(descriptor, "terminalTools"),
+                    browserTools = optPresetTriState(descriptor, "browserTools"),
+                    deviceDirectTools = optPresetTriState(descriptor, "deviceDirectTools"),
+                    deviceSensitiveReadTools = optPresetTriState(descriptor, "deviceSensitiveReadTools"),
+                    deviceSensitiveActionTools = optPresetTriState(descriptor, "deviceSensitiveActionTools"),
+                    subagentTools = optPresetTriState(descriptor, "subagentTools"),
                     promptGuidance = promptGuidance,
                 )
-            }
-            require((PluginCapability.AGENT_PRESETS in manifest.capabilities) == agentPresets.isNotEmpty()) {
-                "ETAP_AGENT_PRESET_CAPABILITY_MISMATCH"
             }
             val agentControlJson = packageJson.optJSONArray("agentControls") ?: org.json.JSONArray()
             require(!packageJson.has("agentControls") || packageJson.optJSONArray("agentControls") != null) {
@@ -3741,7 +3784,6 @@ internal object EtapPackageLoader {
                 packageDefinition.promptSegments.size <= MAX_PROMPT_SEGMENTS &&
                 (PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == packageDefinition.promptPresets.isNotEmpty() &&
                 packageDefinition.promptPresets.size <= MAX_PROMPT_SEGMENTS &&
-                (PluginCapability.AGENT_PRESETS in manifest.capabilities) == packageDefinition.agentPresets.isNotEmpty() &&
                 packageDefinition.agentPresets.size <= MAX_AGENT_PRESETS &&
                 (PluginCapability.AGENT_CONTROLS in manifest.capabilities) == packageDefinition.agentControls.isNotEmpty() &&
                 packageDefinition.agentControls.size <= MAX_AGENT_CONTROLS &&
