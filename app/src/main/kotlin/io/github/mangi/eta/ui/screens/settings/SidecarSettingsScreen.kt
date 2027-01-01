@@ -66,6 +66,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
     val config by SidecarSettingsRepository.config.collectAsStateWithLifecycle()
     val status by EtaSidecarManager.status.collectAsStateWithLifecycle()
     val hostState by SidecarSettingsRepository.hostState.collectAsStateWithLifecycle()
+    val checking by SidecarSettingsRepository.checking.collectAsStateWithLifecycle()
 
     var enabled by remember { mutableStateOf(config.enabled) }
     var mode by remember { mutableStateOf(config.mode) }
@@ -413,7 +414,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                                 )
                             }
                             TextButton(
-                                text = stringResource(R.string.eta_sidecar_linux_retry),
+                                text = if (checking) "正在检测…" else stringResource(R.string.eta_sidecar_linux_retry),
                                 onClick = {
                                     scope.launch {
                                         withContext(Dispatchers.IO) {
@@ -422,7 +423,7 @@ internal fun SidecarSettingsScreen(onBack: () -> Unit) {
                                         }
                                     }
                                 },
-                                enabled = !installing && !busy,
+                                enabled = !installing && !busy && !checking,
                                 modifier = Modifier.fillMaxWidth().height(46.dp),
                             )
                         }

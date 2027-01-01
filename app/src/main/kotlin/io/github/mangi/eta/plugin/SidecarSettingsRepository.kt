@@ -37,6 +37,10 @@ internal object SidecarSettingsRepository {
     private val _hostState = MutableStateFlow(EtaLinuxSidecarHostState())
     val hostState: StateFlow<EtaLinuxSidecarHostState> = _hostState.asStateFlow()
 
+    private val _checking = MutableStateFlow(false)
+    val checking: StateFlow<Boolean> = _checking.asStateFlow()
+    private val pendingChecks = java.util.concurrent.atomic.AtomicInteger(0)
+
     @Volatile private var preferences: SharedPreferences? = null
     @Volatile private var appContextRef: Context? = null
     @Volatile private var configuredToken: String = ""
@@ -100,6 +104,10 @@ internal object SidecarSettingsRepository {
             configuredToken = effectiveToken
         }
         val registered = EtaSidecarManager.configure(normalized, effectiveToken)
+        if (builtinMode) {
+            // 先把磁盘上的 Linux/Node 安装状态同步到界面，启动与探活放到后台队列。
+            runCatching { EtaLinuxSidecarHost.inspect(appContext) }.getOrNull()?.let { _hostState.value = it }
+        }
         refreshHealthAsync()
         return registered
     }
@@ -136,8 +144,13 @@ internal object SidecarSettingsRepository {
 
     fun refreshHealthAsync() {
         val app = appContextRef ?: return
+        if (pendingChecks.getAndIncrement() == 0) _checking.value = true
         healthExecutor.execute {
-            refreshHealthNow(app)
+            try {
+                refreshHealthNow(app)
+            } finally {
+                if (pendingChecks.decrementAndGet() == 0) _checking.value = false
+            }
         }
     }
 
