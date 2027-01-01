@@ -371,11 +371,17 @@ class EtaSidecarRuntime(
                 )
             }
         }
-        val presetArray = payload.optJSONArray("agentPresets")
+        // 兼容两种 DSH 预报名单结构：旧版直接返回数组；最新版 remoteExportList() 返回
+        // { presets: [...], legacyIds, legacyEnabled, unavailable } 对象。
+        val presetValue = payload.opt("agentPresets")
+        val presetArray = presetValue as? org.json.JSONArray ?: (presetValue as? JSONObject)?.optJSONArray("presets")
+        val presetLegacyEnabled = (presetValue as? JSONObject)?.optBoolean("legacyEnabled", false) ?: false
         if (presetArray != null) {
             for (index in 0 until presetArray.length()) {
                 if (presets.size >= MAX_SIDECAR_AGENT_PRESETS) break
                 val descriptor = presetArray.optJSONObject(index) ?: continue
+                val availability = descriptor.optString("availability")
+                if (availability == "hidden" || (availability == "legacy" && !presetLegacyEnabled)) continue
                 val ownerId = descriptor.optString("owner").trim().takeIf { it.isNotEmpty() && it != "null" } ?: continue
                 val pluginId = descriptor.optString("pluginId").trim().takeIf { it.isNotEmpty() && it != "null" } ?: continue
                 val rawId = descriptor.optString("id").trim().ifEmpty { "preset$index" }

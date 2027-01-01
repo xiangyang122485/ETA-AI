@@ -2285,20 +2285,28 @@ internal object EtapPackageLoader {
             val agentPresetIds = mutableSetOf<String>()
             val agentPresets = (0 until agentPresetJson.length()).map { index ->
                 val descriptor = agentPresetJson.getJSONObject(index)
+                // 与 DSH 官方 Agent 预设声明保持一致：id 必需，name/description 可省略；
+                // 同时兼容 V8 插件常用的 title/prompt/systemPrompt/persona 写法，
+                // 避免作者漏写一个展示字段或沿用 DSH 风格字段就整包安装失败。
                 requireKeys(
                     descriptor,
                     setOf(
-                        "id", "name", "description", "order",
+                        "id", "name", "description", "order", "title",
                         "terminalTools", "browserTools", "deviceDirectTools",
                         "deviceSensitiveReadTools", "deviceSensitiveActionTools", "subagentTools", "promptGuidance",
+                        "prompt", "guidance", "systemPrompt", "persona", "plugins", "availability",
                     ),
-                    setOf("id", "name", "description"),
+                    setOf("id"),
                 )
                 val id = descriptor.getString("id")
-                val name = descriptor.getString("name")
-                val description = descriptor.getString("description")
+                val name = descriptor.optString("name").trim()
+                    .ifEmpty { descriptor.optString("title").trim() }
+                    .ifEmpty { id }
+                val description = descriptor.optString("description").trim()
                 val order = descriptor.optInt("order", 100)
-                val promptGuidance = descriptor.optString("promptGuidance", "")
+                val promptGuidance = listOf("promptGuidance", "prompt", "guidance", "systemPrompt")
+                    .firstNotNullOfOrNull { key -> descriptor.optString(key).takeIf { it.isNotBlank() } }
+                    ?: descriptor.optJSONObject("persona")?.optString("prefix").orEmpty()
                 require(PAYLOAD_ID.matches(id) && agentPresetIds.add(id)) { "ETAP_AGENT_PRESET_ID_INVALID" }
                 require(name.isNotBlank() && name.length <= 64) { "ETAP_AGENT_PRESET_NAME_INVALID" }
                 require(description.length <= 512) { "ETAP_AGENT_PRESET_DESCRIPTION_INVALID" }

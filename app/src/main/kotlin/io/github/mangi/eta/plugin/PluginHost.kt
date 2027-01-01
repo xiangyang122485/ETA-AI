@@ -888,6 +888,30 @@ class PluginHost internal constructor(
         return StartupReport(false, enabled, failed, skipped)
     }
 
+    /**
+     * r26 一次性迁移：升级前已经安装、但因为旧市场安装流程只装不启用而停留在停用态的外部预设包，
+     * 在首次启动时自动补齐可授予能力并置为启用；之后用户手动停用不会被再次强制打开。
+     * 跳过安全模式与曾经崩溃过的插件，只处理真正携带 Agent 预设载荷的外部包。
+     */
+    @Synchronized
+    internal fun forceEnablePresetBearingPackagesOnce(): List<String> {
+        if (store.safeMode()) return emptyList()
+        val forced = mutableListOf<String>()
+        entries.values.forEach { entry ->
+            if (!entry.external || entry.externalDefinition?.agentPresets.isNullOrEmpty()) return@forEach
+            if (PluginCapability.AGENT_PRESETS !in entry.manifest.capabilities) return@forEach
+            if (entry.state == PluginState.ENABLED) return@forEach
+            if (store.crashCount(entry.ownerId) > 0 || entry.crashCount > 0) return@forEach
+            val declared = entry.manifest.capabilities
+            val grantable = declared.filterTo(linkedSetOf()) { canGrantCapability(entry.ownerId, it) }
+            if (grantable.size != declared.size || PluginCapability.AGENT_PRESETS !in grantable) return@forEach
+            if (grantable.isNotEmpty()) grantCapabilities(entry.ownerId, grantable)
+            store.setEnabled(entry.ownerId, true)
+            forced += entry.ownerId
+        }
+        return forced
+    }
+
     @Synchronized
     fun stopAll() {
         entries.values.toList().asReversed().forEach { entry ->

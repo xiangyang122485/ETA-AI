@@ -32,6 +32,8 @@ import io.github.mangi.eta.plugin.DshGoMarketScope
 import io.github.mangi.eta.plugin.DshGoNativeBridge
 import io.github.mangi.eta.plugin.DshGoPreparedInstall
 import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.PluginCapability
+import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.EtaArrowPreference
 import io.github.mangi.eta.ui.components.EtaOverlayDropdownPreference
@@ -180,22 +182,36 @@ internal fun DshGoMarketScreen(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (confirm.ownerId == null) {
+                    val host = EtaKernel.pluginHost()
+                    val wasEnabled = confirm.ownerId != null && host?.status()?.any {
+                        it.ownerId == confirm.ownerId && it.state == PluginHost.PluginState.ENABLED
+                    } == true
+                    val manifest = if (confirm.ownerId == null) {
                         installer.install(confirm.prepared)
                     } else {
                         val review = installer.preflightUpdate(confirm.ownerId, confirm.prepared)
                         EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
                     }
+                    recordPluginInstallSource(context, manifest.id, "DSH Go 市场 · " + confirm.prepared.sourceLabel)
+                    // 市场安装完成后直接启用：否则插件默认保持停用，贡献的 Agent 预设不会出现在面板。
+                    val shouldEnable = confirm.ownerId == null || wasEnabled ||
+                        PluginCapability.AGENT_PRESETS in manifest.capabilities
+                    val enableError = if (shouldEnable) runCatching {
+                        if (host == null) throw IllegalStateException("插件内核尚未就绪")
+                        enablePluginWithAllPermissions(host, confirm.ownerId ?: manifest.id)
+                    }.exceptionOrNull() else null
+                    Triple(manifest, enableError, confirm.ownerId != null)
                 }
             }
             installing = false
-            result.onSuccess { manifest ->
-                Toast.makeText(
-                    context,
-                    if (confirm.ownerId == null) "已安装 ${manifest.name} ${manifest.version}，可在插件列表启用"
-                    else "已更新 ${manifest.name} ${manifest.version}",
-                    Toast.LENGTH_LONG,
-                ).show()
+            result.onSuccess { (manifest, enableError, wasUpdate) ->
+                val message = when {
+                    enableError == null && !wasUpdate -> "已安装并启用 ${manifest.name} ${manifest.version}"
+                    enableError == null -> "已更新 ${manifest.name} ${manifest.version}"
+                    wasUpdate -> "已更新 ${manifest.name} ${manifest.version}，但重新启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                    else -> "已安装 ${manifest.name} ${manifest.version}，但自动启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 installedToken += 1
                 onInstalled()
             }.onFailure { failure ->

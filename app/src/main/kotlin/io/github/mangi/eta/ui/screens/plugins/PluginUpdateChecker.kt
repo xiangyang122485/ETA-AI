@@ -13,6 +13,7 @@ import io.github.mangi.eta.plugin.EtapMarketplaceRemoteClient
 import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
 import io.github.mangi.eta.plugin.EtapSourceProvenance
+import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.plugin.PluginManifest
 import java.io.File
@@ -193,7 +194,7 @@ internal object PluginUpdateChecker {
                 }
             }
         }
-        if (wasEnabled) {
+        if (wasEnabled || PluginCapability.AGENT_PRESETS in manifest.capabilities) {
             runCatching { enablePluginWithAllPermissions(host, manifest.id) }
         }
         invalidate()

@@ -78,6 +78,7 @@ import io.github.mangi.eta.plugin.EtapRegistryCandidate
 import io.github.mangi.eta.plugin.EtapRegistryCatalog
 import io.github.mangi.eta.plugin.EtapRegistryCatalogCache
 import io.github.mangi.eta.plugin.EtapRegistrySource
+import io.github.mangi.eta.plugin.PluginCapability
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -569,22 +570,32 @@ internal fun PluginMarketPane(
                         it.implementationId == prepared.pluginId || it.id == prepared.pluginId
                     }
                     val wasEnabled = existing?.state == PluginHost.PluginState.ENABLED
-                    if (existing != null) {
+                    val manifest = if (existing != null) {
                         val review = installer.preflightUpdate(existing.ownerId, prepared)
                         EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
                     } else {
                         installer.install(prepared)
-                    }.also { manifest ->
-                        recordPluginInstallSource(context, manifest.id, "DSH Go 市场 · " + entry.latest.source.label)
-                        if (wasEnabled) {
-                            runCatching { host?.let { enablePluginWithAllPermissions(it, manifest.id) } }
-                        }
                     }
+                    recordPluginInstallSource(context, manifest.id, "DSH Go 市场 · " + entry.latest.source.label)
+                    // 安装即启用：新鲜安装不再停留在“已安装但未启用”，否则插件贡献的 Agent 预设、
+                    // 工具与技能永远不会出现在界面里。更新时保留原有启用态，预设包强制恢复启用。
+                    val shouldEnable = existing == null || wasEnabled ||
+                        PluginCapability.AGENT_PRESETS in manifest.capabilities
+                    val enableError = if (shouldEnable) runCatching {
+                        enablePluginWithAllPermissions(host ?: error("插件内核尚未就绪"), existing?.ownerId ?: manifest.id)
+                    }.exceptionOrNull() else null
+                    Triple(manifest, enableError, existing != null)
                 }
             }
             installingId = null
-            result.onSuccess { manifest ->
-                Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
+            result.onSuccess { (manifest, enableError, wasUpdate) ->
+                val message = when {
+                    enableError == null && !wasUpdate -> "已安装并启用 ${manifest.name} ${manifest.version}"
+                    enableError == null -> "已更新 ${manifest.name} ${manifest.version}"
+                    wasUpdate -> "已更新 ${manifest.name} ${manifest.version}，但重新启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                    else -> "已安装 ${manifest.name} ${manifest.version}，但自动启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 PluginUpdateChecker.invalidate()
                 refreshInstalled()
                 onInstalled()
@@ -610,7 +621,7 @@ internal fun PluginMarketPane(
                         it.implementationId == candidate.pluginId || it.id == candidate.pluginId
                     }
                     val wasEnabled = existing?.state == PluginHost.PluginState.ENABLED
-                    if (existing != null) {
+                    val manifest = if (existing != null) {
                         val review = EtaKernel.preflightEtapReplacement(
                             existing.ownerId,
                             archive,
@@ -619,17 +630,25 @@ internal fun PluginMarketPane(
                         EtaKernel.replaceEtapPackage(review, explicitlyConfirmed = true)
                     } else {
                         EtaKernel.installEtapPackage(java.io.ByteArrayInputStream(archive))
-                    }.also { manifest ->
-                        recordPluginInstallSource(context, manifest.id, "Eta 插件市场")
-                        if (wasEnabled) {
-                            runCatching { host?.let { enablePluginWithAllPermissions(it, manifest.id) } }
-                        }
                     }
+                    recordPluginInstallSource(context, manifest.id, "Eta 插件市场")
+                    val shouldEnable = existing == null || wasEnabled ||
+                        PluginCapability.AGENT_PRESETS in manifest.capabilities
+                    val enableError = if (shouldEnable) runCatching {
+                        enablePluginWithAllPermissions(host ?: error("插件内核尚未就绪"), existing?.ownerId ?: manifest.id)
+                    }.exceptionOrNull() else null
+                    Triple(manifest, enableError, existing != null)
                 }
             }
             installingId = null
-            result.onSuccess { manifest ->
-                Toast.makeText(context, "已安装 ${manifest.name} ${manifest.version}", Toast.LENGTH_LONG).show()
+            result.onSuccess { (manifest, enableError, wasUpdate) ->
+                val message = when {
+                    enableError == null && !wasUpdate -> "已安装并启用 ${manifest.name} ${manifest.version}"
+                    enableError == null -> "已更新 ${manifest.name} ${manifest.version}"
+                    wasUpdate -> "已更新 ${manifest.name} ${manifest.version}，但重新启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                    else -> "已安装 ${manifest.name} ${manifest.version}，但自动启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 PluginUpdateChecker.invalidate()
                 refreshInstalled()
                 onInstalled()

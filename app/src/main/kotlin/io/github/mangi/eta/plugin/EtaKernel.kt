@@ -1580,6 +1580,18 @@ internal object EtaKernel {
                     }
                 }
         }
+        // 一次性升级迁移：旧市场流程“只安装未启用”导致已装好的 Agent 预设插件一直不显示，
+        // 这里把携带 agentPresets 载荷的外部包自动恢复启用；只跑一次，不覆盖之后用户手动停用。
+        val presetMigrationPrefs = appContext.getSharedPreferences("eta_plugin_state", Context.MODE_PRIVATE)
+        if (!stateStore.safeMode() && !presetMigrationPrefs.getBoolean("agent_preset_force_enable_r26", false)) {
+            val forced = runCatching { pluginHost.forceEnablePresetBearingPackagesOnce() }
+                .onFailure { failure -> AndroidAgentLogger.warn("plugin: preset auto-enable migration failed: ${failure.message}") }
+                .getOrDefault(emptyList())
+            if (forced.isNotEmpty()) {
+                AndroidAgentLogger.info("plugin: auto-enabled preset packages on upgrade: ${forced.joinToString()}")
+            }
+            presetMigrationPrefs.edit().putBoolean("agent_preset_force_enable_r26", true).apply()
+        }
         val report = try {
             pluginHost.startAll()
         } catch (failure: Throwable) {
