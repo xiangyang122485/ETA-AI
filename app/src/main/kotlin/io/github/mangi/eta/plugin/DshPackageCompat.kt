@@ -123,6 +123,10 @@ internal object DshPackageCompat {
         // DSH 的 Agent 预设通过 cordis.patch.yml 里的 @deepseek-ai/dsh-agent-preset 挂载；
         // 转换时必须把它们摘出来变成 ETAP 原生 agentPresets，否则预设永远不会出现在加号 → Agent 模式里。
         val dshAgentPresets = extractDshAgentPresets(entries, rootPrefix, packageJson, idRoot)
+        // 部分 DSH 插件（如 dsh-purge-community）把自带预设放在包内 presets/<name>/
+        // {preset.yml,agent.cordis.yml}，由运行时代码读取后再注册。这里直接把这些声明式
+        // 预设文件静态转成 ETAP 原生 agentPresets（V8 插件能力），不再依赖 Node 侧车注册。
+        appendBundledDshAgentPresets(dshAgentPresets, entries, rootPrefix, idRoot)
 
         val scriptText = entries.entries
             .filter { it.key.startsWith("${rootPrefix}lib/") && it.key.endsWith(".js") }
@@ -710,6 +714,78 @@ internal object DshPackageCompat {
             }
         }
         return result
+    }
+
+    /**
+     * 把 DSH 插件包内 `presets/<folder>/{preset.yml|preset.yaml, agent.cordis.yml|agent.cordis.yaml}`
+     * 自带预设声明转换为 ETAP 原生 agentPresets，随 V8 插件启用直接进入 Agent 预设面板。
+     */
+    private fun appendBundledDshAgentPresets(
+        result: JSONArray,
+        entries: Map<String, String>,
+        rootPrefix: String,
+        idRoot: String,
+    ) {
+        if (result.length() >= MAX_AGENT_PRESETS) return
+        val usedIds = LinkedHashSet<String>()
+        for (i in 0 until result.length()) {
+            result.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let { usedIds += it }
+        }
+        val presetRoot = "${rootPrefix}presets/"
+        val folders = LinkedHashMap<String, MutableMap<String, String>>()
+        for ((path, source) in entries) {
+            if (!path.startsWith(presetRoot)) continue
+            val relative = path.removePrefix(presetRoot)
+            val segments = relative.split('/')
+            if (segments.size != 2) continue
+            val folder = segments[0]
+            val fileName = segments[1]
+            if (folder.isBlank() || folder.startsWith(".") || folder.contains("..")) continue
+            if (fileName !in setOf("preset.yml", "preset.yaml", "agent.cordis.yml", "agent.cordis.yaml")) continue
+            folders.getOrPut(folder) { LinkedHashMap() }[fileName] = source
+        }
+        var index = 0
+        for ((folder, files) in folders) {
+            if (result.length() >= MAX_AGENT_PRESETS) break
+            val presetYaml = files["preset.yml"] ?: files["preset.yaml"]
+            val agentYaml = files["agent.cordis.yml"] ?: files["agent.cordis.yaml"]
+            if (presetYaml == null && agentYaml == null) continue
+            val meta = presetYaml?.let { parseYamlMapping(it.lines()) } ?: JSONObject()
+            val rawId = meta.optString("id").trim().ifBlank { folder }
+            val safeId = normalizeDshPresetId(rawId, usedIds, index, idRoot)
+            val name = meta.optString("name").trim().ifBlank { folder }.take(64)
+            val description = meta.optString("description").trim().ifBlank { "来自 DSH 插件自带预设目录" }.take(512)
+            val order = meta.optInt("order", 100 + index).coerceIn(0, 10_000)
+            val preset = JSONObject()
+                .put("id", safeId)
+                .put("name", name)
+                .put("description", description)
+                .put("order", order)
+            val lines = agentYaml?.lines().orEmpty()
+            val prefix = extractDshPersonaPrefix(lines)
+            if (prefix.isNotBlank()) preset.put("promptGuidance", prefix.take(MAX_PROMPT_CHARS))
+            if (!agentYaml.isNullOrBlank()) {
+                val lower = agentYaml.lowercase()
+                val hasRows = Regex("(?m)^\\s*-\\s+(id|name|type):\\s*\\S").containsMatchIn(agentYaml)
+                if (hasRows) {
+                    preset.put(
+                        "terminalTools",
+                        Regex("dsh-tool-(shell|bash|terminal|pwsh)|dsh-bash\\b|dsh-terminal\\b|dsh-tool-exec|tool-bash|tool-pwsh|tool-fs\\b")
+                            .containsMatchIn(lower),
+                    )
+                    preset.put(
+                        "browserTools",
+                        Regex("dsh-tool-web|dsh-web-search|dsh-web-fetch|dsh-tool-fetch|tool-web").containsMatchIn(lower),
+                    )
+                    preset.put(
+                        "subagentTools",
+                        Regex("dsh-subagent|dsh-tool-subagent|dsh-agent-team|dsh-workflow|tool-subagent").containsMatchIn(lower),
+                    )
+                }
+            }
+            result.put(preset)
+            index += 1
+        }
     }
 
     private fun buildDshAgentPreset(

@@ -437,6 +437,10 @@ carPlugins"))
             file.writeBytes(conversion.bytes)
             val loaded = EtapPackageLoader.load(file)
             assertEquals(2, loaded.sidecarPlugins.size)
+            assertTrue(PluginCapability.AGENT_PRESETS in loaded.manifest.capabilities)
+            val bundledPreset = loaded.agentPresets.first { it.id == "unrestricted" }
+            assertEquals("无限制模式", bundledPreset.name)
+            assertEquals(20, bundledPreset.order)
             val main = loaded.sidecarPlugins.first { it.entry == "lib/index.js" }
             val presets = loaded.sidecarPlugins.first { it.entry == "lib/presets-plugin.js" }
             assertNotEquals(main.id, presets.id)
