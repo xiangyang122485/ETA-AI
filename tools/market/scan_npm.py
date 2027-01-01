@@ -26,8 +26,17 @@ from pathlib import Path
 NPM_REGISTRY = "https://registry.npmmirror.com"
 NPM_FALLBACK = "https://registry.npmjs.org"
 AUTO_PUBLISHER = "Eta npm 社区"
-PLUGIN_KEYWORD = "eta-plugin"
-SKILL_KEYWORD = "eta-skill"
+PLUGIN_KEYWORDS = {"eta-plugin", "eta-plugins", "eta_plugin", "eta-etap", "etap"}
+SKILL_KEYWORDS = {"eta-skill", "eta-skills", "eta_skill", "eta-skill-package"}
+PLUGIN_QUERIES = [
+    "keywords:eta-plugin", "keywords:eta-plugins", "keywords:eta-etap", "keywords:etap",
+    "eta-plugin", "eta plugin", "eta 插件", "eta插件", "etap plugin", "etap 插件",
+]
+SKILL_QUERIES = [
+    "keywords:eta-skill", "keywords:eta-skills", "keywords:eta-skill-package",
+    "eta-skill", "eta skill", "eta 技能", "eta技能",
+]
+ETA_SIGNAL = re.compile(r"(?<![a-z0-9])(eta|etap|eta-plugin|eta-skill)(?![a-z0-9])", re.IGNORECASE)
 MAX_TARBALL = 32 * 1024 * 1024
 MAX_ETAP = 32 * 1024 * 1024
 MAX_EXPANDED = 64 * 1024 * 1024
@@ -70,28 +79,51 @@ def fetch(url: str, limit: int = MAX_TARBALL) -> bytes:
     raise RuntimeError(f"fetch failed: {url}: {last}")
 
 
-def search_packages(keyword: str) -> list[dict]:
-    query = urllib.parse.urlencode({"text": f"keywords:{keyword}", "size": "250"})
-    payload = json.loads(fetch(f"{NPM_REGISTRY}/-/v1/search?{query}", 4 * 1024 * 1024).decode("utf-8"))
+def is_eta_signal(*values: object) -> bool:
+    for value in values:
+        if isinstance(value, str) and ETA_SIGNAL.search(value):
+            return True
+        if isinstance(value, (list, tuple)) and any(is_eta_signal(item) for item in value):
+            return True
+        if isinstance(value, dict) and any(is_eta_signal(item) for item in value.values()):
+            return True
+    return False
+
+
+def search_packages(queries: list[str], limit: int = 160) -> list[dict]:
+    """Run multiple npm search queries and keep every distinct Eta-signalled package."""
     rows: list[dict] = []
     seen: set[str] = set()
-    for item in payload.get("objects", []):
-        package = item.get("package") if isinstance(item, dict) else None
-        if not isinstance(package, dict):
+    for query_text in queries:
+        query = urllib.parse.urlencode({"text": query_text, "size": "250"})
+        try:
+            payload = json.loads(fetch(f"{NPM_REGISTRY}/-/v1/search?{query}", 4 * 1024 * 1024).decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            log(f"search skip: {query_text}: {exc}")
             continue
-        name = str(package.get("name") or "").strip()
-        version = str(package.get("version") or "").strip()
-        if not name or not version or name in seen:
-            continue
-        keywords = package.get("keywords") or []
-        if isinstance(keywords, str):
-            keywords = [keywords]
-        if keyword not in [str(k).lower() for k in keywords]:
-            continue
-        seen.add(name)
-        rows.append({"name": name, "version": version, "package": package})
+        for item in payload.get("objects", []):
+            package = item.get("package") if isinstance(item, dict) else None
+            if not isinstance(package, dict):
+                continue
+            name = str(package.get("name") or "").strip()
+            version = str(package.get("version") or "").strip()
+            if not name or not version or name in seen:
+                continue
+            keywords = package.get("keywords") or []
+            if isinstance(keywords, str):
+                keywords = [keywords]
+            keywords_lower = {str(k).strip().lower() for k in keywords}
+            signal = bool(keywords_lower & (PLUGIN_KEYWORDS | SKILL_KEYWORDS)) or is_eta_signal(
+                name, package.get("description"), package.get("displayName"), package.get("eta"),
+                package.get("etaPlugin"), package.get("etaSkill"), package.get("etap"),
+            )
+            if not signal:
+                continue
+            seen.add(name)
+            rows.append({"name": name, "version": version, "package": package, "matched_by": query_text})
+            if len(rows) >= limit:
+                return rows
     return rows
-
 
 def fetch_packument(name: str, version: str) -> dict:
     encoded = urllib.parse.quote(name, safe="")
@@ -162,18 +194,48 @@ def npm_reference(name: str, version: str, entry: str) -> str:
     )
 
 
-def manifest_entry(meta: dict, package_json: dict) -> str:
-    for source in (meta, package_json):
-        eta = source.get("eta") if isinstance(source, dict) else None
-        if isinstance(eta, dict):
-            entry = str(eta.get("etap") or eta.get("entry") or "").strip().lstrip("./")
-            if entry:
-                return entry
-        entry = str(source.get("etap") or "").strip().lstrip("./") if isinstance(source, dict) else ""
-        if entry:
-            return entry
-    return "eta.etap"
+def package_signal(package_json: dict, meta: dict, extra: dict | None = None) -> bool:
+    keywords = package_json.get("keywords") or meta.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [keywords]
+    keywords_lower = {str(k).strip().lower() for k in keywords}
+    if keywords_lower & (PLUGIN_KEYWORDS | SKILL_KEYWORDS):
+        return True
+    eta = package_json.get("eta") if isinstance(package_json.get("eta"), dict) else meta.get("eta")
+    if isinstance(eta, dict) and any(eta.get(k) for k in ("etap", "entry", "plugin", "skill", "id", "name")):
+        return True
+    if package_json.get("etap") or package_json.get("etaPlugin") or package_json.get("etaSkill"):
+        return True
+    if extra and any(extra.get(k) for k in ("eta", "etap", "etaPlugin", "etaSkill")):
+        return True
+    return is_eta_signal(
+        package_json.get("name"), package_json.get("description"), package_json.get("displayName"),
+        package_json.get("homepage"), package_json.get("author"), package_json.get("etaCategory"),
+        meta.get("name"), meta.get("description"), meta.get("displayName"),
+    )
 
+
+def manifest_entry(meta: dict, package_json: dict) -> str:
+    candidates: list[str] = []
+    for source in (package_json, meta):
+        if not isinstance(source, dict):
+            continue
+        for key in ("eta", "etaPlugin", "etapPlugin"):
+            block = source.get(key)
+            if isinstance(block, dict):
+                for field in ("etap", "entry", "file", "path"):
+                    value = block.get(field)
+                    if isinstance(value, str) and value.strip():
+                        candidates.append(value.strip())
+        for field in ("etap", "etapEntry", "etaEntry", "entry"):
+            value = source.get(field)
+            if isinstance(value, str) and value.strip():
+                candidates.append(value.strip())
+    for value in candidates:
+        cleaned = value.lstrip("./")
+        if ENTRY_RE.fullmatch(cleaned):
+            return cleaned
+    return "eta.etap"
 
 def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict]) -> list[dict]:
     curated_ids = {
@@ -186,7 +248,7 @@ def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict])
     curated_ids |= set()
     results: list[dict] = []
     seen_ids: set[str] = set()
-    for row in rows[:80]:
+    for row in rows[:140]:
         name = row["name"]
         version = row["version"]
         if not VERSION_RE.fullmatch(version):
@@ -198,13 +260,18 @@ def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict])
                 raise ValueError("dist_tarball_missing")
             files = safe_extract_tar(fetch(tarball_url), MAX_TARBALL)
             package_json = json.loads(files.get("package.json", b"{}").decode("utf-8"))
+            readme_text = files.get("README.md", b"")[:32_000].decode("utf-8", "replace")
+            signal = package_signal(package_json, meta, row.get("package")) or is_eta_signal(readme_text)
+            if not signal:
+                raise ValueError("not_declared_as_eta_plugin")
             entry = manifest_entry(meta, package_json)
             if not ENTRY_RE.fullmatch(entry):
                 raise ValueError("etap_entry_name_invalid")
             # npm may preserve the package.json path under the package root.
             etap_bytes = files.get(entry)
             if etap_bytes is None:
-                candidates = [path for path in files if path.endswith(".etap")]
+                # Accept any single .etap shipped at package root or one level deep.
+                candidates = sorted(path for path in files if path.endswith(".etap"))
                 if len(candidates) == 1:
                     entry = candidates[0]
                     etap_bytes = files[entry]
@@ -215,7 +282,7 @@ def scan_plugins(rows: list[dict], categories: list[dict], existing: list[dict])
                 continue
             seen_ids.add(info["id"])
             keywords = [str(k).strip() for k in (package_json.get("keywords") or []) if str(k).strip()]
-            tags = [k for k in keywords if k.lower() not in {"eta", "etap", PLUGIN_KEYWORD}]
+            tags = [k for k in keywords if k.lower() not in {"eta", "etap", *PLUGIN_KEYWORDS}]
             tags = list(dict.fromkeys(tags))[:8]
             summary = str(package_json.get("description") or meta.get("description") or info["summary"] or "").strip()
             category = "extension"
@@ -310,17 +377,22 @@ def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[di
     results: list[dict] = []
     used_slugs: set[str] = set()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for row in rows[:80]:
+    for row in rows[:140]:
         name = row["name"]
         version = row["version"]
         if not VERSION_RE.fullmatch(version):
             continue
         try:
-            tarball_url = (((fetch_packument(name, version).get("dist") or {}).get("tarball")) or "").strip()
+            meta = fetch_packument(name, version)
+            tarball_url = (((meta.get("dist") or {}).get("tarball")) or "").strip()
             if not tarball_url:
                 raise ValueError("dist_tarball_missing")
             files = safe_extract_tar(fetch(tarball_url), MAX_TARBALL)
             package_json = json.loads(files.get("package.json", b"{}").decode("utf-8"))
+            readme_text = files.get("README.md", b"")[:32_000].decode("utf-8", "replace")
+            signal = package_signal(package_json, meta, row.get("package")) or is_eta_signal(readme_text)
+            if not signal:
+                raise ValueError("not_declared_as_eta_skill")
             info = skill_metadata(package_json, files)
             cleaned = clean_skill_files(files)
             if not cleaned:
@@ -344,7 +416,7 @@ def scan_skills(rows: list[dict], existing_doc: dict, repo_dir: Path) -> list[di
                 file_rows.append({"path": relative, "size": len(content), "sha256": hashlib.sha256(content).hexdigest()})
             tags = [str(t).strip() for t in (info["meta"].get("tags") or []) if str(t).strip()][:10]
             if not tags:
-                tags = [str(k).strip() for k in (package_json.get("keywords") or []) if str(k).strip().lower() not in {"eta", "skill", SKILL_KEYWORD}][:10]
+                tags = [str(k).strip() for k in (package_json.get("keywords") or []) if str(k).strip().lower() not in {"eta", "skill", *SKILL_KEYWORDS}][:10]
             scenario = str(info["meta"].get("scenario") or "").strip()
             if scenario not in scenarios:
                 scenario = "general"
@@ -395,7 +467,7 @@ def main() -> int:
         candidates = [c for c in document.get("candidates", []) if isinstance(c, dict)]
         curated = [c for c in candidates if (c.get("source") or {}).get("publisher") != AUTO_PUBLISHER]
         categories = document.get("categories") if isinstance(document.get("categories"), list) else []
-        rows = search_packages(PLUGIN_KEYWORD) if not args.skip_plugins else []
+        rows = search_packages(PLUGIN_QUERIES) if not args.skip_plugins else []
         auto = scan_plugins(rows, categories, candidates)
         document["candidates"] = curated + sorted(auto, key=lambda c: str(c.get("pluginId", "")))
         registry_path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -403,7 +475,7 @@ def main() -> int:
 
     if not args.skip_skills and skills_index_path.exists():
         document = json.loads(skills_index_path.read_text(encoding="utf-8"))
-        rows = search_packages(SKILL_KEYWORD) if not args.skip_skills else []
+        rows = search_packages(SKILL_QUERIES) if not args.skip_skills else []
         items = scan_skills(rows, document, repo)
         document["items"] = items
         document["count"] = len(items)

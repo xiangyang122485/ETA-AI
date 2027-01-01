@@ -14,7 +14,13 @@ python3 tools/etap-devkit/publish.py plugin ./my-plugin.etap \
   --package demo.my-plugin --summary "插件简介" --tags "工具,效率" --publish
 ```
 
-发布后的 npm 包必须带有 `eta-plugin` 关键词；市场扫描器会下载 tarball，校验 `manifest.json`、版本一致性、SHA-256 与包体积，然后写入插件市场索引，安装源使用 npmmirror。
+发布后的 npm 包会被市场扫描器自动发现，以下任一声明方式都算“Eta 插件”：
+
+- `keywords` 包含 `eta-plugin`、`eta-plugins`、`eta-etap` 或 `etap`；
+- `package.json` 带 `eta.etap` / `eta.entry` / `etaPlugin` / `etap` 等字段（入口默认也支持根目录 `eta.etap` 或唯一一个 `.etap` 文件）；
+- 包名、描述、 homepage 或作者说明中出现独立的 `Eta` / `ETAP` 字样，并且包内确实带有合法 `.etap`。
+
+扫描器会下载 tarball，校验 `manifest.json`、版本一致性、SHA-256 与包体积，然后写入插件市场索引，安装源使用 npmmirror。
 
 ## 发布 Skill
 
@@ -26,7 +32,13 @@ python3 tools/etap-devkit/publish.py skill ./my-skill \
   --package eta-skill-my-skill --publish
 ```
 
-发布后的 npm 包必须带有 `eta-skill` 关键词。扫描器会把文件复制到 `market` 分支的 `skills/community/<slug>/`，并在 `skills/index.json` 中生成逐文件 SHA-256 条目。
+发布后的 npm 包会被自动发现，以下任一方式都算“Eta Skill”：
+
+- `keywords` 包含 `eta-skill`、`eta-skills`、`eta-skill-package`；
+- `package.json` 带 `etaSkill` 对象，或 `eta.skill` 字段；
+- 包名以 `eta-skill-` 开头、或在名称/描述/README 说明中出现独立的 `Eta` / `eta skill` / `eta 技能` 字样，并且包内有 `SKILL.md`。
+
+扫描器会把文件复制到 `market` 分支的 `skills/community/<slug>/`，并在 `skills/index.json` 中生成逐文件 SHA-256 条目。
 
 ## 自动扫描
 
