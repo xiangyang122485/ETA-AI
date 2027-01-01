@@ -319,12 +319,14 @@ internal object Prefs {
         return if (parsed != null && parsed != ReasoningEffort.OFF) parsed else ReasoningEffort.DEFAULT
     }
 
-    /** 思考内容翻译服务：bing 或 google，默认 bing（免登录匿名接口）。 */
+    /** 思考内容翻译服务：默认 auto 依次尝试多个免登录联网翻译接口。 */
     fun thinkingTranslationProvider(
         preferences: SharedPreferences? = localAgent ?: remote,
     ): String = runCatching {
         preferences?.getString(Keys.AGENT_THINKING_TRANSLATION_PROVIDER, null)
-    }.getOrNull()?.takeIf { it == "google" || it == "bing" } ?: "bing"
+    }.getOrNull()?.takeIf {
+        it in setOf("auto", "bing", "google", "mymemory", "mozhi", "libretranslate")
+    } ?: "auto"
 
     /** 新会话默认 Agent 预设 id；没有保存过时回落到标准预设。 */
     fun defaultAgentPresetId(

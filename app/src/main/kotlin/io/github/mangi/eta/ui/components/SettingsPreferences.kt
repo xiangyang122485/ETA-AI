@@ -513,10 +513,14 @@ internal fun AgentPromptPresetPref(prefs: SharedPreferences?) {
 internal fun ThinkingTranslationProviderPref(prefs: SharedPreferences?) {
     val context = LocalContext.current
     val writeFailed = stringResource(R.string.settings_write_failed)
-    val options = listOf("bing", "google")
+    val options = listOf("auto", "bing", "google", "mymemory", "mozhi", "libretranslate")
     val labels = listOf(
+        stringResource(R.string.conversation_flow_translation_provider_auto),
         stringResource(R.string.conversation_flow_translation_provider_bing),
         stringResource(R.string.conversation_flow_translation_provider_google),
+        stringResource(R.string.conversation_flow_translation_provider_mymemory),
+        stringResource(R.string.conversation_flow_translation_provider_mozhi),
+        stringResource(R.string.conversation_flow_translation_provider_libretranslate),
     )
     var provider by remember(prefs) { mutableStateOf(Prefs.thinkingTranslationProvider(prefs)) }
     DisposableEffect(prefs) {
