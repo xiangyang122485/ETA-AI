@@ -79,6 +79,9 @@ internal object Prefs {
         /** 审批档位；值是 [AgentApprovalMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
         const val AGENT_APPROVAL_MODE = "agent_approval_mode"
 
+        /** 设备安全保护档位；值是 [DeviceSecurityMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
+        const val AGENT_DEVICE_SECURITY_MODE = "agent_device_security_mode"
+
         /** Beta：自动审批档下用当前模型复核原本需要确认的操作；只由 App 消费。 */
         const val AGENT_APPROVAL_AUTO_REVIEW = "agent_approval_auto_review"
 
@@ -254,6 +257,14 @@ internal object Prefs {
     fun agentApprovalMode(preferences: SharedPreferences?): AgentApprovalMode =
         AgentApprovalMode.resolve(
             runCatching { preferences?.getString(Keys.AGENT_APPROVAL_MODE, null) }.getOrNull(),
+        )
+
+    /** 当前设备安全保护档位；只读本地配置，没写过或值非法时按默认档（均衡）。 */
+    fun deviceSecurityMode(): DeviceSecurityMode = deviceSecurityMode(localAgent)
+
+    fun deviceSecurityMode(preferences: SharedPreferences?): DeviceSecurityMode =
+        DeviceSecurityMode.resolve(
+            runCatching { preferences?.getString(Keys.AGENT_DEVICE_SECURITY_MODE, null) }.getOrNull(),
         )
 
     /** 当前提示词预设；只读本地配置，没写过或值非法时回到默认预设。 */

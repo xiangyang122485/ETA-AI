@@ -107,6 +107,13 @@ internal enum class AgentApprovalCategory {
     PLUGIN_READ_ONLY,
     PLUGIN_ACTION,
     PLUGIN_HIGH_RISK,
+
+    /**
+     * 设备安全保护要求确认：改 DNS、系统分区、核心系统应用等可能伤害手机的操作。
+     * 它由 [io.github.mangi.eta.agent.security.DeviceSecurityGuard] 单独判定，
+     * 与普通访问审批分开，即使完全访问或自动审查通过也会先经过这一关。
+     */
+    DEVICE_SECURITY,
 }
 
 /**
@@ -213,6 +220,7 @@ internal object AgentApprovalPolicy {
             // 会改数据或高风险动作的插件工具，自动档仍然确认。
             AgentApprovalCategory.PLUGIN_ACTION,
             AgentApprovalCategory.PLUGIN_HIGH_RISK -> true
+            AgentApprovalCategory.DEVICE_SECURITY -> true
             // 网页脚本带着当前登录态跑，能读 Cookie、发请求：自动档也要用户点头。
             AgentApprovalCategory.BROWSER_SCRIPT -> true
             // 用页面登录态写服务器数据：自动档也要问。

@@ -221,6 +221,7 @@ internal fun AgentApprovalCategory.titleRes(): Int = when (this) {
     AgentApprovalCategory.PLUGIN_READ_ONLY -> R.string.agent_approval_category_plugin_read_only
     AgentApprovalCategory.PLUGIN_ACTION -> R.string.agent_approval_category_plugin_action
     AgentApprovalCategory.PLUGIN_HIGH_RISK -> R.string.agent_approval_category_plugin_high_risk
+    AgentApprovalCategory.DEVICE_SECURITY -> R.string.agent_approval_category_device_security
 }
 
 /** 右边那一个词：审批问的是"准不准"，交接问的是"接着不接着做"，协助问的是"你自己去处理"。 */

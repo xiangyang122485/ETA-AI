@@ -788,6 +788,20 @@ private fun SettingsPageContent(
             }
         }
 
+        item(key = "section_security_title") {
+            SmallTitle(stringResource(R.string.settings_security_title))
+        }
+        item(key = "section_security") {
+            SettingsGroupCard {
+                ArrowPreference(
+                    title = stringResource(R.string.settings_security_entry_title),
+                    summary = stringResource(R.string.settings_security_entry_summary),
+                    startAction = { SettingsIcon(Icons.Rounded.Security) },
+                    onClick = { onNavigate(AppRoute.SecuritySettings) },
+                )
+            }
+        }
+
         item(key = "section_permissions_title") {
             SmallTitle(stringResource(R.string.settings_permissions_enhancements))
         }

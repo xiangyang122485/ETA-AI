@@ -9,6 +9,10 @@ import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.browser.BrowserAssistance
 import io.github.mangi.eta.agent.browser.BrowserAssistanceCoordinator
 import io.github.mangi.eta.config.AgentApprovalMode
+import io.github.mangi.eta.config.DeviceSecurityMode
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.security.DeviceSecurityDecision
+import io.github.mangi.eta.agent.security.DeviceSecurityGuard
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.plugin.PluginToolRisk
 import io.github.mangi.eta.core.boundedAt
@@ -103,6 +107,7 @@ internal object AgentApprovalCenter {
         pluginName: String? = null,
         pluginRisk: PluginToolRisk? = null,
         approvedByAutoReview: Boolean = false,
+        securityMode: DeviceSecurityMode = Prefs.deviceSecurityMode(),
         onWait: (Long) -> Unit = {},
     ): AgentModelClient.ToolResult? {
         val effectiveCall = AgentConsolidatedTools.find(toolCall.name)?.let { _ ->
@@ -139,6 +144,56 @@ internal object AgentApprovalCenter {
                 "用户已在「虚拟屏」设置里关掉「允许请求回退主屏」，把任务搬回主屏或往主屏注入事件都不再可用。" +
                     "不要重复提交同一条，改用虚拟屏内的路径继续，或把这一处缺口如实告诉用户后结束本轮。",
             )
+        }
+        val securityFinding = DeviceSecurityGuard.evaluate(effectiveCall.name, effectiveCall.argumentsJson)
+        if (securityFinding != null) {
+            when (DeviceSecurityGuard.actionFor(securityMode, securityFinding.severity)) {
+                DeviceSecurityDecision.BLOCK -> {
+                    AndroidAgentLogger.info(
+                        "Device security blocked: run=$runId, tool=${effectiveCall.name}, " +
+                            "rule=${securityFinding.ruleId}, severity=${securityFinding.severity.name}, mode=${securityMode.name}",
+                    )
+                    return rejected(
+                        "DEVICE_SECURITY_BLOCKED",
+                        DeviceSecurityGuard.blockMessage(securityMode, securityFinding),
+                    )
+                }
+                DeviceSecurityDecision.CONFIRM -> {
+                    val request = AgentApprovalRequest(
+                        id = UUID.randomUUID().toString(),
+                        runId = runId,
+                        toolName = effectiveCall.name,
+                        category = AgentApprovalCategory.DEVICE_SECURITY,
+                        detail = DeviceSecurityGuard.confirmDetail(securityMode, securityFinding, effectiveCall.name),
+                        createdAt = System.currentTimeMillis(),
+                    )
+                    AndroidAgentLogger.info(
+                        "Device security confirm requested: run=$runId, id=${request.id}, " +
+                            "tool=${effectiveCall.name}, rule=${securityFinding.ruleId}, mode=${securityMode.name}",
+                    )
+                    val waitStartedAt = System.currentTimeMillis()
+                    val outcome = await(request, isCancelled)
+                    runCatching { onWait(System.currentTimeMillis() - waitStartedAt) }
+                    return when (outcome) {
+                        AgentApprovalOutcome.ALLOW -> null
+                        AgentApprovalOutcome.DENY -> rejected(
+                            "USER_DENIED_SECURITY_CONFIRM",
+                            "用户在设备安全保护确认里拒绝了这次「${effectiveCall.name}」操作。" +
+                                "不要重复提交同一条；请向用户说明风险，或改用不会伤害手机的安全方式继续。",
+                        )
+                        AgentApprovalOutcome.NOT_ANSWERED -> rejected(
+                            "APPROVAL_NOT_ANSWERED",
+                            "这次「${effectiveCall.name}」在 ${WAIT_TIMEOUT_MS / 60_000} 分钟内没有人确认，操作未执行。" +
+                                "请明确告诉用户哪一步被安全保护挡住并结束本轮，不要重复请求同一条。",
+                        )
+                        AgentApprovalOutcome.CANCELLED -> rejected(
+                            "RUN_CANCELLED",
+                            "用户在安全确认等待期间停止了本次运行，操作未执行。",
+                        )
+                    }
+                }
+                DeviceSecurityDecision.ALLOW -> Unit
+            }
         }
         if (approvedByAutoReview) return null
         if (!AgentApprovalPolicy.requiresApproval(mode, category, command)) return null

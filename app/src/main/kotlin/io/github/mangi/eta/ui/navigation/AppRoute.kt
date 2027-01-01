@@ -94,6 +94,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object Settings : AppRoute
 
+    /** 设备安全保护：独立于访问审批的三档设备伤害防护规则。 */
+    @Serializable
+    data object SecuritySettings : AppRoute
+
     /** 插件管理：已安装插件、安全模式与插件贡献的页面/功能。 */
     @Serializable
     data object PluginSettings : AppRoute

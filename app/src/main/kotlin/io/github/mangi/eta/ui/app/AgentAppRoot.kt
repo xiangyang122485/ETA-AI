@@ -151,6 +151,7 @@ import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.DeviceSecuritySettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.ConversationRolePickerSheet
 import io.github.mangi.eta.ui.screens.subagent.RoleLibraryScreen
@@ -1234,6 +1235,9 @@ fun AgentAppRoot(
                             onNavigate = { route -> pushRoute(route) },
                             onBack = ::popRoute
                         )
+                    }
+                    entry<AppRoute.SecuritySettings>(swipeDismiss = activeSwipeDismiss) {
+                        DeviceSecuritySettingsScreen(onBack = ::popRoute)
                     }
                     entry<AppRoute.PluginSettings>(swipeDismiss = activeSwipeDismiss) {
                         PluginSettingsScreen(
