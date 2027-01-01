@@ -283,6 +283,7 @@ internal fun PluginSettingsScreen(
     onOpenDshGoMarket: (() -> Unit)? = null,
     onOpenNodeCompat: () -> Unit = {},
     marketOnly: Boolean = false,
+    initialMarketKind: String = "plugin",
     initialSettingsTarget: String? = null,
 ) {
     val context = LocalContext.current
@@ -1006,6 +1007,7 @@ internal fun PluginSettingsScreen(
         title = when {
             mirrorPage -> "下载加速"
             pluginSettingsPage -> "插件设置"
+            marketOnly && initialMarketKind == "skill" -> "Skill 市场"
             else -> "插件"
         },
         onBack = when {
@@ -2355,6 +2357,7 @@ internal fun PluginSettingsScreen(
                 Box(modifier = Modifier.fillParentMaxSize()) {
                     PluginMarketPane(
                         onInstalled = { snapshot = readSnapshot() },
+                        initialMarketKind = initialMarketKind,
                     )
                 }
             }

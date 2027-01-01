@@ -289,6 +289,7 @@ private fun formatMarketDate(epochSeconds: Long): String {
 internal fun PluginMarketPane(
     onInstalled: () -> Unit,
     modifier: Modifier = Modifier,
+    initialMarketKind: String = "plugin",
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -349,7 +350,9 @@ internal fun PluginMarketPane(
     var hostStatuses by remember { mutableStateOf(EtaKernel.pluginHost()?.status().orEmpty()) }
     var showCount by remember { mutableStateOf(80) }
     // 市场类型：插件 / Skill。搜索栏右侧的锚点形变选择器读写它。
-    var marketKindKey by rememberSaveable { mutableStateOf("plugin") }
+    var marketKindKey by rememberSaveable {
+        mutableStateOf(initialMarketKind.lowercase().takeIf { it == MarketKind.SKILL.key } ?: MarketKind.PLUGIN.key)
+    }
     val marketKind = marketKindKey.lowercase().let { key ->
         when (key) {
             "skill" -> MarketKind.SKILL
@@ -467,29 +470,47 @@ internal fun PluginMarketPane(
 
     LaunchedEffect(marketKind, selectedSkillSource.id, skillReloadToken) {
         if (marketKind != MarketKind.SKILL) return@LaunchedEffect
-        skillLoading = true
         skillError = null
         skillWarning = null
-        val result = SkillMarketRepository.load(
-            context = context,
-            source = selectedSkillSource,
-            force = skillReloadToken > 0,
-        )
+        val force = skillReloadToken > 0
+        // 先读本地缓存秒开列表，网络索引在后台刷新；首次进入无缓存时才显示加载中。
+        val cached = withContext(Dispatchers.IO) {
+            SkillMarketRepository.loadCached(context, selectedSkillSource)
+        }
+        if (cached != null) {
+            skillCatalog = cached
+            skillLoading = false
+        } else {
+            skillCatalog = null
+            skillLoading = true
+        }
         val installed = withContext(Dispatchers.IO) {
             runCatching {
-                SkillRuntime.createIndexService(context).listSkillsForManagement(forceRefresh = true)
+                SkillRuntime.createIndexService(context).listSkillsForManagement(forceRefresh = false)
                     .filter { it.installed }
                     .flatMap { listOf(it.id, it.name) }
                     .map { it.lowercase() }
                     .toSet()
             }.getOrDefault(emptySet())
         }
+        installedSkillKeys = installed
+        val result = SkillMarketRepository.load(
+            context = context,
+            source = selectedSkillSource,
+            force = force,
+        )
         skillLoading = false
         result.onSuccess { (catalog, warning) ->
             skillCatalog = catalog
             skillWarning = warning
-            installedSkillKeys = installed
-        }.onFailure { skillError = it.message ?: it.javaClass.simpleName }
+        }.onFailure { failure ->
+            val message = failure.message ?: failure.javaClass.simpleName
+            if (skillCatalog != null) {
+                skillWarning = "远程索引刷新失败，已显示本地缓存：$message"
+            } else {
+                skillError = message
+            }
+        }
     }
 
     // 打开详情面板时预取并静态审查插件包，不执行任何代码

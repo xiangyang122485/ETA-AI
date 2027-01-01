@@ -1021,6 +1021,7 @@ fun AgentAppRoot(
                             onAction = { action ->
                                 when (action) {
                                     AgentSkillsAction.NavigateBack -> popRoute()
+                                    AgentSkillsAction.OpenSkillMarket -> pushRoute(AppRoute.SkillMarket)
                                     is AgentSkillsAction.ImportZip -> skills.importSkillZip(action.uri)
                                     AgentSkillsAction.ConfirmZipReplacement -> skills.confirmSkillZipReplacement()
                                     AgentSkillsAction.CancelZipReplacement -> skills.cancelSkillZipReplacement()
@@ -1257,6 +1258,17 @@ fun AgentAppRoot(
                             onOpenMarket = { pushRoute(AppRoute.PluginMarket) },
                             onOpenNodeCompat = { pushRoute(AppRoute.SidecarSettings) },
                             marketOnly = true,
+                        )
+                    }
+                    entry<AppRoute.SkillMarket>(swipeDismiss = activeSwipeDismiss) {
+                        PluginSettingsScreen(
+                            onBack = ::popRoute,
+                            onOpenPage = { pageId -> pushRoute(AppRoute.PluginPage(pageId)) },
+                            onOpenRuntimeMarket = { profileId -> pushRoute(AppRoute.RuntimeMarket(profileId)) },
+                            onOpenMarket = { pushRoute(AppRoute.PluginMarket) },
+                            onOpenNodeCompat = { pushRoute(AppRoute.SidecarSettings) },
+                            marketOnly = true,
+                            initialMarketKind = "skill",
                         )
                     }
                     entry<AppRoute.PluginPage>(swipeDismiss = activeSwipeDismiss) { route ->

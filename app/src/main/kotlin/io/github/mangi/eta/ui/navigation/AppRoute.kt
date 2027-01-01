@@ -109,6 +109,10 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object PluginMarket : AppRoute
 
+    /** 从 Skill 页直达市场并自动切到 Skill 视图。 */
+    @Serializable
+    data object SkillMarket : AppRoute
+
     /** 插件贡献的声明式页面。 */
     @Serializable
     data class PluginPage(val pageId: String) : AppRoute

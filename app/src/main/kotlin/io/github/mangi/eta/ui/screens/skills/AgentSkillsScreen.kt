@@ -197,6 +197,11 @@ fun AgentSkillsScreen(
                     .padding(bottom = 12.dp),
             ) {
                 ArrowPreference(
+                    title = "打开 Skill 市场",
+                    summary = "浏览 Eta 官方与社区 Skill，查看详情后一键安装",
+                    onClick = { onAction(AgentSkillsAction.OpenSkillMarket) },
+                )
+                ArrowPreference(
                     title = if (state.isImporting) stringResource(R.string.skills_checking_package) else stringResource(R.string.skills_import_zip),
                     summary = if (state.isImporting) {
                         stringResource(R.string.skills_installing_package)

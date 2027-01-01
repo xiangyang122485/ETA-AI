@@ -7,12 +7,24 @@ import io.github.mangi.eta.agent.skill.SkillRuntime
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 /** 一个可切换的 Skill 索引来源，内置源走 GitHub raw/jsDelivr，自定义源直接读取 HTTPS index.json。 */
@@ -149,9 +161,29 @@ internal data class SkillMarketCatalog(
 internal object SkillMarketRepository {
     private const val CACHE_DIR = "eta-skill-market-cache"
 
+    /** 索引请求独立用短超时客户端，避免 GitHub raw 卡住时拖满默认 60 秒才回退 jsDelivr。 */
+    private val indexClient: OkHttpClient by lazy {
+        AgentHttpClient.client.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
+            .build()
+    }
+
     private fun cacheFile(context: Context, source: SkillMarketSource): File {
         val safeId = source.id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "skill_source" }
         return File(File(context.applicationContext.filesDir, CACHE_DIR), "$safeId.json")
+    }
+
+    /** 只读本地缓存，用于进入 Skill 页时先秒开列表，再后台刷新网络索引。 */
+    suspend fun loadCached(
+        context: Context,
+        source: SkillMarketSource,
+    ): SkillMarketCatalog? = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = cacheFile(context, source)
+            if (file.isFile) parseCatalog(file.readText(), source) else null
+        }.getOrNull()
     }
 
     suspend fun load(
@@ -173,18 +205,7 @@ internal object SkillMarketRepository {
                     }
                 }
                 require(urls.isNotEmpty()) { "索引地址为空" }
-                var body: String? = null
-                var lastFailure: Throwable? = null
-                for (url in urls) {
-                    val attempt = runCatching { fetchText(url) }
-                    val value = attempt.getOrNull()
-                    if (!value.isNullOrBlank()) {
-                        body = value
-                        break
-                    }
-                    lastFailure = attempt.exceptionOrNull() ?: IllegalStateException("HTTP 请求失败")
-                }
-                val indexBody = body ?: error("网络不可用：${lastFailure?.message ?: "索引拉取失败"}")
+                val indexBody = fetchFirstAvailable(urls)
                 val catalog = parseCatalog(indexBody, source)
                 val file = cacheFile(context, source)
                 file.parentFile?.mkdirs()
@@ -348,12 +369,56 @@ internal object SkillMarketRepository {
         error("下载 ${relativePath.substringAfterLast('/')} 失败：${last?.message ?: "网络异常"}")
     }
 
-    private fun fetchText(url: String): String? {
-        val request = Request.Builder().url(url).header("User-Agent", "Eta-Skill-Market").build()
-        return AgentHttpClient.client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            response.body?.string()?.takeIf { it.isNotBlank() }
+    /** 多个镜像并行竞速，谁先返回有效索引就用谁，其它请求立即取消。 */
+    private suspend fun fetchFirstAvailable(urls: List<String>): String = coroutineScope {
+        val results = Channel<Result<String>>(Channel.UNLIMITED)
+        val jobs = urls.map { url ->
+            launch(Dispatchers.IO) {
+                results.trySend(runCatching { fetchIndexBody(url) })
+            }
         }
+        var body: String? = null
+        var lastFailure: Throwable? = null
+        try {
+            for (index in urls.indices) {
+                val result = results.receive()
+                val value = result.getOrNull()
+                if (!value.isNullOrBlank()) {
+                    body = value
+                    break
+                }
+                lastFailure = result.exceptionOrNull() ?: IllegalStateException("HTTP 请求失败")
+            }
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+        body ?: error("网络不可用：${lastFailure?.message ?: "索引拉取失败"}")
+    }
+
+    private suspend fun fetchIndexBody(url: String): String = suspendCancellableCoroutine { continuation ->
+        val request = Request.Builder().url(url).header("User-Agent", "Eta-Skill-Market").build()
+        val call = indexClient.newCall(request)
+        continuation.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching {
+                    response.use { res ->
+                        if (!res.isSuccessful) error("HTTP ${res.code}")
+                        res.body?.string()?.takeIf { it.isNotBlank() } ?: error("响应为空")
+                    }
+                }
+                if (continuation.isActive) {
+                    result.fold(
+                        onSuccess = { continuation.resume(it) },
+                        onFailure = { continuation.resumeWithException(it) },
+                    )
+                }
+            }
+        })
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

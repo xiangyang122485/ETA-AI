@@ -64,6 +64,7 @@ sealed interface AgentToolsAction {
 
 sealed interface AgentSkillsAction {
     data object NavigateBack : AgentSkillsAction
+    data object OpenSkillMarket : AgentSkillsAction
     data class ImportZip(val uri: String) : AgentSkillsAction
     data object ConfirmZipReplacement : AgentSkillsAction
     data object CancelZipReplacement : AgentSkillsAction

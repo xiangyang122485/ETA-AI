@@ -594,6 +594,7 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.PluginSettings, is AppRoute.PluginPage, is AppRoute.PluginSettingsTarget -> stringResource(R.string.route_plugins)
     is AppRoute.SidecarSettings -> stringResource(R.string.eta_sidecar_settings_title)
     is AppRoute.PluginMarket -> stringResource(R.string.plugins_market_eta_title)
+    is AppRoute.SkillMarket -> "Skill 市场"
     is AppRoute.McpConnectorMarket, is AppRoute.McpConnectorPrompt -> stringResource(R.string.mcp_catalog_title)
     is AppRoute.McpServerDetail -> stringResource(R.string.route_mcp_server_detail)
     is AppRoute.McpServerHost -> stringResource(R.string.mcp_host_title)
