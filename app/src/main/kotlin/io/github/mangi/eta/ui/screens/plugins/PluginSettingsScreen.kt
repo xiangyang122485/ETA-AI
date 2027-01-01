@@ -27,6 +27,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1018,6 +1020,11 @@ internal fun PluginSettingsScreen(
         itemSpacing = 12.dp,
         actions = {
             if (!pluginSettingsPage && !mirrorPage) {
+                TopBarActionButton(
+                    icon = Icons.Rounded.FileUpload,
+                    contentDescription = "上传插件或 Skill",
+                    onClick = { MarketUploadBus.request(null) },
+                )
                 TopBarActionButton(
                     icon = MiuixIcons.Glass.SettingsFill,
                     contentDescription = "插件设置",
