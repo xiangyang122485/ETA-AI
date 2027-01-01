@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Hub
@@ -116,7 +117,7 @@ internal fun ConversationFlowSettingsScreen(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.conversation_title_settings_title),
-                    startAction = { SettingsIcon(Icons.Rounded.AutoAwesome) },
+                    startAction = { SettingsIcon(Icons.Rounded.AutoAwesome, SettingsIconColors.Blue) },
                     onClick = { onNavigate(AppRoute.ConversationTitleSettings) },
                 )
             }
@@ -126,12 +127,12 @@ internal fun ConversationFlowSettingsScreen(
             SettingsGroupCard {
                 ArrowPreference(
                     title = stringResource(R.string.ui_memory_b55ff5),
-                    startAction = { SettingsIcon(Icons.AutoMirrored.Rounded.MenuBook) },
+                    startAction = { SettingsIcon(Icons.AutoMirrored.Rounded.MenuBook, SettingsIconColors.Blue) },
                     onClick = { onNavigate(AppRoute.Memory) },
                 )
                 ArrowPreference(
                     title = stringResource(R.string.conversation_dock_characters),
-                    startAction = { SettingsIcon(Icons.Rounded.SportsBar) },
+                    startAction = { SettingsIcon(Icons.Rounded.SportsBar, SettingsIconColors.Orange) },
                     onClick = { onNavigate(AppRoute.Characters) },
                 )
             }

@@ -583,7 +583,7 @@ internal fun DefaultThinkingStrengthPref(prefs: SharedPreferences?) {
             items = labels,
             selectedIndex = selectedIndex,
             enabled = enabled,
-            startAction = { SettingsIcon(icon = Icons.Rounded.Tune, enabled = enabled) },
+            startAction = { SettingsIcon(icon = Icons.Rounded.Tune, tint = SettingsIconColors.Blue, enabled = enabled) },
             onSelectedIndexChange = { index ->
                 val picked = options.getOrNull(index)
                 val targetPrefs = prefs
@@ -604,7 +604,7 @@ internal fun DefaultThinkingStrengthPref(prefs: SharedPreferences?) {
         BasicComponent(
             title = title,
             summary = stringResource(R.string.conversation_title_settings_reasoning_unsupported),
-            startAction = { SettingsIcon(icon = Icons.Rounded.Tune, enabled = false) },
+            startAction = { SettingsIcon(icon = Icons.Rounded.Tune, tint = SettingsIconColors.Blue, enabled = false) },
             enabled = false,
         )
     }
