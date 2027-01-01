@@ -129,10 +129,12 @@ class PetOverlayService : Service() {
             y = dp(260)
         }
         view.onWindowDrag = { dx, dy ->
-            val p = layoutParams ?: return@PetSpriteView
-            p.x += dx
-            p.y += dy
-            runCatching { windowManager?.updateViewLayout(view, p) }
+            val p = layoutParams
+            if (p != null) {
+                p.x += dx
+                p.y += dy
+                runCatching { windowManager?.updateViewLayout(view, p) }
+            }
         }
         petView = view
         layoutParams = params
