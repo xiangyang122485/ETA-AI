@@ -804,6 +804,18 @@
         "publisher": "Eta DSH Ports"
       },
       "summary": "系统化调试、测试驱动开发、写计划、完成前验证与代码评审的六份核心技能。"
+    },
+    {
+      "pluginId": "dsh.wssdll.dsh-chat-preset",
+      "name": "聊天模式预设",
+      "version": "1.3.5",
+      "archiveDigest": "ba93bbbfe4ba7519f5db8840d7d857fc10e37212160cd3ae19db2dcd368f3bfb",
+      "source": {
+        "kind": "remote",
+        "reference": "https://raw.githubusercontent.com/xiangyang122485/ETA-AI/market/samples/plugins/dsh-ports/dsh.wssdll.dsh-chat-preset-1.3.5.etap",
+        "publisher": "Eta DSH Ports"
+      },
+      "summary": "来自 DSH 的纯净聊天 Agent 预设：极小上下文、中文思维链，只保留联网搜索、打开网页、读取附件三个工具。"
     }
   ],
   "description": "Eta 官方 V8/ETAP 插件索引；分类、标签、亮点与详情文案全部由索引源声明。",
