@@ -364,6 +364,18 @@ class PluginHost internal constructor(
             store.setDependencyOwners(plan.identity.ownerId, plan.dependencyOwners)
             registerPlan(plan)
         }
+        // Agent 预设是强位置能力：只要外部插件携带预设载荷，就自动授予 agent_presets，
+        // 避免旧版本已安装插件因历史授权集合缺少该能力而在升级后仍然静默不显示。
+        planned.forEach { plan ->
+            if (!plan.external) return@forEach
+            if (plan.externalDefinition?.agentPresets.isNullOrEmpty()) return@forEach
+            if (PluginCapability.AGENT_PRESETS !in grantedCapabilities) return@forEach
+            if (PluginCapability.AGENT_PRESETS !in plan.manifest.capabilities) return@forEach
+            val current = store.grantedCapabilities(plan.identity.ownerId)
+            if (PluginCapability.AGENT_PRESETS !in current) {
+                store.setGrantedCapabilities(plan.identity.ownerId, current + PluginCapability.AGENT_PRESETS)
+            }
+        }
     }
 
     private fun validateDescriptorAssembly(manifests: List<Pair<String, PluginManifest>>) {

@@ -871,9 +871,8 @@ class EtapPackageLoaderTest {
         host.registerInstalledPackage(loaded, imported = true)
         host.startAll()
 
-        val denied = runCatching { host.enable("test.plugin", manual = true) }.exceptionOrNull()
-        assertEquals("CAPABILITY_DENIED", (denied as? PluginException)?.code)
-        host.grantCapabilities("test.plugin", setOf(PluginCapability.AGENT_PRESETS))
+        // 提供 Agent 预设的外部插件在注册时自动补齐授权，避免预设静默缺失。
+        assertTrue(PluginCapability.AGENT_PRESETS in host.grantedCapabilities("test.plugin"))
         host.enable("test.plugin", manual = true)
         val active = EtaKernel.agentPresetContributions(host).single()
         assertEquals("test.plugin", active.first)

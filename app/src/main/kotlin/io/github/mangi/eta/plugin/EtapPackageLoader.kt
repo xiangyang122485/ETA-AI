@@ -27,6 +27,7 @@ import io.github.mangi.eta.data.model.ScheduledTaskCapabilities
 import io.github.mangi.eta.data.model.ScheduledTaskSchedule
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class EtapToolDefinition(
@@ -748,8 +749,17 @@ internal object EtapPackageLoader {
             val parsedManifest = PluginManifest.fromJson(manifestJson)
             // Agent 预设属于强位置能力：包只要提供了 agentPresets 载荷，就自动补齐 agent_presets 能力，
             // 不再因为作者漏写 UI/能力声明而整包安装失败；反过来声明了能力但没有载荷时也不阻断安装。
+            // 旧版 DSH 转换器曾把 @deepseek-ai/dsh-agent-preset 的 config 混进 sidecarPlugins.config，
+            // 这里同样把残留的 id/name/description/order 预设配置恢复为原生 agentPresets。
+            val legacyPresetPayload = if (packageJson.has("agentPresets")) JSONArray()
+            else extractLegacyDshAgentPresets(packageJson, parsedManifest.id, parsedManifest.name)
             val rawAgentPresetPayload = packageJson.optJSONArray("agentPresets")
-            val normalizedCapabilities = if (rawAgentPresetPayload != null && rawAgentPresetPayload.length() > 0) {
+            val presetPayloadCount = when {
+                rawAgentPresetPayload != null -> maxOf(rawAgentPresetPayload.length(), legacyPresetPayload.length())
+                packageJson.has("agentPresets") -> 0
+                else -> legacyPresetPayload.length()
+            }
+            val normalizedCapabilities = if (presetPayloadCount > 0) {
                 parsedManifest.capabilities + PluginCapability.AGENT_PRESETS
             } else if (packageJson.has("agentPresets")) {
                 parsedManifest.capabilities - PluginCapability.AGENT_PRESETS
@@ -2255,9 +2265,17 @@ internal object EtapPackageLoader {
             require((PluginCapability.PROMPT_OVERRIDE in manifest.capabilities) == promptPresets.isNotEmpty()) {
                 "ETAP_PROMPT_PRESET_CAPABILITY_MISMATCH"
             }
-            val agentPresetJson = packageJson.optJSONArray("agentPresets") ?: org.json.JSONArray()
-            require(!packageJson.has("agentPresets") || packageJson.optJSONArray("agentPresets") != null) {
+            val explicitAgentPresetJson = packageJson.optJSONArray("agentPresets")
+            require(!packageJson.has("agentPresets") || explicitAgentPresetJson != null) {
                 "ETAP_AGENT_PRESETS_PAYLOAD_INVALID"
+            }
+            val legacyAgentPresetJson = if (packageJson.has("agentPresets")) JSONArray()
+            else extractLegacyDshAgentPresets(packageJson, manifest.id, manifest.name)
+            val agentPresetJson = when {
+                explicitAgentPresetJson != null && explicitAgentPresetJson.length() > 0 -> explicitAgentPresetJson
+                legacyAgentPresetJson.length() > 0 -> legacyAgentPresetJson
+                explicitAgentPresetJson != null -> explicitAgentPresetJson
+                else -> JSONArray()
             }
             require(agentPresetJson.length() <= MAX_AGENT_PRESETS &&
                 (PluginCapability.AGENT_PRESETS in manifest.capabilities || agentPresetJson.length() == 0)
@@ -3952,6 +3970,55 @@ internal object EtapPackageLoader {
                 normalized.contains("revoked")
         }
         require(unsupportedKey == null) { "ETAP_TRUST_METADATA_UNSUPPORTED" }
+    }
+
+    /**
+     * 旧版 DSH 转换没有保留 cordis.patch.yml，会把预设配置塞进 sidecarPlugins[].config。
+     * 只要残留 config 同时带有 id/name/description/order 且包本身与 preset 有关，就恢复成 Agent 预设。
+     */
+    private fun extractLegacyDshAgentPresets(packageJson: JSONObject, manifestId: String, manifestName: String): JSONArray {
+        val result = JSONArray()
+        val sidecarPlugins = packageJson.optJSONArray("sidecarPlugins") ?: return result
+        for (index in 0 until sidecarPlugins.length()) {
+            if (result.length() >= MAX_AGENT_PRESETS) break
+            val item = sidecarPlugins.optJSONObject(index) ?: continue
+            val compat = item.optString("compat").lowercase()
+            if (compat.isNotEmpty() && compat !in setOf("cordis", "dsh")) continue
+            val config = item.optJSONObject("config") ?: continue
+            val id = config.optString("id").trim()
+            val name = config.optString("name").trim()
+            val description = config.optString("description").trim()
+            if (!config.has("order") || id.isEmpty() || name.isEmpty() || description.isEmpty()) continue
+            val pluginId = item.optString("id")
+            val looksLikePreset = manifestId.contains("preset", ignoreCase = true) ||
+                manifestName.contains("preset", ignoreCase = true) ||
+                pluginId.contains("preset", ignoreCase = true) ||
+                config.has("plugins")
+            if (!looksLikePreset || !PAYLOAD_ID.matches(id)) continue
+            val descriptor = JSONObject()
+                .put("id", id)
+                .put("name", name.take(64))
+                .put("description", description.take(512))
+                .put("order", config.optInt("order", 100 + index).coerceIn(0, 10_000))
+            val chatMode = id == "chatmode" || name.contains("聊天")
+            if (chatMode) {
+                descriptor.put("terminalTools", false)
+                    .put("browserTools", true)
+                    .put("deviceDirectTools", false)
+                    .put("deviceSensitiveReadTools", false)
+                    .put("deviceSensitiveActionTools", false)
+                    .put("subagentTools", false)
+            } else {
+                listOf("terminalTools", "browserTools", "deviceDirectTools", "deviceSensitiveReadTools",
+                    "deviceSensitiveActionTools", "subagentTools").forEach { key ->
+                    if (config.has(key) && !config.isNull(key)) descriptor.put(key, config.optBoolean(key))
+                }
+            }
+            val guidance = config.optString("promptGuidance").trim().ifEmpty { description }
+            descriptor.put("promptGuidance", guidance.take(MAX_PROMPT_TEXT_LENGTH))
+            result.put(descriptor)
+        }
+        return result
     }
 
     private fun requireKeys(json: JSONObject, allowed: Set<String>, required: Set<String>) {

@@ -232,19 +232,23 @@ private fun EtaPluginMarketHome(
                     } else {
                         confirmEtapRegistryImport(flow.request, flow.request) { installEtapBytes(it) }
                     }
-                    // 一键安装并启用：失败时仍保留已安装状态，用户可在管理页手动开启。
-                    runCatching { EtaKernel.pluginHost()?.enable(manifest.id, manual = true) }
-                    manifest
+                    // 一键安装并启用：必须先授予插件声明的全部能力，否则外部插件 enable() 会直接
+                    // CAPABILITY_DENIED，界面却显示“已安装并启用”，预设等贡献永远不会出现。
+                    val enableError = runCatching {
+                        EtaKernel.pluginHost()?.let { enablePluginWithAllPermissions(it, manifest.id) }
+                    }.exceptionOrNull()
+                    manifest to enableError
                 }
             }
-            result.onSuccess { manifest ->
+            result.onSuccess { (manifest, enableError) ->
                 installedToken += 1
                 installFlow = MarketInstallFlow.Idle
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.plugins_market_installed_enabled, manifest.name),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                val message = if (enableError == null) {
+                    context.getString(R.string.plugins_market_installed_enabled, manifest.name)
+                } else {
+                    "已安装，但自动启用失败：${enableError.message ?: enableError.javaClass.simpleName}"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }.onFailure { failure ->
                 if (failure is CancellationException) throw failure
                 installFlow = MarketInstallFlow.Failed(
