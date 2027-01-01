@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "type": "skill",
+  "name": "上传链路测试 Skill",
+  "version": "1.0.0",
+  "author": "Eta E2E",
+  "summary": "验证 Eta 上传与 PR 投稿链路",
+  "tags": [
+    "测试"
+  ],
+  "scenario": "general"
+}

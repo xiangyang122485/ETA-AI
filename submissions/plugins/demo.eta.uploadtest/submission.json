@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "type": "plugin",
+  "name": "Eta 上传链路测试插件",
+  "version": "1.0.0",
+  "summary": "验证 Eta 内上传与自动 PR 链路的最小 V8 插件",
+  "author": "Eta E2E",
+  "tags": [
+    "测试",
+    "V8"
+  ],
+  "category": "extension",
+  "submittedAt": "2027-01-01T00:00:00Z",
+  "source": "eta-app"
+}
