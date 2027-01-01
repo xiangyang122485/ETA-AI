@@ -705,7 +705,7 @@ def main() -> int:
             print(f"通过：{manifest['manifest']['id']}，{len(files)} 个文件。仍需在 Eta 中导入并显式授权验证运行时行为。")
             return 0
         runtime_name = manifest["manifest"].get("runtime", "JS")
-        pack_quota = RUNTIME_QUOTAS.get(runtime_name, RUNTIME_QUOTAS["JS"])
+        pack_quota = RUNTIME_QUOTAS.get(runtime_name, V8_QUOTA)
         if sum(map(len, files.values())) > pack_quota["expanded"]:
             fail(f"ETAP 解压内容总量超过该运行时上限 {pack_quota['expanded'] // (1024 * 1024)} MiB")
         output = args.out or args.directory.with_suffix(".etap")
