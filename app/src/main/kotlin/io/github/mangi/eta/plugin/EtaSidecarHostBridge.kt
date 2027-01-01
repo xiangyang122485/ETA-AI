@@ -33,6 +33,7 @@ import io.github.mangi.eta.kernel.EtaSkillCatalog
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -1412,6 +1413,15 @@ internal class EtaSidecarHostBridgeServer(
     }
 
     private fun handleClient(client: Socket) {
+        try {
+            handleClientUnsafe(client)
+        } catch (_: IOException) {
+            // 侧车提前断开连接（Broken pipe / reset / timeout）属于正常竞态，不能冒泡成未捕获崩溃。
+            runCatching { client.close() }
+        }
+    }
+
+    private fun handleClientUnsafe(client: Socket) {
         client.use { socket ->
             socket.soTimeout = SOCKET_TIMEOUT_MS
             val input = BufferedInputStream(socket.getInputStream())
