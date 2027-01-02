@@ -1617,7 +1617,6 @@
   <string name="subagent_settings_max_steps">单次步数上限</string>
   <string name="subagent_settings_max_steps_item">最多 %1$d 步</string>
   <string name="subagent_settings_footer_hint">默认跟随主模型并复用前缀缓存；也可指定轻量快速模型，由主模型负责规划指挥、子智能体并行检索与编码执行。派生（Fork）模式始终沿用主对话模型。</string>
-  <string name="route_scheduled_tasks">定时任务</string>
   <string name="route_scheduled_task_detail">任务详情</string>
   <string name="route_scheduled_task_new">新建定时任务</string>
   <string name="route_scheduled_task_edit">编辑定时任务</string>
