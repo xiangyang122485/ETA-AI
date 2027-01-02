@@ -12,7 +12,7 @@ internal object AgentFileToolCatalog {
         tools.put(tool("read_file", "Read UTF-8 text. Read a known path directly; next_offset_bytes is the exact position to continue from, and a continued read also passes expected_revision. start_line locates a position; overlong lines can be split, and binaries belong to the matching media tool.", properties()
             .put("path", path())
             .put("offset_bytes", integer("Byte start, default 0; continue with the previous next_offset_bytes, do not compute it yourself.", 0))
-            .put("max_bytes", integer("Byte budget for one call, default 16000; larger values are accepted for older callers but at most 16000 bytes are returned.", 4, 262144))
+            .put("max_bytes", integer("Byte budget for one call, default 50000, max 65536.", 4, 262144))
             .put("start_line", integer("Optional 1-based line number; when reading by line, omit offset_bytes or pass 0. Distant seeks are bound by a scan budget, so check start_line_reached.", 1))
             .put("max_lines", integer("Maximum lines returned, default 2000; an overlong single line is still bound by the byte budget. Small files under 16 KB are normally returned in one call.", 1, 2000))
             .put("expected_revision", revision()), listOf("path")))

@@ -18,7 +18,7 @@ internal class AgentFileOperations(
     fun readFile(
         path: String,
         offsetBytes: Long = 0,
-        maxBytes: Int = 16_000,
+        maxBytes: Int = 50_000,
         startLine: Int? = null,
         maxLines: Int = 2_000,
         expectedRevision: String? = null,
@@ -51,7 +51,7 @@ internal class AgentFileOperations(
                     .put("start_line_reached", false).put("truncated", true).put("stop_reason", "scan_limit")
             }
         }
-        val chunk = textReader.read(stat, offset, maxBytes.coerceAtMost(16_000))
+        val chunk = textReader.read(stat, offset, maxBytes.coerceAtMost(65_536))
         var end = chunk.text.length
         var newlineCount = 0
         for (index in chunk.text.indices) {
