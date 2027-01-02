@@ -355,26 +355,31 @@ internal class AgentRuntimeRunExecutor(
             )
             val appInstalled = SkillCompatibilityChecker.appInstalledChecker(appContext)
             // 插件技能与磁盘技能同一索引：listing、角色白名单、读取正文都走同一条路。
-            val diskSkills = skillIndexService.listInstalledSkills()
-            val diskSkillIds = diskSkills.mapTo(mutableSetOf()) {
-                io.github.mangi.eta.agent.skill.SkillParser.normalizeSkillLookup(it.id)
+            val skillContext = runCatching {
+                val diskSkills = skillIndexService.listInstalledSkills()
+                val diskSkillIds = diskSkills.mapTo(mutableSetOf()) {
+                    io.github.mangi.eta.agent.skill.SkillParser.normalizeSkillLookup(it.id)
+                }
+                val pluginSkills = EtaKernel.skillEntries()
+                val installedSkills = diskSkills + pluginSkills.filterNot {
+                    io.github.mangi.eta.agent.skill.SkillParser.normalizeSkillLookup(it.id) in diskSkillIds
+                }
+                SkillContext(
+                    installedSkills = installedSkills,
+                    // 依赖应用缺失的 Skill 仍留在索引里：模型要知道"装了什么、为什么这会儿读不了"，
+                    // 而不是整条消失。
+                    missingAppsBySkillId = installedSkills
+                        .mapNotNull { entry ->
+                            SkillCompatibilityChecker.missingApps(entry, appInstalled)
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { entry.id to it }
+                        }
+                        .toMap(),
+                )
+            }.getOrElse { error ->
+                AndroidAgentLogger.warn("Agent skill index load skipped: type=${error.safeLogType()}")
+                SkillContext.EMPTY
             }
-            val pluginSkills = EtaKernel.skillEntries()
-            val installedSkills = diskSkills + pluginSkills.filterNot {
-                io.github.mangi.eta.agent.skill.SkillParser.normalizeSkillLookup(it.id) in diskSkillIds
-            }
-            val skillContext = SkillContext(
-                installedSkills = installedSkills,
-                // 依赖应用缺失的 Skill 仍留在索引里：模型要知道"装了什么、为什么这会儿读不了"，
-                // 而不是整条消失。
-                missingAppsBySkillId = installedSkills
-                    .mapNotNull { entry ->
-                        SkillCompatibilityChecker.missingApps(entry, appInstalled)
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { entry.id to it }
-                    }
-                    .toMap(),
-            )
             timing.mark("skills")
             val memoryEnabled = NativeFeatures.isEnabled(NativeMemoryFeature::class.java) && runBlocking { AgentMemoryRepository.isEnabled() }
             val uiPayload = request.handoff

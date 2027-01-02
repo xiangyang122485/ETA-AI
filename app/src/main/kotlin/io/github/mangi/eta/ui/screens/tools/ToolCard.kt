@@ -198,7 +198,16 @@ internal fun ToolSwitchRow(
 @Composable
 private fun toolRequirementText(id: String, capabilities: AgentToolCapabilities): String? {
     val requirement = toolCardRequirement(id)
-    val unavailableCode = capabilities.unavailableCode(actualToolName(id))
+    val toolName = actualToolName(id)
+    val unavailableCode = capabilities.unavailableCode(toolName)
+    if (toolName == "app_functions") {
+        return when (unavailableCode) {
+            "DEVICE_UNSUPPORTED" -> stringResource(R.string.capability_android16_required)
+            "ROOT_REQUIRED" -> stringResource(R.string.capability_root_or_assistant_required)
+            "NO_APP_FUNCTION_PROVIDERS" -> stringResource(R.string.capability_no_app_function_providers)
+            else -> null
+        }
+    }
     // 说明卡的原因码来自同一张归属表：卡片上写的"要什么"必须和模型目录裁掉它的理由是同一句，
     // 不能再按 RootRequirement 那个旧标签说话——本机最高的执行身份是 adb，它跟 su 没关系。
     return when {

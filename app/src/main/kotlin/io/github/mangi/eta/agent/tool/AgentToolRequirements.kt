@@ -77,7 +77,7 @@ internal object AgentToolRequirements {
         )
         register(
             RootRequirement.PARTIAL,
-            "press_key", "network_info", "get_setting", "recent_notifications",
+            "app_functions", "press_key", "network_info", "get_setting", "recent_notifications",
             "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "termux_run", "linux_environment", "read_file",
             "write_file", "list_directory", "read_image", "read_media_frames", "read_document", "write_document", "edit_document", "edit_file", "stat_file", "glob_files", "grep_files",
             // 注入需要 adb 读写源包、安装克隆包与启动进程，但不需要 root。

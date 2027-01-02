@@ -9,6 +9,7 @@ import android.view.Display
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.AgentDisplayTarget
+import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserToolSession
 import io.github.mangi.eta.agent.browser.BrowserSessionAccess
@@ -259,6 +260,11 @@ internal class AgentLocalTools(
         rootAvailable = rootAvailable,
         channel = AdbPrivilegedCommandChannel,
     )
+    private val appFunctionsTool = AppFunctionsTool(
+        context = context,
+        root = rootCommandExecutor,
+        rootAvailable = { privilegedAvailable() || rootAvailable() },
+    )
     /**
      * 内部固定特权脚本能不能跑。
      *
@@ -409,6 +415,7 @@ internal class AgentLocalTools(
         terminalController.interruptAll()
         executionBackendDispatcherLease.close()
         fridaSessions.close()
+        appFunctionsTool.close()
         rootCommandExecutor.close()
         guiControl?.close()
     }
@@ -586,6 +593,18 @@ internal class AgentLocalTools(
                 "open_uri" -> {
                     publishedObservation.set(PublishedObservation())
                     afterLaunch(noteLaunchAction("open_uri", openUri(args)), guiGeneration)
+                }
+                AppFunctionsTool.TOOL_NAME -> {
+                    val action = args.optString("action").trim().lowercase(Locale.ROOT)
+                    when {
+                        action == "list" && !deviceDirectToolsEnabled() ->
+                            textResult(errorResult("DEVICE_DIRECT_TOOLS_DISABLED", "请先启用设备直达工具"))
+                        action == "execute" && !deviceSensitiveActionToolsEnabled() ->
+                            textResult(errorResult("DEVICE_SENSITIVE_ACTION_TOOLS_DISABLED", "请先允许敏感设备操作"))
+                        !deviceDirectToolsEnabled() && !deviceSensitiveActionToolsEnabled() ->
+                            textResult(errorResult("DEVICE_DIRECT_TOOLS_DISABLED", "请先启用设备工具权限"))
+                        else -> textResult(appFunctionsTool.executeTool(args))
+                    }
                 }
                 "return_to_main_screen" -> textResult(returnToMainScreen(args))
                 "browser_use" -> browserUse(args, toolCall.id)

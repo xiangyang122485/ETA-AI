@@ -171,6 +171,7 @@ fun AgentToolsScreen(
                 pageShowAll,
                 capabilities.root.isGranted,
                 capabilities.tools.colorOs,
+                capabilities = capabilities.tools,
             )
             val pageFilterId = if (selectedGroupId == ALL_GROUP_FILTER || pageVisibleGroups.any { it.id == selectedGroupId }) {
                 selectedGroupId

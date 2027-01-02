@@ -48,6 +48,7 @@ internal class AgentTraceFormatter {
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)
             "open_uri" -> summarizeOpenUriArguments(toolCall.argumentsJson)
+            "app_functions" -> summarizeAppFunctionsArguments(toolCall.argumentsJson)
             "linux_environment" -> summarizeLinuxEnvironmentArguments(toolCall.argumentsJson)
             in AgentFridaToolCatalog.names -> summarizeFridaArguments(toolCall.name, toolCall.argumentsJson)
             in AgentTerminalToolCatalog.names -> summarizeTerminalArguments(toolCall.name, toolCall.argumentsJson)
@@ -521,6 +522,7 @@ internal class AgentTraceFormatter {
         if (toolName in AgentFridaToolCatalog.names) return summarizeFridaResult(json ?: JSONObject())
         if (toolName == "linux_environment") return summarizeLinuxEnvironmentResult(json ?: JSONObject())
         if (toolName == "web_search" || toolName == "fetch_url") return summarizeWebResult(toolName, json)
+        if (toolName == "app_functions") return summarizeAppFunctionsResult(json)
         // 终端 exit_code != 0 时 ok=false 但没有 code 字段，必须走专用分支保留退出码与输出
         if (toolName in AgentTerminalToolCatalog.names || toolName == "run_command") {
             return summarizeTerminalResult(toolName, json)
@@ -636,6 +638,65 @@ internal class AgentTraceFormatter {
      * 网页错误正文、搜索词和页面标题可能回显私密 URL，只保留计数。动作与主机已在参数摘要中，
      * 结果只给出结论，避免工作过程同一行重复。
      */
+    /** AppFunctions 轨迹摘要只保留动作、包名、短函数名与计数，不暴露原始参数、返回值或第三方异常正文。 */
+    private fun summarizeAppFunctionsArguments(argumentsJson: String): String {
+        val json = runCatching { JSONObject(argumentsJson) }.getOrNull()
+        val action = json?.optString("action")?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val pkg = json?.optString("package_name")?.let(::sanitizeSummaryValue).orEmpty()
+        val shortFn = json?.optString("function_id")
+            ?.substringAfterLast('#')
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('.')
+            ?.let(::sanitizeSummaryValue)
+            .orEmpty()
+        return when (action) {
+            "execute" -> {
+                val base = AppStrings.get(R.string.trace_arg_app_functions_execute, "调用 AppFunction")
+                val target = listOf(pkg, shortFn).filter(String::isNotBlank).joinToString("#")
+                if (target.isNotEmpty()) "$base · $target" else base
+            }
+            "list" -> {
+                val base = AppStrings.get(R.string.trace_arg_app_functions_list, "发现 AppFunctions")
+                if (pkg.isNotEmpty()) "$base · $pkg" else base
+            }
+            else -> AppStrings.get(R.string.tool_app_functions, "AppFunctions")
+        }
+    }
+
+    private fun summarizeAppFunctionsResult(json: JSONObject?): String {
+        val done = AppStrings.get(R.string.trace_res_done, "完成")
+        if (json == null) return done
+        if (!json.optBoolean("ok", true)) {
+            val code = json.optString("code").takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
+            val failed = AppStrings.get(R.string.trace_res_failed, "失败")
+            return listOfNotNull(failed, code?.let { "code=$it" }).joinToString(" · ")
+        }
+        val action = json.optString("action")
+        if (action == "list") {
+            val returned = json.optInt("returned", -1)
+            return when {
+                returned == 0 -> AppStrings.get(R.string.trace_res_no_results, "未找到相关结果")
+                returned > 0 -> AppStrings.quantity(
+                    R.plurals.trace_res_app_functions_found,
+                    returned,
+                    "已发现 %1\$d 个 AppFunction",
+                    "已发现 %1\$d 个 AppFunction",
+                    returned,
+                )
+                else -> done
+            }
+        }
+        if (action == "execute") {
+            val shortFn = json.optString("function_id")
+                .substringAfterLast('#')
+                .substringAfterLast('/')
+                .substringAfterLast('.')
+                .let(::sanitizeSummaryValue)
+            return if (shortFn.isNotBlank()) "$done · $shortFn" else done
+        }
+        return done
+    }
+
     private fun summarizeWebResult(toolName: String, json: JSONObject?): String {
         val done = AppStrings.get(R.string.trace_res_done, "完成")
         if (json == null) return done

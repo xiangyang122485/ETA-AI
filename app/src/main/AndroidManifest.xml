@@ -49,6 +49,16 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Android 16/17 AppFunctions：授予默认数字助理角色或特权时用于原生发现与执行第三方应用函数。 -->
+    <uses-permission
+        android:name="android.permission.DISCOVER_APP_FUNCTIONS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.EXECUTE_APP_FUNCTIONS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.EXECUTE_APP_FUNCTIONS_SYSTEM"
+        tools:ignore="ProtectedPermissions" />
     <!-- 国产 ROM（vivo/OPPO 等）把“读取已安装应用列表”作为运行时权限；不声明会只返回桌面可见应用。 -->
     <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -94,6 +104,9 @@
         <!-- Termux 命令通道：Android 11+ 不声明就查不到安装状态。 -->
         <package android:name="com.termux" />
         <package android:name="com.google.android.googlequicksearchbox" />
+        <intent>
+            <action android:name="android.app.appfunctions.AppFunctionService" />
+        </intent>
         <!-- Health Connect 的提供方包名；Android 11+ 不声明就查不到它，getSdkStatus 会误报不可用。 -->
         <package android:name="com.google.android.apps.healthdata" />
         <!-- 原子笔记：便签本地接口的唤醒 authority 与端口都挂在它包名下，要先看得见它。 -->

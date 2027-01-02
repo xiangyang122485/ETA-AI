@@ -121,6 +121,17 @@ internal object SubagentToolGuard {
                 )
             }
         }
+        if (normalized == "app_functions") {
+            val action = runCatching {
+                JSONObject(argumentsJson.ifBlank { "{}" }).optString("action").trim().lowercase(java.util.Locale.ROOT)
+            }.getOrDefault("")
+            if (action != "list") {
+                return readonlyReject(
+                    if (action.isEmpty()) normalized else "$normalized($action)",
+                    "只读取证模式下仅允许通过 app_functions(action=list) 发现 AppFunctions，禁止执行外部应用操作",
+                )
+            }
+        }
         if (normalized.startsWith("mcp_")) {
             return readonlyReject(normalized, "只读取证模式下禁止调用可能产生外部副作用的 MCP 工具")
         }

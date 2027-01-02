@@ -66,6 +66,11 @@ internal object AgentToolCatalog {
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
             AgentContextAppToolCatalog.appendTo(tools)
+            AgentContextAppToolCatalog.appendAppFunctions(
+                tools = tools,
+                allowList = deviceDirectTools,
+                allowExecute = deviceSensitiveActionTools,
+            )
             AgentMainScreenReturnToolCatalog.appendTo(tools)
             AgentGestureToolCatalog.appendTo(tools)
             AgentGuiModeToolCatalog.appendTo(tools)

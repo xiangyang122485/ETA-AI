@@ -23,6 +23,7 @@ data class SkillIndexEntry(
     val enabled: Boolean = true,
     val source: String = "user",
     val installed: Boolean = true,
+    val readable: Boolean = true,
     val pluginOwnerId: String? = null,
     val pluginGeneration: Long? = null,
     /** 动态技能所属提供者；为空表示插件包内联的静态技能。 */

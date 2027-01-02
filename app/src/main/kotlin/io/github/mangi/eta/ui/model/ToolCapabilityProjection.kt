@@ -21,7 +21,11 @@ internal fun visibleOnCurrentDevice(
     privilegedReady: Boolean,
     colorOs: Boolean,
     appReadable: Boolean = false,
+    capabilities: AgentToolCapabilities? = null,
 ): Boolean {
+    if (actualToolName(id) == "app_functions" && capabilities != null) {
+        return capabilities.appFunctionsAvailable
+    }
     val requirement = toolCardRequirement(id)
     return ToolAccessMap.visible(actualToolName(id), privilegedReady, appReadable) && (colorOs || !requirement.colorOs)
 }
@@ -37,6 +41,7 @@ internal fun projectToolGroups(
     privilegedReady: Boolean,
     colorOs: Boolean,
     appReadableTools: Set<String> = emptySet(),
+    capabilities: AgentToolCapabilities? = null,
 ): List<ToolGroupUi> =
     groups.map { group ->
         group.copy(
@@ -46,6 +51,7 @@ internal fun projectToolGroups(
                     privilegedReady,
                     colorOs,
                     ToolAccessMap.canonicalName(actualToolName(it.id)) in appReadableTools,
+                    capabilities,
                 )
             },
         )
@@ -54,7 +60,9 @@ internal fun projectToolGroups(
 /** 普通权限的缺失优先给出可执行的授权入口，查看增强说明本身不会请求 Root。 */
 internal fun toolCardAction(id: String, capabilities: AgentToolCapabilities): AgentToolsAction? {
     val requirement = toolCardRequirement(id)
-    return when (capabilities.unavailableCode(actualToolName(id))) {
+    val unavailableCode = capabilities.unavailableCode(actualToolName(id))
+    if (actualToolName(id) == "app_functions" && unavailableCode == "NO_APP_FUNCTION_PROVIDERS") return null
+    return when (unavailableCode) {
         "ROOT_REQUIRED", "SHELL_IDENTITY_REQUIRED", "ADB_IDENTITY_REQUIRED",
         "DEVICE_UNSUPPORTED", "UNSUPPORTED_ON_DEVICE",
         "VENDOR_API_ABSENT", "CLOCK_NO_EXTERNAL_ACTION", "NOTES_NO_DELETE_API" ->

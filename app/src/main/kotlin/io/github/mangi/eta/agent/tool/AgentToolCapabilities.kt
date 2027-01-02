@@ -9,6 +9,8 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.adb.AdbAccess
+import io.github.mangi.eta.agent.appfunctions.AppFunctionNativeBridge
+import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccess
@@ -58,7 +60,14 @@ internal data class AgentToolCapabilities(
     val cloudDrives: Set<String> = emptySet(),
     // ADB 不在时能靠应用自己的运行时权限完成的工具（联系人/短信/通话/媒体等）。
     val appReadableTools: Set<String> = emptySet(),
+    val appFunctionsSdkSupported: Boolean = true,
+    val appFunctionsNativeReady: Boolean = false,
+    /** `null` 表示测试/未扫描默认态；空列表表示本机实测无支持 AppFunctions 的应用（模型目录隐藏以保零开销）。 */
+    val appFunctionProviders: List<String>? = null,
 ) {
+    val appFunctionsAvailable: Boolean
+        get() = appFunctionsSdkSupported && (privilegedAvailable || appFunctionsNativeReady)
+
     /**
      * 本机有没有一条特权通道：root 和 adb 都算。
      *
@@ -94,6 +103,12 @@ internal data class AgentToolCapabilities(
             else -> null
         }
         if (feature != null && !NativeFeatures.isEnabled(feature)) return "FEATURE_DISABLED"
+        if (name == AppFunctionsTool.TOOL_NAME) {
+            if (!appFunctionsSdkSupported) return "DEVICE_UNSUPPORTED"
+            if (!privilegedAvailable && !appFunctionsNativeReady) return "ROOT_REQUIRED"
+            if (appFunctionProviders != null && appFunctionProviders.isEmpty()) return "NO_APP_FUNCTION_PROVIDERS"
+            return null
+        }
         if (name in setOf("get_flashlight", "set_flashlight") && !flashlightAvailable) return "DEVICE_UNSUPPORTED"
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
         // 搬回主屏这两条（正规名 + 上游的 present_to_user）只在虚拟屏真的开着时才给模型：
@@ -159,6 +174,7 @@ internal data class AgentToolCapabilities(
                     tool
                 }
                 narrowSwitchTargetsIfNeeded(projectedTool.getJSONObject("function"), name)
+                enrichAppFunctionsDescriptionIfNeeded(projectedTool.getJSONObject("function"), name)
                 visible.put(projectedTool)
             }
         }
@@ -185,7 +201,24 @@ internal data class AgentToolCapabilities(
         )
     }
 
+    private fun enrichAppFunctionsDescriptionIfNeeded(function: JSONObject, name: String) {
+        val providers = appFunctionProviders
+        if (name != AppFunctionsTool.TOOL_NAME || providers.isNullOrEmpty()) return
+        val preview = buildString {
+            providers.take(MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS).forEachIndexed { index, pkg ->
+                if (index > 0) append("、")
+                append(pkg)
+            }
+            if (providers.size > MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS) {
+                append(" 等 ").append(providers.size).append(" 个应用")
+            }
+        }
+        val base = function.optString("description")
+        function.put("description", "$base 已检测应用：$preview。")
+    }
+
     companion object {
+        private const val MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS = 8
         private val PERMISSION_UNAVAILABLE_CODES = setOf(
             "NOTIFICATION_ACCESS_REQUIRED",
             "APP_USAGE_ACCESS_REQUIRED",
@@ -235,6 +268,13 @@ internal data class AgentToolCapabilities(
                 healthConnectGranted = io.github.mangi.eta.agent.device.HealthConnectAccess.granted(context),
                 notesCliConfigured = io.github.mangi.eta.agent.notes.VivoNotesCli.configured(context),
                 cloudDrives = io.github.mangi.eta.data.repository.CloudDriveStore.connected(context),
+                appFunctionsSdkSupported = Build.VERSION.SDK_INT >= 36,
+                appFunctionsNativeReady = AppFunctionNativeBridge.isNativeReady(context),
+                appFunctionProviders = if (Build.VERSION.SDK_INT >= 36) {
+                    AppFunctionNativeBridge.listInstalledProviderPackages(context)
+                } else {
+                    emptyList()
+                },
             )
         }
     }
