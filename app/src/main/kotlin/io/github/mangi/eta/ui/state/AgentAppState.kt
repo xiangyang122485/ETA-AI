@@ -2,6 +2,13 @@ package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.ui.model.usableModelProviders
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
+import io.github.mangi.eta.agent.model.AgentPresetProfile
+import io.github.mangi.eta.agent.model.AgentPromptReference
+import io.github.mangi.eta.agent.model.AgentWorkflowBinding
+import io.github.mangi.eta.agent.team.SuperAgentRepository
+import io.github.mangi.eta.plugin.ContextSourceDescriptor
+import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
+import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.agent.model.AgentControlCatalog
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
@@ -74,6 +81,7 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
+import io.github.mangi.eta.ui.model.ComposerReferenceUi
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
@@ -193,11 +201,14 @@ internal class AgentAppState(
     val isLoadingEarlierMessages: Boolean get() = historyLoadState == ConversationHistoryLoadState.Loading
 
     private var selectedConversationId: String? = initialConversations.selectedConversationId
+    private val contextSourceSelection = ContextSourceSelection()
+    private val workflowSelection = WorkflowSelection()
     private var conversationsById: Map<String, AgentChatHomeUiState> = initialConversations.conversationsById
     private var conversationTitles: Map<String, String> = initialConversations.titles
     private var conversationUpdatedAt: Map<String, Long> = initialConversations.updatedAt
     private var conversationPinnedIds: Set<String> = initialConversations.pinnedIds
     private var conversationProjectIds: Map<String, String> = initialConversations.projectIds
+    private val goalContinuationCounts = mutableMapOf<String, Int>()
 
     var projects by mutableStateOf<List<Project>>(initialConversations.projects)
         private set
@@ -228,6 +239,59 @@ internal class AgentAppState(
     private val onDismissProactiveDispatchFromPane: (String) -> Unit = { dispatchId ->
         dismissProactiveDispatch(dispatchId)
     }
+
+    val activeContextSources: List<ContextSourceDescriptor>
+        get() = EtaKernel.activeContextSources()
+
+    val selectedContextSourceDescriptor: ContextSourceDescriptor?
+        get() = contextSourceSelection.selected
+
+    val activeAgentWorkflows: List<AgentWorkflowDescriptor>
+        get() = EtaKernel.activeAgentWorkflowDescriptors()
+
+    val selectedWorkflowId: String?
+        get() = homeState.workflowId
+
+    fun selectWorkflow(workflowId: String?) {
+        if (!homeState.isConversationLoaded || homeState.isStreaming) return
+        workflowSelection.select(workflowId)
+        updateCurrentConversation(homeState.copy(workflowId = workflowSelection.selectedWorkflowId))
+        if (selectedConversationId != null) persistConversations()
+    }
+
+    val currentAgentPreset: AgentPresetProfile
+        get() = AgentPresetCatalog.find(homeState.agentPresetId)
+
+    fun toggleComposerReference(kind: String, id: String, name: String) {
+        val state = homeState
+        val existing = state.composerReferences
+        val next = if (existing.any { it.kind == kind && it.id == id }) {
+            existing.filterNot { it.kind == kind && it.id == id }
+        } else {
+            existing + ComposerReferenceUi(kind, id, name)
+        }
+        updateCurrentConversation(state.copy(composerReferences = next))
+        if (selectedConversationId != null) persistConversations()
+    }
+
+    fun removeComposerReference(kind: String, id: String) {
+        val state = homeState
+        val next = state.composerReferences.filterNot { it.kind == kind && it.id == id }
+        if (next.size == state.composerReferences.size) return
+        updateCurrentConversation(state.copy(composerReferences = next))
+        if (selectedConversationId != null) persistConversations()
+    }
+
+    fun selectContextSource(descriptor: ContextSourceDescriptor?) {
+        contextSourceSelection.select(descriptor, activeContextSources)
+    }
+
+    fun reconcileContextSourceSelection() {
+        contextSourceSelection.reconcile(activeContextSources)
+    }
+
+    private fun consumeContextSourceReference(): ContextSourceDescriptor? =
+        contextSourceSelection.consume(activeContextSources)
 
     val currentConversationProject: Project?
         get() {
@@ -1635,34 +1699,55 @@ internal class AgentAppState(
     }
 
     fun selectAgentPreset(presetId: String) {
-        if (!homeState.isConversationLoaded || homeState.isStreaming || homeState.roleplay != null) return
-        val resolved = AgentPresetCatalog.find(presetId)
-        if (homeState.agentPresetId == resolved.id) return
-        updateCurrentConversation(homeState.copy(agentPresetId = resolved.id))
-        if (selectedConversationId != null) persistConversations()
-    }
-
-    /** 清空当前会话目标并关闭目标模式控制项。 */
-    fun clearGoal() {
         if (!homeState.isConversationLoaded || homeState.isStreaming) return
-        val goalControlIds = AgentControlCatalog.all().filter { it.goalMode }.mapTo(mutableSetOf()) { it.id }
-        if (homeState.goal.isBlank() && homeState.enabledAgentControlIds.none { it in goalControlIds }) return
-        updateCurrentConversation(
-            homeState.copy(
-                goal = "",
-                enabledAgentControlIds = homeState.enabledAgentControlIds - goalControlIds,
-            ),
-        )
+        val resolved = AgentPresetCatalog.find(presetId).id
+        if (homeState.agentPresetId == resolved) return
+        updateCurrentConversation(homeState.copy(agentPresetId = resolved))
         if (selectedConversationId != null) persistConversations()
     }
 
+    /** 切换当前会话的插件 Agent 控制项（计划/目标/省 Token 等），按会话持久化。 */
     fun toggleAgentControl(controlId: String, enabled: Boolean) {
         if (!homeState.isConversationLoaded || homeState.isStreaming) return
         val current = homeState.enabledAgentControlIds
         val next = if (enabled) current + controlId else current - controlId
         if (next == current) return
-        updateCurrentConversation(homeState.copy(enabledAgentControlIds = next))
+        val turnedOffGoal = AgentControlCatalog.active(current).any { it.goalMode && it.id !in next }
+        if (controlId == AgentControlCatalog.SUPER_AGENT_CONTROL_ID) {
+            val conversationId = selectedConversationId
+            if (!enabled && conversationId != null) {
+                SuperAgentRepository.disableForConversation(appContext, conversationId, System.currentTimeMillis())
+            }
+        }
+        updateCurrentConversation(
+            homeState.copy(
+                enabledAgentControlIds = next,
+                goal = if (turnedOffGoal) "" else homeState.goal,
+            )
+        )
+        if (turnedOffGoal && selectedConversationId != null) {
+            AgentSessionExtrasStore.setGoal(appContext, selectedConversationId!!, "")
+            goalContinuationCounts.remove(selectedConversationId)
+        }
         if (selectedConversationId != null) persistConversations()
+    }
+
+    /** 关闭目标模式：清空当前目标并关闭所有 goalMode 控制项。 */
+    fun clearGoal() {
+        val conversationId = selectedConversationId
+        val state = homeState
+        val goalControlIds = AgentControlCatalog.active(state.enabledAgentControlIds)
+            .filter { it.goalMode }
+            .map { it.id }
+            .toSet()
+        if (state.goal.isBlank() && goalControlIds.isEmpty()) return
+        val next = state.copy(goal = "", enabledAgentControlIds = state.enabledAgentControlIds - goalControlIds)
+        updateCurrentConversation(next)
+        if (conversationId != null) {
+            AgentSessionExtrasStore.setGoal(appContext, conversationId, "")
+            goalContinuationCounts.remove(conversationId)
+            persistConversations()
+        }
     }
 
     /** 角色绑定：写入当前会话的 roleId，供提示词与会话摘要使用。 */
@@ -2233,6 +2318,7 @@ internal class AgentAppState(
 
         val pendingImages = homeState.pendingImages
         val pendingFileReferences = homeState.pendingFileReferences
+        val pendingComposerReferences = homeState.composerReferences
         val resolved = ComposerSubmissionResolver.resolveSubmission(
             rawText = rawInput,
             inlineTokens = activeInlineTokens,
@@ -2250,6 +2336,7 @@ internal class AgentAppState(
             pendingImages.isEmpty() &&
             mergedFileReferences.isEmpty() &&
             explicitSkills.isEmpty() &&
+            pendingComposerReferences.isEmpty() &&
             !resolved.hasDirectives
         ) {
             return
@@ -2308,13 +2395,14 @@ internal class AgentAppState(
                 immediateInterrupt = false,
                 explicitSkills = explicitSkills,
                 contextReferences = directives.contextReferences,
+                composerReferences = pendingComposerReferences,
             )
             val canSteerNow = AgentMessageQueueReducer.canSteerInActiveRun(candidateQueued)
             val queued = candidateQueued.copy(immediateInterrupt = immediateInterrupt && canSteerNow)
             composerController.reset()
             if (immediateInterrupt && !canSteerNow) {
                 updateCurrentConversation(
-                    state = AgentMessageQueueReducer.enqueueAtHead(homeState, queued),
+                    state = AgentMessageQueueReducer.enqueueAtHead(homeState, queued).copy(composerReferences = emptyList()),
                     updateTimestamp = false,
                 )
                 Toast.makeText(
@@ -2325,7 +2413,7 @@ internal class AgentAppState(
                 return
             }
             updateCurrentConversation(
-                state = AgentMessageQueueReducer.enqueue(homeState, queued),
+                state = AgentMessageQueueReducer.enqueue(homeState, queued).copy(composerReferences = emptyList()),
                 updateTimestamp = false,
             )
             if (immediateInterrupt) {
@@ -2371,6 +2459,7 @@ internal class AgentAppState(
             draftProjectId = null
         }
         composerController.reset()
+        goalContinuationCounts.remove(conversationId)
         dispatchMessageToConversation(
             conversationId = conversationId,
             state = homeState,
@@ -2379,7 +2468,9 @@ internal class AgentAppState(
             pendingFileReferences = mergedPendingFiles,
             explicitSkills = explicitSkills,
             directives = directives,
+            composerReferences = pendingComposerReferences,
             editBoundary = editBoundary,
+            explicitContextSource = if (editBoundary == null) consumeContextSourceReference() else null,
         )
     }
 
@@ -2399,6 +2490,7 @@ internal class AgentAppState(
         val steerPrompt = AgentFileReferencePromptCodec.format(
             item.content,
             item.pendingFileReferences.map { it.reference },
+            item.composerReferences.map { AgentPromptReference(it.kind, it.id, it.name) },
         ).trim()
         if (activeRunId == null || steerPrompt.isBlank()) {
             demoteToQueueHead()
@@ -2467,6 +2559,7 @@ internal class AgentAppState(
             pendingFileReferences = item.pendingFileReferences,
             explicitSkills = item.explicitSkills,
             directives = queuedDirectives,
+            composerReferences = item.composerReferences,
             editBoundary = null,
             preserveCurrentDraft = true,
         )
@@ -2480,11 +2573,14 @@ internal class AgentAppState(
         pendingFileReferences: List<PendingFileReferenceUi>,
         explicitSkills: List<AgentExplicitSkillInvocation> = emptyList(),
         directives: AgentComposerDirectives = AgentComposerDirectives.EMPTY,
+        composerReferences: List<ComposerReferenceUi> = emptyList(),
         editBoundary: AgentConversationRevisionReducer.Boundary?,
         preserveCurrentDraft: Boolean = false,
+        explicitContextSource: ContextSourceDescriptor? = null,
     ) {
         val fileReferences = pendingFileReferences.map { it.reference }
-        val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences)
+        val promptReferences = composerReferences.map { AgentPromptReference(it.kind, it.id, it.name) }
+        val runtimePrompt = AgentFileReferencePromptCodec.format(prompt, fileReferences, promptReferences)
         val persistedUserContent = AgentComposerMessageCodec.format(
             request = prompt,
             fileReferences = fileReferences,
@@ -2572,11 +2668,13 @@ internal class AgentAppState(
                     input = "",
                     pendingImages = emptyList(),
                     pendingFileReferences = emptyList(),
+                    composerReferences = emptyList(),
                     messageEdit = null,
                 )
             },
             reasoningEffort = state.reasoningEffort,
             directives = directives,
+            explicitContextSource = explicitContextSource,
         )
     }
 
@@ -2805,6 +2903,7 @@ internal class AgentAppState(
         operation: String = AgentRuntimeWire.OP_CHAT,
         rewriteTargetMessageId: String? = null,
         directives: AgentComposerDirectives = AgentComposerDirectives.EMPTY,
+        explicitContextSource: ContextSourceDescriptor? = null,
     ) {
         if (conversationId in pendingConversationDeletes || !runStore.register(runId, conversationId)) return
         // 发送即绑定：会话记住本轮实际使用的模型，回落到默认模型时也随之更新。
@@ -2986,6 +3085,14 @@ internal class AgentAppState(
                         ),
                         explicitSkillIds = normalizedDirectives.explicitSkillIds,
                         contextReferences = normalizedDirectives.contextReferences,
+                        explicitContextReference = currentContextSourceReference(
+                            explicitContextSource,
+                            EtaKernel.activeContextSources(),
+                        ),
+                        workflowId = AgentWorkflowBinding.forRun(
+                            state.workflowId,
+                            EtaKernel.activeAgentWorkflowDescriptors(),
+                        ),
                     ),
                     onEvent = { event -> enqueueRunEvent(runId, event) },
                 )

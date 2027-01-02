@@ -381,7 +381,7 @@ internal object AgentRuntimeWire {
             putString(KEY_CONTEXT_REFERENCES_JSON, encodedReferences)
         }
         request.explicitContextReference?.let { (ownerId, sourceId) ->
-            require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(sourceId)) {
+            require(AgentPluginContextReference.acceptsId(ownerId) && AgentPluginContextReference.acceptsId(sourceId)) {
                 "Invalid explicit context reference"
             }
             putString(KEY_CONTEXT_OWNER_ID, ownerId)
@@ -576,7 +576,7 @@ internal object AgentRuntimeWire {
         if (!hasOwner) return null
         val ownerId = requireNotNull(bundle.getString(KEY_CONTEXT_OWNER_ID)) { "Invalid context owner id" }
         val sourceId = requireNotNull(bundle.getString(KEY_CONTEXT_SOURCE_ID)) { "Invalid context source id" }
-        require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(sourceId)) {
+        require(AgentPluginContextReference.acceptsId(ownerId) && AgentPluginContextReference.acceptsId(sourceId)) {
             "Invalid explicit context reference"
         }
         return ownerId to sourceId

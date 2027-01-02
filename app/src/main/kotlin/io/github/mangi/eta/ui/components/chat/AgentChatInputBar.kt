@@ -180,6 +180,14 @@ internal fun AgentChatInputBar(
     onAttachFilePath: (String) -> Unit,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
+    activeAgentWorkflows: List<io.github.mangi.eta.plugin.AgentWorkflowDescriptor> = emptyList(),
+    selectedWorkflowId: String? = null,
+    onSelectWorkflow: (String?) -> Unit = {},
+    activeContextSources: List<io.github.mangi.eta.plugin.ContextSourceDescriptor> = emptyList(),
+    selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor? = null,
+    onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit = {},
+    composerReferences: List<io.github.mangi.eta.ui.model.ComposerReferenceUi> = emptyList(),
+    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
     composerState: ComposerUiState = ComposerUiState(),
     composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
     onInputBarHeightChanged: ((Int) -> Unit)? = null,
@@ -273,6 +281,109 @@ internal fun AgentChatInputBar(
                 onInputBarHeightChanged?.invoke(size.height)
             },
     ) {
+        var contextMenuExpanded by remember { mutableStateOf(false) }
+        var workflowMenuExpanded by remember { mutableStateOf(false) }
+        val contextMenuAnchor = rememberGlassPopupAnchor()
+        val workflowMenuAnchor = rememberGlassPopupAnchor()
+        if (activeAgentWorkflows.isNotEmpty() || selectedWorkflowId != null) {
+            Box(
+                modifier = Modifier.padding(bottom = 6.dp).clickable { workflowMenuExpanded = true }
+                    .glassPopupAnchor(anchor = workflowMenuAnchor, cornerRadius = 12.dp),
+            ) {
+                val selectedWorkflow = selectedWorkflowId?.let { selection ->
+                    activeAgentWorkflows.singleOrNull { "${it.ownerId}/${it.workflowId}" == selection }
+                        ?: activeAgentWorkflows.singleOrNull { it.workflowId == selection }
+                }
+                TopLayer {
+                    GlassTransformPopup(
+                        show = workflowMenuExpanded,
+                        onDismissRequest = { workflowMenuExpanded = false },
+                        anchor = workflowMenuAnchor,
+                        backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
+                        sizing = GlassPopupSizing(maxWidth = 340.dp, safeMargin = 64.dp),
+                        anchorContent = {
+                            Text(selectedWorkflow?.let { "${it.ownerId}/${it.workflowId}" }
+                                ?: selectedWorkflowId?.let { "Workflow inactive: $it" }
+                                ?: "Workflow: Automatic (all active workflows)")
+                        },
+                    ) {
+                        GlassPopupItem(text = "Automatic (all active workflows)", onClick = {
+                            workflowMenuExpanded = false
+                            onSelectWorkflow(null)
+                        })
+                        activeAgentWorkflows.forEach { descriptor ->
+                            GlassPopupItem(
+                                text = "${descriptor.ownerId}/${descriptor.workflowId}",
+                                onClick = {
+                                    workflowMenuExpanded = false
+                                    onSelectWorkflow("${descriptor.ownerId}/${descriptor.workflowId}")
+                                },
+                            )
+                        }
+                        if (selectedWorkflowId != null && selectedWorkflow == null) {
+                            GlassPopupItem(text = "Inactive: $selectedWorkflowId", onClick = { workflowMenuExpanded = false })
+                        }
+                    }
+                }
+            }
+        }
+        if (activeContextSources.isNotEmpty() || selectedContextSource != null) {
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .clickable { contextMenuExpanded = true }
+                    .glassPopupAnchor(anchor = contextMenuAnchor, cornerRadius = 12.dp),
+            ) {
+                TopLayer {
+                    GlassTransformPopup(
+                        show = contextMenuExpanded,
+                        onDismissRequest = { contextMenuExpanded = false },
+                        anchor = contextMenuAnchor,
+                        backdrop = currentGlassOverlayBackdrop() ?: glassBackdrop,
+                        sizing = GlassPopupSizing(maxWidth = 300.dp, safeMargin = 64.dp),
+                        anchorContent = {
+                            Text(selectedContextSource?.title ?: stringResource(R.string.chat_context_source))
+                        },
+                    ) {
+                        GlassPopupItem(
+                            text = stringResource(R.string.chat_context_source_none),
+                            onClick = {
+                                contextMenuExpanded = false
+                                onSelectContextSource(null)
+                            },
+                        )
+                        activeContextSources.forEach { source ->
+                            GlassPopupItem(
+                                text = source.title,
+                                onClick = {
+                                    contextMenuExpanded = false
+                                    onSelectContextSource(source)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (composerReferences.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(composerReferences, key = { _, item -> "${item.kind}/${item.id}" }) { _, item ->
+                    Text(
+                        text = (if (item.kind == "skill") "Skill: " else "Plugin: ") + item.name + " ×",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                            .clickable { onRemoveComposerReference(item.kind, item.id) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
         if (recognitionEnabled) SpeechInputFeedback(dictation, holdCancelling = holdCancelling)
         AnimatedVisibility(
             visible = queuedMessages.isNotEmpty(),

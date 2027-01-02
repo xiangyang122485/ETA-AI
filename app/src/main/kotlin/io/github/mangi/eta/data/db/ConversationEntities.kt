@@ -34,7 +34,6 @@ internal data class ConversationEntity(
     @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     /** 所属项目 ID；null 表示独立历史对话。 */
     @ColumnInfo(name = "project_id") val projectId: String? = null,
-    @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
 )
 
 internal data class ConversationMetadata(
@@ -69,6 +68,7 @@ internal data class ConversationIndexRow(
     @ColumnInfo(name = "has_roleplay") val hasRoleplay: Boolean,
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
+    @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
 )
 
 internal data class ConversationIdentity(
