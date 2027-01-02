@@ -4,8 +4,6 @@ import io.github.mangi.eta.core.AgentLogger
 import kotlin.concurrent.thread
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
-import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.TerminalProfileBinding
 
 /**
  * 用户手动终端的会话控制器：多个常驻 shell 会话并存，每个会话的 cwd 与环境变量跨命令保持。
@@ -21,7 +19,7 @@ import io.github.mangi.eta.plugin.TerminalProfileBinding
 internal class UserTerminalController(
     private val logger: AgentLogger,
     private val linuxRootfsPath: String? = null,
-    private val linuxRootfsPathProvider: ((TerminalEnvironment, String?) -> String?)? = null,
+    private val linuxRootfsPathProvider: ((TerminalEnvironment) -> String?)? = null,
     private val processSupervisor: ShellProcessSupervisor = ShellProcessSupervisor(),
     private val linuxSharedMountsProvider: () -> List<SharedFolderMount> = { emptyList() },
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
@@ -32,6 +30,7 @@ internal class UserTerminalController(
         const val DEFAULT_CWD = "/data/local/tmp/eta"
         const val LINUX_DEFAULT_CWD = "/workspace"
         const val MAX_SESSIONS = 6
+        const val STREAM_MAX_BYTES = 1024 * 1024
         const val POLL_INTERVAL_MS = 50L
         const val SETUP_TIMEOUT_MS = 5_000L
     }
@@ -41,7 +40,6 @@ internal class UserTerminalController(
             val sessionId: String,
             val environment: TerminalEnvironment,
             val cwd: String,
-            val profileId: String = environment.wireName,
         ) : OpenResult
 
         data class Failed(val code: String, val message: String) : OpenResult
@@ -60,7 +58,6 @@ internal class UserTerminalController(
         val environment: TerminalEnvironment,
         val cwd: String,
         val alive: Boolean,
-        val profileId: String = environment.wireName,
     )
 
     private val sessionLock = Any()
@@ -74,60 +71,36 @@ internal class UserTerminalController(
                 environment = session.environment,
                 cwd = session.cwd,
                 alive = !session.closed && session.process.isAlive,
-                profileId = session.profileId,
             )
         }
     }
 
-    fun sessionAlive(sessionId: String): Boolean {
-        val session = synchronized(sessionLock) { sessions[sessionId] } ?: return false
-        if (session.closed || !session.process.isAlive) return false
-        if (!terminalProfileIsActive(
-            session.terminalProfileId,
-            session.environment,
-            supportsConsole = false,
-            expectedOwnerId = session.profileOwnerId,
-            expectedGeneration = session.profileGeneration,
-            expectedActivationGeneration = session.profileActivationGeneration,
-        )) {
-            stopSession(sessionId)
-            return false
-        }
-        return true
+    fun sessionAlive(sessionId: String): Boolean = synchronized(sessionLock) {
+        sessions[sessionId]?.let { !it.closed && it.process.isAlive } == true
     }
 
     /** 新建会话；已有会话保持存活。identity 预留给无 root 环境的降级与测试。 */
     fun openSession(
         environment: TerminalEnvironment,
         cwd: String? = null,
-        identity: ExecutionIdentity? = null,
-        profileId: String = environment.wireName,
-        terminalProfileId: String? = null,
+        identity: String? = null,
     ): OpenResult {
-        val resolvedProfile = if (terminalProfileId != null) {
-            if (terminalProfileId != profileId) {
-                return OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
-            }
-            resolveTerminalProfile(profileId)
-                ?.takeIf { it.environment == environment && it.profile.supportsBlockTerminal }
-                ?: return OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境不支持当前终端模式")
-        } else {
-            null
-        }
-        val environmentRootfsPath = rootfsPath(environment, terminalProfileId)
-        val selectedIdentity = identity ?: TerminalRuntime.localIdentity(environment, environmentRootfsPath)
+        val environmentRootfsPath = rootfsPath(environment)
+        val selectedIdentity = identity ?: if (environment.isLinux) {
+            TerminalRuntime.defaultIdentity(environment, environmentRootfsPath)
+        } else if (rootAvailable()) "root" else "user"
         synchronized(sessionLock) {
             pruneDeadSessionsLocked()
             if (sessions.size >= MAX_SESSIONS) {
                 return OpenResult.Failed("SESSION_LIMIT_REACHED", "会话数量已达上限")
             }
-            if (selectedIdentity == ExecutionIdentity.ADB) {
-                return OpenResult.Failed("ADB_TERMINAL_UNSUPPORTED", "应用内终端由本地进程承载，不支持 adb 身份")
+            if (selectedIdentity != "root" && selectedIdentity != "user") {
+                return OpenResult.Failed("INVALID_ARGUMENT", "identity 仅支持 root/user")
             }
-            if (environment.isLinux && selectedIdentity != ExecutionIdentity.ROOT && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) != LinuxExecutionBackend.PROOT) {
+            if (environment.isLinux && selectedIdentity != "root" && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) != LinuxExecutionBackend.PROOT) {
                 return OpenResult.Failed("LINUX_ENVIRONMENT_REQUIRES_ROOT", "Linux 工具环境仅支持 root identity")
             }
-            if (selectedIdentity == ExecutionIdentity.ROOT && !rootAvailable()) return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            if (selectedIdentity == "root" && !rootAvailable()) return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
             if (environment.isLinux &&
                 !LinuxEnvironmentPaths.rootfsReady(environmentRootfsPath)
             ) {
@@ -139,9 +112,6 @@ internal class UserTerminalController(
                 command = null,
                 mergeStderr = false,
                 environment = environment,
-                terminalProfileId = terminalProfileId,
-                terminalProfileBinding = resolvedProfile?.binding,
-                profileRevocationManagedExternally = resolvedProfile != null,
                 linuxRootfsPath = environmentRootfsPath,
                 linuxSharedMounts = if (environment.isLinux) {
                     linuxSharedMountsProvider()
@@ -149,67 +119,30 @@ internal class UserTerminalController(
                     emptyList()
                 },
             ) ?: return OpenResult.Failed("PROCESS_START_FAILED", "无法启动终端进程")
-            if (resolvedProfile != null && !terminalProfileIsActive(
-                    terminalProfileId,
-                    environment,
-                    supportsConsole = false,
-                    expectedOwnerId = resolvedProfile.ownerId,
-                    expectedGeneration = resolvedProfile.binding.profileGeneration,
-                    expectedActivationGeneration = resolvedProfile.binding.activationGeneration,
-                )
-            ) {
-                processSupervisor.terminateProcessTree(process)
-                return OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
-            }
             val newSession = Session(
                 identity = selectedIdentity,
                 environment = environment,
-                profileId = profileId,
-                terminalProfileId = terminalProfileId,
-                profileOwnerId = resolvedProfile?.ownerId,
-                profileActivationGeneration = resolvedProfile?.binding?.activationGeneration,
-                profileGeneration = resolvedProfile?.binding?.profileGeneration,
                 cwd = safeCwd,
                 process = process,
-                // 页尾另留一份：状态行是命令的最后一句，只留页首的话，长输出会把它挤掉、这一轮永远收不了尾。
-                // 状态行只走 stdout，stderr 不必另开窗口。窗口按面板补末尾的需要给，比状态行那 4 KiB 宽。
-                stdout = ByteArrayOutputCollector(SESSION_PANEL_TAIL_BYTES),
+                stdout = ByteArrayOutputCollector(),
                 stderr = ByteArrayOutputCollector(),
             )
             newSession.stdoutThread = thread(name = "user-terminal-stdout", isDaemon = true) {
-                process.inputStream.use { input -> newSession.stdout.readFrom(input, SESSION_STREAM_MAX_BYTES) }
+                process.inputStream.use { input -> newSession.stdout.readFrom(input, STREAM_MAX_BYTES) }
             }
             newSession.stderrThread = thread(name = "user-terminal-stderr", isDaemon = true) {
-                process.errorStream.use { input -> newSession.stderr.readFrom(input, SESSION_STREAM_MAX_BYTES) }
+                process.errorStream.use { input -> newSession.stderr.readFrom(input, STREAM_MAX_BYTES) }
             }
             val sessionId = "s${++nextSessionNumber}"
             newSession.waiterThread = thread(name = "user-terminal-waiter", isDaemon = true) {
                 runCatching { process.waitFor() }
                 newSession.closed = true
-                newSession.profileLease?.close()
                 processSupervisor.retireExitedProcess(process)
                 onSessionExit(sessionId)
             }
             if (!processSupervisor.transferActiveProcess(process) { sessions[sessionId] = newSession }) {
                 processSupervisor.terminateProcessTree(process)
                 return OpenResult.Failed("TERMINAL_CLOSED", "终端控制器已关闭")
-            }
-            val profileLease = resolvedProfile?.let { profile ->
-                EtaKernel.registerTerminalProfileProcess(profile.binding, surviveHostStop = false) { stopSession(sessionId) }
-            }
-            val acceptedLease = synchronized(sessionLock) {
-                val current = sessions[sessionId]
-                if (current == null || current.closed) {
-                    false
-                } else {
-                    current.profileLease = profileLease
-                    true
-                }
-            }
-            if (!acceptedLease || resolvedProfile != null && profileLease == null) {
-                profileLease?.close()
-                stopSession(sessionId)
-                return OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
             }
 
             val setup = buildString {
@@ -231,7 +164,7 @@ internal class UserTerminalController(
             newSession.stdout.clear()
             newSession.stderr.clear()
             logger.info("User terminal action=open outcome=succeeded environment=${environment.wireName}")
-            return OpenResult.Ready(sessionId, environment, newSession.cwd, profileId)
+            return OpenResult.Ready(sessionId, environment, newSession.cwd)
         }
     }
 
@@ -248,15 +181,7 @@ internal class UserTerminalController(
                 sessionClosed = true,
                 interrupted = false,
             )
-        if (!terminalProfileIsActive(
-                current.terminalProfileId,
-                current.environment,
-                supportsConsole = false,
-                expectedOwnerId = current.profileOwnerId,
-                expectedGeneration = current.profileGeneration,
-                expectedActivationGeneration = current.profileActivationGeneration,
-            ) || current.identity == ExecutionIdentity.ROOT && !rootAvailable()
-        ) {
+        if (current.identity == "root" && !rootAvailable()) {
             stopSession(sessionId)
             return ExecResult(null, current.cwd, sessionClosed = true, interrupted = true)
         }
@@ -306,19 +231,7 @@ internal class UserTerminalController(
     fun writeInput(sessionId: String, text: String): Boolean {
         val current = synchronized(sessionLock) { sessions[sessionId] } ?: return false
         if (current.closed || !current.process.isAlive) return false
-        if (!terminalProfileIsActive(
-                current.terminalProfileId,
-                current.environment,
-                supportsConsole = false,
-                expectedOwnerId = current.profileOwnerId,
-                expectedGeneration = current.profileGeneration,
-                expectedActivationGeneration = current.profileActivationGeneration,
-            )
-        ) {
-            stopSession(sessionId)
-            return false
-        }
-        if (current.identity == ExecutionIdentity.ROOT && !rootAvailable()) return false
+        if (current.identity == "root" && !rootAvailable()) return false
         return runCatching {
             synchronized(current.stdinLock) {
                 current.process.outputStream.write(text.toByteArray(Charsets.UTF_8))
@@ -336,13 +249,12 @@ internal class UserTerminalController(
 
     private fun closeSessionLocked(sessionId: String) {
         val current = sessions.remove(sessionId) ?: return
-        synchronized(current) { current.closed = true }
+        current.closed = true
         runCatching { current.process.outputStream.close() }
         processSupervisor.terminateAndReap(current.process)
         runCatching { current.stdoutThread.join(500) }
         runCatching { current.stderrThread.join(500) }
         runCatching { current.waiterThread.join(500) }
-        current.profileLease?.close()
         processSupervisor.unregisterProcess(current.process)
     }
 
@@ -355,8 +267,8 @@ internal class UserTerminalController(
     private fun defaultCwd(environment: TerminalEnvironment): String =
         if (environment.isLinux) LINUX_DEFAULT_CWD else DEFAULT_CWD
 
-    private fun rootfsPath(environment: TerminalEnvironment, profileId: String?): String? =
-        resolveTerminalRootfsPath(environment, profileId, linuxRootfsPathProvider, linuxRootfsPath)
+    private fun rootfsPath(environment: TerminalEnvironment): String? =
+        linuxRootfsPathProvider?.invoke(environment) ?: linuxRootfsPath
 
     private data class InternalResult(
         val exitCode: Int?,
@@ -372,7 +284,7 @@ internal class UserTerminalController(
         onDelta: ((text: String, isStderr: Boolean) -> Unit)?,
     ): InternalResult {
         synchronized(session.execLock) {
-            if (session.closed || !session.process.isAlive || !session.profileActive()) {
+            if (session.closed || !session.process.isAlive) {
                 return InternalResult(
                     exitCode = null,
                     cwd = session.cwd,
@@ -402,26 +314,28 @@ internal class UserTerminalController(
                 // 先判状态行再发增量：状态行完整到达后（含结尾换行）不再是"尾部未完成行"，
                 // 若先发出增量会把 marker 整行推给 UI。同时要求状态行以换行结束，
                 // 避免按半行解析出截断的 cwd。
-                // 页首被留档上限削掉时，状态行只剩页尾窗口里那一份——两处都找，命令才收得了尾。
-                val status = SessionStatusProtocol.findStatusLine(stdoutNow, marker)
-                    ?: SessionStatusProtocol.findStatusLine(session.stdout.tailText(), marker)
+                val markerStart = stdoutNow.indexOf("\n$marker:")
+                val markerLineEnd = if (markerStart >= 0) stdoutNow.indexOf('\n', markerStart + 1) else -1
+                val status = if (markerLineEnd >= 0) {
+                    SessionStatusProtocol.parseStatusLine(
+                        stdoutNow.substring(markerStart + 1, markerLineEnd),
+                        marker,
+                    )
+                } else {
+                    null
+                }
                 if (status != null) {
                     if (onDelta != null) {
-                        flushFinalStdout(session.stdout, stdoutNow, stdoutOffset, marker, onDelta)
+                        flushFinalStdout(stdoutNow, stdoutOffset, marker, onDelta)
                         if (stderrNow.length > stderrOffset) {
                             onDelta(stderrNow.substring(stderrOffset), true)
                         }
                     }
-                    synchronized(session) {
-                        if (session.closed || session.stopRequested || !session.profileActive()) {
-                            return InternalResult(null, session.cwd, timedOut = false, sessionClosed = true)
-                        }
-                        session.stdout.clear()
-                        session.stderr.clear()
-                        val newCwd = status.cwd ?: session.cwd
-                        session.cwd = newCwd
-                        return InternalResult(status.exitCode, newCwd, timedOut = false, sessionClosed = false)
-                    }
+                    session.stdout.clear()
+                    session.stderr.clear()
+                    val newCwd = status.cwd ?: session.cwd
+                    session.cwd = newCwd
+                    return InternalResult(status.exitCode, newCwd, timedOut = false, sessionClosed = false)
                 }
                 if (session.closed || !session.process.isAlive) {
                     // 会话已结束：残余输出原样冲出，不做状态行过滤。
@@ -472,14 +386,8 @@ internal class UserTerminalController(
         return offset
     }
 
-    /**
-     * 状态行已到达：冲出 marker 行之前的正文，末尾空白裁掉。
-     *
-     * 页首装不下的那段仍在页尾窗口里——不补这一步，超过留档上限的命令在面板里只有开头，
-     * 而失败信息通常写在末尾。补的是绝对位置接得上页首的那一截，两边不重也不漏。
-     */
+    /** 状态行已到达：只冲出 marker 行之前的正文，末尾空白裁掉。 */
     private fun flushFinalStdout(
-        collector: ByteArrayOutputCollector,
         text: String,
         offset: Int,
         marker: String,
@@ -491,39 +399,16 @@ internal class UserTerminalController(
         if (trimmed.length > offset) {
             onDelta(trimmed.substring(offset), false)
         }
-        if (!collector.isTruncated()) return
-        val overflow = collector.tailTextSince(collector.headBytes().toLong())
-        val overflowMarker = overflow.indexOf(marker).takeIf { it >= 0 } ?: overflow.length
-        val tailBody = overflow.substring(0, overflowMarker)
-        if (tailBody.isNotEmpty()) {
-            onDelta(tailBody, false)
-        }
     }
 
-    private fun Session.profileActive(): Boolean = terminalProfileIsActive(
-        terminalProfileId,
-        environment,
-        supportsConsole = false,
-        expectedOwnerId = profileOwnerId,
-        expectedGeneration = profileGeneration,
-        expectedActivationGeneration = profileActivationGeneration,
-    )
-
     private class Session(
-        val identity: ExecutionIdentity,
+        val identity: String,
         val environment: TerminalEnvironment,
-        val profileId: String,
-        val terminalProfileId: String?,
-        val profileOwnerId: String?,
-        val profileActivationGeneration: Long?,
-        val profileGeneration: Long?,
         var cwd: String,
         val process: Process,
         val stdout: ByteArrayOutputCollector,
         val stderr: ByteArrayOutputCollector,
     ) {
-        @Volatile
-        var profileLease: AutoCloseable? = null
         val execLock = Any()
 
         /** exec 的命令行写入与运行期的用户输入写入共用同一把锁，避免字节交错。 */

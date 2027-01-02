@@ -22,7 +22,6 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.OptionalModelPickerContent
-import io.github.mangi.eta.ui.components.reasoningEffortLabel
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
@@ -81,11 +80,13 @@ internal fun AssistantOverlaySettingsScreen(
     }
     val followDefaultLabel = stringResource(R.string.assistant_overlay_settings_reasoning_follow_default)
     val providerDefaultLabel = stringResource(R.string.conversation_title_settings_reasoning_provider_default)
-    val effortLabels = effortOptions.map { effort ->
-        when (effort) {
-            null -> followDefaultLabel
-            ReasoningEffort.DEFAULT -> providerDefaultLabel
-            else -> reasoningEffortLabel(effort)
+    val effortLabels = remember(effortOptions, followDefaultLabel, providerDefaultLabel) {
+        effortOptions.map { effort ->
+            when (effort) {
+                null -> followDefaultLabel
+                ReasoningEffort.DEFAULT -> providerDefaultLabel
+                else -> effort.displayName
+            }
         }
     }
     val selectedEffortIndex = remember(effortOptions, overlaySettings.reasoningEffort) {

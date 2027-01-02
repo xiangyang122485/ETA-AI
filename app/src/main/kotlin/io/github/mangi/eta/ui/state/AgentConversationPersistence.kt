@@ -1,10 +1,7 @@
 package io.github.mangi.eta.ui.state
 
-import io.github.mangi.eta.ui.model.ComposerReferenceUi
-
 import android.content.Context
 import androidx.room.withTransaction
-import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
@@ -89,8 +86,11 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
     private fun project(snapshot: AgentConversationStore.Snapshot): Map<String, Content> =
         snapshot.conversationsById.mapValues { (id, state) ->
             Content(
-                state, snapshot.titles[id].orEmpty(), snapshot.updatedAt[id] ?: 0L,
-                id in snapshot.pinnedIds, projectId = snapshot.projectIds[id],
+                state = state,
+                title = snapshot.titles[id].orEmpty(),
+                updatedAt = snapshot.updatedAt[id] ?: 0L,
+                isPinned = id in snapshot.pinnedIds,
+                projectId = snapshot.projectIds[id],
             )
         }
 
@@ -98,18 +98,12 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val title: String,
         val updatedAt: Long,
         val isPinned: Boolean,
+        val projectId: String?,
         val reasoningEffort: ReasoningEffort,
         val appliedRuntimeRunIds: List<String>,
         val roleplay: RoleplayBinding?,
         val roleplayMessages: RoleplayMessageState,
         val modelId: String?,
-        val roleId: String?,
-        val workflowId: String?,
-        val projectId: String?,
-        val agentPresetId: String,
-        val enabledAgentControlIds: Set<String>,
-        val goal: String,
-        val composerReferences: List<ComposerReferenceUi>,
         val messages: List<AgentChatMessageUi>,
         val history: List<AgentModelClient.ConversationMessage>,
         val journal: List<AgentModelClient.ConversationMessage>,
@@ -123,22 +117,17 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
             isPinned: Boolean = false,
             projectId: String? = null,
         ) : this(
-            title, updatedAt, isPinned, state.reasoningEffort, state.appliedRuntimeRunIds,
+            title, updatedAt, isPinned, projectId, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
-            state.modelId, state.roleId, state.workflowId, projectId, state.agentPresetId,
-            state.enabledAgentControlIds, state.goal, state.composerReferences, state.messages,
-            AgentConversationCodec.trimHistory(state.history),
-            AgentConversationCodec.trimJournal(state.journal.ifEmpty { state.history }),
+            state.modelId, state.messages, state.history, state.journal.ifEmpty { state.history },
             state.isConversationLoaded, state.messageStartIndex,
         )
 
         fun sameMetadata(other: Content): Boolean =
             title == other.title && updatedAt == other.updatedAt && isPinned == other.isPinned &&
+                projectId == other.projectId &&
                 reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
-                roleplayMessages == other.roleplayMessages && modelId == other.modelId && roleId == other.roleId &&
-                workflowId == other.workflowId && projectId == other.projectId && agentPresetId == other.agentPresetId &&
-                enabledAgentControlIds == other.enabledAgentControlIds &&
-                goal == other.goal && composerReferences == other.composerReferences
+                roleplayMessages == other.roleplayMessages && modelId == other.modelId
     }
 }

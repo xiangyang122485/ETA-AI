@@ -1,12 +1,6 @@
 package io.github.mangi.eta.agent.overlay.ui
 
-import android.graphics.Matrix
-import android.graphics.Outline
-import android.graphics.SurfaceTexture
 import android.os.SystemClock
-import android.view.TextureView
-import android.view.View
-import android.view.ViewOutlineProvider
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -34,9 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,7 +45,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,20 +52,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import androidx.compose.ui.viewinterop.AndroidView
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.display.AdbDisplayState
-import io.github.mangi.eta.agent.display.MirrorStreamState
-import io.github.mangi.eta.agent.display.MirrorSurfaceSession
-import io.github.mangi.eta.agent.display.VirtualDisplayIdentity
-import io.github.mangi.eta.agent.display.VirtualScreenCapture
-import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplaySnapshot
 import io.github.mangi.eta.agent.virtualdisplay.VirtualTouchEffect
 import kotlin.math.hypot
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
@@ -181,8 +162,6 @@ internal fun VirtualDisplayStageSection(
     onTapCanvas: (Float, Float, Boolean) -> Unit,
     onSwipeCanvas: (Float, Float, Float, Float, Int) -> Unit,
     modifier: Modifier = Modifier,
-    adbDisplay: AdbDisplayState? = null,
-    capsuleMirror: Boolean = false,
 ) {
     val frameShape = RoundedCornerShape(StageCanvasCorner)
     val borderColor = if (snapshot.userControlling || isPaused) {
@@ -273,16 +252,6 @@ internal fun VirtualDisplayStageSection(
                 )
             }
 
-            // 胶囊小窗模式：画面由设备侧直接合成到这块面上。推流没到 LIVE 之前几乎全透明，
-            // 底下那张截帧继续兜底；涟漪画在它之后，所以仍然出现在画布最上层。
-            if (capsuleMirror) {
-                CanvasMirrorLayer(
-                    display = adbDisplay,
-                    enabled = true,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
             VirtualTouchEffectOverlay(
                 effect = snapshot.touchEffect,
                 accent = accent,
@@ -342,135 +311,6 @@ internal fun VirtualDisplayStageSection(
                 onClick = onFullscreen,
             )
         }
-    }
-}
-
-/**
- * 画布里的媒体推流层：与聊天页三点预览同源，把设备侧虚拟屏的输出直接合成到这块画布上。
- *
- * 只有在「胶囊小窗」模式才挂面——观看页这时一帧都不显示，两块面不会互相抢。屏里没有 App 时
- * 系统会把整块主屏合成过来（画布正长在主屏上），所以先问清楚有没有内容再挂；判不出来时维持原状，
- * 不擅自把推流关掉。推流未到 LIVE 前这一层几乎全透明，底下那张截帧兜底继续可见。
- */
-@Composable
-private fun CanvasMirrorLayer(
-    display: AdbDisplayState?,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val session = remember { MirrorSurfaceSession() }
-    val stream by VirtualScreenCoordinator.mirrorStreamState.collectAsState()
-    val live = stream == MirrorStreamState.LIVE
-    var texture by remember { mutableStateOf<SurfaceTexture?>(null) }
-    var contentPresent by remember { mutableStateOf<Boolean?>(null) }
-
-    // 账本保鲜与推流状态回读：画布开着的时候由它替观看页跑这一圈，设备侧掉回 sink 也能在 2 秒内看见。
-    LaunchedEffect(enabled, display?.displayId, display?.pid) {
-        if (!enabled) {
-            contentPresent = null
-            session.detach()
-            return@LaunchedEffect
-        }
-        var observedIdentity: VirtualDisplayIdentity? = null
-        while (true) {
-            VirtualScreenCoordinator.refreshForViewer()
-            val target = VirtualScreenCoordinator.displayState.value
-            val identity = VirtualScreenCoordinator.identityFor(target)
-            if (identity != observedIdentity) {
-                observedIdentity = identity
-                contentPresent = null
-                session.detach()
-            }
-            val state = withContext(Dispatchers.IO) {
-                VirtualScreenCapture.contentState(context, target?.displayId, identity)
-            }
-            when (state) {
-                is VirtualScreenCapture.ContentState.Present -> {
-                    if (state.identity == identity) contentPresent = true
-                }
-                is VirtualScreenCapture.ContentState.Absent -> {
-                    if (state.identity != null && state.identity == identity) contentPresent = false
-                }
-                VirtualScreenCapture.ContentState.Unknown -> {
-                    contentPresent = null
-                    session.detach()
-                }
-            }
-            delay(500L)
-        }
-    }
-
-    DisposableEffect(enabled) {
-        onDispose { session.detach() }
-    }
-
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                // 手势归外面那个取景框（按屏号换算后派发），这一层只负责显示。
-                isClickable = false
-                isFocusable = false
-                val cornerRadius = 20f * resources.displayMetrics.density
-                outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, cornerRadius)
-                    }
-                }
-                clipToOutline = true
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(
-                        surfaceTexture: SurfaceTexture,
-                        width: Int,
-                        height: Int,
-                    ) {
-                        texture = surfaceTexture
-                    }
-
-                    override fun onSurfaceTextureSizeChanged(
-                        surfaceTexture: SurfaceTexture,
-                        width: Int,
-                        height: Int,
-                    ) = Unit
-
-                    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {
-                        // 与观看页同一条判活：只有真收到帧才算 LIVE。
-                        VirtualScreenCoordinator.noteMirrorFrame(session.token)
-                    }
-
-                    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                        texture = null
-                        session.detach()
-                        return true
-                    }
-                }
-            }
-        },
-        update = { view -> view.alpha = if (live) 1f else STREAM_IDLE_ALPHA },
-    )
-
-    LaunchedEffect(
-        enabled,
-        texture,
-        display?.displayId,
-        display?.pid,
-        display?.width,
-        display?.height,
-        contentPresent,
-    ) {
-        val surfaceTexture = texture
-        val target = display
-        if (!enabled || surfaceTexture == null || target == null) return@LaunchedEffect
-        val identity = VirtualScreenCoordinator.identityFor(target) ?: return@LaunchedEffect
-        val attachable = target.isHolding && target.isAlive() && !target.parked && target.displayId > 0 &&
-            target.width > 0 && target.height > 0
-        if (!attachable || contentPresent != true) {
-            session.detach()
-            return@LaunchedEffect
-        }
-        // 同一块面、同一身份、同一尺寸重复走到这里是常事，attach 自己会跳过。
-        session.attach(surfaceTexture, target.width, target.height, identity)
     }
 }
 
@@ -646,11 +486,3 @@ internal val StageCanvasHeight = 336.dp
 internal val StageCapsuleWidth = 296.dp
 internal val MicroLensCapsuleWidth = 264.dp
 internal val DefaultCapsuleWidth = 248.dp
-
-/**
- * 推流还没到 LIVE 时那一层的不透明度。
- *
- * 不写 0：TextureView 的取帧发生在绘制里，整层被跳过就永远等不到第一帧，而第一帧正是 LIVE 的条件。
- * 2% 在画布上看不出来，也不影响下面那张截帧兜底。
- */
-private const val STREAM_IDLE_ALPHA = 0.02f

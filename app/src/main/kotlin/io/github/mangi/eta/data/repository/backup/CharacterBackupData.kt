@@ -51,9 +51,7 @@ internal object CharacterBackupTransfer {
                     ?: boundAvatars[id]
                 CharacterBackupAsset(
                     characterId = id,
-                    avatarBase64 = CharacterRepository.avatarBytes(avatar, context)?.let {
-                        Base64.getEncoder().encodeToString(it)
-                    },
+                    avatarBase64 = CharacterRepository.avatarBytes(avatar)?.let { Base64.getEncoder().encodeToString(it) },
                     memoryMd = CharacterMemoryRepository.snapshot(context, id).content,
                 )
             },

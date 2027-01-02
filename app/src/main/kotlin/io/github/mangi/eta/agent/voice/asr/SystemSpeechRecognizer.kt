@@ -4,66 +4,62 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.provider.Settings
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
-import io.github.mangi.eta.core.AndroidAgentLogger
-import java.util.concurrent.atomic.AtomicBoolean
-
-internal class RecognitionDelegationGuard {
-    private val active = AtomicBoolean(false)
-
-    fun tryBegin(): Boolean = active.compareAndSet(false, true)
-
-    fun end() {
-        active.set(false)
-    }
-}
 
 internal object SystemSpeechRecognizer {
     fun create(context: Context): SpeechRecognizer? {
         val appContext = context.applicationContext
-        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
-            return SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+        resolveExternalService(appContext)?.let { component ->
+            return SpeechRecognizer.createSpeechRecognizer(appContext, component)
         }
-        val component = systemRecognitionComponent(appContext) ?: return null
-        if (isVivoRecognitionStub(component)) {
-            AndroidAgentLogger.warn("Eta system recognizer unavailable reason=vivo_stub component=${component.flattenToShortString()}")
-            return null
+        return if (SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+        } else {
+            null
         }
-        AndroidAgentLogger.info("Eta system recognizer selected=${component.flattenToShortString()}")
-        return runCatching { SpeechRecognizer.createSpeechRecognizer(appContext, component) }.getOrNull()
     }
-}
 
-internal fun isVivoRecognitionStub(component: ComponentName): Boolean =
-    component.packageName == "com.vivo.ai.copilot" &&
-        component.className == "com.vivo.ai.copilot.framework.wakeup.CopilotRecognitionService"
-
-internal fun systemRecognitionComponent(context: Context): ComponentName? {
-    val intent = Intent(RecognitionService.SERVICE_INTERFACE)
-    val defaultComponent = context.packageManager.resolveService(intent, 0)?.serviceInfo?.let {
-        ComponentName(it.packageName, it.name)
+    internal fun resolveExternalService(context: Context): ComponentName? {
+        val configured = Settings.Secure.getString(
+            context.contentResolver,
+            VOICE_RECOGNITION_SERVICE,
+        )?.let(ComponentName::unflattenFromString)
+        val services = context.packageManager.queryIntentServices(
+            Intent(RecognitionService.SERVICE_INTERFACE),
+            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+        )
+        return selectExternalService(services, context.packageName, configured)
     }
-    val services = context.packageManager.queryIntentServices(intent, 0)
-    val candidates = services.mapNotNull { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
-    val systemPackages = services.mapNotNull { it.serviceInfo.applicationInfo }
-        .filter {
-            it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-        }
-        .map { it.packageName }
-        .toSet()
-    return selectRecognitionService(context.packageName, defaultComponent, candidates, systemPackages)
-}
 
-internal fun selectRecognitionService(
-    ownPackage: String,
-    defaultComponent: ComponentName?,
-    candidates: List<ComponentName>,
-    systemPackages: Set<String>,
-): ComponentName? {
-    val external = (listOfNotNull(defaultComponent) + candidates)
-        .filter { it.packageName != ownPackage }
-        .filter { !it.className.endsWith(".agent.voice.EtaRecognitionService") }
-        .distinctBy { it.flattenToShortString() }
-    return external.firstOrNull { it.packageName in systemPackages } ?: external.firstOrNull()
+    internal fun selectExternalService(
+        services: List<ResolveInfo>,
+        ownPackage: String,
+        configured: ComponentName?,
+    ): ComponentName? = services
+            .asSequence()
+            .mapNotNull { it.serviceInfo }
+            .filter {
+                it.packageName != ownPackage && it.exported && it.enabled &&
+                    it.applicationInfo?.enabled != false
+            }
+            .filter {
+                val component = ComponentName(it.packageName, it.name)
+                component == configured ||
+                    it.permission == "android.permission.BIND_SPEECH_RECOGNITION_SERVICE"
+            }
+            .sortedWith(
+                compareByDescending<android.content.pm.ServiceInfo> {
+                    ComponentName(it.packageName, it.name) == configured
+                }.thenByDescending {
+                    (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM != 0
+                },
+            )
+            .map { ComponentName(it.packageName, it.name) }
+            .firstOrNull()
+
+    private const val VOICE_RECOGNITION_SERVICE = "voice_recognition_service"
 }

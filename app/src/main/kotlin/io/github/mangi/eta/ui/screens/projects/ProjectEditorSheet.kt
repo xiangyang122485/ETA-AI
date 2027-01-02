@@ -23,8 +23,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Folder
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.data.model.Project
@@ -38,6 +36,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class ProjectEditorDraft(
@@ -117,7 +118,7 @@ internal fun ProjectEditorSheet(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.Folder,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
                             contentDescription = null,
                             modifier = Modifier
                                 .padding(start = 14.dp, end = 6.dp)

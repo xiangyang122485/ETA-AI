@@ -5,11 +5,8 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import io.github.mangi.eta.agent.device.DeviceToolContract
-import io.github.mangi.eta.core.DeviceLocalTime
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.tool.DeviceListPaging
-import io.github.mangi.eta.agent.tool.Bound
 
 /** 包详情通过当前用户的 PackageManager 读取，权限列表单独分页。 */
 internal class AppInspectionTool(private val context: Context) {
@@ -20,15 +17,11 @@ internal class AppInspectionTool(private val context: Context) {
         if (!DeviceToolContract.validPackageName(packageName)) {
             return DeviceToolContract.failure("INVALID_PACKAGE", "包名格式无效")
         }
-        // 游标必须是"收得回来"的整数：`optInt` 会把 `"2"` 当成缺席、把 `2.5` 截断，
-        // 于是模型传回同一页起点却读到第 0 页，还以为自己在翻页（同 #177 那一族）。
-        DeviceListPaging.rejectOutOfRange(
-            args,
-            Bound("permission_offset", 0, DeviceListPaging.MAX_OFFSET),
-            Bound("permission_limit", 1, 200),
-        )?.let { return DeviceToolContract.failure("INVALID_ARGUMENT", it) }
         val offset = args.optInt("permission_offset", 0)
         val limit = args.optInt("permission_limit", 100)
+        if (offset < 0 || limit !in 1..200) {
+            return DeviceToolContract.failure("INVALID_ARGUMENT", "权限偏移必须非负，permission_limit 必须在 1 到 200 之间")
+        }
         val manager = context.packageManager
         val info = try {
             manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(
@@ -66,19 +59,12 @@ internal class AppInspectionTool(private val context: Context) {
             .put("source_path", application.sourceDir ?: JSONObject.NULL)
             .put("split_source_paths", JSONArray(splitPaths.take(32)))
             .put("split_paths_truncated", splitPaths.size > 32)
-            .put("first_install_time_ms", info.firstInstallTime)
-            .put("last_update_time_ms", info.lastUpdateTime)
-            // 毫秒裸值交给模型就等于让它心算时区，算错就把"什么时候装的"讲成别的日子。
-            .apply {
-                DeviceLocalTime.attachMillis(this, "first_install_time_ms")
-                DeviceLocalTime.attachMillis(this, "last_update_time_ms")
-            }
+            .put("first_install_time_ms", info.firstInstallTime).put("last_update_time_ms", info.lastUpdateTime)
             .put("install_source", installSource(manager, packageName))
             .put("permissions", permissions).put("permission_total", requested.size)
             .put("permission_offset", offset).put("permission_count", permissions.length())
             .put("has_more", end < requested.size)
-            // 末页让这个键不出现：键在值为空，模型仍会把它当"还有下一页"传回来，把末页重播一遍。
-            .apply { if (end < requested.size) put("next_permission_offset", end) }
+            .put("next_permission_offset", if (end < requested.size) end else JSONObject.NULL)
     }
 
     private fun installSource(manager: PackageManager, packageName: String): JSONObject = try {

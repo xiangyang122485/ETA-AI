@@ -167,6 +167,8 @@
     <string name="voice_i18n_minimax_tts_auth_failed">MiniMax authentication failed. Check your API Key.</string>
     <string name="voice_i18n_minimax_tts_invalid_config">MiniMax cannot process the current text or voice. Check your configuration.</string>
     <string name="voice_i18n_minimax_tts_failed_code">MiniMax speech synthesis failed (%1$d)</string>
+
+    <!-- OpenAI-compatible ASR & TTS and account voices -->
     <string name="voice_i18n_field_tts_model">speech model</string>
     <string name="voice_i18n_field_asr_model">recognition model</string>
     <string name="voice_i18n_field_doubao_resource_id">Resource ID</string>
@@ -179,6 +181,7 @@
     <string name="voice_i18n_openai_tts_failed">Speech synthesis returned an error response. Check model and voice configuration.</string>
     <string name="voice_i18n_account_voices_unsupported">The selected speech service does not support fetching account voices</string>
 
+    <!-- Speech model catalog, OpenAI-compatible UI, Doubao 3.0 voices, and account voices -->
     <string name="speech_asr_openai">OpenAI-compatible · Transcription</string>
     <string name="speech_tts_openai">OpenAI-compatible</string>
     <string name="speech_asr_model">Recognition model</string>

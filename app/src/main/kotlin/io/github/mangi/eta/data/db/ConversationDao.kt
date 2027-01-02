@@ -11,7 +11,7 @@ import androidx.room.Upsert
 @Dao
 internal interface ConversationDao : ChunkedTextDao {
     @Query(
-        "SELECT c.id, c.title, c.reasoning_effort, c.created_at, c.updated_at, c.model_id, c.role_id, c.is_pinned, c.workflow_id, c.project_id, " +
+        "SELECT c.id, c.title, c.reasoning_effort, c.created_at, c.updated_at, c.model_id, c.is_pinned, c.project_id, " +
             "(c.roleplay_json != '') AS has_roleplay, " +
             "m.id AS message_id, m.type AS message_type, m.tool_name, " +
             "COALESCE((SELECT substr(content, 1, 256) FROM agent_text_chunks " +
@@ -29,11 +29,8 @@ internal interface ConversationDao : ChunkedTextDao {
     @Query("SELECT project_id FROM conversations WHERE id = :conversationId")
     suspend fun conversationProjectId(conversationId: String): String?
 
-    @Query("UPDATE conversations SET title = :title, updated_at = :updatedAt, is_pinned = :isPinned WHERE id = :conversationId")
-    suspend fun updateConversationTitle(conversationId: String, title: String, updatedAt: Long, isPinned: Boolean = false)
-
     @Query("UPDATE conversations SET title = :title, updated_at = :updatedAt, is_pinned = :isPinned, project_id = :projectId WHERE id = :conversationId")
-    suspend fun updateConversationTitleWithProject(
+    suspend fun updateConversationTitle(
         conversationId: String,
         title: String,
         updatedAt: Long,
@@ -46,7 +43,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, role_id, workflow_id, project_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, project_id " +
             "FROM conversations WHERE id = :conversationId"
     )
     suspend fun conversationMetadataRow(conversationId: String): ConversationMetadata?
@@ -57,7 +54,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, role_id, workflow_id, project_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, project_id " +
             "FROM conversations ORDER BY updated_at DESC"
     )
     suspend fun conversationMetadataRows(): List<ConversationMetadata>
@@ -67,7 +64,7 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query(
         "SELECT id, title, thinking_enabled, reasoning_effort, " +
-            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, role_id, workflow_id, project_id " +
+            "applied_runtime_run_ids_json, roleplay_json, revisions_json, created_at, updated_at, model_id, is_pinned, project_id " +
             "FROM conversations ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
     )
     suspend fun conversationMetadataPage(limit: Int, offset: Int): List<ConversationMetadata>
@@ -84,24 +81,6 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query("SELECT roleplay_json FROM conversations WHERE id = :conversationId")
     suspend fun roleplayJsonRow(conversationId: String): String?
-
-    @Query("SELECT role_id FROM conversations WHERE id = :conversationId")
-    suspend fun roleId(conversationId: String): String?
-
-    @Query("SELECT workflow_states_json FROM conversations WHERE id = :conversationId")
-    suspend fun workflowStatesJson(conversationId: String): String?
-
-    @Query("UPDATE conversations SET workflow_states_json = :workflowStatesJson WHERE id = :conversationId")
-    suspend fun updateWorkflowStatesJson(conversationId: String, workflowStatesJson: String): Int
-
-    @Transaction
-    suspend fun mergeWorkflowStatesJson(conversationId: String, updatesJson: String): Int {
-        val current = workflowStatesJson(conversationId) ?: return 0
-        val merged = org.json.JSONObject(current)
-        val updates = org.json.JSONObject(updatesJson)
-        updates.keys().forEach { key -> merged.put(key, updates.get(key)) }
-        return updateWorkflowStatesJson(conversationId, merged.toString())
-    }
 
     @Transaction
     suspend fun roleplayJson(conversationId: String): String? = roleplayJsonRow(conversationId)?.let {
@@ -140,11 +119,6 @@ internal interface ConversationDao : ChunkedTextDao {
         appliedRuntimeRunIdsJson = restoreText("conversations", row.id, "runs", row.appliedRuntimeRunIdsJson),
         roleplayJson = restoreText("conversations", row.id, "roleplay", row.roleplayJson),
         revisionsJson = restoreText("conversations", row.id, "revisions", row.revisionsJson),
-    )
-
-    /** 只还原角色绑定字段；导出时避免为取头像顺带还原整段修订历史。 */
-    suspend fun restoreConversationRoleplay(row: ConversationEntity) = row.copy(
-        roleplayJson = restoreText("conversations", row.id, "roleplay", row.roleplayJson),
     )
 
     @Query("SELECT * FROM conversation_messages ORDER BY conversation_id ASC, sort_index ASC LIMIT :limit OFFSET :offset")

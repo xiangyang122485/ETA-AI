@@ -1,14 +1,17 @@
 package io.github.mangi.eta.data.model
 
 import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
 
-const val MIN_INTERFACE_SCALE = 0.8f
-const val MAX_INTERFACE_SCALE = 1.1f
-const val DEFAULT_INTERFACE_SCALE = 1f
+const val MIN_APPEARANCE_DENSITY_SCALE = 0.8f
+const val MAX_APPEARANCE_DENSITY_SCALE = 1.1f
+const val DEFAULT_APPEARANCE_DENSITY_SCALE = 1f
 
-const val MIN_TEXT_SCALE = 0.85f
-const val MAX_TEXT_SCALE = 1.35f
-const val DEFAULT_TEXT_SCALE = 1f
+fun normalizeAppearanceDensityScale(value: Float): Float {
+    if (!value.isFinite()) return DEFAULT_APPEARANCE_DENSITY_SCALE
+    val clamped = value.coerceIn(MIN_APPEARANCE_DENSITY_SCALE, MAX_APPEARANCE_DENSITY_SCALE)
+    return (clamped * 100f).roundToInt() / 100f
+}
 
 @Serializable
 data class AppearanceSettings(
@@ -20,19 +23,8 @@ data class AppearanceSettings(
     val progressiveBlurEnabled: Boolean = true,
     val swipeDismissEnabled: Boolean = true,
     val predictiveBackEnabled: Boolean = true,
-    val interfaceScale: Float = DEFAULT_INTERFACE_SCALE,
-    val textScale: Float = DEFAULT_TEXT_SCALE,
-    val chatBackgroundPath: String? = null,
-    val selectedPluginThemeOwner: String? = null,
-    val selectedPluginThemeId: String? = null,
-    val selectedStartupAnimationOwner: String? = null,
-    val selectedStartupAnimationId: String? = null,
-) {
-    fun normalized(): AppearanceSettings = copy(
-        interfaceScale = normalizeInterfaceScale(interfaceScale),
-        textScale = normalizeTextScale(textScale),
-    )
-}
+    val densityScale: Float = DEFAULT_APPEARANCE_DENSITY_SCALE,
+)
 
 @Serializable
 enum class AppearanceThemeMode(val persistedValue: String) {
@@ -82,17 +74,3 @@ enum class AppearanceAccentColor(val persistedValue: String) {
             entries.firstOrNull { it.persistedValue == value } ?: SYSTEM
     }
 }
-
-fun normalizeInterfaceScale(value: Float): Float =
-    if (value.isFinite()) {
-        value.coerceIn(MIN_INTERFACE_SCALE, MAX_INTERFACE_SCALE)
-    } else {
-        DEFAULT_INTERFACE_SCALE
-    }
-
-fun normalizeTextScale(value: Float): Float =
-    if (value.isFinite()) {
-        value.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE)
-    } else {
-        DEFAULT_TEXT_SCALE
-    }

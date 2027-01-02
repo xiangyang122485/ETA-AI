@@ -27,11 +27,7 @@ internal data class ConversationEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /** 会话最近使用的本地 Model.id；null 表示跟随默认模型。 */
     @ColumnInfo(name = "model_id") val modelId: String? = null,
-    /** 绑定的角色库角色 id（`agents/<id>.md`）；null 表示普通会话。 */
-    @ColumnInfo(name = "role_id") val roleId: String? = null,
     @ColumnInfo(name = "is_pinned", defaultValue = "0") val isPinned: Boolean = false,
-    @ColumnInfo(name = "workflow_states_json", defaultValue = "{}") val workflowStatesJson: String = "{}",
-    @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     /** 所属项目 ID；null 表示独立历史对话。 */
     @ColumnInfo(name = "project_id") val projectId: String? = null,
 )
@@ -47,9 +43,7 @@ internal data class ConversationMetadata(
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     @ColumnInfo(name = "model_id") val modelId: String? = null,
-    @ColumnInfo(name = "role_id") val roleId: String? = null,
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
-    @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
 )
 
@@ -61,14 +55,12 @@ internal data class ConversationIndexRow(
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     @ColumnInfo(name = "model_id") val modelId: String?,
-    @ColumnInfo(name = "role_id") val roleId: String? = null,
     @ColumnInfo(name = "message_id") val messageId: String?,
     @ColumnInfo(name = "message_type") val messageType: String?,
     @ColumnInfo(name = "message_preview") val messagePreview: String?,
     @ColumnInfo(name = "tool_name") val toolName: String?,
     @ColumnInfo(name = "has_roleplay") val hasRoleplay: Boolean,
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
-    @ColumnInfo(name = "workflow_id") val workflowId: String? = null,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
 )
 
@@ -187,4 +179,5 @@ internal data class ConversationMessageEntity(
     @ColumnInfo(name = "result_summary") val resultSummary: String? = null,
     @ColumnInfo(name = "image_count") val imageCount: Int = 0,
     @ColumnInfo(name = "tools_json") val toolsJson: String = "[]",
+    @ColumnInfo(name = "sources_json", defaultValue = "'[]'") val sourcesJson: String = "[]",
 )

@@ -20,7 +20,6 @@ internal class AgentRunController {
     private val lock = ReentrantLock()
     private val pauseCondition = lock.newCondition()
     private val steeringMessages = ArrayDeque<String>()
-    private val steeringObservers = CopyOnWriteArraySet<(String) -> Unit>()
     private var acceptingSteering = true
     @Volatile
     private var paused = false
@@ -43,8 +42,6 @@ internal class AgentRunController {
 
     /**
      * 将补充指令排入下一个 turn。steering 不取消当前模型请求或工具批次。
-     * 观察者在指令被接收后立刻通知——它描述的是"用户中途介入"这个事实，
-     * 不依赖模型之后是否还有回合来消费它。
      */
     fun steer(text: String): Boolean {
         val prompt = text.trim()
@@ -53,14 +50,7 @@ internal class AgentRunController {
             if (cancelled || !acceptingSteering) return false
             steeringMessages.addLast(prompt)
         }
-        steeringObservers.forEach { observer -> runCatching { observer(prompt) } }
         return true
-    }
-
-    /** 补充指令的接收回调；只在 [steer] 真正接收入队时触发。 */
-    fun observeSteering(observer: (String) -> Unit): ResourceBinding {
-        steeringObservers += observer
-        return ResourceBinding { steeringObservers.remove(observer) }
     }
 
     /** 默认逐条消费，避免后来的补充指令越过前一条的模型回合。 */

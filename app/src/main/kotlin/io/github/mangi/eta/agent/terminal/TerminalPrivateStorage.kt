@@ -9,18 +9,6 @@ internal object TerminalPrivateStorage {
     fun prootEnvironment(filesDir: File, distribution: LinuxDistribution): File =
         directory(filesDir, "proot/${distribution.wireName}")
 
-    fun pluginRootfs(filesDir: File, ownerId: String, rootfsKey: String, backend: LinuxExecutionBackend): File =
-        io.github.mangi.eta.plugin.PluginStoragePaths.terminalRootfs(
-            filesDir,
-            ownerId,
-            rootfsKey,
-            if (backend == LinuxExecutionBackend.PROOT) {
-                io.github.mangi.eta.plugin.TerminalRootfsBackend.PROOT
-            } else {
-                io.github.mangi.eta.plugin.TerminalRootfsBackend.CHROOT
-            },
-        )
-
     private fun directory(filesDir: File, relative: String): File {
         val independent = File(filesDir, "terminal-user/$relative")
         val legacy = File(filesDir, "terminal/$relative")
@@ -28,8 +16,6 @@ internal object TerminalPrivateStorage {
         return if (!independent.exists() && legacy.exists()) legacy else independent
     }
 
-    fun isProotPath(path: String?): Boolean = path?.let { value ->
-        val normalized = value.replace('\\', '/')
-        "/terminal-user/proot/" in normalized || "/terminal/proot/" in normalized
-    } == true
+    fun isProotPath(path: String?): Boolean =
+        path?.let { "/terminal-user/proot/" in it || "/terminal/proot/" in it } == true
 }

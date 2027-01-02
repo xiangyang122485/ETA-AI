@@ -1,7 +1,6 @@
 package io.github.mangi.eta.core
 
 import android.util.Log
-import io.github.mangi.eta.BuildConfig
 
 internal interface AgentLogger {
     /**
@@ -20,24 +19,15 @@ internal object AndroidAgentLogger : AgentLogger {
     private val logThrottle = LogThrottle()
 
     override fun debug(message: () -> String) {
-        // Release 一律不执行、不落盘、不打 logcat；调试包同时写进诊断文件，方便整段导出。
-        if (!BuildConfig.DEBUG) return
-        val text = message()
-        DiagnosticFileLog.append(text, level = "D")
-        // JVM 单测里 android.util.Log 没有实现，忽略即可，不影响真机日志。
-        runCatching { Log.d(ModuleConfig.TAG, text) }
+        Log.d(ModuleConfig.TAG, message())
     }
 
-    /** info/warn/error 额外落一份到诊断文件；debug 只在调试包里落盘并写 logcat。 */
     override fun info(message: String) {
-        DiagnosticFileLog.append(message, level = "I")
-        // JVM 单测里 android.util.Log 没有实现，忽略即可，不影响真机日志。
-        runCatching { Log.i(ModuleConfig.TAG, message) }
+        Log.i(ModuleConfig.TAG, message)
     }
 
     override fun warn(message: String) {
-        DiagnosticFileLog.append(message, level = "W")
-        runCatching { Log.w(ModuleConfig.TAG, message) }
+        Log.w(ModuleConfig.TAG, message)
     }
 
     fun warnThrottled(
@@ -51,11 +41,10 @@ internal object AndroidAgentLogger : AgentLogger {
     }
 
     override fun error(message: String, throwable: Throwable?) {
-        DiagnosticFileLog.append(message, throwable, "E")
         if (throwable == null) {
-            runCatching { Log.e(ModuleConfig.TAG, message) }
+            Log.e(ModuleConfig.TAG, message)
         } else {
-            runCatching { Log.e(ModuleConfig.TAG, message, throwable) }
+            Log.e(ModuleConfig.TAG, message, throwable)
         }
     }
 

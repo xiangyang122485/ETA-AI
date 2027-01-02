@@ -116,8 +116,6 @@ internal object ScheduledTaskScheduleCalculator {
                 val parsed = parseCron(schedule.cronExpression) ?: return null
                 findNextCronOccurrence(parsed, afterMs, zone, quietHours)
             }
-            // 事件任务没有排期点，由系统广播直接认领执行。
-            ScheduledTaskTriggerKind.EVENT -> null
         }
     }
 
@@ -185,21 +183,6 @@ internal object ScheduledTaskScheduleCalculator {
                             R.string.scheduled_error_cron_no_future_run,
                             "该 Cron 表达式在未来 4 年内没有可触发的时间",
                         )
-                    else -> null
-                }
-            }
-            ScheduledTaskTriggerKind.EVENT -> {
-                val key = schedule.eventKey.trim()
-                when {
-                    key !in ScheduledTaskEvents.all -> AppStrings.get(
-                        R.string.scheduled_error_event_required,
-                        "请设置事件触发条件",
-                    )
-                    key == ScheduledTaskEvents.NOTIFICATION_POSTED &&
-                        schedule.eventPackage.trim().isEmpty() -> AppStrings.get(
-                        R.string.scheduled_error_event_package_required,
-                        "请填写通知来源应用包名",
-                    )
                     else -> null
                 }
             }
@@ -326,40 +309,6 @@ internal object ScheduledTaskScheduleCalculator {
                 }
                 AppStrings.get(R.string.scheduled_schedule_cron, "Cron · %1\$s", expr)
             }
-            ScheduledTaskTriggerKind.EVENT -> describeEvent(schedule)
-        }
-    }
-
-    private fun describeEvent(schedule: ScheduledTaskSchedule): String {
-        val key = schedule.eventKey.trim()
-        return when (key) {
-            ScheduledTaskEvents.POWER_CONNECTED ->
-                AppStrings.get(R.string.scheduled_tasks_kind_event_power_connected, "插入充电时")
-            ScheduledTaskEvents.POWER_DISCONNECTED ->
-                AppStrings.get(R.string.scheduled_tasks_kind_event_power_disconnected, "拔出充电时")
-            ScheduledTaskEvents.BATTERY_LOW ->
-                AppStrings.get(R.string.scheduled_tasks_kind_event_battery_low, "电量低时")
-            ScheduledTaskEvents.BOOT_COMPLETED ->
-                AppStrings.get(R.string.scheduled_tasks_kind_event_boot_completed, "设备重启后")
-            ScheduledTaskEvents.NOTIFICATION_POSTED -> {
-                val packageName = schedule.eventPackage.trim()
-                val keyword = schedule.eventKeyword.trim()
-                if (keyword.isEmpty()) {
-                    AppStrings.get(
-                        R.string.scheduled_tasks_kind_event_notification,
-                        "收到 %1\$s 的通知时",
-                        packageName,
-                    )
-                } else {
-                    AppStrings.get(
-                        R.string.scheduled_tasks_kind_event_notification_keyword,
-                        "收到 %1\$s 含“%2\$s”的通知时",
-                        packageName,
-                        keyword,
-                    )
-                }
-            }
-            else -> AppStrings.get(R.string.scheduled_schedule_event, "事件触发")
         }
     }
 

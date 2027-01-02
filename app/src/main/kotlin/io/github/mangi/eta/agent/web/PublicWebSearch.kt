@@ -25,12 +25,6 @@ internal data class SearchPage(
     val scope: String = "first_page",
     val limitReasons: List<String> = emptyList(),
     val skippedResults: Int = 0,
-    /** 本轮实际尝试过的引擎，按顺序；全失败时模型据此解释。 */
-    val enginesTried: List<String> = emptyList(),
-    /** 主引擎失败后由谁补上的。 */
-    val fallbackFrom: String? = null,
-    /** 回退原因：插件搜索失败时记录错误码与简短原因。 */
-    val fallbackReason: String? = null,
 )
 
 internal class WebSearchException(val code: String, message: String) : IllegalArgumentException(message)

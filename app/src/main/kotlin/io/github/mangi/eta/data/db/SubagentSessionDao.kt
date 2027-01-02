@@ -17,12 +17,6 @@ internal interface SubagentSessionDao : ChunkedTextDao {
     @Query("SELECT subagent_id FROM subagent_sessions WHERE session_scope_key = :sessionScopeKey")
     suspend fun listSubagentIds(sessionScopeKey: String): List<String>
 
-    @Query("SELECT * FROM subagent_sessions WHERE session_scope_key = :sessionScopeKey AND agent_id = :agentId LIMIT 1")
-    suspend fun findRowByAgentId(sessionScopeKey: String, agentId: String): SubagentSessionEntity?
-
-    @Query("UPDATE subagent_sessions SET agent_id = :agentId, updated_at = :updatedAt WHERE session_scope_key = :sessionScopeKey AND subagent_id = :subagentId")
-    suspend fun updateAgentId(sessionScopeKey: String, subagentId: String, agentId: String?, updatedAt: Long)
-
     @Query(
         "SELECT subagent_id, description, readonly_mode, forked_context, status, stop_reason, total_tool_steps, updated_at " +
             "FROM subagent_sessions " +
@@ -70,10 +64,6 @@ internal interface SubagentSessionDao : ChunkedTextDao {
     @Transaction
     suspend fun findSession(sessionScopeKey: String, subagentId: String): SubagentSessionEntity? =
         findRow(sessionScopeKey, subagentId)?.let { restoreSession(it) }
-
-    @Transaction
-    suspend fun findSessionByAgentId(sessionScopeKey: String, agentId: String): SubagentSessionEntity? =
-        findRowByAgentId(sessionScopeKey, agentId)?.let { restoreSession(it) }
 
     suspend fun restoreSession(row: SubagentSessionEntity): SubagentSessionEntity = row.copy(
         transcriptJson = restoreText(

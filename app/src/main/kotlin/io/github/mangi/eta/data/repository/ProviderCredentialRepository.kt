@@ -7,7 +7,6 @@ import io.github.mangi.eta.agent.auth.LiveProviderOAuthClient
 import io.github.mangi.eta.agent.auth.ProviderAccountSummary
 import io.github.mangi.eta.agent.auth.ProviderAuthException
 import io.github.mangi.eta.agent.auth.ProviderCredentialSessions
-import io.github.mangi.eta.agent.auth.ProviderCredential
 import io.github.mangi.eta.agent.auth.ProviderCredentialBinding
 import io.github.mangi.eta.agent.auth.ProviderLoginPrompt
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -42,10 +41,6 @@ internal object ProviderCredentialRepository {
         sessions().disconnect(providerId, authMode, controller)
 
     fun forget(providerId: String) = sessions().forget(providerId)
-
-    fun exportCredential(providerId: String): ProviderCredential? = sessions().peek(providerId)
-
-    fun restore(providerId: String, credential: ProviderCredential) = sessions().restore(providerId, credential)
 
     private fun sessions(): ProviderCredentialSessions = sessions
         ?: throw ProviderAuthException(

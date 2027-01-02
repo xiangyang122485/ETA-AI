@@ -1,8 +1,10 @@
 package io.github.mangi.eta.agent.context
 
-import io.github.mangi.eta.core.DeviceLocalTime
 import java.math.BigDecimal
+import java.time.DateTimeException
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 import org.json.JSONObject
 
 internal class PersonalContextArgumentException(message: String) : IllegalArgumentException(message) {
@@ -31,6 +33,7 @@ internal data class PersonalContextRequest(
         const val MAX_LIMIT = 30
         const val MAX_OFFSET = 10_000
 
+        private val timePattern = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$")
         private val idPattern = Regex("^[0-9]{1,19}$")
 
         fun parse(arguments: JSONObject): PersonalContextRequest {
@@ -68,12 +71,13 @@ internal data class PersonalContextRequest(
         }
 
         private fun parseTime(arguments: JSONObject, name: String): Instant? {
-            val value = optionalString(arguments, name, "$name 必须是时间文本，认「${DeviceLocalTime.EXAMPLE}」这种写法或带时区偏移的 ISO 8601")
-                ?: return null
-            // 认本家写法：模型在结果里看到的时间列就是这个样子（空格分隔、偏移跟在后面），
-            // 只认带 T 的 ISO 等于把它照抄回来的合法输入判成非法参数。
-            return DeviceLocalTime.parse(value)
-                ?: invalid("时间参数认「${DeviceLocalTime.EXAMPLE}」这种写法，也认带时区偏移的 ISO 8601")
+            val value = optionalString(arguments, name, "时间参数必须是带时区偏移的 ISO 8601 文本") ?: return null
+            if (!timePattern.matches(value)) invalid("时间参数必须包含 ISO 8601 日期、时间及 Z 或时区偏移")
+            return try {
+                OffsetDateTime.parse(value, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant()
+            } catch (_: DateTimeException) {
+                invalid("时间参数不是有效的日期或时区偏移")
+            }
         }
 
         private fun optionalInteger(arguments: JSONObject, name: String, default: Int, minimum: Int, maximum: Int): Int {

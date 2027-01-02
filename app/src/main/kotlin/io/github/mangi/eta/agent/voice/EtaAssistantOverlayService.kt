@@ -1,12 +1,7 @@
 package io.github.mangi.eta.agent.voice
 
 import io.github.mangi.eta.data.model.TtsProvider
-import io.github.mangi.eta.data.model.SpeechBroadcastType
 import io.github.mangi.eta.data.model.SpeechSettings
-import io.github.mangi.eta.data.model.broadcastActive
-import io.github.mangi.eta.agent.voice.tts.applyBroadcastOverrides
-import io.github.mangi.eta.agent.voice.tts.broadcastBody
-import io.github.mangi.eta.agent.voice.tts.supportsLiveBroadcast
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.components.openSpeechSettings
 import io.github.mangi.eta.ui.components.SpeechPlaybackErrors
@@ -174,8 +169,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     private val inputText = TextFieldState()
     private var inputFocusRequestKey by mutableIntStateOf(-1)
     private var uiState by mutableStateOf(EtaVoiceUiState())
-    private var liveBroadcastRunId: String? = null
-    private var liveBroadcastHandledRunId: String? = null
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val savedStateRegistry: SavedStateRegistry
@@ -220,10 +213,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            // 通知栏「停止」必须走和点 X 同一条出口：只停麦克风的话，全屏浮窗还盖在页面上、
-            // 服务继续持有唤醒截图，而 speechState 仍停在聆听态。dismissAndStop() 里
-            // cancelCurrentRun() 已经把 playback.stop() 与 speechInput.cancel() 都做齐了。
-            AssistantSpeechForeground.ACTION_STOP -> dismissAndStop()
+            AssistantSpeechForeground.ACTION_STOP -> { speechInput.cancel(); playback.stop() }
             ACTION_SHOW -> showEntry(intent.getStringExtra(EXTRA_SCREEN_CONTEXT_ID))
             ACTION_HANDOFF_READY -> finishHandoff()
             else -> Unit
@@ -384,6 +374,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 .collectAsStateWithLifecycle(initialValue = AppearanceSettings())
             AgentAppTheme(
                 appearance = appearance,
+                applyDensityScale = false,
             ) {
                 // ColorOS 在 Overlay 窗口切换期间可能短暂使用软件画布；RuntimeShader
                 // 无法在该画布绘制，因此浮窗统一使用 Miuix 的圆角回退路径。
@@ -436,7 +427,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                         onSuggestionClick = ::submitPrompt,
                         onSubmit = ::submitInput,
                         onStop = ::stopCurrentRun,
-                        onDismissSpeechFeedback = ::cancelSpeech,
                         onClose = ::dismissAndStop,
                         canOpenConversation = activeRunId == null &&
                             uiState.messages.any { message ->
@@ -574,7 +564,7 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     runId = runId,
                     prompt = normalized,
                     assistantScreenContext = screen.text,
-                    config = config.copy(supportsSearchSuggestions = true),
+                    config = config,
                     images = runImages,
                     history = priorHistory,
                     modelSessionId = sessionConversationKey,
@@ -592,8 +582,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             val shouldStopAfterResult = withContext(Dispatchers.Main.immediate) {
                 if (activeRunId != runId) return@withContext false
                 flushPendingDelta(runId)
-                val liveHandled = liveBroadcastHandledRunId == runId
-                endLiveBroadcast()
                 activeRunId = null
                 runJob = null
                 if (result.contextSnapshot != null) {
@@ -614,15 +602,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                     )
                 }
                 if (!hiddenForForegroundOperation && windowView?.isShown == true && result.ok &&
-                    !liveHandled && getSystemService(PowerManager::class.java).isInteractive) {
-                    speechConfig?.takeIf { it.broadcastActive(SpeechBroadcastType.REPLY) }?.let { config ->
-                        val messageId = uiState.messages.filterIsInstance<AgentMessageUi>().lastOrNull()?.id ?: runId
-                        playback.speak(
-                            messageId,
-                            config.broadcastBody(SpeechBroadcastType.REPLY, result.content),
-                            settings = config.applyBroadcastOverrides(SpeechBroadcastType.REPLY),
-                        )
-                    }
+                    getSystemService(PowerManager::class.java).isInteractive &&
+                    speechConfig?.autoSpeak == true && speechConfig.tts != TtsProvider.NONE) {
+                    val messageId = uiState.messages.filterIsInstance<AgentMessageUi>().lastOrNull()?.id ?: runId
+                    playback.speak(messageId, result.content, settings = speechConfig)
                 }
                 if (!hiddenForForegroundOperation) {
                     updateSoftInput(visible = false)
@@ -670,7 +653,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
                 if (event.kind == AgentEvent.AssistantBlockKind.TOOL_CALL || event.delta.isEmpty()) return@launch
                 eventCoalescer.append(runId, event)?.let { ready ->
                     uiState = projectRuntimeEvent(runId, ready, uiState)
-                    updateLiveBroadcast(runId)
                 }
                 if (deltaFlushJob?.isActive != true) {
                     deltaFlushJob = scope.launch(Dispatchers.Main.immediate) {
@@ -692,34 +674,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         eventCoalescer.flush(runId)?.let { event ->
             uiState = projectRuntimeEvent(runId, event, uiState)
         }
-        updateLiveBroadcast(runId)
-    }
-
-    /** 随生成播报：只读已完成的段落；本轮结束后不再整段补读。 */
-    private fun updateLiveBroadcast(runId: String) {
-        val config = speechSettings
-        val liveReady = config != null &&
-            config.broadcastActive(SpeechBroadcastType.INCREMENTAL) &&
-            config.applyBroadcastOverrides(SpeechBroadcastType.INCREMENTAL).supportsLiveBroadcast()
-        if (!liveReady) {
-            endLiveBroadcast()
-            return
-        }
-        val message = uiState.messages.lastOrNull { it is AgentMessageUi && it.isStreaming } as? AgentMessageUi
-            ?: return
-        if (liveBroadcastRunId != runId) {
-            endLiveBroadcast()
-            liveBroadcastRunId = runId
-            liveBroadcastHandledRunId = runId
-            playback.beginLive(message.id, config.applyBroadcastOverrides(SpeechBroadcastType.INCREMENTAL))
-        }
-        playback.feedLive(message.content)
-    }
-
-    private fun endLiveBroadcast() {
-        if (liveBroadcastRunId == null) return
-        liveBroadcastRunId = null
-        playback.endLive()
     }
 
     private fun projectRuntimeEvent(
@@ -781,7 +735,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
         val runId = activeRunId
         if (runId != null) {
             flushPendingDelta(runId)
-            endLiveBroadcast()
             activeRunId = null
             requestRuntimeCancellation(runId)
             runJob?.cancel()
@@ -806,7 +759,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     private fun cancelCurrentRun() {
         playback.stop()
-        endLiveBroadcast()
         speechInput.cancel()
         speechState = EtaSpeechState()
         val runId = activeRunId ?: return
@@ -893,13 +845,6 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
             false
         }
         if (!removed) {
-            // removeView 抛异常时窗口可能已经脱离、也可能还在。按真实状态收引用：
-            // 还在就不许清（清了再没人关得掉它），已经不在了必须清（否则下一次 showWindow 以为窗口仍挂着）。
-            if (!view.isAttachedToWindow) {
-                windowView = null
-                windowParams = null
-                windowManager = null
-            }
             finishWindowDetach(success = false)
             return
         }

@@ -86,23 +86,17 @@ internal object AgentConsolidatedTools {
             "permission_limit" to setOf("app"),
             "switch_target" to setOf("switch"),
             "limit" to setOf("top_memory", "top_storage"),
-            "offset" to setOf("top_memory", "top_storage"),
             "namespace" to setOf("setting"),
             "key" to setOf("setting"),
             "user_id" to setOf("app", "setting"),
             "query" to setOf("logcat"),
             "max_lines" to setOf("logcat"),
             "scan_lines" to setOf("logcat"),
-            "offset_lines" to setOf("logcat"),
             "pid" to setOf("logcat"),
-            "uid" to setOf("logcat"),
             "tag" to setOf("logcat"),
             "level" to setOf("logcat"),
             "buffer" to setOf("logcat"),
             "since" to setOf("logcat"),
-            "exclude_tags" to setOf("logcat"),
-            "exclude_pids" to setOf("logcat"),
-            "stats" to setOf("logcat"),
         ),
     )
 
@@ -216,7 +210,7 @@ internal object AgentConsolidatedTools {
             "start_time" to setOf("search"),
             "end_time" to setOf("search"),
             "limit" to setOf("search"),
-            "offset" to setOf("search", "read"),
+            "offset" to setOf("search"),
             "sort" to setOf("search"),
             "current_only" to setOf("search"),
         ),
@@ -265,26 +259,19 @@ internal object AgentConsolidatedTools {
             "max_age_hours" to setOf("notification_history"),
             "match" to setOf("media", "files"),
             "start_time" to setOf(
-                "messages", "contacts", "call_history", "audio", "recordings", "downloads",
-                "coloros_recordings", "media", "files", "system_memories", "bills", "todos",
-                "calendar_todos", "memory_collections", "daily_events", "flights", "hotels", "trains",
+                "media", "files", "system_memories", "bills", "todos", "calendar_todos",
+                "memory_collections", "daily_events", "flights", "hotels", "trains",
             ),
             "end_time" to setOf(
-                "messages", "contacts", "call_history", "audio", "recordings", "downloads",
-                "coloros_recordings", "media", "files", "system_memories", "bills", "todos",
-                "calendar_todos", "memory_collections", "daily_events", "flights", "hotels", "trains",
+                "media", "files", "system_memories", "bills", "todos", "calendar_todos",
+                "memory_collections", "daily_events", "flights", "hotels", "trains",
             ),
             "offset" to setOf(
-                "notification_history", "active_notifications", "messages", "contacts", "call_history",
-                "media", "audio", "recordings", "files", "downloads", "clipboard_history",
-                "qq_chat_images", "wechat_chat_images", "coloros_recordings", "recording_summaries",
-                "system_memories", "saved_places", "personal_orders", "bills", "todos",
-                "calendar_todos", "memory_collections", "daily_events", "flights", "hotels", "trains",
+                "media", "files", "system_memories", "bills", "todos", "calendar_todos",
+                "memory_collections", "daily_events", "flights", "hotels", "trains",
             ),
             "sort" to setOf(
-                "messages", "contacts", "call_history", "audio", "recordings", "downloads",
-                "coloros_recordings", "recording_summaries", "media", "files",
-                "system_memories", "personal_orders", "bills", "todos", "calendar_todos",
+                "media", "files", "system_memories", "bills", "todos", "calendar_todos",
                 "memory_collections", "daily_events", "flights", "hotels", "trains",
             ),
         ),
@@ -303,7 +290,6 @@ internal object AgentConsolidatedTools {
         propertyMembers = mapOf(
             "max_age_hours" to setOf("app_usage", "recent_apps"),
             "limit" to setOf("app_usage", "recent_apps"),
-            "offset" to setOf("app_usage", "recent_apps"),
             "package_name" to setOf("recent_apps"),
             "days" to setOf("health"),
         ),
@@ -320,7 +306,6 @@ internal object AgentConsolidatedTools {
             "max_age_minutes" to setOf("sms_code"),
             "ssid" to setOf("wifi"),
             "limit" to setOf("wifi"),
-            "offset" to setOf("sms_code", "wifi"),
         ),
     )
 
@@ -355,12 +340,6 @@ internal object AgentConsolidatedTools {
 
     fun parentOf(legacyName: String): Spec? =
         parentByLegacyName[PersonalSearchTools.canonical(legacyName)]
-
-    fun selectorFor(legacyName: String): String? {
-        val canonical = PersonalSearchTools.canonical(legacyName)
-        val spec = parentByLegacyName[canonical] ?: return null
-        return spec.members.firstOrNull { it.legacyName == canonical }?.selector
-    }
 
     fun legacyToolNamesFor(name: String): Set<String> =
         specsByName[name]?.legacyNames ?: emptySet()

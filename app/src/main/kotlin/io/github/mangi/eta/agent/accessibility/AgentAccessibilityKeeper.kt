@@ -3,19 +3,27 @@ package io.github.mangi.eta.agent.accessibility
 import android.content.Context
 import android.os.SystemClock
 import io.github.mangi.eta.EtaApp
-import io.github.mangi.eta.agent.adb.AdbAccess
 import io.github.mangi.eta.core.AndroidAgentLogger
 
 /**
  * 在 GUI 工具执行前确认 Eta 无障碍服务已经真实连接。
  *
- * 补绑有两条路：adb 身份在时直接写回 `enabled_accessibility_services`（不打扰用户，已验证）；
- * 没有 adb 时才回到 system_server 保护后端。两条都不可用就 fail closed，不带病执行 GUI 操作。
+ * 持久保护、Secure Settings 写入与断连重绑均由 system_server 后端负责。这里不申请
+ * Root，也不直接改系统设置；保护关闭或后端不可用时 fail closed。
  */
 object AgentAccessibilityKeeper {
     internal fun ensureEnabledForGuiOperation(context: Context): AccessibilityEnableResult {
         val startedAt = SystemClock.elapsedRealtime()
-        val result = ensureForGuiOperation(context)
+        val result = ensureAvailable(
+            serviceAvailable = AgentAccessibilityService::isAvailable,
+            protectionEnabled = { AccessibilityProtectionClient.isEnabled(context) },
+            requestRecovery = {
+                AccessibilityProtectionClient.requestRecoveryBlocking(context) ==
+                    AccessibilityProtectionClient.ControlStatus.APPLIED
+            },
+            awaitServiceBinding = ::awaitServiceBinding,
+            protectionAvailable = { EtaApp.serviceInstance != null },
+        )
         val elapsedMs = SystemClock.elapsedRealtime() - startedAt
         if (result.available) {
             AndroidAgentLogger.info(
@@ -31,31 +39,6 @@ object AgentAccessibilityKeeper {
             )
         }
         return result
-    }
-
-    private fun ensureForGuiOperation(context: Context): AccessibilityEnableResult {
-        if (AgentAccessibilityService.isAvailable()) {
-            return AccessibilityEnableResult.available(recoveryRequested = false)
-        }
-        // adb 身份能把本包服务直接写回启用列表：系统侧保护后端不在时，这是不打扰用户的唯一补绑通道。
-        if (AdbAccess.isConnected) {
-            val bound = AccessibilityAdbBinding.ensureBound(context)
-            val rebound = bound is AccessibilityAdbBinding.Result.Bound ||
-                bound is AccessibilityAdbBinding.Result.AlreadyEnabled
-            if (rebound && AgentAccessibilityService.isAvailable()) {
-                return AccessibilityEnableResult.available(recoveryRequested = true)
-            }
-        }
-        return ensureAvailable(
-            serviceAvailable = AgentAccessibilityService::isAvailable,
-            protectionEnabled = { AccessibilityProtectionClient.isEnabled(context) },
-            requestRecovery = {
-                AccessibilityProtectionClient.requestRecoveryBlocking(context) ==
-                    AccessibilityProtectionClient.ControlStatus.APPLIED
-            },
-            awaitServiceBinding = ::awaitServiceBinding,
-            protectionAvailable = { EtaApp.serviceInstance != null },
-        )
     }
 
     internal fun ensureAvailable(

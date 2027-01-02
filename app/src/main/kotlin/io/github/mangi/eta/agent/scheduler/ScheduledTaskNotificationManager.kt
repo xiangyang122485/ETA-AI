@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.voice.ReadAloudPlaybackService
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -63,21 +62,15 @@ internal object ScheduledTaskNotificationManager {
             context.getString(R.string.scheduled_notification_completed_fallback)
         }
         val contentIntent = buildOpenRunIntent(context, task.id, run.archiveConversationKey)
-        val title = task.name.ifBlank { context.getString(R.string.route_scheduled_tasks) }
-        val builder = Notification.Builder(context, CHANNEL_RESULTS)
+        val notification = Notification.Builder(context, CHANNEL_RESULTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
-            .setContentTitle(title)
+            .setContentTitle(task.name.ifBlank { context.getString(R.string.route_scheduled_tasks) })
             .setContentText(cleanSummary)
             .setStyle(Notification.BigTextStyle().bigText(cleanSummary.take(600)))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-        ReadAloudPlaybackService.readAction(
-            context,
-            ("read:${task.id}").hashCode() and 0x7FFFFFFF,
-            "$title。$cleanSummary",
-        )?.let(builder::addAction)
-        val notification = builder.build()
+            .build()
 
         return runCatching {
             manager.notify(notificationIdFor(task.id, run.id), notification)
@@ -107,7 +100,7 @@ internal object ScheduledTaskNotificationManager {
             context.getString(R.string.scheduled_notification_failed_fallback)
         }
         val contentIntent = buildOpenTaskDetailIntent(context, task.id)
-        val builder = Notification.Builder(context, CHANNEL_ALERTS)
+        val notification = Notification.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
             .setContentTitle(title)
@@ -115,12 +108,7 @@ internal object ScheduledTaskNotificationManager {
             .setStyle(Notification.BigTextStyle().bigText(body.take(400)))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-        ReadAloudPlaybackService.readAction(
-            context,
-            ("read-alert:${task.id}").hashCode() and 0x7FFFFFFF,
-            "$title。$body",
-        )?.let(builder::addAction)
-        val notification = builder.build()
+            .build()
 
         return runCatching {
             manager.notify(alertNotificationIdFor(task.id), notification)
@@ -152,11 +140,10 @@ internal object ScheduledTaskNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val detailIntent = buildOpenTaskDetailIntent(context, task.id)
-        val title = context.getString(R.string.scheduled_notification_gui_ready_title, task.name)
-        val builder = Notification.Builder(context, CHANNEL_ALERTS)
+        val notification = Notification.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
-            .setContentTitle(title)
+            .setContentTitle(context.getString(R.string.scheduled_notification_gui_ready_title, task.name))
             .setContentText(reason)
             .setStyle(Notification.BigTextStyle().bigText(reason))
             .setContentIntent(detailIntent)
@@ -168,12 +155,7 @@ internal object ScheduledTaskNotificationManager {
                 ).build()
             )
             .setAutoCancel(true)
-        ReadAloudPlaybackService.readAction(
-            context,
-            ("read-gui:${task.id}").hashCode() and 0x7FFFFFFF,
-            "$title。$reason",
-        )?.let(builder::addAction)
-        val notification = builder.build()
+            .build()
 
         return runCatching {
             manager.notify(alertNotificationIdFor(task.id), notification)

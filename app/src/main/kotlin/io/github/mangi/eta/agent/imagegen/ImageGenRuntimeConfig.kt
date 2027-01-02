@@ -177,7 +177,6 @@ internal data class ImageGenModelCapability(
 internal data class ImageGenRuntimeConfig(
     val enabled: Boolean,
     val backend: ImageGenBackend,
-    val providerId: String = "",
     val model: String,
     val baseUrl: String,
     val apiKey: String,
@@ -198,7 +197,7 @@ internal data class ImageGenRuntimeConfig(
         get() = capability.clampResolution(defaultResolution)
 
     val isReady: Boolean
-        get() = providerId.isNotBlank() || (enabled && apiKey.isNotBlank() && model.isNotBlank() && baseUrl.isNotBlank())
+        get() = enabled && apiKey.isNotBlank() && model.isNotBlank() && baseUrl.isNotBlank()
 
     override fun toString(): String =
         "ImageGenRuntimeConfig(enabled=$enabled, backend=${backend.wireValue}, model=$model, ready=$isReady)"

@@ -19,9 +19,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal interface PhoneProviderAccess {
     val callerPackage: String
 
-    /** 只有 app_process 的外部引用需要 `userId@authority`；应用自己的 ContentResolver 认不出这个形状。 */
-    val userQualifiedAuthority: Boolean get() = true
-
     fun query(
         uri: Uri,
         columns: Array<String>,
@@ -46,7 +43,6 @@ internal class AppPhoneProviderAccess(
     private val resolver: ContentResolver,
     override val callerPackage: String,
 ) : PhoneProviderAccess {
-    override val userQualifiedAuthority: Boolean = false
     override fun query(
         uri: Uri,
         columns: Array<String>,
@@ -68,18 +64,8 @@ internal class AppPhoneProviderAccess(
 }
 
 /** app_process 不注册 App 的 ApplicationThread，必须持有显式的外部 Provider 引用。 */
-internal class RootPhoneProviderAccess(
-    private val userId: Int,
-    /**
-     * AttributionSource 的包名必须真的属于发起调用的 UID，否则 provider 当成伪造直接拒。
-     *
-     * 2026-10-27 实测：本机 adb（uid 2000）下写死 `root` 时 media/contacts/sms/call_log 全部
-     * `PHONE_ACCESS_DENIED`，而同一条 `content query`（包名 com.android.shell）能读到真实行；
-     * 日历不校验包名，所以只有它是通的。su 那条路保留原来的名字。
-     */
-    override val callerPackage: String = "root",
-) : PhoneProviderAccess {
-    override val userQualifiedAuthority: Boolean = true
+internal class RootPhoneProviderAccess(private val userId: Int) : PhoneProviderAccess {
+    override val callerPackage = "root"
     private val attribution =
         AttributionSource.Builder(Process.myUid()).setPackageName(callerPackage).build()
     private val manager =
@@ -114,14 +100,10 @@ internal class RootPhoneProviderAccess(
         }
 
         fun operation(name: String, vararg args: Any?): Any? {
-            val candidates =
-                providerType.methods.filter { it.name == name && it.parameterCount == args.size }
             val method =
-                candidates.singleOrNull()
-                    ?: PhoneOperation.error(
-                        "PHONE_PROTOCOL_UNSUPPORTED",
-                        protocolMismatchHint(name, args.size, candidates),
-                    )
+                providerType.methods.singleOrNull {
+                    it.name == name && it.parameterCount == args.size
+                } ?: PhoneOperation.error("PHONE_PROTOCOL_UNSUPPORTED", "当前系统的原生接口协议不兼容")
             return invoke(method, provider, *args)
         }
 
@@ -227,24 +209,3 @@ internal class RootPhoneProviderAccess(
             throw failure.targetException
         }
 }
-
-/**
- * 把"按名字＋参数个数找方法"这件事的两种失败分开说。
- *
- * 一句"当前系统的原生接口协议不兼容"同时盖住了"这一档压根没有 `query/6` 这个入口"和
- * "有好几个 `query/6`，选不出唯一一个"——后者的真因是**重载歧义**，跟着前一句话去找
- * 缺失的 AIDL 会白跑一趟（§九十一：同一条通道别处用精确签名 `getMethod` 摸，这里用名字＋元数）。
- * 这里只改报错文本，**不改匹配语义**：没在真机验过"宽容匹配挑中的是不是同一重载"之前，
- * 把一个可测的失败换成一个不可测的行为漂移是更贵的。
- */
-internal fun protocolMismatchHint(
-    name: String,
-    arity: Int,
-    candidates: List<java.lang.reflect.Method>,
-): String =
-    when (candidates.size) {
-        0 -> "当前系统的原生接口协议不兼容（没有 $name/$arity 这个入口）"
-        1 -> error("protocolMismatchHint 只在选不出唯一方法时调用，单一候选不该走到这里")
-        else -> "当前系统的原生接口协议不兼容（$name/$arity 有 ${candidates.size} 个重载，选不出唯一一个）"
-    }
-

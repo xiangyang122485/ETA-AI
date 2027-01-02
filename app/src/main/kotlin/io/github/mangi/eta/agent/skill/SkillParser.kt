@@ -135,20 +135,6 @@ internal object SkillParser {
     }
 
     /**
-     * 解析 YAML 里常见的列表标量：`[a, b]`、逗号分隔，或缩进块里每行 `- a`。
-     * 只处理纯字符串项，够用于 `requires_apps` 这类包名清单。
-     */
-    fun parseListScalar(raw: String?): List<String> {
-        val value = raw?.trim().orEmpty()
-        if (value.isBlank()) return emptyList()
-        return value.removePrefix("[").removeSuffix("]")
-            .split(',', '\n')
-            .map { it.trim().trim('"', '\'').removePrefix("-").trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-    }
-
-    /**
      * 从目录名和 frontmatter name 生成规范化的 skill id。
      */
     fun sanitizeSkillId(directoryName: String, frontmatterName: String?): String {

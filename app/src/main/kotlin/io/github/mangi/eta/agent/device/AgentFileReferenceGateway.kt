@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import io.github.mangi.eta.agent.adb.AdbAccess
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.hasUnsupportedControlCharacter
@@ -23,13 +22,11 @@ internal class AgentFileReferenceGateway(
     private val resolveDocumentPath: (Uri) -> String? = { null },
     private val importDocument: ((Uri) -> Resolution)? = null,
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
-    /** 校验一条 App 读不到的绝对路径要有人跑命令：本机先认 adb，su 只是保留的退路。 */
-    private val privilegedAvailable: () -> Boolean = { AdbAccess.isEnabled || rootAvailable() },
     private val executeRootCommand: (String) -> BoundedRootCommandExecutor.Result,
 ) {
     constructor(logger: AgentLogger) : this(
         executeRootCommand = { command ->
-            BoundedRootCommandExecutor(logger, channel = AdbPrivilegedCommandChannel).use { executor ->
+            BoundedRootCommandExecutor(logger).use { executor ->
                 executor.execute(
                     command = command,
                     timeoutMillis = VALIDATION_TIMEOUT_MS,
@@ -48,7 +45,7 @@ internal class AgentFileReferenceGateway(
         importDocument = { uri -> importDocumentUri(context.applicationContext, uri) },
         rootAvailable = rootAvailable,
         executeRootCommand = { command ->
-            BoundedRootCommandExecutor(logger, rootAvailable, AdbPrivilegedCommandChannel).use { executor ->
+            BoundedRootCommandExecutor(logger, rootAvailable).use { executor ->
                 executor.execute(
                     command = command,
                     timeoutMillis = VALIDATION_TIMEOUT_MS,
@@ -92,15 +89,15 @@ internal class AgentFileReferenceGateway(
             return Resolution.Failure(Error.InvalidPath)
         }
         val localResult = resolveAsApp(path, expectedKind)
-        if (localResult is Resolution.Success || !privilegedAvailable()) return localResult
+        if (localResult is Resolution.Success || !rootAvailable()) return localResult
         if (localResult is Resolution.Failure && localResult.error == Error.TypeMismatch) return localResult
         val result = executeRootCommand(validationCommand(path))
         if (!result.ok) {
             return Resolution.Failure(
                 when {
-                    result.errorCode in setOf("ROOT_UNAVAILABLE", "ROOT_REQUIRED", "ADB_IDENTITY_REQUIRED") ->
-                        Error.RootUnavailable
+                    result.errorCode in setOf("ROOT_UNAVAILABLE", "ROOT_REQUIRED") -> Error.RootUnavailable
                     result.timedOut -> Error.ValidationTimedOut
+                    result.exitCode == EXIT_ROOT_UNAVAILABLE -> Error.RootUnavailable
                     result.exitCode == EXIT_UNSUPPORTED_TYPE -> Error.UnsupportedFileType
                     result.exitCode == EXIT_PATH_NOT_FOUND -> Error.PathNotFound
                     else -> Error.RootUnavailable
@@ -329,9 +326,8 @@ internal class AgentFileReferenceGateway(
 
         private fun validationCommand(path: String): String {
             val quotedPath = shellQuote(path)
-            // 不再自检 uid=0：这条命令现在跑在 adb（uid 2000）或保留的 su 通道上，
-            // 通道本身已经决定了身份；再卡 root 只会让 adb 下每个绝对路径都报"root 不可用"。
             return buildString {
+                append("[ \"\$(id -u)\" = 0 ] || exit ").append(EXIT_ROOT_UNAVAILABLE).append("; ")
                 append("eta_path=\$(readlink -f ").append(quotedPath).append(" 2>/dev/null) || exit ")
                 append(EXIT_PATH_NOT_FOUND).append("; ")
                 append("[ -n \"\$eta_path\" ] || exit ").append(EXIT_PATH_NOT_FOUND).append("; ")
@@ -346,6 +342,7 @@ internal class AgentFileReferenceGateway(
 
         private const val KIND_FILE = "file"
         private const val KIND_DIRECTORY = "directory"
+        private const val EXIT_ROOT_UNAVAILABLE = 20
         private const val EXIT_PATH_NOT_FOUND = 21
         private const val EXIT_UNSUPPORTED_TYPE = 23
         private const val VALIDATION_TIMEOUT_MS = 5_000L

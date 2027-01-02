@@ -3,9 +3,9 @@ package io.github.mangi.eta.data.provider
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.GeminiProviderSetting
-import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
@@ -13,30 +13,31 @@ import io.github.mangi.eta.data.model.ProviderSourceTypes
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object BuiltinProviders {
-    const val DEFAULT_SYSTEM_PROMPT =
+    /** 留空时完全使用内置 Agent 系统提示词，避免与 `<identity>`、`<style>` 重复或冲突。 */
+    const val DEFAULT_SYSTEM_PROMPT = ""
+
+    /** 历史上预填进内置服务商的默认系统提示词，升级时自动清空，保留用户自行编写的内容。 */
+    val LEGACY_DEFAULT_SYSTEM_PROMPTS = listOf(
+        "你是运行在 Android 设备上的手机 Agent。回答要简洁、直接，并保留必要的操作上下文。",
         "你是 Eta，运行在 Android 设备上的 AI 助手。你可以回答问题、与用户交流，也可以通过当前可用的工具了解设备情况并执行操作。" +
-            "回答使用用户的语言，简洁、直接、自然。"
+            "回答使用用户的语言，简洁、直接、自然。",
+    )
 
     const val OPENAI_ID = "builtin-openai"
     const val ANTHROPIC_ID = "builtin-anthropic"
-    const val BAILIAN_ID = "builtin-dashscope"
+    const val GEMINI_ID = "builtin-gemini"
+    const val XAI_ID = "builtin-xai"
     const val DEEPSEEK_ID = "builtin-deepseek"
+    const val BAILIAN_ID = "builtin-dashscope"
     const val VOLCENGINE_ID = "builtin-volcengine"
     const val ZHIPU_ID = "builtin-zhipu"
     const val HUNYUAN_ID = "builtin-hunyuan"
     const val KIMI_ID = "builtin-kimi"
-    const val MIMO_ID = "builtin-mimo"
     const val MINIMAX_ID = "builtin-minimax"
+    const val MIMO_ID = "builtin-mimo"
     const val STEPFUN_ID = "builtin-stepfun"
-    const val SILICONFLOW_ID = "builtin-siliconflow"
     const val OPENROUTER_ID = "builtin-openrouter"
-    const val MODELSCOPE_ID = "builtin-modelscope"
-    const val XAI_ID = "builtin-xai"
-    const val GEMINI_ID = "builtin-gemini"
-    const val KILO_ID = "builtin-kilo"
-    const val POLLINATIONS_ID = "builtin-pollinations"
-    const val DSH_SIDECAR_ID = "builtin-dsh-sidecar"
-    const val DSH_SIDECAR_BASE_URL = "sidecar://dsh-llm"
+    const val SILICONFLOW_ID = "builtin-siliconflow"
 
     val PROVIDERS: List<ProviderSetting> = listOf(
         OpenAiCompatibleProviderSetting(
@@ -58,22 +59,39 @@ internal object BuiltinProviders {
             sortOrder = 1,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
+        GeminiProviderSetting(
+            id = GEMINI_ID,
+            name = "Gemini",
+            isBuiltIn = true,
+            sortOrder = 2,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
+        ),
+        OpenAiCompatibleProviderSetting(
+            id = XAI_ID,
+            name = "xAI",
+            baseUrl = "https://api.x.ai/v1",
+            sourceType = ProviderSourceTypes.XAI,
+            isBuiltIn = true,
+            sortOrder = 3,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
+            endpointMode = OpenAiEndpointMode.RESPONSES,
+        ),
+        AnthropicProviderSetting(
+            id = DEEPSEEK_ID,
+            name = "DeepSeek",
+            baseUrl = "https://api.deepseek.com/anthropic",
+            sourceType = ProviderSourceTypes.DEEPSEEK,
+            isBuiltIn = true,
+            sortOrder = 4,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
+        ),
         OpenAiCompatibleProviderSetting(
             id = BAILIAN_ID,
             name = "阿里百炼",
             baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
             sourceType = ProviderSourceTypes.BAILIAN,
             isBuiltIn = true,
-            sortOrder = 2,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT,
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = DEEPSEEK_ID,
-            name = "DeepSeek",
-            baseUrl = "https://api.deepseek.com",
-            sourceType = ProviderSourceTypes.DEEPSEEK,
-            isBuiltIn = true,
-            sortOrder = 3,
+            sortOrder = 5,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
         OpenAiCompatibleProviderSetting(
@@ -82,7 +100,7 @@ internal object BuiltinProviders {
             baseUrl = "https://ark.cn-beijing.volces.com/api/v3",
             sourceType = ProviderSourceTypes.VOLCENGINE,
             isBuiltIn = true,
-            sortOrder = 15,
+            sortOrder = 6,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
             endpointMode = OpenAiEndpointMode.RESPONSES,
         ),
@@ -92,7 +110,7 @@ internal object BuiltinProviders {
             baseUrl = "https://open.bigmodel.cn/api/v1",
             sourceType = ProviderSourceTypes.ZHIPU,
             isBuiltIn = true,
-            sortOrder = 16,
+            sortOrder = 7,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
             endpointMode = OpenAiEndpointMode.RESPONSES,
         ),
@@ -102,17 +120,26 @@ internal object BuiltinProviders {
             baseUrl = "https://tokenhub.tencentmaas.com/v1",
             sourceType = ProviderSourceTypes.HUNYUAN,
             isBuiltIn = true,
-            sortOrder = 17,
+            sortOrder = 8,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
             endpointMode = OpenAiEndpointMode.RESPONSES,
         ),
-        OpenAiCompatibleProviderSetting(
+        AnthropicProviderSetting(
             id = KIMI_ID,
             name = "Kimi",
-            baseUrl = "https://api.moonshot.cn/v1",
+            baseUrl = "https://api.moonshot.cn/anthropic",
             sourceType = ProviderSourceTypes.MOONSHOT,
             isBuiltIn = true,
-            sortOrder = 4,
+            sortOrder = 9,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
+        ),
+        AnthropicProviderSetting(
+            id = MINIMAX_ID,
+            name = "MiniMax",
+            baseUrl = "https://api.minimaxi.com/anthropic",
+            sourceType = ProviderSourceTypes.MINIMAX,
+            isBuiltIn = true,
+            sortOrder = 10,
             systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
         OpenAiCompatibleProviderSetting(
@@ -121,17 +148,8 @@ internal object BuiltinProviders {
             baseUrl = "https://api.xiaomimimo.com/v1",
             sourceType = ProviderSourceTypes.MIMO,
             isBuiltIn = true,
-            sortOrder = 5,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = MINIMAX_ID,
-            name = "MiniMax",
-            baseUrl = "https://api.minimaxi.com/v1",
-            sourceType = ProviderSourceTypes.MINIMAX,
-            isBuiltIn = true,
-            sortOrder = 6,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
+            sortOrder = 11,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
         OpenAiCompatibleProviderSetting(
             id = STEPFUN_ID,
@@ -139,17 +157,8 @@ internal object BuiltinProviders {
             baseUrl = "https://api.stepfun.com/v1",
             sourceType = ProviderSourceTypes.STEPFUN,
             isBuiltIn = true,
-            sortOrder = 7,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = SILICONFLOW_ID,
-            name = "硅基流动",
-            baseUrl = "https://api.siliconflow.cn/v1",
-            sourceType = ProviderSourceTypes.SILICONFLOW,
-            isBuiltIn = true,
-            sortOrder = 8,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
+            sortOrder = 12,
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
         OpenAiCompatibleProviderSetting(
             id = OPENROUTER_ID,
@@ -157,60 +166,17 @@ internal object BuiltinProviders {
             baseUrl = "https://openrouter.ai/api/v1",
             sourceType = ProviderSourceTypes.OPENROUTER,
             isBuiltIn = true,
-            sortOrder = 9,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = XAI_ID,
-            name = "xAI",
-            baseUrl = "https://api.x.ai/v1",
-            sourceType = ProviderSourceTypes.XAI,
-            isBuiltIn = true,
-            sortOrder = 10,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT,
-        ),
-        GeminiProviderSetting(
-            id = GEMINI_ID,
-            name = "Gemini",
-            isBuiltIn = true,
-            sortOrder = 11,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT,
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = MODELSCOPE_ID,
-            name = "魔搭 ModelScope",
-            baseUrl = "https://api-inference.modelscope.cn/v1",
-            sourceType = ProviderSourceTypes.MODELSCOPE,
-            isBuiltIn = true,
-            sortOrder = 12,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = KILO_ID,
-            name = "Kilo 免费模型",
-            baseUrl = "https://ai-gateway.kilo.ai/api/v1",
-            sourceType = ProviderSourceTypes.KILO,
-            isBuiltIn = true,
             sortOrder = 13,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
         OpenAiCompatibleProviderSetting(
-            id = POLLINATIONS_ID,
-            name = "Pollinations 免费模型",
-            baseUrl = "https://text.pollinations.ai/openai",
-            sourceType = ProviderSourceTypes.POLLINATIONS,
+            id = SILICONFLOW_ID,
+            name = "硅基流动",
+            baseUrl = "https://api.siliconflow.cn/v1",
+            sourceType = ProviderSourceTypes.SILICONFLOW,
             isBuiltIn = true,
             sortOrder = 14,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
-        ),
-        OpenAiCompatibleProviderSetting(
-            id = DSH_SIDECAR_ID,
-            name = "DSH 插件模型",
-            baseUrl = DSH_SIDECAR_BASE_URL,
-            sourceType = ProviderSourceTypes.DSH_SIDECAR,
-            isBuiltIn = true,
-            sortOrder = 18,
-            systemPrompt = DEFAULT_SYSTEM_PROMPT
+            systemPrompt = DEFAULT_SYSTEM_PROMPT,
         ),
     )
 
@@ -257,15 +223,6 @@ internal object BuiltinProviders {
         SILICONFLOW_ID to mapOf(
             ApiProtocol.ANTHROPIC_MESSAGES to "https://api.siliconflow.cn",
             ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api.siliconflow.cn/v1",
-        ),
-        MODELSCOPE_ID to mapOf(
-            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://api-inference.modelscope.cn/v1",
-        ),
-        KILO_ID to mapOf(
-            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://ai-gateway.kilo.ai/api/v1",
-        ),
-        POLLINATIONS_ID to mapOf(
-            ApiProtocol.OPENAI_CHAT_COMPLETIONS to "https://text.pollinations.ai/openai",
         ),
     )
 

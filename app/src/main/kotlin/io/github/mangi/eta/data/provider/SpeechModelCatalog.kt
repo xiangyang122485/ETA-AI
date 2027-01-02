@@ -421,11 +421,6 @@ internal object SpeechModelCatalog {
             supportsModelSelection = true,
             supportsOpenAiLanguage = true,
         )
-        AsrProvider.SYSTEM_NATIVE, AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE, AsrProvider.GROQ,
-        AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> AsrCapabilities(
-            streaming = false,
-            supportsModelSelection = false,
-        )
     }
 
     fun normalizeGeminiModelId(value: String): String {
@@ -486,9 +481,6 @@ internal object SpeechModelCatalog {
                 val id = settings.openaiAsr.model.trim()
                 ResolvedAsrModel(settings.asr, presets.firstOrNull { it.id == id }, id, null, capabilities)
             }
-            AsrProvider.SYSTEM_NATIVE, AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE, AsrProvider.GROQ,
-            AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL ->
-                ResolvedAsrModel(settings.asr, null, "", null, capabilities)
         }
     }
 
@@ -636,16 +628,6 @@ internal object SpeechModelCatalog {
                     ),
                 )
             }
-            TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA,
-            TtsProvider.EDGE, TtsProvider.LOCAL_MODEL -> ResolvedTtsModel(
-                provider = settings.tts,
-                preset = null,
-                modelId = "",
-                streamModelId = null,
-                subModelId = null,
-                voiceGroup = "",
-                capabilities = TtsCapabilities(supportsModelSelection = false, supportsSessionStream = false),
-            )
         }
     }
 
@@ -668,8 +650,6 @@ internal object SpeechModelCatalog {
             AsrProvider.MIMO -> settings.copy(mimoAsr = settings.mimoAsr.copy(model = trimmed))
             AsrProvider.DEEPSEEK -> settings
             AsrProvider.OPENAI_COMPATIBLE -> settings.copy(openaiAsr = settings.openaiAsr.copy(model = trimmed))
-            AsrProvider.SYSTEM_NATIVE, AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE, AsrProvider.GROQ,
-            AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> settings
         }
     }
 
@@ -712,8 +692,6 @@ internal object SpeechModelCatalog {
             TtsProvider.MINIMAX -> settings.copy(minimaxTts = settings.minimaxTts.copy(model = trimmed))
             TtsProvider.MIMO -> settings.copy(mimoTts = settings.mimoTts.copy(model = trimmed))
             TtsProvider.OPENAI_COMPATIBLE -> settings.copy(openaiTts = settings.openaiTts.copy(model = trimmed))
-            TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA,
-            TtsProvider.EDGE, TtsProvider.LOCAL_MODEL -> settings
         }
         val after = resolveTts(updated)
         if (before.voiceGroup == after.voiceGroup) return updated
@@ -738,10 +716,6 @@ internal object SpeechModelCatalog {
         TtsProvider.MIMO -> settings.mimoTts.voice
         TtsProvider.DEEPSEEK -> settings.deepseekTts.voice
         TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.voice
-        TtsProvider.SYSTEM -> settings.systemTts.voice
-        TtsProvider.EDGE -> settings.edgeTts.voice.apiId
-        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-            settings.localSpeech.ttsVoice
     }
 
     fun withVoice(settings: SpeechSettings, provider: TtsProvider, voice: String): SpeechSettings = when (provider) {
@@ -753,15 +727,6 @@ internal object SpeechModelCatalog {
         TtsProvider.MIMO -> settings.copy(mimoTts = settings.mimoTts.copy(voice = voice))
         TtsProvider.DEEPSEEK -> settings.copy(deepseekTts = settings.deepseekTts.copy(voice = voice))
         TtsProvider.OPENAI_COMPATIBLE -> settings.copy(openaiTts = settings.openaiTts.copy(voice = voice))
-        TtsProvider.SYSTEM -> settings.copy(systemTts = settings.systemTts.copy(voice = voice))
-        TtsProvider.EDGE -> settings.copy(
-            edgeTts = settings.edgeTts.copy(
-                voice = io.github.mangi.eta.data.model.EdgeVoice.entries.firstOrNull { it.apiId == voice }
-                    ?: io.github.mangi.eta.data.model.EdgeVoice.XIAOXIAO,
-            ),
-        )
-        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-            settings.copy(localSpeech = settings.localSpeech.copy(ttsVoice = voice))
     }
 
     private fun inferDoubaoVoiceGroup(resourceId: String): String = when {

@@ -77,12 +77,6 @@ internal class ScheduledTaskSystemReceiver : BroadcastReceiver() {
                         context = appContext,
                     )
                 }
-                if (action == Intent.ACTION_BOOT_COMPLETED) {
-                    // 事件任务没有排期点，只能靠开机广播重新唤醒一次。
-                    runCatching {
-                        ScheduledTaskRunner.onEventFired(appContext, ScheduledTaskEvents.BOOT_COMPLETED)
-                    }
-                }
             } catch (failure: Throwable) {
                 AndroidAgentLogger.warn("Scheduled system reconcile failed: type=${failure.safeLogType()}")
             } finally {

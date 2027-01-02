@@ -25,9 +25,6 @@ internal interface ChunkedTextDao {
     @Query("DELETE FROM agent_text_chunks WHERE owner_table = :table AND owner_id = :owner AND field = :field")
     suspend fun deleteTextChunks(table: String, owner: String, field: String)
 
-    @Query("DELETE FROM agent_text_chunks WHERE owner_table = :table AND owner_id = :owner")
-    suspend fun deleteAllTextChunks(table: String, owner: String)
-
     @Query("SELECT * FROM agent_text_chunks WHERE owner_table = :table AND owner_id = :owner AND field = :field ORDER BY chunk_index LIMIT :limit OFFSET :offset")
     suspend fun textChunks(table: String, owner: String, field: String, limit: Int, offset: Int): List<AgentTextChunkEntity>
 
@@ -50,60 +47,25 @@ internal interface ChunkedTextDao {
     }
 
     suspend fun restoreText(table: String, owner: String, field: String, stored: String): String {
-        val reference = parseReference(stored) ?: return stored
-        val result = StringBuilder(reference.length)
+        if (!stored.startsWith(REFERENCE_PREFIX)) return stored
+        val parts = stored.removePrefix(REFERENCE_PREFIX).split(':')
+        check(parts.size == 2) { "Invalid history payload reference" }
+        val count = parts[0].toInt()
+        val length = parts[1].toInt()
+        check(count > 0 && length > 0) { "Invalid history payload size" }
+        val result = StringBuilder()
         var offset = 0
-        while (offset < reference.count) {
-            val page = textChunks(table, owner, field, minOf(32, reference.count - offset), offset)
+        while (offset < count) {
+            val page = textChunks(table, owner, field, minOf(32, count - offset), offset)
             check(page.isNotEmpty()) { "History payload chunk missing" }
             page.forEach { chunk ->
                 check(chunk.chunkIndex == offset++) { "History payload chunk out of order" }
                 result.append(chunk.content)
             }
         }
-        check(result.length == reference.length) { "History payload length mismatch" }
+        check(result.length == length) { "History payload length mismatch" }
         return result.toString()
     }
-
-    /**
-     * 逐块喂给调用方，避免导出大文本时先把整段内容拼成 String（17 MB 级别会翻倍占内存）。
-     * 非分块值按原样回调一次。
-     */
-    suspend fun streamText(
-        table: String,
-        owner: String,
-        field: String,
-        stored: String,
-        action: suspend (String) -> Unit,
-    ) {
-        val reference = parseReference(stored)
-        if (reference == null) {
-            action(stored)
-            return
-        }
-        var offset = 0
-        while (offset < reference.count) {
-            val page = textChunks(table, owner, field, minOf(32, reference.count - offset), offset)
-            check(page.isNotEmpty()) { "History payload chunk missing" }
-            for (chunk in page) {
-                check(chunk.chunkIndex == offset++) { "History payload chunk out of order" }
-                action(chunk.content)
-            }
-        }
-        check(offset == reference.count) { "History payload length mismatch" }
-    }
-
-    fun parseReference(stored: String): ChunkTextReference? {
-        if (!stored.startsWith(REFERENCE_PREFIX)) return null
-        val parts = stored.removePrefix(REFERENCE_PREFIX).split(':')
-        check(parts.size == 2) { "Invalid history payload reference" }
-        val count = parts[0].toInt()
-        val length = parts[1].toInt()
-        check(count > 0 && length > 0) { "Invalid history payload size" }
-        return ChunkTextReference(count, length)
-    }
-
-    data class ChunkTextReference(val count: Int, val length: Int)
 
     companion object {
         private const val CHUNK_CHARS = 16_384

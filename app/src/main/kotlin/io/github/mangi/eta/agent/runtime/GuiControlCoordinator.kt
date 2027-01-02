@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.runtime
 
-import io.github.mangi.eta.core.DiagnosticFileLog
 import java.util.ArrayDeque
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -100,7 +99,6 @@ internal class GuiControlCoordinator {
 
         fun <T> withAction(block: (generation: Long) -> T): T {
             controller.throwIfCancelled()
-            val requestedAt = System.nanoTime()
             val queued = lock.withLock {
                 checkOpen()
                 if (owner !== this && !waiting.contains(this)) {
@@ -136,14 +134,6 @@ internal class GuiControlCoordinator {
                 }
                 activeActions++
                 generation
-            }
-            val waitedMs = (System.nanoTime() - requestedAt) / 1_000_000L
-            if (waitedMs >= GUI_ACQUIRE_LOG_MS) {
-                DiagnosticFileLog.append(
-                    "Agent gui control action=acquire run_id=$runId waited_ms=$waitedMs " +
-                        "acquired=$acquired user_paused=$userPauseRequested",
-                    level = "I",
-                )
             }
             try {
                 if (acquired) notifyStatus(GuiControlStatus.Acquired)
@@ -208,10 +198,3 @@ internal class GuiControlCoordinator {
         internal fun notifyStatus(status: GuiControlStatus) = onStatusChanged(status)
     }
 }
-
-/**
- * 所有权交接平时是 0 毫秒，只有真排队过才值得落一行。
- *
- * 一行都写不出来时，"工具那 5 秒"就只能靠猜：可能是别的运行没撒手，也可能是用户按了暂停。
- */
-private const val GUI_ACQUIRE_LOG_MS = 100L

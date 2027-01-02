@@ -2,23 +2,18 @@ package io.github.mangi.eta.ui.screens.voice
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.res.stringResource
 import io.github.mangi.eta.R
-import io.github.mangi.eta.data.model.SpeechBroadcastType
 import io.github.mangi.eta.data.model.TtsProvider
-import io.github.mangi.eta.data.model.broadcastFor
-import io.github.mangi.eta.data.model.broadcastMaster
-import io.github.mangi.eta.data.model.migrateLegacyBroadcasts
-import io.github.mangi.eta.data.model.withBroadcastMaster
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import androidx.compose.runtime.getValue
 
 @Composable
 internal fun SpeechSettingsScreen(onBack: () -> Unit, onNavigate: (AppRoute) -> Unit) {
@@ -53,25 +48,15 @@ internal fun SpeechSettingsScreen(onBack: () -> Unit, onNavigate: (AppRoute) -> 
             Column {
                 SpeechGroupCard(title = stringResource(R.string.speech_group_assistant)) {
                     SwitchPreference(
-                        title = stringResource(R.string.speech_broadcast_master),
-                        summary = stringResource(R.string.speech_broadcast_master_summary),
-                        checked = current.broadcastMaster,
+                        title = stringResource(R.string.speech_auto_speak),
+                        summary = stringResource(R.string.speech_auto_speak_summary),
+                        checked = current.autoSpeak,
                         enabled = current.tts != TtsProvider.NONE,
                         onCheckedChange = { enabled ->
                             scope.launch {
-                                SpeechSettingsRepository.save(
-                                    current.migrateLegacyBroadcasts().withBroadcastMaster(enabled),
-                                )
+                                SpeechSettingsRepository.save(current.copy(autoSpeak = enabled))
                             }
                         },
-                    )
-                    ArrowPreference(
-                        title = stringResource(R.string.speech_broadcast_title),
-                        summary = stringResource(
-                            R.string.speech_broadcast_count,
-                            SpeechBroadcastType.entries.count { current.broadcastFor(it).enabled },
-                        ),
-                        onClick = { onNavigate(AppRoute.SpeechBroadcastTypes) },
                     )
                 }
                 SpeechNote(stringResource(R.string.speech_overview_note))

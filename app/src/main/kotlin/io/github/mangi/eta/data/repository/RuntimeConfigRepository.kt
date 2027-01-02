@@ -10,14 +10,13 @@ import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
-import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
-import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
-import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
+import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.model.runtimeProviderType
@@ -25,9 +24,9 @@ import io.github.mangi.eta.data.model.selectedOrFirstModel
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.mangi.eta.data.provider.effectiveBaseUrlFor
 import io.github.mangi.eta.data.provider.effectiveProtocolFor
-import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.libxposed.service.XposedService
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -46,9 +45,19 @@ internal object RuntimeConfigRepository {
 
     fun cachedSelectedModelId(): String? = SettingsDataStore.cachedSettingsOrNull()?.selectedModelId
 
-    fun subagentSettingsFlow() = SettingsDataStore.subagentSettingsFlow()
+    fun startupConversationModeFlow() = SettingsDataStore.startupConversationModeFlow()
 
-    suspend fun subagentSettings(): SubagentSettings = SettingsDataStore.subagentSettings()
+    fun cachedStartupConversationMode(): StartupConversationMode? =
+        SettingsDataStore.cachedSettingsOrNull()?.startupConversationMode
+
+    suspend fun startupConversationMode(): StartupConversationMode =
+        SettingsDataStore.settings().startupConversationMode
+
+    suspend fun setStartupConversationMode(mode: StartupConversationMode) {
+        SettingsDataStore.setStartupConversationMode(mode)
+    }
+
+    fun subagentSettingsFlow() = SettingsDataStore.subagentSettingsFlow()
 
     suspend fun setSubagentSettings(settings: SubagentSettings) {
         SettingsDataStore.setSubagentSettings(settings)
@@ -89,17 +98,13 @@ internal object RuntimeConfigRepository {
     internal fun applyAssistantOverlaySettings(
         base: AgentModelClient.ModelConfig,
         settings: AssistantOverlaySettings,
-        defaultThinkingEnabled: Boolean = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED),
+        defaultReasoningEffort: ReasoningEffort = Prefs.defaultReasoningEffort(),
     ): AgentModelClient.ModelConfig {
-        val explicitEffort = settings.resolvedReasoningEffort
+        val requestedEffort = settings.resolvedReasoningEffort ?: defaultReasoningEffort
         val capabilities = base.reasoningCapabilities
         val effort = when {
-            explicitEffort != null -> when {
-                capabilities != null -> capabilities.normalize(explicitEffort)
-                explicitEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
-                else -> base.effectiveReasoningEffort
-            }
-            !defaultThinkingEnabled -> capabilities?.normalize(ReasoningEffort.OFF) ?: ReasoningEffort.OFF
+            capabilities != null -> capabilities.normalize(requestedEffort)
+            requestedEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
             else -> base.effectiveReasoningEffort
         }
         return base.copy(
@@ -164,35 +169,48 @@ internal object RuntimeConfigRepository {
             subagentTools = false,
             hostedWebSearchEnabled = false,
             autoCompactionEnabled = false,
-            supportsSearchSuggestions = false,
             thinkingEnabled = effort.enablesReasoning,
             reasoningEffort = effort,
         )
     }
 
     /**
-     * 解析 Subagent 实际运行所用的模型配置。
+     * 解析 Subagent 实际运行所用的模型配置与运行护栏。
      *
-     * 指定了独立子模型且该模型仍处于启用状态时优先使用子模型，否则平滑回退到主模型；
-     * 工具开关继承父请求，并强制关闭 `subagentTools` 防止递归派发。
+     * - `forked = true` 时强制复用 [primaryConfig]，确保继承的父会话历史前缀缓存与思考签名一致；
+     * - `forked = false` 时若配置了工作模型（[SubagentSettings.modelId]）则路由至该模型，未配置或不可用时回退至主模型；
+     * - 工具能力开关继承父请求，子分身的递归与写边界由执行器层拦截，保持系统提示与工具 Schema 前缀稳定。
      */
+    suspend fun subagentSettings(): SubagentSettings = SettingsDataStore.subagentSettings()
+
     suspend fun subagentRuntimeConfig(
         primaryConfig: AgentModelClient.ModelConfig,
         forked: Boolean = false,
     ): AgentModelClient.ModelConfig {
-        // fork 子智能体沿用父会话当前模型与提示前缀，最大化复用服务端 KV Cache。
-        if (forked) return primaryConfig
         val settings = SettingsDataStore.subagentSettings()
-        val secondaryModelId = settings.modelId?.takeIf { it.isNotBlank() }
-        val resolvedSecondary = if (secondaryModelId != null) {
-            ProviderRepository.ensureBuiltInsMerged()
-            ProviderRepository.allProviders().enabledModel(secondaryModelId)
-        } else {
-            null
-        }
-        val base = resolvedSecondary?.let { (provider, model) ->
+        return resolveSubagentModelConfig(
+            primaryConfig = primaryConfig,
+            settings = settings,
+            forked = forked,
+            resolveModel = { targetModelId ->
+                ProviderRepository.ensureBuiltInsMerged()
+                ProviderRepository.allProviders().enabledModel(targetModelId)?.let { it.provider to it.model }
+            },
+        )
+    }
+
+    internal inline fun resolveSubagentModelConfig(
+        primaryConfig: AgentModelClient.ModelConfig,
+        settings: SubagentSettings,
+        forked: Boolean = false,
+        resolveModel: (String) -> Pair<ProviderSetting, Model>?,
+    ): AgentModelClient.ModelConfig {
+        if (forked) return primaryConfig
+        val chosenPair = settings.modelId?.takeIf { it.isNotBlank() }?.let(resolveModel)
+        val base = chosenPair?.let { (provider, model) ->
             buildRuntimeConfig(provider, model)
         } ?: primaryConfig
+
         val explicitEffort = settings.resolvedReasoningEffort
         val effort = when {
             explicitEffort != null -> {
@@ -203,22 +221,21 @@ internal object RuntimeConfigRepository {
                     else -> base.effectiveReasoningEffort
                 }
             }
-            resolvedSecondary != null -> base.effectiveReasoningEffort
+            chosenPair != null -> base.effectiveReasoningEffort
             else -> primaryConfig.effectiveReasoningEffort
         }
         return base.copy(
             // 保持与父请求相同的系统提示基线与能力目录开关，使同模型子分身共享完整请求前缀缓存。
-            systemPrompt = if (resolvedSecondary == null) primaryConfig.systemPrompt else base.systemPrompt,
+            systemPrompt = if (chosenPair == null) primaryConfig.systemPrompt else base.systemPrompt,
             terminalTools = primaryConfig.terminalTools,
             browserTools = primaryConfig.browserTools,
             deviceDirectTools = primaryConfig.deviceDirectTools,
             deviceSensitiveReadTools = primaryConfig.deviceSensitiveReadTools,
             deviceSensitiveActionTools = primaryConfig.deviceSensitiveActionTools,
-            subagentTools = false,
+            subagentTools = primaryConfig.subagentTools,
             thinkingEnabled = effort.enablesReasoning,
             reasoningEffort = effort,
             autoCompactionEnabled = primaryConfig.autoCompactionEnabled,
-            supportsSearchSuggestions = false,
         )
     }
 
@@ -305,9 +322,7 @@ internal object RuntimeConfigRepository {
         val systemPrompt = provider.systemPrompt.orEmpty().trim()
         val effectiveProtocol = provider.effectiveProtocolFor(model)
         val effectiveBaseUrl = provider.effectiveBaseUrlFor(model)
-        val profile = ProviderConnectionProfile.forAuthMode(provider.authMode)
         val sourceType = resolveSourceType(provider, effectiveProtocol, effectiveBaseUrl)
-        val endpointMode = profile?.endpointMode ?: effectiveProtocol.openAiEndpointMode
         val reasoningCapabilities = reasoningCapabilities(provider, model)
         return AgentModelClient.ModelConfig(
             providerId = provider.id,
@@ -344,7 +359,6 @@ internal object RuntimeConfigRepository {
             reasoningEffort = reasoningCapabilities?.let { ReasoningEffort.DEFAULT }
                 ?: ReasoningEffort.OFF,
             reasoningCapabilities = reasoningCapabilities,
-            fastMode = Prefs.isEnabled(Prefs.Keys.AGENT_FAST_MODE) && effectiveProtocol.isOpenAi,
             customHeaders = provider.customHeaders + model.customHeaders,
             customBody = provider.customBody + model.customBody,
         )
@@ -360,14 +374,10 @@ internal object RuntimeConfigRepository {
         }
         val effectiveBaseUrl = provider.effectiveBaseUrlFor(model)
         val sourceType = resolveSourceType(provider, effectiveProtocol, effectiveBaseUrl)
-        val inferOpenAiCatalog = sourceType == io.github.mangi.eta.data.model.ProviderSourceTypes.CUSTOM &&
+        val inferOpenAiCatalog = sourceType == ProviderSourceTypes.CUSTOM &&
             effectiveProtocol == ApiProtocol.OPENAI_RESPONSES
         return ReasoningCapabilityResolver.resolve(
-            sourceType = if (inferOpenAiCatalog) {
-                io.github.mangi.eta.data.model.ProviderSourceTypes.OPENAI
-            } else {
-                sourceType
-            },
+            sourceType = if (inferOpenAiCatalog) ProviderSourceTypes.OPENAI else sourceType,
             model = model,
             inferExactCatalogModel = inferOpenAiCatalog,
         )
@@ -386,12 +396,6 @@ internal object RuntimeConfigRepository {
             baseUrl = effectiveBaseUrl,
             providerType = effectiveProtocol.runtimeProviderType,
         )
-
-    private fun ProviderSetting.endpointMode(): String = when (this) {
-        is OpenAiCompatibleProviderSetting -> endpointMode
-        is CustomProviderSetting -> endpointMode
-        is AnthropicProviderSetting, is GeminiProviderSetting -> ""
-    }
 
     private fun writeRuntimeConfig(
         prefs: SharedPreferences,

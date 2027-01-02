@@ -56,6 +56,7 @@ import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -76,14 +77,15 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Computer
-import top.yukonga.miuix.kmp.icon.glass.Copy
-import top.yukonga.miuix.kmp.icon.glass.File
-import top.yukonga.miuix.kmp.icon.glass.More
-import top.yukonga.miuix.kmp.icon.glass.Refresh
-import top.yukonga.miuix.kmp.icon.glass.SecurityStatus
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.Key
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** MCP 设置页显示期间，由 MainActivity 丢弃无障碍服务注入的触摸（数据敏感标记只隐藏节点，拦不住坐标手势）。 */
@@ -304,7 +306,7 @@ internal fun McpServerHostScreen(
                     summary = urls.joinToString("\n"),
                     endActions = {
                         Icon(
-                            imageVector = MiuixIcons.Glass.Copy,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
                             contentDescription = null,
                             modifier = Modifier
                                 .align(Alignment.CenterVertically)
@@ -452,7 +454,7 @@ private fun TokenRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.More,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                     contentDescription = title,
                     modifier = Modifier
                         .size(20.dp)
@@ -470,7 +472,7 @@ private fun TokenRow(
             backdrop = overlayBackdrop,
             anchorContent = {
                 Icon(
-                    imageVector = MiuixIcons.Glass.More,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -480,7 +482,7 @@ private fun TokenRow(
             if (token != null) {
                 GlassPopupItem(
                     text = stringResource(R.string.mcp_host_copy_claude_code),
-                    icon = MiuixIcons.Glass.Computer,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Computer),
                     onClick = {
                         showMenu = false
                         onCopy(claudeCodeCommand(token))
@@ -488,7 +490,7 @@ private fun TokenRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.mcp_host_copy_json),
-                    icon = MiuixIcons.Glass.File,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Document),
                     onClick = {
                         showMenu = false
                         onCopy(jsonConfig(token))
@@ -496,7 +498,7 @@ private fun TokenRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.mcp_host_copy_token),
-                    icon = MiuixIcons.Glass.SecurityStatus,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Key),
                     onClick = {
                         showMenu = false
                         onCopy(token)
@@ -512,7 +514,7 @@ private fun TokenRow(
             }
             GlassPopupItem(
                 text = stringResource(R.string.mcp_host_token_regenerate),
-                icon = MiuixIcons.Glass.Refresh,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Refresh),
                 contentColor = MiuixTheme.colorScheme.error,
                 onClick = {
                     showMenu = false
@@ -551,5 +553,4 @@ internal fun tierSummary(tier: McpExposureTier): Int = when (tier) {
     McpExposureTier.SYSTEM_MODIFY -> R.string.mcp_tier_system_modify_summary
     McpExposureTier.TERMINAL -> R.string.mcp_tier_terminal_summary
     McpExposureTier.WEB -> R.string.mcp_tier_web_summary
-    McpExposureTier.MEDIA -> R.string.mcp_tier_media_summary
 }

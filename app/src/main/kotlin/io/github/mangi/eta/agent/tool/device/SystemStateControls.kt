@@ -30,10 +30,6 @@ internal class SystemStateControls(
                 "battery_saver" ->
                     context.getSystemService(PowerManager::class.java)?.isPowerSaveMode
                 "nfc" -> NfcAdapter.getDefaultAdapter(context)?.isEnabled
-                "wifi" -> settingBoolean("global", "wifi_on")
-                "bluetooth" -> settingBoolean("global", "bluetooth_on")
-                "mobile_data" -> settingBoolean("global", "mobile_data")
-                "night_light" -> settingBoolean("secure", "night_display_activated")
                 "auto_rotate" -> settingBoolean("system", Settings.System.ACCELEROMETER_ROTATION)
                 "auto_brightness" ->
                     settingBoolean("system", Settings.System.SCREEN_BRIGHTNESS_MODE)
@@ -136,13 +132,7 @@ internal class SystemStateControls(
                 "airplane_mode" ->
                     "cmd connectivity airplane-mode ${if (enabled) "enable" else "disable"}"
                 "location" -> "cmd location set-location-enabled $enabled --user $userId"
-                // Android 17 的 `cmd nfc` 在部分 ROM 上直接报 "No shell command implementation"；
-                // `svc nfc` 才是这套系统实际可用的入口，实测可开可关。
-                "nfc" -> "svc nfc ${if (enabled) "enable" else "disable"}"
-                "wifi" -> "svc wifi ${if (enabled) "enable" else "disable"}"
-                "bluetooth" -> "cmd bluetooth_manager ${if (enabled) "enable" else "disable"}"
-                "mobile_data" -> "svc data ${if (enabled) "enable" else "disable"}"
-                "night_light" -> "settings --user $userId put secure night_display_activated $value"
+                "nfc" -> "cmd nfc ${if (enabled) "enable-nfc" else "disable-nfc persist"}"
                 "battery_saver" -> "cmd power set-mode $value"
                 "auto_rotate" -> "settings --user $userId put system accelerometer_rotation $value"
                 "auto_brightness" ->

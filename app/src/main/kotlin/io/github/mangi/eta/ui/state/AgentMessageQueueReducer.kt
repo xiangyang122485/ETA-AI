@@ -135,20 +135,6 @@ internal object AgentMessageQueueReducer {
         )
     }
 
-    /** 把已提升为插话的消息退回普通排队，不再触发打断。 */
-    fun markQueued(
-        state: AgentChatUiState,
-        id: String,
-    ): AgentChatUiState {
-        val target = state.queuedMessages.firstOrNull { it.id == id } ?: return state
-        if (!target.immediateInterrupt) return state
-        return state.copy(
-            queuedMessages = state.queuedMessages.map {
-                if (it.id == id) it.copy(immediateInterrupt = false) else it
-            },
-        )
-    }
-
     fun clearInterruptFlags(state: AgentChatUiState): AgentChatUiState {
         if (state.queuedMessages.none { it.immediateInterrupt }) return state
         return state.copy(

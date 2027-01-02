@@ -22,7 +22,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * @param onConfirm 确认回调。
  * @param modifier 根修饰符。
  * @param cancelText 取消按钮文案。
- * @param showCancel 是否显示左侧取消按钮；单动作弹窗设为 false，避免出现两个相同按钮。
  * @param cancelEnabled 取消按钮是否可用。
  * @param confirmEnabled 确认按钮是否可用。
  * @param destructive 确认是否为破坏性操作（使用 error 配色）。
@@ -34,7 +33,6 @@ fun DialogActions(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
     cancelText: String? = null,
-    showCancel: Boolean = true,
     cancelEnabled: Boolean = true,
     confirmEnabled: Boolean = true,
     destructive: Boolean = false,
@@ -43,20 +41,18 @@ fun DialogActions(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (showCancel) {
-            GlassDialogButton(
-                onClick = onCancel,
-                enabled = cancelEnabled,
-                role = GlassDialogButtonRole.Normal,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = cancelText ?: stringResource(R.string.action_cancel),
-                    style = MiuixTheme.textStyles.button,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        GlassDialogButton(
+            onClick = onCancel,
+            enabled = cancelEnabled,
+            role = GlassDialogButtonRole.Normal,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = cancelText ?: stringResource(R.string.action_cancel),
+                style = MiuixTheme.textStyles.button,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         GlassDialogButton(
             onClick = onConfirm,

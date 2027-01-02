@@ -4,8 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import io.github.mangi.eta.core.Android17OtpDelay
-import io.github.mangi.eta.core.DeviceLocalTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -40,16 +38,7 @@ internal class NotificationHistoryRepository(context: Context) {
         }
     }
 
-    fun search(query: String, packageName: String, maxAgeHours: Int, limit: Int, offset: Int = 0): String {
-        if (offset < 0) {
-            return JSONObject()
-                .put("ok", false)
-                .put("tool", "search_notification_history")
-                .put("code", "INVALID_ARGUMENT")
-                .put("message", "offset 不能为负；从 0 开始，按上一页的 next_offset 往后翻")
-                .toString()
-        }
-        val pageSize = limit.coerceAtLeast(1)
+    fun search(query: String, packageName: String, maxAgeHours: Int, limit: Int): String {
         val clauses = mutableListOf("posted_at>=?")
         val args = mutableListOf((System.currentTimeMillis() - maxAgeHours * HOUR_MS).toString())
         if (packageName.isNotBlank()) {
@@ -70,7 +59,7 @@ internal class NotificationHistoryRepository(context: Context) {
             null,
             null,
             "posted_at DESC",
-            "${pageSize + 1} OFFSET $offset",
+            limit.toString(),
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 items.put(
@@ -79,33 +68,18 @@ internal class NotificationHistoryRepository(context: Context) {
                         .put("title", cursor.getString(1))
                         .put("text", cursor.getString(2))
                         .put("sub_text", cursor.getString(3))
-                        .put("posted_at", cursor.getLong(4))
-                        .also { DeviceLocalTime.attachMillis(it, "posted_at") },
+                        .put("posted_at", cursor.getLong(4)),
                 )
             }
         }
-        val hasMore = items.length() > pageSize
-        while (items.length() > pageSize) items.remove(items.length() - 1)
-        val payload =
-            JSONObject()
-                .put("ok", true)
-                .put("tool", "search_notification_history")
-                .put("items", items)
-                .put("count", items.length())
-                .put("offset", offset)
-                .put("has_more", hasMore)
-                .put("truncated", hasMore)
-                .put("retention_days", RETENTION_DAYS)
-                .also {
-                    if (hasMore) it.put("next_offset", offset + items.length())
-                    if (Android17OtpDelay.applies) it.put("notice", ANDROID17_OTP_NOTICE)
-                }
-        return payload.toString()
-    }
-
-    /** 每一轮 Agent 工具链新建本类，轮末要交回连接；SQLiteOpenHelper 在下次访问时自行重开。 */
-    fun close() {
-        database.close()
+        return JSONObject()
+            .put("ok", true)
+            .put("tool", "search_notification_history")
+            .put("items", items)
+            .put("count", items.length())
+            .put("retention_days", RETENTION_DAYS)
+            .put("truncated", items.length() == limit)
+            .toString()
     }
 
     private fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
@@ -137,19 +111,7 @@ internal class NotificationHistoryRepository(context: Context) {
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
     }
 
-    internal companion object {
-        /**
-         * Android 17 起系统对含动态密码的短信延迟约 3 小时才放行（官方行为变更，不分 targetSdk），
-         * 通知访问这条路上还可能被脱敏。读通知的工具必须把这句话带给模型，
-         * 否则"没搜到验证码"会被读成"没收到验证码"。
-         * 另一半同样重要：**非空不等于拿到最新一条**——被扣住的那条根本不在返回窗口里，
-         * 所以提示不许挂在"结果为空"上（§九十五(六) 的守卫 `theNoticeNeverDependsOnTheResultBeingEmpty` 钉住这一点）。
-         */
-        const val ANDROID17_OTP_NOTICE =
-            "Android 17 起系统会把含动态密码的短信延迟约 3 小时才允许应用读取，" +
-                "通知内容也可能被延迟或脱敏；没看到验证码，不等于没有收到，" +
-                "读到的也可能不是最新一条，请按每行带 _local 的时间字段判断新旧"
-
+    private companion object {
         const val DATABASE_NAME = "eta_notification_history.db"
         const val TABLE = "notification_history"
         const val MAX_RECORDS = 1_000

@@ -40,18 +40,3 @@ internal object AccessibilityIdentityFreshnessPolicy {
     ): Boolean =
         identityMatchCount == 1 && (hasUniqueId || !snapshotTruncated)
 }
-
-/**
- * 设置页那种没有文字的整行（LinearLayout 本身可点、文字在子 View 里）在界面里同样很常见：
- * 内容代次一变，语义身份就给不出"还是它"的证据，而这种行往往正是模型要点的那一行。
- *
- * 这一档用几何身份：同窗口、同包、同类、同框，且在整份未截断快照里只有一处。
- * 布局一动框就变、滚动一下框也变，代次变化但框原样时才是用户眼前那一个控件。
- */
-internal object AccessibilityGeometryFreshnessPolicy {
-    fun canRelocateByGeometry(
-        hasStrongIdentity: Boolean,
-        snapshotTruncated: Boolean,
-        geometryMatchCount: Int,
-    ): Boolean = !hasStrongIdentity && !snapshotTruncated && geometryMatchCount == 1
-}

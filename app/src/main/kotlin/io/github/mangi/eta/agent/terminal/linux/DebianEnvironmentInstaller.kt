@@ -410,16 +410,16 @@ internal class DebianEnvironmentInstaller(
             "xz-utils", "zip", "zstd", "fd-find",
         )
 
-        /** 官方源优先：2026-11-11 真机基线上同一时刻 tuna 返回 403、官方源可用；tuna 保留为回退。 */
+        /** 真机链路只保留一个国内镜像和官方源，避免慢镜像串行拖长安装。 */
         internal val APT_MIRRORS = listOf(
-            DebianAptMirror(
-                id = "official",
-                archiveBaseUrl = "https://deb.debian.org/debian",
-                securityBaseUrl = "https://security.debian.org/debian-security",
-            ),
             DebianAptMirror(
                 id = "tuna",
                 archiveBaseUrl = "https://mirrors.tuna.tsinghua.edu.cn/debian",
+                securityBaseUrl = "https://security.debian.org/debian-security",
+            ),
+            DebianAptMirror(
+                id = "official",
+                archiveBaseUrl = "https://deb.debian.org/debian",
                 securityBaseUrl = "https://security.debian.org/debian-security",
             ),
         )
@@ -449,36 +449,6 @@ internal class DebianEnvironmentInstaller(
             return """
                 set -u
                 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
-                # 每次调用留给用户与模型一份可读的记录；写日志失败一律不影响真实退出码。
-                eta_log_file=/var/log/eta-packages.tsv
-                eta_log_started=${'$'}(date +%s 2>/dev/null || echo 0)
-                eta_log_action=unknown
-                eta_log_packages=
-                eta_log_source=-
-                eta_log_write() {
-                  eta_log_status=${'$'}{1:-0}
-                  eta_log_now=${'$'}(date +%s 2>/dev/null || echo 0)
-                  eta_log_resolved=
-                  eta_log_size=0
-                  for eta_log_pkg in ${'$'}eta_log_packages; do
-                    eta_log_row=${'$'}(dpkg-query -W -f='${'$'}{Package}=${'$'}{Version}' "${'$'}eta_log_pkg" 2>/dev/null) || continue
-                    [ -n "${'$'}eta_log_row" ] || continue
-                    if [ -n "${'$'}eta_log_resolved" ]; then
-                      eta_log_resolved=${'$'}eta_log_resolved,${'$'}eta_log_row
-                    else
-                      eta_log_resolved=${'$'}eta_log_row
-                    fi
-                    eta_log_kb=${'$'}(dpkg-query -W -f='${'$'}{Installed-Size}' "${'$'}eta_log_pkg" 2>/dev/null)
-                    case "${'$'}eta_log_kb" in ''|*[!0-9]*) eta_log_kb=0 ;; esac
-                    eta_log_size=${'$'}((eta_log_size + eta_log_kb))
-                  done
-                  mkdir -p /var/log 2>/dev/null || true
-                  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${'$'}eta_log_now" apt "${'$'}eta_log_action" \
-                    "${'$'}eta_log_source" "${'$'}eta_log_status" "${'$'}((eta_log_now - eta_log_started))" \
-                    "${'$'}eta_log_packages" "${'$'}eta_log_resolved" "${'$'}eta_log_size" \
-                    >> "${'$'}eta_log_file" 2>/dev/null || true
-                  return 0
-                }
                 eta_apt() {
                   apt-get -o Acquire::Retries=2 -o Acquire::http::Pipeline-Depth=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::ForceIPv4=true "${'$'}@"
                 }
@@ -505,33 +475,15 @@ internal class DebianEnvironmentInstaller(
                   dpkg --configure -a && eta_apt_healthy
                 }
                 case "${'$'}{1:-}" in
-                  install) eta_action=install; shift ;;
-                  download) eta_action=download; shift ;;
-                  install-offline) eta_action=install_offline; shift ;;
+                  install) eta_action=install; shift; [ "${'$'}#" -gt 0 ] || exit 64 ;;
                   update) eta_action=update ;;
-                  *) echo 'usage: eta-apt install PACKAGE... | download PACKAGE... | install-offline PACKAGE... | update' >&2; exit 64 ;;
+                  *) echo 'usage: eta-apt install PACKAGE... | update' >&2; exit 64 ;;
                 esac
-                eta_log_action=${'$'}eta_action
-                if [ "${'$'}eta_action" != update ]; then eta_log_packages="${'$'}*"; fi
-                [ "${'$'}eta_action" = update ] || [ "${'$'}#" -gt 0 ] || exit 64
-                # 参数不合法时不算一次装包操作，先把校验走完再挂记录，免得历史里掺进用法报错。
-                trap 'eta_log_write "${'$'}?"' EXIT
-                if [ "${'$'}eta_action" = install_offline ]; then
-                  # 只用上一段已下载到 /var/cache/apt/archives 的包，不再取索引和归档。
-                  eta_apt --no-download install -y --no-install-recommends "${'$'}@" || exit ${'$'}?
-                  eta_apt_healthy || exit $APT_REPAIR_FAILED_EXIT_CODE
-                  exit 0
-                fi
                 for eta_apt_mirror in ${APT_MIRRORS.joinToString(" ") { it.id }}; do
                   eta_apt_write_sources "${'$'}eta_apt_mirror" || exit 65
-                  eta_log_source=${'$'}eta_apt_mirror
                   eta_apt --error-on=any update || continue
                   [ "${'$'}eta_action" != update ] || exit 0
                   eta_apt_repair || exit $APT_REPAIR_FAILED_EXIT_CODE
-                  if [ "${'$'}eta_action" = download ]; then
-                    eta_apt --download-only install -y --no-install-recommends "${'$'}@" && exit 0
-                    continue
-                  fi
                   if eta_apt install -y --no-install-recommends "${'$'}@"; then
                     eta_apt_healthy || exit $APT_REPAIR_FAILED_EXIT_CODE
                     exit 0

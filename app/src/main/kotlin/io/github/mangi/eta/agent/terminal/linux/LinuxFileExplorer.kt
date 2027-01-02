@@ -6,7 +6,6 @@ import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.runOneShotShell
 import io.github.mangi.eta.agent.terminal.shellQuote
-import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 
 /**
  * 面向用户的 Linux rootfs 只读文件浏览后端。
@@ -86,7 +85,7 @@ internal object LinuxFileExplorer {
         """.trimIndent()
         val result = runOneShotShell(
             processSupervisor = supervisor,
-            identity = if (LinuxEnvironmentPaths.backendOf(rootfsDir.absolutePath) == LinuxExecutionBackend.PROOT) ExecutionIdentity.USER else ExecutionIdentity.ROOT,
+            identity = if (LinuxEnvironmentPaths.backendOf(rootfsDir.absolutePath) == LinuxExecutionBackend.PROOT) "user" else "root",
             command = script,
             timeoutSeconds = 15,
             environment = if (rootless) TerminalEnvironment.ALPINE else TerminalEnvironment.ANDROID,
@@ -119,7 +118,7 @@ internal object LinuxFileExplorer {
         """.trimIndent()
         val result = runOneShotShell(
             processSupervisor = supervisor,
-            identity = if (LinuxEnvironmentPaths.backendOf(rootfsDir.absolutePath) == LinuxExecutionBackend.PROOT) ExecutionIdentity.USER else ExecutionIdentity.ROOT,
+            identity = if (LinuxEnvironmentPaths.backendOf(rootfsDir.absolutePath) == LinuxExecutionBackend.PROOT) "user" else "root",
             command = script,
             timeoutSeconds = 15,
             environment = if (rootless) TerminalEnvironment.ALPINE else TerminalEnvironment.ANDROID,

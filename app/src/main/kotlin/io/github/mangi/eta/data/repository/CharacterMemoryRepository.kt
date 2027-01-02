@@ -19,13 +19,7 @@ internal object CharacterMemoryRepository {
         query: String? = null,
         startLine: Int = 1,
         maxChars: Int = 12_000,
-        startChar: Int = 0,
-    ): AgentMemoryReadResult = store(context, characterId).read(
-        query = query,
-        startLine = startLine,
-        maxChars = maxChars,
-        startChar = startChar,
-    )
+    ): AgentMemoryReadResult = store(context, characterId).read(query, startLine, maxChars)
 
     fun mutate(
         context: Context,

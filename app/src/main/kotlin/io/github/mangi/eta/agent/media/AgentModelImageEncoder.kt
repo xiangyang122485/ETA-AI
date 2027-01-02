@@ -20,7 +20,6 @@ import java.io.InputStream
 import kotlin.math.min
 import kotlin.math.sqrt
 
-internal const val MAX_AGENT_IMAGE_BYTES = 12 * 1024 * 1024
 internal const val MAX_SCREEN_IMAGE_BYTES = 32 * 1024 * 1024
 internal const val CHAT_PREVIEW_MAX_LONG_EDGE = 1_920
 
@@ -80,11 +79,6 @@ internal object AgentModelImageEncoder {
     private const val SHRINK_FACTOR = 0.75
     private const val MIN_SHRINK_EDGE_PX = 256
     private const val MIN_EMERGENCY_EDGE_PX = 32
-    // 一帧要给模型看清画面里的字，又不能按单张原图的量级占正文：长边与质量都单独一档。
-    private const val MEDIA_FRAME_JPEG_QUALITY = 85
-    private const val MEDIA_FRAME_LONG_EDGE = 1280
-    // 页面是矢量栅格化出来的文字图，质量比视频帧再高一档：这一条路上字能不能认出来就是成败。
-    private const val DOCUMENT_PAGE_JPEG_QUALITY = 90
 
     private data class ImageBounds(
         val width: Int,
@@ -94,31 +88,11 @@ internal object AgentModelImageEncoder {
 
     private data class TargetSize(val width: Int, val height: Int)
 
-    private data class EncodingProfile(
-        val format: Bitmap.CompressFormat,
-        val mimeType: String,
-        val quality: Int,
-        val maxLongEdge: Int? = null,
-        val maxPixels: Long? = null,
-    )
-
     private val previewBudget = ModelImageBudget(
         maxEncodedBytes = PREVIEW_MAX_BYTES,
         maxPixels = PREVIEW_MAX_PIXELS,
         maxEdgePx = CHAT_PREVIEW_MAX_LONG_EDGE,
         initialQuality = PREVIEW_JPEG_QUALITY,
-    )
-    private val mediaFrameProfile = EncodingProfile(
-        format = Bitmap.CompressFormat.JPEG,
-        mimeType = "image/jpeg",
-        quality = MEDIA_FRAME_JPEG_QUALITY,
-        maxLongEdge = MEDIA_FRAME_LONG_EDGE,
-    )
-    // 页面尺寸由 DocumentPlan.renderSize 定，这里不再缩放一次：编码只管铺白底与压质量，避免同一档限在两处各说一遍。
-    private val documentPageProfile = EncodingProfile(
-        format = Bitmap.CompressFormat.JPEG,
-        mimeType = "image/jpeg",
-        quality = DOCUMENT_PAGE_JPEG_QUALITY,
     )
 
     fun attachment(
@@ -232,21 +206,6 @@ internal object AgentModelImageEncoder {
     ): AgentModelClient.ModelImage? = runCatching {
         attachment(bytes, source, mimeHint, budget)
     }.getOrNull()
-
-    /**
-     * 抽出来的一帧编码为 JPEG。位图的所有权仍在调用方：这里只生成副本或原图正文，
-     * 不回收传入的位图，多帧循环里由取帧器逐帧回收。
-     */
-    fun mediaFrame(bitmap: Bitmap, source: String): AgentModelClient.ModelImage =
-        encodeBitmap(bitmap, source, mediaFrameProfile, flattenAlpha = true)
-
-    /**
-     * 文档的一页栅格化结果编码为 JPEG。位图所有权仍在调用方，与 [mediaFrame] 同一条规矩。
-     *
-     * 页面位图是新建的空画布，没铺过底的透明像素压成 JPEG 会变成黑块，所以这一条也必须铺白底。
-     */
-    fun documentPage(bitmap: Bitmap, source: String): AgentModelClient.ModelImage =
-        encodeBitmap(bitmap, source, documentPageProfile, flattenAlpha = true)
 
     fun preview(
         context: Context,
@@ -397,67 +356,6 @@ internal object AgentModelImageEncoder {
         source = source,
     )
 
-    private fun targetSize(
-        width: Int,
-        height: Int,
-        profile: EncodingProfile,
-    ): TargetSize {
-        if (width <= 0 || height <= 0) return TargetSize(width, height)
-        var scale = profile.maxLongEdge
-            ?.let { limit -> min(1.0, limit.toDouble() / maxOf(width, height)) }
-            ?: 1.0
-        val scaledPixels = width.toDouble() * height * scale * scale
-        profile.maxPixels?.let { limit ->
-            if (scaledPixels > limit) {
-                scale *= sqrt(limit / scaledPixels)
-            }
-        }
-        return TargetSize(
-            width = (width * scale).toInt().coerceIn(1, width),
-            height = (height * scale).toInt().coerceIn(1, height),
-        )
-    }
-
-    private fun encodeBitmap(
-        bitmap: Bitmap,
-        source: String,
-        profile: EncodingProfile,
-        flattenAlpha: Boolean,
-    ): AgentModelClient.ModelImage {
-        require(!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) { "图片位图不可用" }
-        val encodedBitmap = renderBitmap(
-            bitmap = bitmap,
-            target = targetSize(bitmap.width, bitmap.height, profile),
-            flattenAlpha = flattenAlpha,
-        )
-        try {
-            val initialCapacity = minOf(
-                encodedBitmap.width * encodedBitmap.height / 4,
-                2 * 1024 * 1024,
-            ).coerceAtLeast(32 * 1024)
-            val output = ByteArrayOutputStream(initialCapacity)
-            check(encodedBitmap.compress(profile.format, profile.quality, output)) {
-                "图片编码失败"
-            }
-            val encoded = output.toByteArray()
-            require(encoded.isNotEmpty() && encoded.size <= MAX_AGENT_IMAGE_BYTES) {
-                "图片数据过大：${encoded.size}"
-            }
-            return AgentModelClient.ModelImage(
-                reference = "data:${profile.mimeType};base64,${Base64.encodeToString(encoded, Base64.NO_WRAP)}",
-                mimeType = profile.mimeType,
-                bytes = encoded.size,
-                width = encodedBitmap.width,
-                height = encodedBitmap.height,
-                source = source,
-            )
-        } finally {
-            if (encodedBitmap !== bitmap && !encodedBitmap.isRecycled) {
-                encodedBitmap.recycle()
-            }
-        }
-    }
-
     private fun renderBitmap(
         bitmap: Bitmap,
         target: TargetSize,
@@ -569,10 +467,8 @@ internal object AgentModelImageEncoder {
         val file = when (uri.scheme) {
             "file" -> uri.path?.let(::File)
             null, "" -> File(trimmed)
-            // 含冒号的路径会被 Uri.parse 解析出一个假 scheme（Windows 的 C:\…、带冒号的文件名），
-            // 走到这里仍要按整条路径再试一次，别把「打不开」误判成「不支持」。
             else -> null
-        } ?: File(trimmed).takeIf { it.isFile } ?: return null
+        } ?: return null
         if (!file.isFile) return null
         return { file.inputStream() }
     }

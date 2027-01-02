@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,11 +42,8 @@ import io.github.mangi.eta.agent.scheduler.ScheduledTaskScheduleCalculator
 import io.github.mangi.eta.data.model.ScheduledTask
 import io.github.mangi.eta.data.model.ScheduledTaskPresets
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
-import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopBarActionButton
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.glass.GlassDialog
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,7 +56,7 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
+import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -79,7 +73,6 @@ internal fun ScheduledTasksScreen(
     val activeTaskIds by ScheduledTaskRunner.activeTaskIds.collectAsStateWithLifecycle()
     var health by remember(context) { mutableStateOf(ScheduledTaskHealthChecker.inspect(context)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var pluginTask by remember { mutableStateOf<ScheduledTask?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
@@ -94,19 +87,17 @@ internal fun ScheduledTasksScreen(
     }
 
     val onToggleEnabled: (ScheduledTask, Boolean) -> Unit = { task, enabled ->
-        if (canChangeScheduledTaskEnabled(task, enabled)) {
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        ScheduledTaskRepository.setEnabled(task.id, enabled, context = context)
-                    }
-                }.onFailure {
-                    Toast.makeText(
-                        context,
-                        resources.getString(R.string.scheduled_toast_toggle_failed),
-                        Toast.LENGTH_SHORT,
-                    ).show()
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    ScheduledTaskRepository.setEnabled(task.id, enabled, context = context)
                 }
+            }.onFailure {
+                Toast.makeText(
+                    context,
+                    resources.getString(R.string.scheduled_toast_toggle_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -123,7 +114,7 @@ internal fun ScheduledTasksScreen(
         onBack = onBack,
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Add,
+                icon = MiuixIcons.Symbol.Add,
                 contentDescription = createLabel,
                 onClick = { onNavigate(AppRoute.ScheduledTaskEditor()) },
             )
@@ -179,115 +170,10 @@ internal fun ScheduledTasksScreen(
                     task = task,
                     isRunning = task.id in activeTaskIds,
                     nowMs = nowMs,
-                    onClick = {
-                        if (task.pluginOwnerId == null) onNavigate(AppRoute.ScheduledTaskDetail(task.id))
-                        else pluginTask = task
-                    },
+                    onClick = { onNavigate(AppRoute.ScheduledTaskDetail(task.id)) },
                     onToggle = { checked -> onToggleEnabled(task, checked) },
                 )
             }
-        }
-    }
-    pluginTask?.let { task ->
-        PluginTaskDialog(
-            task = task,
-            isRunning = task.id in activeTaskIds,
-            onDismiss = { pluginTask = null },
-            onToggle = { enabled -> onToggleEnabled(task, enabled) },
-            onDelete = {
-                scope.launch {
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            ScheduledTaskRepository.deletePluginTask(
-                                task.id,
-                                requireNotNull(task.pluginOwnerId),
-                                requireNotNull(task.pluginActivationGeneration),
-                                context = context,
-                            )
-                        }
-                    }.onFailure {
-                        Toast.makeText(context, resources.getString(R.string.scheduled_toast_toggle_failed), Toast.LENGTH_SHORT).show()
-                    }
-                    pluginTask = null
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun PluginTaskDialog(
-    task: ScheduledTask,
-    isRunning: Boolean,
-    onDismiss: () -> Unit,
-    onToggle: (Boolean) -> Unit,
-    onDelete: () -> Unit,
-) {
-    val context = LocalContext.current
-    val ownerId = requireNotNull(task.pluginOwnerId)
-    var showDeleteConfirm by remember(task.id) { mutableStateOf(false) }
-    GlassDialog(
-        show = !showDeleteConfirm,
-        title = task.name.ifBlank { stringResource(R.string.scheduled_unnamed_task) },
-        summary = "${stringResource(R.string.route_plugins)} · $ownerId",
-        backdrop = currentGlassOverlayBackdrop(),
-        onDismissRequest = onDismiss,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = task.prompt,
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Text(
-                text = if (task.enabled) stringResource(R.string.scheduled_detail_enable_schedule_title)
-                else stringResource(R.string.scheduled_status_paused),
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            if (isRunning) {
-                TextButton(
-                    text = stringResource(R.string.scheduled_action_stop),
-                    onClick = { ScheduledTaskRunner.cancelRunningTask(context, task.id) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(textColor = MiuixTheme.colorScheme.error),
-                )
-            }
-            if (task.enabled) {
-                TextButton(
-                    text = stringResource(R.string.overlay_pause),
-                    onClick = { onToggle(false); onDismiss() },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-            TextButton(
-                text = stringResource(R.string.scheduled_action_delete_task),
-                onClick = { showDeleteConfirm = true },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.textButtonColors(textColor = MiuixTheme.colorScheme.error),
-            )
-        }
-    }
-    if (showDeleteConfirm) {
-        GlassDialog(
-            show = true,
-            title = stringResource(R.string.scheduled_action_delete_task),
-            summary = "${stringResource(R.string.scheduled_delete_dialog_message, task.name)} · $ownerId",
-            backdrop = currentGlassOverlayBackdrop(),
-            onDismissRequest = { showDeleteConfirm = false },
-        ) {
-            DialogActions(
-                confirmText = stringResource(R.string.scheduled_action_delete_task),
-                destructive = true,
-                onCancel = { showDeleteConfirm = false },
-                onConfirm = onDelete,
-            )
         }
     }
 }
@@ -378,29 +264,18 @@ private fun ScheduledTaskCard(
                     )
                 }
             },
-            endActions = if (task.pluginOwnerId == null) {
-                {
-                    Switch(
-                        checked = task.enabled,
-                        onCheckedChange = onToggle,
-                    )
-                }
-            } else {
-                null
+            endActions = {
+                Switch(
+                    checked = task.enabled,
+                    onCheckedChange = onToggle,
+                )
             },
         )
     }
 }
 
-internal fun scheduledTaskOwnerLabel(task: ScheduledTask, pluginLabel: String): String? =
-    task.pluginOwnerId?.let { "$pluginLabel · $it" }
-
-internal fun canChangeScheduledTaskEnabled(task: ScheduledTask, enabled: Boolean): Boolean =
-    !enabled || task.pluginOwnerId == null
-
 @Composable
 private fun buildScheduleMetaLine(task: ScheduledTask, nowMs: Long): String {
-    val ownerText = scheduledTaskOwnerLabel(task, pluginLabel = stringResource(R.string.route_plugins))
     val scheduleText = ScheduledTaskScheduleCalculator.describeSchedule(task.schedule)
     val deliveryText = ScheduledTaskUiFormatting.deliveryBadge(task.deliveryMode)
     val nextText = if (task.enabled && task.nextRunAt != null) {
@@ -409,8 +284,7 @@ private fun buildScheduleMetaLine(task: ScheduledTask, nowMs: Long): String {
             ScheduledTaskScheduleCalculator.formatNextRunLabel(task.nextRunAt, nowMs),
         )
     } else ""
-    return listOfNotNull(ownerText, "$scheduleText · $deliveryText$nextText")
-        .joinToString(" · ")
+    return "$scheduleText · $deliveryText$nextText"
 }
 
 @Composable

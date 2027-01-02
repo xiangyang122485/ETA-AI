@@ -13,7 +13,6 @@ import org.json.JSONObject
 @Serializable
 internal data class GeneratedImageActivityPayload(
     val version: Int = VERSION,
-    val mediaKind: String = "image",
     val prompt: String = "",
     val aspectRatio: String = "auto",
     val resolution: String = "",

@@ -167,6 +167,8 @@
     <string name="voice_i18n_minimax_tts_auth_failed">MiniMax 驗證失敗，請檢查 API Key</string>
     <string name="voice_i18n_minimax_tts_invalid_config">MiniMax 無法處理目前文字或音色，請檢查設定</string>
     <string name="voice_i18n_minimax_tts_failed_code">MiniMax 語音合成失敗（%1$d）</string>
+
+    <!-- OpenAI 相容 ASR / TTS 與帳號音色 -->
     <string name="voice_i18n_field_tts_model">語音模型</string>
     <string name="voice_i18n_field_asr_model">辨識模型</string>
     <string name="voice_i18n_field_doubao_resource_id">資源 ID</string>
@@ -179,6 +181,7 @@
     <string name="voice_i18n_openai_tts_failed">語音合成服務傳回了錯誤回應，請檢查模型與音色設定</string>
     <string name="voice_i18n_account_voices_unsupported">目前語音服務不支援線上取得帳號音色</string>
 
+    <!-- 語音模型目錄、OpenAI 相容、豆包 3.0 音色與帳號音色 -->
     <string name="speech_asr_openai">OpenAI 相容 · 音訊轉寫</string>
     <string name="speech_tts_openai">OpenAI 相容</string>
     <string name="speech_asr_model">辨識模型</string>

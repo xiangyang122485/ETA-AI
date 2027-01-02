@@ -52,17 +52,15 @@ internal data class FileActivityPayload(
 
     val fileName: String
         get() {
-            val normalized = path.replace('\\', '/')
-            val trimmed = normalized.trimEnd('/')
-            if (trimmed.isEmpty()) return if (normalized.startsWith('/')) "/" else ""
+            val trimmed = path.trimEnd('/')
+            if (trimmed.isEmpty()) return if (path.startsWith('/')) "/" else ""
             val slash = trimmed.lastIndexOf('/')
             return if (slash >= 0) trimmed.substring(slash + 1) else trimmed
         }
 
     val parentDir: String
         get() {
-            val normalized = path.replace('\\', '/')
-            val trimmed = normalized.trimEnd('/')
+            val trimmed = path.trimEnd('/')
             val slash = trimmed.lastIndexOf('/')
             return if (slash <= 0) "" else trimmed.substring(0, slash)
         }

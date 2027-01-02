@@ -6,15 +6,14 @@ import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
-import io.github.mangi.eta.data.db.ChunkedTextDao
 import io.github.mangi.eta.data.db.EtaDatabase
+import io.github.mangi.eta.data.db.ProjectEntity
 import io.github.mangi.eta.data.db.ProviderEntity
 import io.github.mangi.eta.data.db.ProviderModelEntity
 import io.github.mangi.eta.data.db.ProviderWithModelsSeed
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.auth.ProviderCredential
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
@@ -25,7 +24,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.nullable
@@ -37,7 +35,6 @@ import io.github.mangi.eta.data.repository.CharacterMemoryRepository
 import io.github.mangi.eta.data.repository.CharacterRepository
 import io.github.mangi.eta.data.repository.ProviderCredentialRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
-import java.util.UUID
 
 /** Eta 用户数据备份；旧备份没有角色字段时保留设备上的角色库。 */
 @Serializable
@@ -55,6 +52,7 @@ internal data class EtaBackupDocument(
     val conversationState: ConversationStateEntity? = null,
     val memoryMd: String = "",
     val roleplay: CharacterBackupData? = null,
+    val projects: List<ProjectEntity> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "eta-backup"
@@ -76,6 +74,7 @@ internal data class EtaBackupSummary(
     val messageCount: Int,
     val memoryBytes: Int,
     val characterCount: Int = 0,
+    val projectCount: Int = 0,
 )
 
 internal class EtaBackupException(message: String, cause: Throwable? = null) :
@@ -99,6 +98,7 @@ internal object EtaBackupRepository {
                         EtaBackupProvider(it.provider.withoutOAuthSecrets(), it.models)
                     }
                     val memory = AgentMemoryRepository.snapshot().content
+                    val projects = database.projectDao().projects()
                     writer.value("format", String.serializer(), EtaBackupDocument.FORMAT)
                     writer.value("schemaVersion", Int.serializer(), EtaBackupDocument.SCHEMA_VERSION)
                     writer.value("exportedAt", Long.serializer(), System.currentTimeMillis())
@@ -108,16 +108,16 @@ internal object EtaBackupRepository {
                     writer.value("selectedModelId", String.serializer().nullable, settings.selectedModelId)
                     writer.value("conversationState", ConversationStateEntity.serializer().nullable, dao.state())
                     writer.value("memoryMd", String.serializer(), memory)
+                    writer.value("projects", ListSerializer(ProjectEntity.serializer()), projects)
                     val boundAvatars = linkedMapOf<String, String?>()
                     var conversationCount = 0
                     var messageCount = 0
                     phase = "export_conversations"
                     writer.beginArray(EtaBackupJsonStreams.CONVERSATIONS)
                     exportRows({ dao.conversationEntityRowsPage(EXPORT_PAGE_SIZE, it) }) { raw ->
-                        writeChunkedRecord(
-                            writer, dao, ConversationEntity.serializer(), raw, conversationChunkedFields,
-                        )
-                        CharacterBackupTransfer.avatarReference(dao.restoreConversationRoleplay(raw))?.let { (id, avatar) ->
+                        val row = dao.restoreConversation(raw)
+                        writer.record(ConversationEntity.serializer(), row)
+                        CharacterBackupTransfer.avatarReference(row)?.let { (id, avatar) ->
                             if (id !in boundAvatars) boundAvatars[id] = avatar
                         }
                         conversationCount++
@@ -126,25 +126,21 @@ internal object EtaBackupRepository {
                     phase = "export_messages"
                     writer.beginArray(EtaBackupJsonStreams.MESSAGES)
                     exportRows({ dao.allMessageRowsPage(EXPORT_PAGE_SIZE, it) }) { raw ->
-                        writeChunkedRecord(
-                            writer, dao, ConversationMessageEntity.serializer(), raw, messageChunkedFields,
-                        )
+                        writer.record(ConversationMessageEntity.serializer(), dao.restoreMessage(raw))
                         messageCount++
                     }
                     writer.endArray()
                     phase = "export_checkpoints"
                     writer.beginArray(EtaBackupJsonStreams.CHECKPOINTS)
                     exportRows({ dao.contextCheckpointRowsPage(EXPORT_PAGE_SIZE, it) }) { raw ->
-                        writeChunkedRecord(
-                            writer, dao, ConversationContextCheckpointEntity.serializer(), raw, checkpointChunkedFields,
-                        )
+                        writer.record(ConversationContextCheckpointEntity.serializer(), dao.restoreCheckpoint(raw))
                     }
                     writer.endArray()
                     phase = "export_roleplay"
                     val roleplay = CharacterBackupTransfer.snapshot(appContext, boundAvatars)
                     writer.value("roleplay", CharacterBackupData.serializer().nullable, roleplay)
                     EtaBackupSummary(providers.size, providers.sumOf { it.models.size }, conversationCount,
-                        messageCount, memory.toByteArray(Charsets.UTF_8).size, roleplay.characters.size)
+                        messageCount, memory.toByteArray(Charsets.UTF_8).size, roleplay.characters.size, projects.size)
                 }
             }
         } catch (failure: Throwable) {
@@ -158,8 +154,6 @@ internal object EtaBackupRepository {
         input: InputStream,
         onCommitted: () -> Unit = {},
         forgetCredentials: (String) -> Unit = ProviderCredentialRepository::forget,
-        /** 完整迁移包带来的订阅登录令牌；传空保持旧行为（订阅连接降级并需重新登录）。 */
-        restoredCredentials: Map<String, ProviderCredential> = emptyMap(),
     ): EtaBackupSummary = withContext(Dispatchers.IO) {
         var phase = "stage_import"
         try {
@@ -188,26 +182,30 @@ internal object EtaBackupRepository {
                             phase = "restore_providers"
                             credentialIds += database.providerDao().providers().map { it.provider.id }
                             database.providerDao().replaceAll(document.providers.map {
-                                // 带来令牌的订阅连接保留原登录档与启用状态，令牌在事务提交后写进本机 Keystore。
-                                val seed = if (it.provider.id in restoredCredentials &&
-                                    ProviderAuthModes.isOAuth(it.provider.authMode)
-                                ) {
-                                    it.provider.withoutOAuthSecrets()
-                                } else {
-                                    it.provider.awaitingCredentialCleanup()
-                                }
-                                ProviderWithModelsSeed(seed, it.models)
+                                ProviderWithModelsSeed(it.provider.awaitingCredentialCleanup(), it.models)
                             })
                             val dao = database.conversationDao()
+                            val projectDao = database.projectDao()
                             phase = "clear_conversations"
                             dao.deleteMessages()
                             dao.deleteContextCheckpoints()
                             dao.deleteConversations()
                             dao.deleteState()
+                            projectDao.deleteAll()
+                            if (document.projects.isNotEmpty()) {
+                                phase = "restore_projects"
+                                projectDao.insertAll(document.projects)
+                            }
+                            val validProjectIds = document.projects.mapTo(mutableSetOf()) { it.id }
                             phase = "restore_conversations"
                             staged.conversations { row ->
                                 cancellation.ensureActive()
-                                dao.insertConversations(listOf(CharacterBackupTransfer.remapConversation(row, avatarPaths)))
+                                val normalized = if (row.projectId != null && row.projectId !in validProjectIds) {
+                                    row.copy(projectId = null)
+                                } else {
+                                    row
+                                }
+                                dao.insertConversations(listOf(CharacterBackupTransfer.remapConversation(normalized, avatarPaths)))
                             }
                             phase = "restore_messages"
                             staged.messages {
@@ -251,30 +249,13 @@ internal object EtaBackupRepository {
                     }
                     onCommitted()
                     try {
-                        val failedCredentials = mutableSetOf<String>()
-                        if (restoredCredentials.isNotEmpty()) {
-                            phase = "restore_provider_credentials"
-                            restoredCredentials.forEach { (providerId, credential) ->
-                                try {
-                                    ProviderCredentialRepository.restore(providerId, credential)
-                                } catch (failure: Exception) {
-                                    failedCredentials += providerId
-                                    runCatching { forgetCredentials(providerId) }
-                                    AndroidAgentLogger.warn(
-                                        "Agent backup credential restore failed: provider=$providerId " +
-                                            "type=${failure.safeLogType()}"
-                                    )
-                                }
-                            }
-                        }
                         phase = "clear_provider_credentials"
-                        credentialIds.forEach { if (it !in restoredCredentials) forgetCredentials(it) }
+                        credentialIds.forEach(forgetCredentials)
                         phase = "activate_provider_connections"
                         database.withTransaction {
                             oauthProviders.forEach { provider ->
                                 check(database.providerDao().activateRestoredOAuthProvider(
-                                    provider.id, provider.authMode,
-                                    provider.isEnabled && provider.id !in failedCredentials,
+                                    provider.id, provider.authMode, provider.isEnabled,
                                 ) == 1)
                             }
                         }
@@ -328,98 +309,6 @@ internal object EtaBackupRepository {
             offset += page.size
         }
     }
-
-    /**
-     * 分块存的大字段不先还原成整段 String，而是写入占位符后按块流式转义到输出流，
-     * 避免 17 MB 级消息/检查点在导出时产生数份等长副本。
-     */
-    private suspend fun <T> writeChunkedRecord(
-        writer: EtaBackupJsonStreams.DocumentWriter,
-        dao: ChunkedTextDao,
-        serializer: SerializationStrategy<T>,
-        row: T,
-        fields: List<ChunkedField<T>>,
-    ) {
-        var prepared = row
-        val streamed = ArrayList<EtaBackupJsonStreams.StreamedField>(fields.size)
-        for (field in fields) {
-            val placeholder = "eta-stream-${UUID.randomUUID()}"
-            val stored = field.stored(row)
-            prepared = field.replace(prepared, placeholder)
-            streamed += EtaBackupJsonStreams.StreamedField(placeholder) { output ->
-                dao.streamText(field.table, field.owner(row), field.field, stored) { chunk ->
-                    EtaBackupJsonStreams.writeJsonStringContent(output, chunk)
-                }
-            }
-        }
-        writer.record(serializer, prepared, streamed)
-    }
-
-    private class ChunkedField<T>(
-        val table: String,
-        val field: String,
-        val owner: (T) -> String,
-        val stored: (T) -> String,
-        val replace: (T, String) -> T,
-    )
-
-    private val conversationChunkedFields = listOf(
-        ChunkedField<ConversationEntity>(
-            table = "conversations",
-            field = "runs",
-            owner = { it.id },
-            stored = { it.appliedRuntimeRunIdsJson },
-            replace = { row, value -> row.copy(appliedRuntimeRunIdsJson = value) },
-        ),
-        ChunkedField<ConversationEntity>(
-            table = "conversations",
-            field = "roleplay",
-            owner = { it.id },
-            stored = { it.roleplayJson },
-            replace = { row, value -> row.copy(roleplayJson = value) },
-        ),
-        ChunkedField<ConversationEntity>(
-            table = "conversations",
-            field = "revisions",
-            owner = { it.id },
-            stored = { it.revisionsJson },
-            replace = { row, value -> row.copy(revisionsJson = value) },
-        ),
-    )
-
-    private val messageChunkedFields = listOf(
-        ChunkedField<ConversationMessageEntity>(
-            table = "conversation_messages",
-            field = "content",
-            owner = { it.id },
-            stored = { it.content },
-            replace = { row, value -> row.copy(content = value) },
-        ),
-        ChunkedField<ConversationMessageEntity>(
-            table = "conversation_messages",
-            field = "images",
-            owner = { it.id },
-            stored = { it.imagesJson },
-            replace = { row, value -> row.copy(imagesJson = value) },
-        ),
-    )
-
-    private val checkpointChunkedFields = listOf(
-        ChunkedField<ConversationContextCheckpointEntity>(
-            table = "conversation_context_checkpoints",
-            field = "history",
-            owner = { it.conversationId },
-            stored = { it.historyJson },
-            replace = { row, value -> row.copy(historyJson = value) },
-        ),
-        ChunkedField<ConversationContextCheckpointEntity>(
-            table = "conversation_context_checkpoints",
-            field = "journal",
-            owner = { it.conversationId },
-            stored = { it.journalJson },
-            replace = { row, value -> row.copy(journalJson = value) },
-        ),
-    )
 
     private fun ProviderEntity.withoutOAuthSecrets(): ProviderEntity =
         if (authMode == ProviderAuthModes.API_KEY) this else copy(apiKey = "")

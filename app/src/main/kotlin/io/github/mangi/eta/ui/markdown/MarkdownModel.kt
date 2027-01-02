@@ -65,13 +65,6 @@ internal data class MarkdownCode(
     override val text: AnnotatedString,
 ) : MarkdownTextBlock
 
-@Immutable
-internal data class MarkdownRichImage(
-    override val offset: Int,
-    val alt: String,
-    val url: String,
-) : MarkdownBlock
-
 /**
  * 独立块级数学公式（`$$...$$` 或 `\[...\]`）。
  *

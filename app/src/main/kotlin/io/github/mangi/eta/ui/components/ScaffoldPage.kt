@@ -1,9 +1,7 @@
 package io.github.mangi.eta.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +18,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
@@ -53,14 +50,11 @@ fun ScaffoldPage(
     listState: LazyListState = rememberLazyListState(),
     scrollBehavior: ScrollBehavior = MiuixScrollBehavior(),
     compactTitle: Boolean = false,
-    itemSpacing: Dp = 0.dp,
-    /** 挂在返回键右侧的一小块内容（观看页的状态胶囊就放这儿：它跟着返回键走，不跟标题抢位置）。 */
-    navigationExtra: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
     val pageBackdrop = rememberGlassBackdrop(surfaceColor)
-    val demandPageBackdrop = remember(pageBackdrop, surfaceColor) {
+    val demandPageBackdrop = remember(pageBackdrop) {
         pageBackdrop?.let { DemandSceneBackdrop(it, fallbackColor = surfaceColor) }
     }
     if (demandPageBackdrop != null) {
@@ -87,6 +81,7 @@ fun ScaffoldPage(
     val captureActive = isTopBarGlassActive || demandPageBackdrop?.isActive == true
     if (demandPageBackdrop != null) {
         SideEffect {
+            demandPageBackdrop.fallbackColor = surfaceColor
             demandPageBackdrop.setDelegateAttached(captureActive)
         }
     }
@@ -103,12 +98,7 @@ fun ScaffoldPage(
                 expandable = expandable,
                 scrollBehavior = scrollBehavior,
                 isContentScrolled = isContentScrolled,
-                navigationIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TopBarBackButton(onClick = onBack)
-                        navigationExtra()
-                    }
-                },
+                navigationIcon = { TopBarBackButton(onClick = onBack) },
                 actions = actions,
                 bottomContent = { topBarBottomContent(demandPageBackdrop) },
             )
@@ -133,7 +123,6 @@ fun ScaffoldPage(
                         top = innerPadding.calculateTopPadding(),
                         end = sidePadding,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 ) {
                     content()
                     item(key = "bottom_spacer") {
@@ -160,8 +149,6 @@ fun PageScaffold(
     overlay: @Composable () -> Unit = {},
     scrollBehavior: ScrollBehavior = MiuixScrollBehavior(),
     isContentScrolled: Boolean? = null,
-    compactTitle: Boolean = false,
-    navigationExtra: @Composable () -> Unit = {},
     content: @Composable (
         paddingValues: PaddingValues,
         scrollBehavior: ScrollBehavior,
@@ -170,7 +157,7 @@ fun PageScaffold(
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
     val pageBackdrop = rememberGlassBackdrop(surfaceColor)
-    val demandPageBackdrop = remember(pageBackdrop, surfaceColor) {
+    val demandPageBackdrop = remember(pageBackdrop) {
         pageBackdrop?.let { DemandSceneBackdrop(it, fallbackColor = surfaceColor) }
     }
     if (demandPageBackdrop != null) {
@@ -193,6 +180,7 @@ fun PageScaffold(
     val captureActive = isTopBarGlassActive || demandPageBackdrop?.isActive == true
     if (demandPageBackdrop != null) {
         SideEffect {
+            demandPageBackdrop.fallbackColor = surfaceColor
             demandPageBackdrop.setDelegateAttached(captureActive)
         }
     }
@@ -203,15 +191,9 @@ fun PageScaffold(
             AdaptiveTopAppBar(
                 title = title,
                 backdrop = if (isTopBarGlassActive) pageBackdrop else null,
-                expandable = !compactTitle && !rememberIsWideScreen(),
                 scrollBehavior = scrollBehavior,
                 isContentScrolled = isContentScrolled,
-                navigationIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TopBarBackButton(onClick = onBack)
-                        navigationExtra()
-                    }
-                },
+                navigationIcon = { TopBarBackButton(onClick = onBack) },
                 actions = actions,
                 bottomContent = { topBarBottomContent(demandPageBackdrop) },
             )

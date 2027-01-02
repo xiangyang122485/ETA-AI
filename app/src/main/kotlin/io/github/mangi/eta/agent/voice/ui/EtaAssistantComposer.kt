@@ -109,21 +109,13 @@ internal fun AssistantComposer(
     onInputEdited: () -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit,
-    onDismissSpeechFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // 按住说话期间保持输入栏：切换布局会移除正被按住的按钮，松手事件随之丢失。
     val voiceMode = recognitionEnabled && speech.active && !speech.holdToTalk && state.messages.isEmpty()
 
     Column(modifier = modifier) {
-        if (recognitionEnabled) {
-            EtaSpeechFeedback(
-                speech = speech,
-                colors = colors,
-                onOpenSpeechSettings = onOpenSpeechSettings,
-                onDismiss = onDismissSpeechFeedback,
-            )
-        }
+        if (recognitionEnabled) EtaSpeechFeedback(speech, colors, onOpenSpeechSettings)
         AnimatedContent(
             targetState = voiceMode,
             transitionSpec = {

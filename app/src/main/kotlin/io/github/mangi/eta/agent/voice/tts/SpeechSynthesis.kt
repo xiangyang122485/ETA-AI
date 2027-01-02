@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.voice.tts
 
-import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
@@ -21,7 +20,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechSseDecoder
 import io.github.mangi.eta.agent.voice.audio.doubaoHeaders
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
 
-internal suspend fun synthesizeSpeech(context: Context, settings: SpeechSettings, credentials: SpeechCredentials,
+internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: SpeechCredentials,
     text: String, onAudio: (ByteArray) -> Unit) = withTimeout(90_000) {
     when (settings.tts) {
         TtsProvider.GEMINI -> return@withTimeout synthesizeGemini(settings.geminiTts, credentials.geminiTts, text, onAudio)
@@ -30,10 +29,6 @@ internal suspend fun synthesizeSpeech(context: Context, settings: SpeechSettings
         TtsProvider.DEEPSEEK -> return@withTimeout synthesizeDeepSeek(settings.deepseekTts, credentials.deepseekTts, text, onAudio)
         TtsProvider.OPENAI_COMPATIBLE ->
             return@withTimeout synthesizeOpenAiCompatible(settings.openaiTts, credentials.openaiTts, text, onAudio)
-        TtsProvider.EDGE -> return@withTimeout synthesizeEdge(settings.edgeTts, text, onAudio)
-        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-            return@withTimeout synthesizeLocal(context, settings, text, onAudio)
-        TtsProvider.SYSTEM -> throw SpeechFailure(SpeechErrorCode.CONFIGURATION, "系统朗读由系统语音引擎处理")
         TtsProvider.NONE -> throw SpeechFailure(
             SpeechErrorCode.CONFIGURATION,
             AppStrings.get(R.string.voice_i18n_tts_provider_not_selected, "请先选择语音播报服务"),

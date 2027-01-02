@@ -45,7 +45,6 @@ internal class AgentAttachmentController(
     }
 
     fun attachImage(uri: String) {
-        val capturedVersion = ownerVersion
         scope.launch(Dispatchers.IO) {
             try {
                 val staged = AgentImageCodec.stageAttachment(
@@ -76,13 +75,7 @@ internal class AgentAttachmentController(
                         return@launch
                     }
                 }
-                // 远程图片在这里解不出预览是正常的（本机不下载），仍按引用挂上，发送时由模型侧读取；
-                // 本地文件读不出来才是真的坏了，按上游语义拒绝。
                 val preview = AgentImageCodec.previewFromReference(appContext, image)
-                    ?: image.takeIf {
-                        it.reference.startsWith("http://", ignoreCase = true) ||
-                            it.reference.startsWith("https://", ignoreCase = true)
-                    }
                 if (preview == null) {
                     deleteStagedAttachmentIfLocal(image.reference)
                     withContext(Dispatchers.Main) {
@@ -103,15 +96,6 @@ internal class AgentAttachmentController(
                     mimeType = image.mimeType,
                 )
                 withContext(Dispatchers.Main) {
-                    if (capturedVersion != ownerVersion) {
-                        deleteStagedAttachmentIfLocal(image.reference)
-                        Toast.makeText(
-                            appContext,
-                            appContext.getString(R.string.state_ui_conversation_switched_selected_image_not_added_3ac15f),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        return@withContext
-                    }
                     val home = currentHomeState()
                     updateCurrentConversation(home.copy(pendingImages = home.pendingImages + pending), true)
                 }

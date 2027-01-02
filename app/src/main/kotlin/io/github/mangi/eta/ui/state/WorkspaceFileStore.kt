@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import io.github.mangi.eta.agent.device.AgentFileReferenceGateway
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 import io.github.mangi.eta.agent.terminal.files.FileToolBackend
 import io.github.mangi.eta.agent.terminal.files.FileToolKind
 import io.github.mangi.eta.agent.terminal.files.LocalFileToolBackend
@@ -93,7 +92,7 @@ internal class WorkspaceFileStore(
 private fun workspaceBackend(root: File): FileToolBackend {
     if (!RootAccess.isGranted) return LocalFileToolBackend(root)
     val supervisor = ShellProcessSupervisor()
-    return ShellFileToolBackend("android", ExecutionIdentity.ROOT, root.path, root.path) { command, input, limit ->
-        runOneShotShell(supervisor, ExecutionIdentity.ROOT, command, timeoutSeconds = 20, stdin = input, maxOutputBytes = limit)
+    return ShellFileToolBackend("android", "root", root.path, root.path) { command, input, limit ->
+        runOneShotShell(supervisor, "root", command, timeoutSeconds = 20, stdin = input, maxOutputBytes = limit)
     }
 }

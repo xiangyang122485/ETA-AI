@@ -20,9 +20,7 @@ internal class NoteOperations(
             "create_note" -> create(args)
             "read_note" -> {
                 val id = id(args)
-                val offset =
-                    PhoneOperation.integer(args, "offset", 0, NoteContentPaging.MAX_OFFSET.toLong(), 0).toInt()
-                read(id)?.let { PhoneOperation.ok(tool).put("note", NoteContentPaging.page(it, offset)) }
+                read(id)?.let { PhoneOperation.ok(tool).put("note", it) }
                     ?: PhoneOperation.failure("NOTE_NOT_FOUND", "未找到便签")
             }
             "delete_note" -> delete(args)
@@ -67,7 +65,7 @@ internal class NoteOperations(
                 (title == null || after.optString("title") == title)
         return PhoneOperation.changed("create_note", verified)
             .put("note_id", id)
-            .put("note", after?.let { NoteContentPaging.page(it, 0) } ?: JSONObject.NULL)
+            .put("note", after ?: JSONObject.NULL)
     }
 
     private fun delete(args: JSONObject): JSONObject {
@@ -85,7 +83,7 @@ internal class NoteOperations(
             .put("note_id", id)
             .put("mode", "recycle")
             .put("affected", affected)
-            .put("before", NoteContentPaging.page(before, 0))
+            .put("before", before)
     }
 
     private fun read(id: String): JSONObject? {
@@ -104,38 +102,8 @@ internal class NoteOperations(
                 JSONObject()
                     .put("note_id", it.getString(0))
                     .put("title", it.getString(1))
-                    .put("content", it.getString(2) ?: "")
+                    .put("content", it.getString(2)?.take(24000) ?: "")
                     .put("updated_at", it.getLong(3))
         }
-    }
-}
-
-/**
- * 便签正文分页：默认一页 24 000 字，超了必须点名，并给出下一段的位置。
- *
- * vivo 本地接口与原生 provider 共用这一份，默认第一页与改动前逐字相同；只有真的截断
- * （或显式要了续页）时才多出 `content_chars` / `content_offset` / `content_truncated` /
- * `content_next_offset`，免得模型把第一页当成全文。末页可能落在一个完整的码点上，不劈代理对。
- */
-internal object NoteContentPaging {
-    const val PAGE_CHARS = 24_000
-    const val MAX_OFFSET = 1_000_000
-
-    fun page(note: JSONObject, offset: Int): JSONObject {
-        if (!note.has("content")) return note
-        val content = note.optString("content")
-        val start = offset.coerceIn(0, content.length)
-        var end = (start + PAGE_CHARS).coerceAtMost(content.length)
-        if (end < content.length && end > start && content[end - 1].isHighSurrogate()) end--
-        if (end == start && start < content.length) end = (start + PAGE_CHARS).coerceAtMost(content.length)
-        val clipped = end < content.length
-        note.put("content", content.substring(start, end))
-        if (clipped || start > 0) {
-            note.put("content_chars", content.length)
-                .put("content_offset", start)
-                .put("content_truncated", clipped)
-            if (clipped) note.put("content_next_offset", end)
-        }
-        return note
     }
 }

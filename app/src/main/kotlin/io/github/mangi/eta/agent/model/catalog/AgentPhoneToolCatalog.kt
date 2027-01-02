@@ -3,13 +3,9 @@ package io.github.mangi.eta.agent.model.catalog
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.tool.RootRequirement
-import io.github.mangi.eta.agent.tool.device.SystemStateControls
 import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.core.DeviceLocalTime
-import org.json.JSONArray
-import org.json.JSONObject
 
-/** 同一份领域目录用于模型、权限元数据和工具页，避免新增入口时漏接一端。 */
+/** 一方应用与硬件子动作元数据表，供能力要求、执行边界、MCP 分级与轨迹摘要共享；模型侧 Schema 由领域归并目录统一暴露。 */
 internal object AgentPhoneToolCatalog {
     data class Entry(
         val name: String,
@@ -232,19 +228,17 @@ internal object AgentPhoneToolCatalog {
                 descriptionRes = R.string.tool_cat_create_note_desc,
                 write = true,
                 root = RootRequirement.REQUIRED,
-                // 便签不是 ColorOS 独有：vivo 原子笔记自带本地接口，来源两边都有。
-                colorOs = false,
+                colorOs = true,
             ),
             Entry(
                 name = "read_note",
                 titleRes = R.string.tool_cat_read_note_title,
                 titleFallback = "便签详情",
-                description = "按原始 note_id UUID 读取便签正文；不能使用 DMP 文档 ID。" +
-                    "正文较长时分页返回，用结果里的 content_next_offset 续读。",
+                description = "按原始 note_id UUID 读取便签正文；不能使用 DMP 文档 ID。",
                 descriptionRes = R.string.tool_cat_read_note_desc,
                 write = false,
                 root = RootRequirement.REQUIRED,
-                colorOs = false,
+                colorOs = true,
                 personal = true,
             ),
             Entry(
@@ -255,117 +249,11 @@ internal object AgentPhoneToolCatalog {
                 descriptionRes = R.string.tool_cat_delete_note_desc,
                 write = true,
                 root = RootRequirement.REQUIRED,
-                // 便签不是 ColorOS 独有：vivo 有它自己的本地 CLI（普通应用身份 + 用户令牌），
-                // 这里不能按 ColorOS 判死，否则同一条工具在 vivo 上会被整条撤下。
-                colorOs = false,
+                colorOs = true,
             ),
         )
     val names = entries.mapTo(linkedSetOf()) { it.name }
     val direct = entries.filter { it.direct }.mapTo(linkedSetOf()) { it.name }
     val reads = entries.filter { !it.write && !it.direct }.mapTo(linkedSetOf()) { it.name }
     val writes = entries.filter { it.write && !it.direct }.mapTo(linkedSetOf()) { it.name }
-
-    fun appendTo(tools: JSONArray, direct: Boolean, reads: Boolean, writes: Boolean) {
-        entries
-            .filter { if (it.direct) direct else if (it.write) writes else reads }
-            .forEach { tools.put(schema(it)) }
-    }
-
-    private fun schema(entry: Entry): JSONObject {
-        val p = JSONObject()
-        val required = mutableListOf<String>()
-        fun field(key: String, schema: JSONObject, need: Boolean = true) {
-            p.put(key, schema)
-            if (need) required += key
-        }
-        fun id(key: String) = field(key, text("原始对象 ID", 36))
-        when (entry.name) {
-            "set_flashlight",
-            "set_hotspot" -> field("enabled", JSONObject().put("type", "boolean"))
-            "get_device_state" -> field("target", enum(SystemStateControls.targets))
-            "set_brightness" -> field("percent", integer(0, 100))
-            "set_screen_timeout" -> field("seconds", integer(15, 1800))
-            "set_sound_mode" -> field("mode", enum(listOf("normal", "silent", "vibrate")))
-            "set_do_not_disturb" ->
-                field("mode", enum(listOf("off", "priority", "alarms", "silent")))
-            "read_calendar_event" -> id("event_id")
-            "create_calendar_events" -> {
-                field("calendar_id", text("可写日历 ID", 19), false)
-                val single =
-                    schema(entries.first { it.name == "create_calendar_event" })
-                        .getJSONObject("function")
-                        .getJSONObject("parameters")
-                single.getJSONObject("properties").remove("calendar_id")
-                field(
-                    "events",
-                    JSONObject()
-                        .put("type", "array")
-                        .put("minItems", 1)
-                        .put("maxItems", 30)
-                        .put("items", single),
-                )
-            }
-            "create_calendar_event",
-            "update_calendar_event" -> {
-                val create = entry.name == "create_calendar_event"
-                if (create)
-                    field("calendar_id", text("list_calendars 返回的可写日历 ID；仅一个日历时可省略", 19), false)
-                else id("event_id")
-                field("title", text("日程标题", 200), create)
-                field("start_time", text("带偏移的 ISO 8601 起始时间（例如 ${DeviceLocalTime.EXAMPLE}）", 64), create)
-                field("end_time", text("带偏移的 ISO 8601 结束时间（例如 ${DeviceLocalTime.EXAMPLE}）", 64), create)
-                field("timezone", text("IANA 时区，如 Asia/Shanghai", 80), false)
-                field("all_day", JSONObject().put("type", "boolean"), false)
-                field("location", text("地点", 500), false)
-                field("description", text("说明", 8000), false)
-                field(
-                    "reminder_minutes",
-                    JSONObject()
-                        .put("type", "array")
-                        .put("items", integer(0, 40320))
-                        .put("maxItems", 5),
-                    false,
-                )
-            }
-            "delete_calendar_event" -> {
-                id("event_id")
-                field("scope", enum(listOf("event", "series")), false)
-            }
-            "update_alarm_time" -> {
-                id("alarm_id")
-                field("hour", integer(0, 23))
-                field("minute", integer(0, 59))
-            }
-            "set_alarm_enabled" -> {
-                id("alarm_id")
-                field("enabled", JSONObject().put("type", "boolean"))
-            }
-            "delete_alarm" -> id("alarm_id")
-            "create_note" -> {
-                field("title", text("标题", 200), false)
-                field("content", text("便签正文", 20000))
-            }
-            "read_note" -> {
-                id("note_id")
-                // 正文按 content_next_offset 分页续读；省略即从开头读。
-                field("offset", integer(0, Int.MAX_VALUE), false)
-            }
-            "delete_note" -> id("note_id")
-        }
-        return AgentPersonalSearchToolCatalog.function(
-            entry.name,
-            entry.description,
-            p,
-            *required.toTypedArray(),
-        )
-    }
-
-    private fun text(description: String, max: Int) =
-        JSONObject().put("type", "string").put("description", description).put("maxLength", max)
-
-    private fun integer(min: Int, max: Int) =
-        JSONObject().put("type", "integer").put("minimum", min).put("maximum", max)
-
-    private fun enum(values: List<String>) =
-        JSONObject().put("type", "string").put("enum", JSONArray(values))
 }

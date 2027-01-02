@@ -15,8 +15,8 @@ import androidx.compose.runtime.setValue
 import kotlin.math.abs
 
 internal enum class ConversationPaneAnchor {
-    LeftOpen,
     Closed,
+    Open,
 }
 
 /**

@@ -35,8 +35,7 @@ internal fun SpeechAsrModelRow(store: SpeechSettingsStore) {
         AsrProvider.DOUBAO -> settings.doubaoAsr.resourceId
         AsrProvider.MIMO -> settings.mimoAsr.model
         AsrProvider.OPENAI_COMPATIBLE -> settings.openaiAsr.model
-        AsrProvider.DEEPSEEK, AsrProvider.SYSTEM_NATIVE, AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE,
-        AsrProvider.GROQ, AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> ""
+        AsrProvider.DEEPSEEK -> ""
     }
     val entry = DropdownEntry(
         presets.mapIndexed { index, preset ->
@@ -124,8 +123,7 @@ internal fun SpeechTtsModelRow(store: SpeechSettingsStore) {
         TtsProvider.MINIMAX -> settings.minimaxTts.model
         TtsProvider.MIMO -> settings.mimoTts.model
         TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.model
-        TtsProvider.NONE, TtsProvider.DEEPSEEK, TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER,
-        TtsProvider.MATCHA, TtsProvider.EDGE, TtsProvider.LOCAL_MODEL -> ""
+        TtsProvider.NONE, TtsProvider.DEEPSEEK -> ""
     }
     val entry = DropdownEntry(
         presets.mapIndexed { index, preset ->

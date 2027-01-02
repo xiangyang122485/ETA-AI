@@ -20,98 +20,10 @@ internal const val DEFAULT_OPENAI_ASR_MODEL_ID = "gpt-transcribe"
 internal const val DEFAULT_OPENAI_TTS_MODEL_ID = "gpt-4o-mini-tts"
 
 @Serializable
-enum class AsrProvider {
-    QWEN_REALTIME, QWEN_FLASH, QWEN_FILE, DOUBAO, MIMO, DEEPSEEK,
-    SYSTEM_NATIVE, SILICONFLOW, CLOUDFLARE, LOCAL_SENSEVOICE, LOCAL_WHISPER, GROQ,
-    LOCAL_MODEL, OPENAI_COMPATIBLE,
-}
+enum class AsrProvider { QWEN_REALTIME, QWEN_FLASH, QWEN_FILE, DOUBAO, MIMO, DEEPSEEK, OPENAI_COMPATIBLE }
 
 @Serializable
-enum class TtsProvider {
-    NONE, QWEN, DOUBAO, GEMINI, MINIMAX, MIMO, DEEPSEEK,
-    SYSTEM, KOKORO, PIPER, MATCHA, EDGE,
-    LOCAL_MODEL, OPENAI_COMPATIBLE,
-}
-
-@Serializable
-enum class SiliconFlowAsrModel(val apiId: String) {
-    SENSEVOICE("FunAudioLLM/SenseVoiceSmall"),
-}
-
-@Serializable
-data class SiliconFlowAsrConfig(
-    val baseUrl: String = "https://api.siliconflow.cn/v1",
-    val model: SiliconFlowAsrModel = SiliconFlowAsrModel.SENSEVOICE,
-)
-
-@Serializable
-enum class GroqAsrModel(val apiId: String) {
-    WHISPER_LARGE_V3_TURBO("whisper-large-v3-turbo"),
-    WHISPER_LARGE_V3("whisper-large-v3"),
-}
-
-@Serializable
-data class GroqAsrConfig(
-    val baseUrl: String = "https://api.groq.com/openai/v1",
-    val model: GroqAsrModel = GroqAsrModel.WHISPER_LARGE_V3_TURBO,
-)
-
-@Serializable
-data class CloudflareAsrConfig(
-    val baseUrl: String = "https://api.cloudflare.com/client/v4",
-    val accountId: String = "",
-    val model: WhisperModel = WhisperModel.BASE,
-)
-
-@Serializable
-enum class WhisperModel(val apiId: String) {
-    TINY("@cf/openai/whisper-tiny-en"),
-    BASE("@cf/openai/whisper"),
-}
-
-@Serializable
-data class SystemTtsConfig(val voice: String = "", val speed: Float = 1f)
-
-@Serializable
-enum class EdgeVoice(val apiId: String) {
-    XIAOXIAO("zh-CN-XiaoxiaoNeural"),
-    XIAOYI("zh-CN-XiaoyiNeural"),
-    YUNXI("zh-CN-YunxiNeural"),
-    YUNJIAN("zh-CN-YunjianNeural"),
-    XIAOMENG("zh-CN-XiaomengNeural"),
-}
-
-@Serializable
-data class EdgeTtsConfig(
-    val baseUrl: String = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1",
-    val voice: EdgeVoice = EdgeVoice.XIAOXIAO,
-    val speed: Float = 1f,
-)
-
-@Serializable
-enum class LocalAsrModel(val modelId: String, val sampleRate: Int) {
-    SENSEVOICE_INT8("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09", 16_000),
-    WHISPER_TINY("sherpa-onnx-whisper-tiny", 16_000),
-    WHISPER_BASE("sherpa-onnx-whisper-base", 16_000),
-}
-
-@Serializable
-enum class LocalTtsModel(val modelId: String, val sampleRate: Int) {
-    KOKORO_ZH("kokoro-int8-multi-lang-v1_1", 24_000),
-    PIPER_ZH("vits-piper-zh_CN-xiao_ya-medium-int8", 22_050),
-    MATCHA_ZH("matcha-icefall-zh-baker", 22_050),
-}
-
-@Serializable
-data class LocalSpeechConfig(
-    val asr: LocalAsrModel = LocalAsrModel.SENSEVOICE_INT8,
-    val tts: LocalTtsModel = LocalTtsModel.KOKORO_ZH,
-    val asrModelId: String = "",
-    val ttsModelId: String = "",
-    val ttsVoice: String = "3",
-    val ttsSpeed: Float = 1f,
-    val threads: Int = 2,
-)
+enum class TtsProvider { NONE, QWEN, DOUBAO, GEMINI, MINIMAX, MIMO, DEEPSEEK, OPENAI_COMPATIBLE }
 
 @Serializable
 enum class SpeechRegion { BEIJING, SINGAPORE }
@@ -221,12 +133,6 @@ internal object MiniMaxTtsModelIdSerializer : LegacyMappedModelIdSerializer(
 )
 
 @Serializable
-enum class GeminiTtsModel(val apiId: String) {
-    FLASH("gemini-3.8-flash-tts"),
-    FLASH_LITE("gemini-3.8-flash-lite-tts"),
-}
-
-@Serializable
 data class GeminiTtsConfig(
     val baseUrl: String = "https://generativelanguage.googleapis.com",
     @Serializable(with = GeminiTtsModelIdSerializer::class)
@@ -234,12 +140,6 @@ data class GeminiTtsConfig(
     val voice: String = "Kore",
     val style: String = "",
 )
-
-@Serializable
-enum class MiniMaxTtsModel(val apiId: String) {
-    TURBO("speech-2.8-turbo"),
-    HD("speech-2.8-hd"),
-}
 
 @Serializable
 data class MiniMaxTtsConfig(
@@ -298,11 +198,7 @@ data class SpeechOssConfig(
 @Serializable
 data class SpeechSettings(
     val asr: AsrProvider = AsrProvider.QWEN_REALTIME,
-    /** 已选中的插件语音识别服务（owner/id）；非空时优先接管录音转写，失败回退到 [asr]。 */
-    val asrPluginKey: String = "",
     val tts: TtsProvider = TtsProvider.NONE,
-    /** 已选中的插件朗读服务（owner/id）；非空时优先接管朗读，失败回退到 [tts]。 */
-    val ttsPluginKey: String = "",
     val autoSpeak: Boolean = false,
     /** 聊天页回答完成后自动朗读最终回答；与助手浮窗的自动播报分开保存。 */
     val chatAutoSpeak: Boolean = false,
@@ -328,14 +224,6 @@ data class SpeechSettings(
     val deepseekTts: DeepSeekTtsConfig = DeepSeekTtsConfig(),
     val openaiAsr: OpenAiCompatibleAsrConfig = OpenAiCompatibleAsrConfig(),
     val openaiTts: OpenAiCompatibleTtsConfig = OpenAiCompatibleTtsConfig(),
-    val siliconflowAsr: SiliconFlowAsrConfig = SiliconFlowAsrConfig(),
-    val cloudflareAsr: CloudflareAsrConfig = CloudflareAsrConfig(),
-    val groqAsr: GroqAsrConfig = GroqAsrConfig(),
-    val systemTts: SystemTtsConfig = SystemTtsConfig(),
-    val edgeTts: EdgeTtsConfig = EdgeTtsConfig(),
-    val localSpeech: LocalSpeechConfig = LocalSpeechConfig(),
-    /** 播报总开关与按类型配置；null 表示旧版本未写过，按 [autoSpeak] / [chatAutoSpeak] 兼容。 */
-    val broadcasts: SpeechBroadcastSettings? = null,
 ) {
     companion object {
         const val DEFAULT_AUTO_SEND_SILENCE_MS = 2_000
@@ -345,8 +233,7 @@ data class SpeechSettings(
 
 internal enum class SpeechCredentialField {
     QWEN_ASR, QWEN_TTS, DOUBAO_ASR, DOUBAO_TTS, GEMINI_TTS, MINIMAX_TTS, OSS_KEY_ID, OSS_KEY_SECRET,
-    MIMO_ASR, MIMO_TTS, DEEPSEEK_ASR, DEEPSEEK_TTS, SILICONFLOW_ASR, CLOUDFLARE_TOKEN, GROQ_ASR,
-    OPENAI_ASR, OPENAI_TTS,
+    MIMO_ASR, MIMO_TTS, DEEPSEEK_ASR, DEEPSEEK_TTS, OPENAI_ASR, OPENAI_TTS,
 }
 
 /** 凭据不属于 Settings，避免被普通配置导出或调试输出带出。 */
@@ -364,9 +251,6 @@ class SpeechCredentials(
     val mimoTts: String = "",
     val deepseekAsr: String = "",
     val deepseekTts: String = "",
-    val siliconflowAsr: String = "",
-    val cloudflareToken: String = "",
-    val groqAsr: String = "",
     val openaiAsr: String = "",
     val openaiTts: String = "",
 ) {
@@ -383,9 +267,6 @@ class SpeechCredentials(
         mimoTts = if (field == SpeechCredentialField.MIMO_TTS) value else mimoTts,
         deepseekAsr = if (field == SpeechCredentialField.DEEPSEEK_ASR) value else deepseekAsr,
         deepseekTts = if (field == SpeechCredentialField.DEEPSEEK_TTS) value else deepseekTts,
-        siliconflowAsr = if (field == SpeechCredentialField.SILICONFLOW_ASR) value else siliconflowAsr,
-        cloudflareToken = if (field == SpeechCredentialField.CLOUDFLARE_TOKEN) value else cloudflareToken,
-        groqAsr = if (field == SpeechCredentialField.GROQ_ASR) value else groqAsr,
         openaiAsr = if (field == SpeechCredentialField.OPENAI_ASR) value else openaiAsr,
         openaiTts = if (field == SpeechCredentialField.OPENAI_TTS) value else openaiTts,
     )

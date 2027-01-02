@@ -15,7 +15,6 @@ import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.tool.AgentAfterActionSummary
 import io.github.mangi.eta.agent.tool.ObservationReferencePolicy
 import io.github.mangi.eta.agent.tool.requiredText
-import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.core.AgentLogger
@@ -489,15 +488,7 @@ internal class GuiInteractionTools(
 
     private fun currentActiveDisplayId(): Int {
         val id = activeDisplayId()
-        if (!CanvasRoutingPolicy.isVirtualDisplay(id)) {
-            // 虚拟屏开关开着，代理就只在虚拟屏工作：这块屏还没就绪时报"不可用"，
-            // 让模型等一会儿或先 observe，绝不把点击打到用户正在看的主屏上。
-            if (VirtualScreenCoordinator.isFeatureEnabled()) {
-                clearObservation()
-                throw ActiveDisplayUnavailableException()
-            }
-            return Display.DEFAULT_DISPLAY
-        }
+        if (!CanvasRoutingPolicy.isVirtualDisplay(id)) return Display.DEFAULT_DISPLAY
         val vd = VirtualDisplayController.snapshots.value
         return if (vd.active && vd.displayId == id) {
             id

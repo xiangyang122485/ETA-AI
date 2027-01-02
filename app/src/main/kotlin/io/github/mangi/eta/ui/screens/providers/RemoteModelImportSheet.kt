@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,8 +56,7 @@ internal fun RemoteModelImportSheet(
     onConfirm: (RemoteModelImport, Set<String>) -> Unit,
 ) {
     var shown by remember { mutableStateOf(pending) }
-    // 组合期写 state 会让本帧立即失效；挪到 SideEffect 里，收起动画期间仍保留上一份内容。
-    SideEffect { if (pending != null) shown = pending }
+    if (pending != null) shown = pending
     var selected by remember(pending) { mutableStateOf(emptySet<String>()) }
     val confirmText = if (selected.isNotEmpty()) {
         stringResource(R.string.remote_model_import_confirm, selected.size)

@@ -89,7 +89,7 @@ internal class RootDmpQueryTransport internal constructor(
         }
         val result = execute(command, QUERY_TIMEOUT_MS, MAX_OUTPUT_BYTES)
         if (result.errorCode.isNotEmpty()) {
-            return parsedFailure(if (result.errorCode in CHANNEL_ERRORS) result.errorCode else "DMP_PROVIDER_ERROR")
+            return parsedFailure(if (result.errorCode in ROOT_ERRORS) result.errorCode else "DMP_PROVIDER_ERROR")
         }
         if (result.timedOut) return parsedFailure("DMP_QUERY_TIMEOUT")
         if (result.truncated || result.stdout.length.toLong() + result.stderr.length > MAX_OUTPUT_BYTES ||
@@ -253,8 +253,7 @@ internal class RootDmpQueryTransport internal constructor(
 
     private companion object {
         const val AUTHORITY = "com.oplus.oss.provider.PersonalizationProvider"
-        /** 一条 provider 查询的预算：设备繁忙时跨进程 binder 往返会拖到十几秒，15 秒会误杀正常查询。 */
-        const val QUERY_TIMEOUT_MS = 60_000L
+        const val QUERY_TIMEOUT_MS = 15_000L
         const val MAX_OUTPUT_BYTES = 2 * 1024 * 1024
         const val MAX_COMMAND_BYTES = 64 * 1024
         const val MAX_ROWS = 1001
@@ -267,15 +266,7 @@ internal class RootDmpQueryTransport internal constructor(
         const val MAX_OFFSET = 1_000_000
         const val MAX_SORT_COLUMNS = 4
         val CALENDAR_RESOURCES = setOf("calendar", "calendarTodo")
-        /**
-         * 通道自己没跑成的码：adb 是本机默认的特权通道，掉线/没配对要和"系统接口报错"分开报，
-         * 否则一次连接抖动会被读成"这台设备没有这个数据源"。
-         */
-        val CHANNEL_ERRORS = setOf(
-            "ROOT_REQUIRED", "ROOT_UNAVAILABLE", "ROOT_EXECUTOR_CLOSED",
-            "ADB_UNREACHABLE", "ADB_AUTH_DENIED", "ADB_KEY_NOT_AUTHORIZED", "ADB_KEY_NOT_PAIRED",
-            "ADB_PROTOCOL", "ADB_CLOSED", "ADB_TLS", "ADB_PAIRING_FAILED",
-        )
+        val ROOT_ERRORS = setOf("ROOT_REQUIRED", "ROOT_UNAVAILABLE", "ROOT_EXECUTOR_CLOSED")
         val FIELD = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
         val RESOURCE_SEGMENT = Regex("[A-Za-z0-9_][A-Za-z0-9_.#-]*")
         val ROW = Regex("Row: (0|[1-9][0-9]*) (.+)")

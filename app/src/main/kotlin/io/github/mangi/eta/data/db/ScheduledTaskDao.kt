@@ -19,24 +19,6 @@ internal interface ScheduledTaskDao {
     @Query("SELECT * FROM scheduled_tasks WHERE id = :taskId LIMIT 1")
     suspend fun getTask(taskId: String): ScheduledTaskEntity?
 
-    @Query("SELECT * FROM scheduled_tasks WHERE plugin_owner_id = :ownerId ORDER BY updated_at DESC")
-    suspend fun tasksForPlugin(ownerId: String): List<ScheduledTaskEntity>
-
-    @Query("SELECT COUNT(*) FROM scheduled_tasks WHERE plugin_owner_id = :ownerId")
-    suspend fun countPluginTasks(ownerId: String): Int
-
-    @Query("SELECT * FROM scheduled_tasks WHERE id = :taskId AND plugin_owner_id = :ownerId LIMIT 1")
-    suspend fun getPluginTask(taskId: String, ownerId: String): ScheduledTaskEntity?
-
-    @Query("UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL, updated_at = :updatedAt WHERE plugin_owner_id = :ownerId AND plugin_activation_generation = :generation")
-    suspend fun disablePluginTasks(ownerId: String, generation: Long, updatedAt: Long): Int
-
-    @Query("DELETE FROM scheduled_tasks WHERE plugin_owner_id = :ownerId")
-    suspend fun deletePluginTasks(ownerId: String): Int
-
-    @Query("DELETE FROM scheduled_tasks WHERE id = :taskId AND plugin_owner_id = :ownerId AND plugin_activation_generation = :generation")
-    suspend fun deletePluginTask(taskId: String, ownerId: String, generation: Long): Int
-
     @Query("SELECT * FROM scheduled_tasks WHERE enabled = 1 AND next_run_at IS NOT NULL ORDER BY next_run_at ASC LIMIT 1")
     suspend fun nextEnabledTask(): ScheduledTaskEntity?
 

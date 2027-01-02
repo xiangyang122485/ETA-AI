@@ -25,8 +25,6 @@ internal data class SubagentSessionEntity(
     @PrimaryKey val id: String,
     @ColumnInfo(name = "session_scope_key") val sessionScopeKey: String,
     @ColumnInfo(name = "subagent_id") val subagentId: String,
-    @ColumnInfo(name = "profile_name") val profileName: String = "explore",
-    @ColumnInfo(name = "agent_id") val agentId: String? = null,
     @ColumnInfo(name = "conversation_id") val conversationId: String? = null,
     @ColumnInfo(name = "parent_tool_call_id") val parentToolCallId: String = "",
     val description: String = "",

@@ -49,18 +49,13 @@ internal object AgentRunArchiveStore {
                 run = compacted.toEntity(archiveRunId),
                 events = compacted.toEventEntities(archiveRunId),
             )
-            // 外部入口归档可能长期不被消费（含失败归档），按时间与条数双重清理。
-            dao.pruneArchivedRuns(
-                cutoff = System.currentTimeMillis() - RETENTION_MS,
-                keep = MAX_ARCHIVED_RUNS,
-            )
         }
     }
 
     fun list(context: Context): List<ArchivedRun> {
         val appContext = context.applicationContext
         return runBlocking(Dispatchers.IO) {
-            EtaDatabase.get(appContext).runtimeRunDao().archivedRuns(MAX_ARCHIVED_RUNS)
+            EtaDatabase.get(appContext).runtimeRunDao().archivedRuns()
                 .mapNotNull { it.toDomain() }
         }
     }
@@ -74,9 +69,6 @@ internal object AgentRunArchiveStore {
                 .deleteArchivedRun(runId)
         }
     }
-
-    private const val MAX_ARCHIVED_RUNS = 200
-    private const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 
     private val ArchivedRun.archiveRunId: String
         get() = result.runId.ifBlank { handoff.id }

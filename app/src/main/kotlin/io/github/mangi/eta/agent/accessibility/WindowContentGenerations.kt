@@ -29,14 +29,6 @@ internal class WindowContentGenerations(private val capacity: Int = 256) {
     }
 
     @Synchronized
-    fun retainAll(liveWindowIds: Set<Int>) {
-        generations.keys.retainAll(liveWindowIds)
-    }
-
-    @Synchronized
-    fun isEmpty(): Boolean = generations.isEmpty()
-
-    @Synchronized
     fun clear() {
         generations.clear()
     }

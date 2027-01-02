@@ -18,9 +18,10 @@ internal object PhoneOperations {
                 when (tool) {
                     in NativePersonalQueries.sources.keys ->
                         NativePersonalQueries(
-                            access,
-                            userId ?: context.applicationInfo.uid / 100000,
-                        ).execute(tool, args)
+                                access,
+                                userId ?: context.applicationInfo.uid / 100000,
+                            )
+                            .execute(tool, args)
                     "get_night_light",
                     "get_mobile_data",
                     "set_night_light",
@@ -49,16 +50,12 @@ internal object PhoneOperations {
                     "read_note",
                     "delete_note" ->
                         NoteOperations(
-                            access,
-                            userId ?: 0,
-                            access.callerPackage,
-                            markMutation,
-                        ).execute(tool, args)
-                    "wifi_credentials" -> WifiCredentialOperations(context).read(args)
-                    "clipboard_read" -> ClipboardReadOperations(context).read(args)
-                    "scan_wifi", "connect_wifi", "forget_wifi" ->
-                        WifiNetworkOperations().execute(tool, args)
-                    "send_sms" -> SmsOperations(context).send(args)
+                                access,
+                                userId ?: 0,
+                                access.callerPackage,
+                                markMutation,
+                            )
+                            .execute(tool, args)
                     else -> PhoneOperation.failure("UNKNOWN_TOOL", "未知一方应用操作")
                 }
             } catch (failure: PhoneOperationFailure) {
@@ -70,7 +67,7 @@ internal object PhoneOperations {
             }
             .also { result ->
                 result.put("tool", tool)
-                if (!result.optBoolean("ok") && mutationStarted && !result.has("tether_error_name"))
+                if (!result.optBoolean("ok") && mutationStarted)
                     result
                         .put("status", "unconfirmed")
                         .put("verified", false)

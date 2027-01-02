@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.terminal
 import android.content.Context
 import java.io.File
 import org.json.JSONObject
-import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.LinuxPackageProfiles
@@ -12,6 +11,7 @@ import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.linux.linuxAndroidBuildReady
 import io.github.mangi.eta.agent.terminal.linux.linuxApkAnalysisReady
 import io.github.mangi.eta.agent.terminal.linux.linuxPackageProfileReady
+import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 
 /** 同一次运行固定目录和 Linux 环境；Android 默认身份根据已确认的授权选择。 */
 internal data class TerminalExecutionContext(
@@ -28,14 +28,11 @@ internal data class TerminalExecutionContext(
         require(linuxEnvironment.isLinux)
     }
 
-    val androidWorkspacePath: String
-        get() = userWorkspacePath
-
     val linuxBackend: LinuxExecutionBackend
         get() = LinuxEnvironmentPaths.backendOf(linuxRootfsPath)
 
-    val linuxIdentity: ExecutionIdentity
-        get() = if (linuxBackend == LinuxExecutionBackend.PROOT) ExecutionIdentity.USER else ExecutionIdentity.ROOT
+    val linuxIdentity: String
+        get() = if (linuxBackend == LinuxExecutionBackend.PROOT) "user" else "root"
 
     val linuxWorkspacePath: String
         get() = TerminalRuntime.LINUX_WORKSPACE_PATH
@@ -47,25 +44,26 @@ internal data class TerminalExecutionContext(
     val effectiveLinuxCwd: String
         get() = projectLinuxCwd?.takeIf { it.isNotBlank() } ?: linuxWorkspacePath
 
+    /** Linux /workspace 绑定的宿主物理目录：chroot 为 Root 工作区，PRoot 或未配置 Linux 时为 App 私有工作区。 */
     val linuxHostWorkspacePath: String
-        get() = workspaceOf(linuxIdentity)
+        get() = if (linuxBackend == LinuxExecutionBackend.CHROOT && !linuxRootfsPath.isNullOrBlank()) {
+            TerminalRuntime.ROOT_WORKSPACE_PATH
+        } else {
+            userWorkspacePath
+        }
 
-    /** 某个身份默认的 Android 工作区；项目目录存在时由 [androidCwdFor] 覆盖。 */
-    fun androidWorkspaceFor(identity: ExecutionIdentity): String = workspaceOf(identity)
+    /**
+     * Android Shell 的默认工作区。Root 身份与 Linux /workspace 共用同一物理目录，
+     * 两个环境始终看到同一份文件；App 身份无权访问 Root 工作区，只能使用私有工作区。
+     */
+    fun androidWorkspaceFor(identity: String): String =
+        if (identity == "root") linuxHostWorkspacePath else userWorkspacePath
 
-    fun androidCwdFor(identity: ExecutionIdentity): String =
+    fun androidCwdFor(identity: String): String =
         projectAndroidCwd?.takeIf { it.isNotBlank() } ?: androidWorkspaceFor(identity)
 
     val linuxReady: Boolean
         get() = LinuxEnvironmentPaths.rootfsReady(linuxRootfsPath)
-
-    /**
-     * 某个身份在这台机器上实际落到的工作区。
-     *
-     * user 用本次运行带进来的目录（[userWorkspacePath] 可能被调用方指定成别的），adb 与 root 各有常量目录。
-     */
-    private fun workspaceOf(identity: ExecutionIdentity): String =
-        if (identity == ExecutionIdentity.USER) userWorkspacePath else TerminalRuntime.workspace(identity)
 
     val linuxCommonToolsReady: Boolean
         get() = AlpineEnvironmentPaths.commonToolsReady(linuxRootfsPath)
@@ -85,86 +83,55 @@ internal data class TerminalExecutionContext(
             }
         }
 
-    /**
-     * 省略 identity 时用哪个身份。
-     *
-     * Android 侧跟着"本机最高可用权限"走：root 已授权就是 root，其次 adb，都没有才退回 App 自己的 UID。
-     */
-    fun identityFor(environment: TerminalEnvironment): ExecutionIdentity =
-        if (environment.isLinux) linuxIdentity else TerminalRuntime.privilegedIdentity()
+    fun identityFor(environment: TerminalEnvironment, rootAvailable: Boolean): String =
+        if (environment.isLinux) linuxIdentity else if (rootAvailable) "root" else "user"
 
-    fun description(): String = buildString {
-        val androidIdentity = identityFor(TerminalEnvironment.ANDROID)
-        append("Commands and file tools in this run share the default execution context: environment=android, identity=")
-        append(androidIdentity.wireName)
-        append(", workspace=")
-        append(JSONObject.quote(workspaceOf(androidIdentity)))
-        append(". ")
-        when (androidIdentity) {
-            ExecutionIdentity.ROOT ->
-                append("root is the highest execution identity available on this device (su granted): system settings, logs, " +
-                    "system records, /data/local/tmp and app private directories are all reachable; if su fails at runtime the command falls back to adb when it is enabled. ")
-            ExecutionIdentity.ADB, ExecutionIdentity.USER ->
-                append("adb is the highest execution identity available on this device (the wireless-debugging adbd, measured uid=2000 shell): writing system settings, reading logs, " +
-                    "reading system records and accessing /data/local/tmp all require it; when adb is off the default falls back to user (Eta's own UID), " +
-                    "and privileged operations then fail directly with a reason. identity=user explicitly selects the normal identity; ")
+    fun description(rootAvailable: Boolean): String = buildString {
+        val androidIdentity = identityFor(TerminalEnvironment.ANDROID, rootAvailable)
+        val androidCwd = androidCwdFor(androidIdentity)
+        val profiles = linuxInstalledProfiles.ifEmpty { listOf("none") }.joinToString("/")
+        appendLine("<execution_context>")
+        append("linux: ")
+            .append(linuxEnvironment.wireName)
+            .append(" (backend=").append(linuxBackend.wireName)
+            .append(", identity=").append(linuxIdentity)
+            .append(", ready=").append(linuxReady)
+            .append(", common_tools=").append(linuxCommonToolsReady)
+            .append(", profiles=").append(profiles)
+            .append(", cwd=").append(JSONObject.quote(effectiveLinuxCwd))
+            .also { if (!projectLinuxCwd.isNullOrBlank()) it.append(" [project]") }
+            .appendLine(")")
+        append("android (default): identity=")
+            .append(androidIdentity)
+            .append(", cwd=").append(JSONObject.quote(androidCwd))
+            .also { if (!projectAndroidCwd.isNullOrBlank()) it.append(" [project]") }
+            .appendLine()
+        append("workspace_bind: Linux ")
+            .append(JSONObject.quote(linuxWorkspacePath))
+            .append(" <-> Android ")
+            .append(JSONObject.quote(linuxHostWorkspacePath))
+        if (linuxHostWorkspacePath != userWorkspacePath) {
+            append(" (Android Root; identity=user uses private ")
+                .append(JSONObject.quote(userWorkspacePath))
+                .append(")")
         }
-        // 换身份等于换机器：user 的目录在应用私有存储里，adb/root 看不见，所以工作区必须跟着身份换，不能含糊过去。
-        append("the workspace follows the identity: identity=user uses ")
-        append(JSONObject.quote(userWorkspacePath))
-        if (androidIdentity != ExecutionIdentity.USER) {
-            append(", identity=")
-            append(androidIdentity.wireName)
-            append(" uses ")
-            append(JSONObject.quote(workspaceOf(androidIdentity)))
-        } else {
-            // 即便当前默认是 user，adb 打开后它看到的是另一个目录；不写出来模型会以为切到 adb 还能看见应用私有工作区。
-            append(", identity=adb uses ")
-            append(JSONObject.quote(TerminalRuntime.workspace(ExecutionIdentity.ADB)))
-        }
-        append(".")
-        append("\n")
-        append("environment=linux uses the selected ")
-        append(linuxEnvironment.wireName)
-        append(", backend=")
-        append(linuxBackend.wireName)
-        append(", identity=")
-        append(linuxIdentity.wireName)
-        append(", ready=")
-        append(linuxReady)
-        append(", common_tools=")
-        append(linuxCommonToolsReady)
-        append(", profiles=")
-        append(linuxInstalledProfiles.ifEmpty { listOf("none") }.joinToString("/"))
-        append(". Linux workspace ")
-        append(JSONObject.quote(linuxWorkspacePath))
-        append(" maps host directory ")
-        append(JSONObject.quote(linuxHostWorkspacePath))
-        append(" (the same physical folder via bind mount, live-synced both ways); ")
-        if (linuxHostWorkspacePath == androidWorkspacePath) {
-            append("it is the same directory as the default Android workspace, so changes on either side apply directly.")
-        } else {
-            append("it is a different directory from the default Android workspace; the Android side reaches the same folder through ")
-            append(JSONObject.quote(linuxHostWorkspacePath))
-            append(".")
-        }
+        appendLine()
         if (sharedMounts.isEmpty()) {
-            append("No extra shared folders are configured (/workspace/mounts is mounted only after mounts are configured); ")
+            appendLine("shared_mounts: none")
         } else {
-            append("Configured extra shared folders (Linux mount point <-> Android source directory, the same physical folder underneath, live-synced both ways): ")
-            append(
+            append("shared_mounts: ")
+            appendLine(
                 sharedMounts.joinToString(", ") { mount ->
                     "${JSONObject.quote("${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}")} <-> ${JSONObject.quote(mount.sourcePath)}"
                 },
             )
-            append("; ")
         }
         if (linuxBackend == LinuxExecutionBackend.CHROOT) {
-            append("Under chroot the host \"/storage/emulated/0\" (and the symlink \"/sdcard\") and \"/data/local/tmp\" are mounted at the same paths in Linux by default.")
+            appendLine("host_storage_in_linux: \"/storage/emulated/0\" (symlink \"/sdcard\") and \"/data/local/tmp\" mounted at same paths")
         } else {
-            append("Under PRoot, once all-files access is granted, the host \"/storage/emulated/0\" is also mounted at the same path in Linux by default.")
+            appendLine("host_storage_in_linux: \"/storage/emulated/0\" mounted at same path when all-files permission is granted")
         }
-        append("Linux paths resolve in the Linux environment.")
+        append("</execution_context>")
     }
 
     companion object {

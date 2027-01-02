@@ -13,7 +13,6 @@ import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
-import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
@@ -115,6 +114,20 @@ internal object ProviderRepository {
         )
     }
 
+    suspend fun reorderProviders(ids: List<String>) {
+        if (ids.isEmpty()) return
+        mutationMutex.withLock {
+            val currentIds = allProviders().map(ProviderSetting::id)
+            val currentSet = currentIds.toSet()
+            val requested = ids.distinct().filter { it in currentSet }
+            val requestedSet = requested.toSet()
+            val reordered = requested + currentIds.filterNot { it in requestedSet }
+            if (reordered != currentIds) {
+                dao().updateProviderSortOrders(reordered)
+            }
+        }
+    }
+
     suspend fun deleteProvider(id: String) {
         val deleted = mutationMutex.withLock {
             val provider = providerById(id) ?: return@withLock false
@@ -167,21 +180,12 @@ internal object ProviderRepository {
 
     suspend fun ensureBuiltInsMerged() {
         mutationMutex.withLock {
-            var current = allProviders()
+            val current = allProviders()
             if (current.isEmpty()) {
                 insertProviders(BuiltinProviders.PROVIDERS.map(::seedOfficialModelsIfEmpty))
                 SettingsDataStore.setOfficialModelCatalogRevision(OfficialModelCatalog.CURRENT_REVISION)
                 return@withLock
             }
-
-            // 内置 provider 从代码里下架后，旧库里的行与选中残留一并清掉。
-            val retired = current.filter { it.isBuiltIn && BuiltinProviders.providerById(it.id) == null }
-            retired.forEach { provider ->
-                forgetCredentials(provider.id)
-                dao().deleteProvider(provider.id)
-                SettingsDataStore.clearSelectedModelIdForProvider(provider.id)
-            }
-            if (retired.isNotEmpty()) current = allProviders()
 
             val existingIds = current.mapTo(mutableSetOf()) { it.id }
             val missing = BuiltinProviders.PROVIDERS.filterNot { it.id in existingIds }
@@ -191,6 +195,7 @@ internal object ProviderRepository {
                     seedOfficialModelsIfEmpty(provider.withSortOrder(nextOrder + index))
                 })
             }
+            dao().clearLegacySystemPrompts(BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS)
             val appliedRevision = SettingsDataStore.officialModelCatalogRevision()
             if (appliedRevision < OfficialModelCatalog.CURRENT_REVISION) {
                 if (appliedRevision < 9) {
@@ -260,36 +265,10 @@ internal object ProviderRepository {
                         }
                     }
                 }
-                if (appliedRevision < 7) {
-                    backfillGlobalModelMetadata()
-                }
                 SettingsDataStore.setOfficialModelCatalogRevision(OfficialModelCatalog.CURRENT_REVISION)
             }
         }
         repairSelection()
-    }
-
-    /**
-     * 全局模型元数据数据库迁移：
-     * - 清掉旧版目录/远端同步自动写进 contextWindowOverride 的值，让用户覆盖与供应商返回值重新分层；
-     * - 给历史模型补全缺失的上下文、识图、思考档位、工具调用等能力。
-     */
-    private suspend fun backfillGlobalModelMetadata() {
-        allProviders().forEach { provider ->
-            val updated = provider.models.map { stored ->
-                val clearedAutoWindow = if (
-                    stored.source != ModelSource.MANUAL &&
-                    stored.contextWindowOverride != null &&
-                    stored.contextWindowOverride == stored.contextWindow
-                ) {
-                    stored.copy(contextWindowOverride = null)
-                } else {
-                    stored
-                }
-                ModelMetadataCatalog.enrich(clearedAutoWindow)
-            }
-            if (updated != provider.models) replaceModels(provider.id, updated)
-        }
     }
 
     private suspend fun refreshOpenAiPresets(provider: ProviderSetting, revision: Int) {
