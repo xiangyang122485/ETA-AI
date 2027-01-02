@@ -974,6 +974,20 @@ internal abstract class EtaDatabase : RoomDatabase() {
         }
 
         internal val MIGRATION_44_45 = Migration(44, 45) { database ->
+            // Fork 的 44 版本库早于上游的 sources_json 列：升级到新版时必须补齐，否则 Room 校验失败。
+            val messageColumns = database.query("PRAGMA table_info(conversation_messages)").use { cursor ->
+                val names = mutableSetOf<String>()
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) names += cursor.getString(nameIndex)
+                }
+                names
+            }
+            if ("sources_json" !in messageColumns) {
+                database.execSQL(
+                    "ALTER TABLE conversation_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            }
             database.execSQL(
                 "CREATE TABLE IF NOT EXISTS mind_ingest_watermarks (" +
                     "source_key TEXT NOT NULL, " +
