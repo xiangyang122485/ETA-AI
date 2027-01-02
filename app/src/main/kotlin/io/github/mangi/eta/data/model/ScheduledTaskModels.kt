@@ -16,7 +16,15 @@ enum class ScheduledTaskTriggerKind(val wireValue: String) {
     WEEKDAYS("weekdays"),
     WEEKLY("weekly"),
     INTERVAL("interval"),
-    CRON("cron");
+    CRON("cron"),
+
+    /**
+     * 系统事件触发（充电、电量低、收到指定应用的通知等）。
+     *
+     * 事件任务没有固定排期：`next_run_at` 始终为空，由系统广播直接认领执行。
+     * 事件参数存放在 `schedule_json` 中，不额外占表字段。
+     */
+    EVENT("event");
 
     companion object {
         fun fromWireValue(raw: String?): ScheduledTaskTriggerKind =
@@ -86,6 +94,12 @@ data class ScheduledTaskSchedule(
     val cronExpression: String = "",
     /** IANA 时区 ID；空字符串表示跟随设备当前本地时区。 */
     val timezoneId: String = "",
+    /** 事件源（power_connected / notification_posted 等），仅用于 EVENT。 */
+    val eventKey: String = "",
+    /** 通知来源应用包名，仅用于 notification_posted。 */
+    val eventPackage: String = "",
+    /** 通知标题/正文关键词，空串表示该应用的任意通知，仅用于 notification_posted。 */
+    val eventKeyword: String = "",
 )
 
 /** 可选的安静免打扰时段；处于该窗口内的周期触发将被跳过。 */
@@ -140,7 +154,8 @@ enum class ScheduledTaskRunStatus(val wireValue: String) {
 enum class ScheduledTaskTriggerSource(val wireValue: String) {
     SCHEDULE("schedule"),
     MANUAL("manual"),
-    MISFIRE_CATCHUP("misfire_catchup");
+    MISFIRE_CATCHUP("misfire_catchup"),
+    EVENT("event");
 
     companion object {
         fun fromWireValue(raw: String?): ScheduledTaskTriggerSource =
@@ -167,6 +182,8 @@ data class ScheduledTask(
     val modelId: String? = null,
     /** null 表示跟随全局默认思考设置。 */
     val reasoningEffort: String? = null,
+    /** 角色库角色 id；运行开始时注入该角色的系统提示。null 表示不绑定角色。 */
+    val roleId: String? = null,
     val capabilities: ScheduledTaskCapabilities = ScheduledTaskCapabilities(),
     val timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
     /** 任务专属小记事本（游标/上次检查状态），防止重复播报并保持上下文精简。 */
@@ -180,7 +197,14 @@ data class ScheduledTask(
     val autoDisabledReason: String? = null,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    /** 宿主任务的归属与激活代际均为 null。 */
+    val pluginOwnerId: String? = null,
+    val pluginActivationGeneration: Long? = null,
 ) {
+    init {
+        requireValidScheduledTaskOwnership(pluginOwnerId, pluginActivationGeneration)
+    }
+
     val resolvedReasoningEffort: ReasoningEffort?
         get() = reasoningEffort?.takeIf { it.isNotBlank() }?.let(ReasoningEffort::fromWireValue)
 
@@ -192,6 +216,17 @@ data class ScheduledTask(
         const val MAX_CONSECUTIVE_FAILURES = 5
         const val MAX_MEMO_CHARS = 16_000
     }
+}
+
+internal fun requireValidScheduledTaskOwnership(
+    pluginOwnerId: String?,
+    pluginActivationGeneration: Long?,
+) {
+    require(
+        (pluginOwnerId == null && pluginActivationGeneration == null) ||
+            (pluginOwnerId != null && Regex("^[a-z0-9][a-z0-9._-]{1,63}$").matches(pluginOwnerId) &&
+                pluginActivationGeneration != null && pluginActivationGeneration > 0L),
+    ) { "Scheduled task plugin owner and activation generation must be a valid pair" }
 }
 
 /** 单次定时任务运行记录。 */

@@ -10,6 +10,8 @@ data class Model(
     val ownedBy: String? = null,
     val isEnabled: Boolean = true,
     val isBuiltIn: Boolean = false,
+    /** null 表示按模型 id 猜（:free/-free 结尾），true/false 是用户在编辑页明确指定的。 */
+    val freeTier: Boolean? = null,
     val sortOrder: Int = 0,
     val contextWindow: Int? = null,
     val contextWindowOverride: Int? = null,
@@ -33,34 +35,61 @@ data class Model(
     val source: ModelSource = ModelSource.MANUAL,
     val createdAt: Long = System.currentTimeMillis()
 ) {
+    /** 用户明确填写的优先；其次是供应商/网关返回值；再其次是全局模型库；最后才是旧版粗粒度兜底。 */
     val effectiveContextWindow: Int?
-        get() = contextWindowOverride ?: contextWindow
+        get() = contextWindowOverride
+            ?: contextWindow
+            ?: ModelMetadataCatalog.resolve(modelId)?.contextWindow
+            ?: ModelContextWindows.guess(modelId)
+
+    val effectiveMaxOutputTokens: Int?
+        get() = maxOutputTokensOverride
+            ?: maxOutputTokens
+            ?: ModelMetadataCatalog.resolve(modelId)?.maxOutputTokens
 
     val effectiveMaxOutputTokens: Int?
         get() = maxOutputTokensOverride ?: maxOutputTokens
 
     val effectiveReasoning: Boolean?
-        get() = reasoningOverride ?: reasoning
+        get() = reasoningOverride
+            ?: reasoning
+            ?: ModelMetadataCatalog.resolve(modelId)?.reasoning
 
     val effectiveReasoningCapabilities: ModelReasoningCapabilities?
         get() = when (reasoningOverride) {
             false -> null
-            true -> reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()
+            true -> reasoningCapabilitiesOverride ?: reasoningCapabilities ?: ModelReasoningCapabilities()
             null -> reasoningCapabilities
         }
 
     val supportsVision: Boolean
-        get() = attachment == true || inputModalities.any { it.equals(IMAGE_MODALITY, ignoreCase = true) }
+        get() = when {
+            attachment == true -> true
+            attachment == false -> false
+            inputModalities.any { it.equals(IMAGE_MODALITY, ignoreCase = true) } -> true
+            // 远端/官方目录明确只返回文本模态时，不能被全局数据库反向改成支持识图。
+            (source == ModelSource.REMOTE || source == ModelSource.CATALOG) && inputModalities.isNotEmpty() -> false
+            else -> ModelMetadataCatalog.resolve(modelId)?.let { metadata ->
+                metadata.attachment == true ||
+                    metadata.inputModalities.any { it.equals(IMAGE_MODALITY, ignoreCase = true) }
+            } ?: false
+        }
 
     /**
-     * 仅在权威元数据明确声明不支持视觉输入时返回 `true`（远端显式标记 `attachment = false`，
-     * 或官方/社区目录未声明图片模态）；手动添加或未返回模态元数据的 `/models` 模型默认放行图片。
+     * 权威元数据明确不支持视觉输入时返回 `true`：
+     * - 远端/供应商显式标记 `attachment = false` 或只给出文本模态；
+     * - 官方目录/全局模型库明确是纯文本模型；
+     * 完全未知的模型仍默认放行图片。
      */
     val isKnownTextOnly: Boolean
-        get() = attachment == false || (source == ModelSource.CATALOG && !supportsVision)
+        get() = attachment == false ||
+            ((source == ModelSource.REMOTE || source == ModelSource.CATALOG) &&
+                inputModalities.isNotEmpty() && !supportsVision) ||
+            (source == ModelSource.CATALOG && !supportsVision) ||
+            (attachment == null && ModelMetadataCatalog.resolve(modelId)?.attachment == false)
 
     val supportsTools: Boolean
-        get() = toolCall == true
+        get() = toolCall == true || (toolCall == null && ModelMetadataCatalog.resolve(modelId)?.toolCall == true)
 
     val supportsReasoning: Boolean
         get() = effectiveReasoning == true
@@ -91,4 +120,10 @@ enum class ModelSource {
     MANUAL,
     REMOTE,
     CATALOG,
+}
+
+/** 目录里只有这两种 id 后缀能证明是免费条目，不做价格猜测。 */
+internal fun String.isFreeModelId(): Boolean {
+    val normalized = lowercase()
+    return normalized.endsWith(":free") || normalized.endsWith("-free")
 }

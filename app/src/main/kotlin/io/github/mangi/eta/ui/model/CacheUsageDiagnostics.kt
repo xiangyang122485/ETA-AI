@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
+import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AppStrings
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -154,6 +156,8 @@ internal object CacheUsageDiagnostics {
                 detail = detail,
             )
             if (status != CompactionStatus.Succeeded) return
+        ) {
+            if (isCompactionFailureDetail(detail)) return
             if (usage == null && archiveId.isBlank()) return
             val breakdown = usage?.let(::resolvePromptBreakdown)
             currentCompaction = MutableCompaction(
@@ -165,6 +169,27 @@ internal object CacheUsageDiagnostics {
                 compactionOutput = (usage?.outputTokens ?: 0).coerceAtLeast(0).toLong(),
             )
         }
+
+        fun acceptTurnUsage(
+            usage: TokenUsageUi,
+            countTowardCompactionPayback: Boolean = true,
+        ) {
+            if (usage.inputTokens == null && usage.cachedTokens == null &&
+                usage.cacheWriteTokens == null && usage.contextTokens == null
+            ) {
+                return
+            }
+            val breakdown = resolvePromptBreakdown(usage)
+            val steps = (usage.stepCount ?: 1).coerceAtLeast(1)
+            val missed = (breakdown.promptTokens - breakdown.cacheReadTokens).coerceAtLeast(0L)
+            val stepEndInput = if (steps <= 1) {
+                breakdown.promptTokens
+            } else {
+                val ctx = usage.contextTokens?.toLong() ?: (breakdown.promptTokens / steps)
+                val avgOut = (usage.outputTokens ?: 0).toLong() / steps
+                (ctx - avgOut).coerceAtLeast(0L)
+            }
+
 
         fun acceptTurnUsage(
             usage: TokenUsageUi,
@@ -241,7 +266,90 @@ internal object CacheUsageDiagnostics {
                 prevEndInput = stepEndInput
                 active?.let { it.turnsAfter += 1 }
             }
+
+            if (breakdown.cacheReadTokens + newContent + compRepay + ttlRepay != breakdown.promptTokens) {
+                identityValid = false
+            }
+            totalInput += breakdown.promptTokens
+            totalCached += breakdown.cacheReadTokens
+            totalNewContent += newContent
+            totalCompRepay += compRepay
+            totalTtlMiss += ttlRepay
+            if (countTowardCompactionPayback) {
+                prevEndInput = stepEndInput
+                active?.let { it.turnsAfter += 1 }
+            }
+        fun toCursor(): CacheDiagnosticsCursor = CacheDiagnosticsCursor(
+            totalInput = totalInput,
+            totalCached = totalCached,
+            totalNewContent = totalNewContent,
+            totalCompRepay = totalCompRepay,
+            totalTtlMiss = totalTtlMiss,
+            identityValid = identityValid,
+            prevEndInput = prevEndInput,
+            currentCompaction = currentCompaction?.let {
+                ActiveCompactionCursor(
+                    archiveId = it.archiveId,
+                    tokensBefore = it.tokensBefore,
+                    compactionInput = it.compactionInput,
+                    compactionCached = it.compactionCached,
+                    compactionCacheWrite = it.compactionCacheWrite,
+                    compactionOutput = it.compactionOutput,
+                    awaitingRebuild = it.awaitingRebuild,
+                    postRebuildMiss = it.postRebuildMiss,
+                    postContextTokens = it.postContextTokens,
+                    turnsAfter = it.turnsAfter,
+                )
+            },
+        )
+
+        fun report(): CacheDiagnosticsReport {
+            val lastPayback = currentCompaction?.let { compact ->
+                val beforeSize = compact.tokensBefore ?: compact.compactionInput
+                val postSize = compact.postContextTokens ?: compact.compactionOutput
+                val compactionMiss = (compact.compactionInput - compact.compactionCached).coerceAtLeast(0L)
+                val totalRepay = compactionMiss + compact.postRebuildMiss
+                val writeRatio = if (compact.compactionCacheWrite > 0L) 1.25 else 1.0
+                val oneTimeCost = max(
+                    0.0,
+                    (writeRatio - READ_PRICE_RATIO) * totalRepay +
+                        OUTPUT_PRICE_RATIO * compact.compactionOutput -
+                        READ_PRICE_RATIO * beforeSize,
+                )
+                val savedPerTurn = max(0.0, (beforeSize - postSize) * READ_PRICE_RATIO)
+                val paybackTurns = if (savedPerTurn > 0.0 && beforeSize > postSize) {
+                    ceil(oneTimeCost / savedPerTurn).toInt()
+                } else {
+                    null
+                }
+                CompactionPaybackSummary(
+                    archiveId = compact.archiveId,
+                    tokensBefore = compact.tokensBefore,
+                    compactionInputTokens = compact.compactionInput,
+                    compactionCachedTokens = compact.compactionCached,
+                    compactionCacheWriteTokens = compact.compactionCacheWrite,
+                    compactionOutputTokens = compact.compactionOutput,
+                    postCompactionContextTokens = compact.postContextTokens,
+                    turnsAfter = compact.turnsAfter,
+                    paybackTurns = paybackTurns,
+                    paidBack = paybackTurns != null && compact.turnsAfter >= paybackTurns,
+                )
+            }
+
+            return CacheDiagnosticsReport(
+                attribution = CacheAttributionSummary(
+                    totalInputTokens = totalInput,
+                    cachedTokens = totalCached,
+                    newContentTokens = totalNewContent,
+                    compactionRepayTokens = totalCompRepay,
+                    ttlOrPrefixMissTokens = totalTtlMiss,
+                    identityValid = identityValid &&
+                        (totalInput == totalCached + totalNewContent + totalCompRepay + totalTtlMiss),
+                ),
+                lastCompactionPayback = lastPayback,
+            )
         }
+    }
 
         fun toCursor(): CacheDiagnosticsCursor = CacheDiagnosticsCursor(
             totalInput = totalInput,
@@ -313,6 +421,27 @@ internal object CacheUsageDiagnostics {
                 lastCompactionPayback = lastPayback,
             )
         }
+    fun analyze(messages: List<AgentChatMessageUi>): CacheDiagnosticsReport {
+        val analyzer = Analyzer()
+        messages.forEach { message ->
+            when (message) {
+                is SystemNoticeMessageUi -> {
+                    if (message.code == SystemNoticeCode.ContextCompaction && !message.running) {
+                        analyzer.acceptCompaction(
+                            archiveId = message.archiveId,
+                            detail = message.detail,
+                            tokensBefore = message.tokensBefore,
+                            usage = message.usage,
+                        )
+                    } else if (message.code != SystemNoticeCode.ContextCompaction) {
+                        message.usage?.let { analyzer.acceptTurnUsage(it) }
+                    }
+                }
+                is AgentMessageUi -> message.usage?.let { analyzer.acceptTurnUsage(it) }
+                else -> Unit
+            }
+        }
+        return analyzer.report()
     }
 
     fun analyze(messages: List<AgentChatMessageUi>): CacheDiagnosticsReport {

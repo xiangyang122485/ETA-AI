@@ -5,10 +5,11 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import io.github.libxposed.service.XposedService
 import io.github.mangi.eta.agent.context.PersonalSearchTools
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
+import io.github.mangi.eta.agent.model.AgentPromptPreset
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
-import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.data.model.ReasoningEffort
 import org.json.JSONArray
 
@@ -42,20 +43,108 @@ internal object Prefs {
         const val DOUBLE_FINGER_CIRCLE_TO_SEARCH = "double_finger_circle_to_search"
         const val AGENT_TERMINAL_TOOLS = "agent_terminal_tools"
         const val AGENT_BROWSER_TOOLS = "agent_browser_tools"
+        const val AGENT_KNOWLEDGE_TOOLS = "agent_knowledge_tools"
+        const val AGENT_CLOUD_DRIVE_TOOLS = "agent_cloud_drive_tools"
         const val AGENT_DEVICE_DIRECT_TOOLS = "agent_device_direct_tools"
         const val AGENT_DEVICE_SENSITIVE_READ_TOOLS = "agent_device_sensitive_read_tools"
         const val AGENT_DEVICE_SENSITIVE_ACTION_TOOLS = "agent_device_sensitive_action_tools"
+        const val AGENT_THINKING_ENABLED = "agent_thinking_enabled"
         const val AGENT_DEFAULT_REASONING_EFFORT = "agent_default_reasoning_effort"
         const val AGENT_AUTO_COMPACTION_ENABLED = "agent_auto_compaction_enabled"
+        const val AGENT_THINKING_TRANSLATION = "agent_thinking_translation"
+        const val AGENT_DEFAULT_AGENT_PRESET = "agent_default_agent_preset"
+        const val AGENT_THINKING_TRANSLATION_PROVIDER = "agent_thinking_translation_provider"
+        const val AGENT_IME_ISOLATION = "agent_ime_isolation"
         const val AGENT_SUBAGENT_ENABLED = "agent_subagent_enabled"
+        /** 智能体团队模式：开启后主代理获得共享任务板与团队协作工具。 */
+        const val AGENT_TEAM_MODE = "agent_team_mode"
+        const val GITHUB_WORK_SOURCE_TOKEN = "github_work_source_token"
         const val AGENT_VIRTUAL_DISPLAY_ENABLED = "agent_virtual_display_enabled"
         const val AGENT_KEEP_SCREEN_ON_ENABLED = "agent_keep_screen_on_enabled"
         const val AGENT_MIND_ENABLED = "agent_mind_enabled"
         const val AGENT_MIND_MULTI_SOURCE_ENABLED = "agent_mind_multi_source_enabled"
         const val AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED = "agent_mind_proactive_notifications_enabled"
         const val AGENT_MIND_EXCLUDED_PACKAGES_JSON = "agent_mind_excluded_packages_json"
+
+        /** 进化总开关：关闭后不再复盘任务，也不启用下面三项功能。 */
+        const val AGENT_EVOLUTION_ENABLED = "agent_evolution_enabled"
+
+        /** 经验开关：关闭后不再提炼教训，也不再注入已有教训。 */
+        const val AGENT_EVOLUTION_LESSONS_ENABLED = "agent_evolution_lessons_enabled"
+
+        /** 技能起草开关：关闭后不再把流程写成技能；已起草的技能仍可在技能列表里管理。 */
+        const val AGENT_EVOLUTION_SKILL_DRAFT_ENABLED = "agent_evolution_skill_draft_enabled"
+
+        /** 自附加规则开关：关闭后不再把规则写进提示，也不再生成新版本。 */
+        const val AGENT_EVOLUTION_SELF_RULES_ENABLED = "agent_evolution_self_rules_enabled"
+
         const val AGENT_RUNTIME_CONFIG_JSON = "agent_runtime_config_json"
         const val AGENT_DISABLED_TOOLS_JSON = "agent_disabled_tools_json"
+
+        /** 审批档位；值是 [AgentApprovalMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
+        const val AGENT_APPROVAL_MODE = "agent_approval_mode"
+
+        /** 设备安全保护总开关；默认关闭，必须由用户显式开启后内置规则才生效。 */
+        const val AGENT_DEVICE_SECURITY_ENABLED = "agent_device_security_enabled"
+
+        /** 设备安全保护档位；值是 [DeviceSecurityMode.persistedValue]。只由 App 自己消费，不参与 Hook 同步。 */
+        const val AGENT_DEVICE_SECURITY_MODE = "agent_device_security_mode"
+
+        /** Beta：自动审批档下用当前模型复核原本需要确认的操作；只由 App 消费。 */
+        const val AGENT_APPROVAL_AUTO_REVIEW = "agent_approval_auto_review"
+
+        /** OpenAI 协议模型的 Fast 模式：请求携带 service_tier=fast；只由 App 消费。 */
+        const val AGENT_FAST_MODE = "agent_fast_mode"
+
+        /** 提示词预设；值是 [io.github.mangi.eta.agent.model.AgentPromptPreset.id]，缺省为 default。 */
+        const val AGENT_PROMPT_PRESET = "agent_prompt_preset"
+
+        /** 用户给助手起的名字；为空时不注入身份称呼段。 */
+        const val AGENT_ASSISTANT_NAME = "agent_assistant_name"
+
+        /** 用户希望被如何称呼；为空时不注入称呼。 */
+        const val AGENT_USER_APPELLATION = "agent_user_appellation"
+
+        /** 用户希望助手长期遵守的要求；只在 App 内保存并随每次运行注入。 */
+        const val AGENT_USER_INSTRUCTIONS = "agent_user_instructions"
+
+        /** 开发者选项：全局覆盖“身份与规则”段；未写入时使用内置提示词。 */
+        const val DEV_CORE_RULES_OVERRIDE = "dev_core_rules_override"
+
+        /** 开发者选项：按当前执行身份覆盖“运行身份”说明；未写入时使用内置文案。 */
+        const val DEV_PRIVILEGE_ROOT_OVERRIDE = "dev_privilege_root_override"
+        const val DEV_PRIVILEGE_ADB_OVERRIDE = "dev_privilege_adb_override"
+        const val DEV_PRIVILEGE_NONE_OVERRIDE = "dev_privilege_none_override"
+
+        /** 开发者选项：覆盖“运行环境”段；未写入时使用内置文案。 */
+        const val DEV_RUN_ENVIRONMENT_OVERRIDE = "dev_run_environment_override"
+
+        /** 开发者选项：覆盖“安全边界”段；未写入时使用内置文案。 */
+        const val DEV_HARD_BOUNDARY_OVERRIDE = "dev_hard_boundary_override"
+
+        /** 新会话空页面展示的欢迎语；不写入对话上下文。 */
+        const val AGENT_WELCOME_MESSAGE = "agent_welcome_message"
+
+        /** 是否在对话流里显示写入与编辑文件的步骤。 */
+        const val AGENT_SHOW_FILE_CHANGES = "agent_show_file_changes"
+
+        /** 模型回复期间用户再发消息的处理方式；值是 [AgentSendMode.persistedValue]。 */
+        const val AGENT_SEND_MODE = "agent_send_mode"
+
+        /** 用户点开的链接去内置浏览器还是系统浏览器；值是 [LinkBrowserTarget.persistedValue]。 */
+        const val BROWSER_LINK_TARGET = "browser_link_target"
+
+        /** 开机后自动打开 Eta；只由 App 消费，不参与 Hook 同步。 */
+        const val APP_BOOT_AUTOSTART = "app_boot_autostart"
+
+        /** 开关打开的时刻；用来判断打开之后是否已经经历过重启。 */
+        const val APP_BOOT_AUTOSTART_ENABLED_AT = "app_boot_autostart_enabled_at"
+
+        /** 最近一次收到 BOOT_COMPLETED 的时刻；只作诊断，不能证明界面被拉起。 */
+        const val APP_BOOT_LAST_COMPLETED_AT = "app_boot_last_completed_at"
+
+        /** 最近一次由开机广播真正拉起主界面的时刻；这是自启动生效的证据。 */
+        const val APP_BOOT_VERIFIED_AT = "app_boot_verified_at"
 
         /** 全部布尔开关及其默认值。 */
         val BOOLEAN_DEFAULTS: Map<String, Boolean> = mapOf(
@@ -65,32 +154,61 @@ internal object Prefs {
             DOUBLE_FINGER_CIRCLE_TO_SEARCH to false,
             AGENT_TERMINAL_TOOLS to true,
             AGENT_BROWSER_TOOLS to true,
+            AGENT_KNOWLEDGE_TOOLS to true,
+            AGENT_CLOUD_DRIVE_TOOLS to true,
             AGENT_DEVICE_DIRECT_TOOLS to true,
             AGENT_DEVICE_SENSITIVE_READ_TOOLS to true,
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS to true,
+            AGENT_THINKING_ENABLED to true,
             AGENT_AUTO_COMPACTION_ENABLED to true,
+            AGENT_THINKING_TRANSLATION to true,
+            AGENT_IME_ISOLATION to true,
             AGENT_SUBAGENT_ENABLED to true,
+            AGENT_TEAM_MODE to false,
             AGENT_VIRTUAL_DISPLAY_ENABLED to true,
             AGENT_KEEP_SCREEN_ON_ENABLED to true,
             AGENT_MIND_ENABLED to true,
             AGENT_MIND_MULTI_SOURCE_ENABLED to true,
             AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED to true,
+            AGENT_EVOLUTION_ENABLED to true,
+            AGENT_EVOLUTION_LESSONS_ENABLED to true,
+            AGENT_EVOLUTION_SKILL_DRAFT_ENABLED to true,
+            AGENT_EVOLUTION_SELF_RULES_ENABLED to true,
+            AGENT_SHOW_FILE_CHANGES to true,
+            AGENT_APPROVAL_AUTO_REVIEW to false,
+            AGENT_DEVICE_SECURITY_ENABLED to false,
+            AGENT_FAST_MODE to false,
+            APP_BOOT_AUTOSTART to false,
         )
 
         /** 由 Eta Runtime 最终裁决、不要求 Xposed 框架在线的开关。 */
         val LOCAL_AGENT_KEYS: Set<String> = setOf(
             AGENT_TERMINAL_TOOLS,
             AGENT_BROWSER_TOOLS,
+            AGENT_KNOWLEDGE_TOOLS,
+            AGENT_CLOUD_DRIVE_TOOLS,
             AGENT_DEVICE_DIRECT_TOOLS,
             AGENT_DEVICE_SENSITIVE_READ_TOOLS,
             AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
+            AGENT_THINKING_ENABLED,
             AGENT_AUTO_COMPACTION_ENABLED,
+            AGENT_THINKING_TRANSLATION,
+            AGENT_IME_ISOLATION,
             AGENT_SUBAGENT_ENABLED,
+            AGENT_TEAM_MODE,
             AGENT_VIRTUAL_DISPLAY_ENABLED,
             AGENT_KEEP_SCREEN_ON_ENABLED,
             AGENT_MIND_ENABLED,
             AGENT_MIND_MULTI_SOURCE_ENABLED,
             AGENT_MIND_PROACTIVE_NOTIFICATIONS_ENABLED,
+            AGENT_EVOLUTION_ENABLED,
+            AGENT_EVOLUTION_LESSONS_ENABLED,
+            AGENT_EVOLUTION_SKILL_DRAFT_ENABLED,
+            AGENT_EVOLUTION_SELF_RULES_ENABLED,
+            AGENT_SHOW_FILE_CHANGES,
+            AGENT_APPROVAL_AUTO_REVIEW,
+            AGENT_FAST_MODE,
+            AGENT_DEVICE_SECURITY_ENABLED,
         )
     }
 
@@ -119,10 +237,7 @@ internal object Prefs {
                     localAgent = context.applicationContext.getSharedPreferences(
                         LOCAL_AGENT_GROUP,
                         Context.MODE_PRIVATE,
-                    ).also {
-                        migrateLegacyGroupSwitchesIfNeeded(it)
-                        migrateLegacyThinkingSwitchIfNeeded(it)
-                    }
+                    ).also(::migrateLegacyGroupSwitchesIfNeeded)
                 }
             }
         }
@@ -197,17 +312,119 @@ internal object Prefs {
         return remote?.getString(key, "") ?: ""
     }
 
+    /**
+     * 用户点开的链接去内置浏览器还是系统浏览器。这一项只有 App 自己消费，不参与 Hook 同步，
+     * 所以只读本地配置；没写过（含本地配置尚未初始化）时按默认档位。
+     */
+    fun linkBrowserTarget(): LinkBrowserTarget = linkBrowserTarget(localAgent)
+
+    /**
+     * 当前审批档位。和链接落点一样只由 App 裁决，所以只读本地配置；没写过时按默认档（完全访问）。
+     */
+    fun agentApprovalMode(): AgentApprovalMode = agentApprovalMode(localAgent)
+
+    fun agentApprovalMode(preferences: SharedPreferences?): AgentApprovalMode =
+        AgentApprovalMode.resolve(
+            runCatching { preferences?.getString(Keys.AGENT_APPROVAL_MODE, null) }.getOrNull(),
+        )
+
+    /** 设备安全保护总开关；默认关闭，只有用户显式开启后规则才会生效。 */
+    fun deviceSecurityEnabled(): Boolean = deviceSecurityEnabled(localAgent)
+
+    fun deviceSecurityEnabled(preferences: SharedPreferences?): Boolean =
+        runCatching { preferences?.getBoolean(Keys.AGENT_DEVICE_SECURITY_ENABLED, false) }.getOrNull() ?: false
+
+    /** 当前设备安全保护档位；只读本地配置，没写过或值非法时按默认档（均衡）。 */
+    fun deviceSecurityMode(): DeviceSecurityMode = deviceSecurityMode(localAgent)
+
+    fun deviceSecurityMode(preferences: SharedPreferences?): DeviceSecurityMode =
+        DeviceSecurityMode.resolve(
+            runCatching { preferences?.getString(Keys.AGENT_DEVICE_SECURITY_MODE, null) }.getOrNull(),
+        )
+
+    /** 当前提示词预设；只读本地配置，没写过或值非法时回到默认预设。 */
+    fun agentPromptPreset(): AgentPromptPreset = agentPromptPreset(localAgent)
+
+    fun agentPromptPreset(preferences: SharedPreferences?): AgentPromptPreset =
+        AgentPromptPreset.resolve(
+            runCatching { preferences?.getString(Keys.AGENT_PROMPT_PRESET, null) }.getOrNull(),
+        )
+
+    fun linkBrowserTarget(preferences: SharedPreferences?): LinkBrowserTarget =
+        LinkBrowserTarget.resolve(
+            runCatching { preferences?.getString(Keys.BROWSER_LINK_TARGET, null) }.getOrNull(),
+        )
+
+    /** 用户设定的助手名字；只读本地配置，未设置时为空串。 */
+    fun assistantName(preferences: SharedPreferences? = localAgent): String =
+        runCatching { preferences?.getString(Keys.AGENT_ASSISTANT_NAME, null) }.getOrNull().orEmpty()
+
+    /** 用户希望被如何称呼；只读本地配置，未设置时为空串。 */
+    fun userAppellation(preferences: SharedPreferences? = localAgent): String =
+        runCatching { preferences?.getString(Keys.AGENT_USER_APPELLATION, null) }.getOrNull().orEmpty()
+
+    /** 用户长期要求；只读本地配置，未设置时为空串。 */
+    fun userInstructions(preferences: SharedPreferences? = localAgent): String =
+        runCatching { preferences?.getString(Keys.AGENT_USER_INSTRUCTIONS, null) }.getOrNull().orEmpty()
+
+    /** 开发者选项里的“身份与规则”覆盖；未写入（null）表示使用内置提示词，空串表示显式清空。 */
+    fun devCoreRulesOverride(preferences: SharedPreferences? = localAgent): String? =
+        runCatching { preferences?.getString(Keys.DEV_CORE_RULES_OVERRIDE, null) }.getOrNull()
+
+    /** 开发者选项：某档执行身份下的“运行身份”覆盖；未写入时返回 null。 */
+    fun devPrivilegeOverride(key: String, preferences: SharedPreferences? = localAgent): String? =
+        runCatching { preferences?.getString(key, null) }.getOrNull()
+
+    /** 开发者选项：“运行环境”覆盖；未写入时返回 null。 */
+    fun devRunEnvironmentOverride(preferences: SharedPreferences? = localAgent): String? =
+        runCatching { preferences?.getString(Keys.DEV_RUN_ENVIRONMENT_OVERRIDE, null) }.getOrNull()
+
+    /** 开发者选项：“安全边界”覆盖；未写入时返回 null。 */
+    fun devHardBoundaryOverride(preferences: SharedPreferences? = localAgent): String? =
+        runCatching { preferences?.getString(Keys.DEV_HARD_BOUNDARY_OVERRIDE, null) }.getOrNull()
+
+    /** 新会话欢迎语；只读本地配置，未设置时为空串。 */
+    fun welcomeMessage(preferences: SharedPreferences? = localAgent): String =
+        runCatching { preferences?.getString(Keys.AGENT_WELCOME_MESSAGE, null) }.getOrNull().orEmpty()
+
+    /** 模型回复期间再发消息的处理方式；只读本地配置，未写过时按排队。 */
+    fun agentSendMode(): AgentSendMode = agentSendMode(localAgent)
+
+    fun agentSendMode(preferences: SharedPreferences?): AgentSendMode =
+        AgentSendMode.resolve(
+            runCatching { preferences?.getString(Keys.AGENT_SEND_MODE, null) }.getOrNull(),
+        )
+
     fun defaultReasoningEffort(
         preferences: SharedPreferences? = localAgent ?: remote,
     ): ReasoningEffort {
         val raw = runCatching {
             preferences?.getString(Keys.AGENT_DEFAULT_REASONING_EFFORT, null)
         }.getOrNull()
-        return ReasoningEffort.fromWireValue(raw) ?: ReasoningEffort.DEFAULT
+        val parsed = ReasoningEffort.fromWireValue(raw)
+        return if (parsed != null && parsed != ReasoningEffort.OFF) parsed else ReasoningEffort.DEFAULT
     }
 
     fun powerAssistantTarget(): PowerAssistantTarget =
         livePowerAssistantTarget ?: powerAssistantTarget(remote)
+    /** 思考内容翻译服务：默认 auto 依次尝试多个免登录联网翻译接口。 */
+    fun thinkingTranslationProvider(
+        preferences: SharedPreferences? = localAgent ?: remote,
+    ): String = runCatching {
+        preferences?.getString(Keys.AGENT_THINKING_TRANSLATION_PROVIDER, null)
+    }.getOrNull()?.takeIf {
+        it in setOf("auto", "bing", "google", "mymemory", "mozhi", "libretranslate")
+    } ?: "auto"
+
+    /** 新会话默认 Agent 预设 id；没有保存过时回落到标准预设。 */
+    fun defaultAgentPresetId(
+        preferences: SharedPreferences? = localAgent ?: remote,
+    ): String = runCatching {
+        preferences?.getString(Keys.AGENT_DEFAULT_AGENT_PRESET, null)
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "standard"
+
+    fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)
+
 
     fun powerAssistantTarget(preferences: SharedPreferences?): PowerAssistantTarget {
         val persistedValue = runCatching {
@@ -258,6 +475,43 @@ internal object Prefs {
     /** Eta 设置页与 Runtime 使用的本地 Agent 配置，不依赖 LSPosed。 */
     fun localAgentPreferences(): SharedPreferences? = localAgent
 
+    /** 开机自启动开关；只在本地配置里读写，系统广播进程不依赖框架。 */
+    fun bootAutostartEnabled(): Boolean =
+        runCatching {
+            localAgent?.getBoolean(Keys.APP_BOOT_AUTOSTART, false)
+        }.getOrNull() ?: false
+
+    fun setBootAutostartEnabled(enabled: Boolean): Boolean =
+        runCatching {
+            localAgent?.edit()?.putBoolean(Keys.APP_BOOT_AUTOSTART, enabled)?.commit()
+        }.getOrNull() ?: false
+
+    fun bootAutostartEnabledAt(): Long =
+        runCatching { localAgent?.getLong(Keys.APP_BOOT_AUTOSTART_ENABLED_AT, 0L) }.getOrNull() ?: 0L
+
+    fun setBootAutostartEnabledAt(atMs: Long): Boolean =
+        runCatching {
+            localAgent?.edit()?.putLong(Keys.APP_BOOT_AUTOSTART_ENABLED_AT, atMs)?.commit()
+        }.getOrNull() ?: false
+
+    fun lastBootCompletedAt(): Long =
+        runCatching { localAgent?.getLong(Keys.APP_BOOT_LAST_COMPLETED_AT, 0L) }.getOrNull() ?: 0L
+
+    fun markBootCompleted() {
+        runCatching {
+            localAgent?.edit()?.putLong(Keys.APP_BOOT_LAST_COMPLETED_AT, System.currentTimeMillis())?.commit()
+        }
+    }
+
+    fun bootVerifiedAt(): Long =
+        runCatching { localAgent?.getLong(Keys.APP_BOOT_VERIFIED_AT, 0L) }.getOrNull() ?: 0L
+
+    fun markBootVerified() {
+        runCatching {
+            localAgent?.edit()?.putLong(Keys.APP_BOOT_VERIFIED_AT, System.currentTimeMillis())?.commit()
+        }
+    }
+
     /**
      * 首次升级优先把已有 RemotePreferences 值迁入本地；之后本地值是事实源，并在框架
      * 可用时回写远端，让仍在目标进程中组装请求的 Hook 入口拿到一致的初始配置。
@@ -282,36 +536,6 @@ internal object Prefs {
                     updateLocal = true
                 }
             }
-        }
-        when {
-            local.contains(Keys.AGENT_DEFAULT_REASONING_EFFORT) -> {
-                remoteEditor.putString(
-                    Keys.AGENT_DEFAULT_REASONING_EFFORT,
-                    local.getString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.DEFAULT.wireValue),
-                )
-                updateRemote = true
-            }
-            remotePreferences.contains(Keys.AGENT_DEFAULT_REASONING_EFFORT) -> {
-                localEditor.putString(
-                    Keys.AGENT_DEFAULT_REASONING_EFFORT,
-                    remotePreferences.getString(
-                        Keys.AGENT_DEFAULT_REASONING_EFFORT,
-                        ReasoningEffort.DEFAULT.wireValue,
-                    ),
-                )
-                updateLocal = true
-            }
-            remotePreferences.contains(LEGACY_AGENT_THINKING_ENABLED) &&
-                !remotePreferences.getBoolean(LEGACY_AGENT_THINKING_ENABLED, true) -> {
-                localEditor.putString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
-                remoteEditor.putString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
-                updateLocal = true
-                updateRemote = true
-            }
-        }
-        if (remotePreferences.contains(LEGACY_AGENT_THINKING_ENABLED)) {
-            remoteEditor.remove(LEGACY_AGENT_THINKING_ENABLED)
-            updateRemote = true
         }
         when {
             local.contains(Keys.AGENT_DISABLED_TOOLS_JSON) -> {
@@ -346,7 +570,22 @@ internal object Prefs {
             }
         }
         if (updateLocal) localEditor.commit()
-        if (updateRemote) runCatching { remoteEditor.commit() }
+        // 远端那一次 commit 是同步 binder 写进 LSPosed 的库，会失败也可能返回 false。
+        // 整条链的成败只有这一处能看见：吞掉之后界面留着新值、被注入的进程按旧值干活，
+        // 看上去像"设置自己丢了"，而日志里一个字都没有。
+        if (updateRemote) {
+            runCatching { remoteEditor.commit() }
+                .onFailure { error ->
+                    io.github.mangi.eta.core.AndroidAgentLogger.warn(
+                        "Prefs remote agent write failed: ${error.javaClass.simpleName}: ${error.message}",
+                    )
+                }
+                .onSuccess { committed ->
+                    if (!committed) {
+                        io.github.mangi.eta.core.AndroidAgentLogger.warn("Prefs remote agent write rejected by provider (commit=false)")
+                    }
+                }
+        }
     }
 
     fun isMindEnabled(): Boolean = isEnabled(Keys.AGENT_MIND_ENABLED)
@@ -400,15 +639,14 @@ internal object Prefs {
         "tap" -> "tap_area"
         "long_press_element" -> "long_press"
         "scroll_element" -> "scroll"
+        "scroll_find" -> "scroll"
+        "set_wheel" -> "scroll"
         "input_text", "replace_text", "clear_text", "paste_text" -> "type_text"
         "wait", "wait_for_package" -> "wait_for_text"
         "browser_read", "browser_interact", "browser_screenshot" -> "browser_use"
-        "search_coloros_notes" -> AgentConsolidatedTools.parentOf("search_notes")?.name ?: "search_notes"
-        "search_coloros_memories" -> AgentConsolidatedTools.parentOf("search_system_memories")?.name ?: "search_system_memories"
-        else -> {
-            val canonical = PersonalSearchTools.canonical(toolName)
-            AgentConsolidatedTools.parentOf(canonical)?.name ?: canonical
-        }
+        "search_coloros_notes" -> "search_notes"
+        "search_coloros_memories" -> "search_system_memories"
+        else -> PersonalSearchTools.canonical(toolName)
     }
 
     fun disabledTools(preferences: SharedPreferences? = localAgent ?: remote): Set<String> {
@@ -431,8 +669,18 @@ internal object Prefs {
         if (disabled.isEmpty()) return true
         val canonical = canonicalToolSwitchId(toolName)
         if (toolName in disabled || canonical in disabled) return false
-        val legacyChildren = AgentConsolidatedTools.legacyToolNamesFor(canonical)
-        if (legacyChildren.isNotEmpty() && legacyChildren.all { it in disabled }) return false
+        AgentConsolidatedTools.parentOf(toolName)?.let { parent ->
+            if (parent.name in disabled) return false
+        }
+        if (AgentConsolidatedTools.find(toolName) != null) {
+            val legacyChildren = AgentConsolidatedTools.legacyToolNamesFor(toolName)
+            if (legacyChildren.isNotEmpty() && legacyChildren.all { child ->
+                    child in disabled || canonicalToolSwitchId(child) in disabled
+                }
+            ) {
+                return false
+            }
+        }
         return true
     }
 
@@ -447,13 +695,34 @@ internal object Prefs {
         enabled: Boolean,
     ): Set<String> = current.toMutableSet().apply {
         toolNames.forEach { rawName ->
-            val canonical = canonicalToolSwitchId(rawName)
-            if (enabled) {
-                remove(rawName)
-                remove(canonical)
-                removeAll(AgentConsolidatedTools.legacyToolNamesFor(canonical))
+            val parentSpec = AgentConsolidatedTools.find(rawName)
+            if (parentSpec != null) {
+                if (enabled) {
+                    remove(rawName)
+                    remove(canonicalToolSwitchId(rawName))
+                    parentSpec.legacyNames.forEach { child ->
+                        remove(child)
+                        remove(canonicalToolSwitchId(child))
+                    }
+                } else {
+                    add(rawName)
+                }
             } else {
-                add(canonical)
+                val canonical = canonicalToolSwitchId(rawName)
+                if (enabled) {
+                    remove(rawName)
+                    remove(canonical)
+                    val parent = AgentConsolidatedTools.parentOf(rawName)
+                    if (parent != null && parent.name in this) {
+                        remove(parent.name)
+                        parent.members.forEach { sibling ->
+                            val siblingId = canonicalToolSwitchId(sibling.legacyName)
+                            if (siblingId != canonical) add(siblingId)
+                        }
+                    }
+                } else {
+                    add(canonical)
+                }
             }
         }
     }
@@ -532,17 +801,7 @@ internal object Prefs {
         val editor = local.edit()
             .putString(Keys.AGENT_DISABLED_TOOLS_JSON, JSONArray(migratedDisabled.sorted()).toString())
         disabledLegacyGroups.forEach { key -> editor.putBoolean(key, true) }
-        editor.commit()
-    }
-
-    /** 旧版「默认启用思考」开关关闭时一次性迁为默认思考强度 Off，避免升级后静默重新开启。 */
-    private fun migrateLegacyThinkingSwitchIfNeeded(local: SharedPreferences) {
-        if (!local.contains(LEGACY_AGENT_THINKING_ENABLED)) return
-        val editor = local.edit().remove(LEGACY_AGENT_THINKING_ENABLED)
-        if (!local.getBoolean(LEGACY_AGENT_THINKING_ENABLED, true)) {
-            editor.putString(Keys.AGENT_DEFAULT_REASONING_EFFORT, ReasoningEffort.OFF.wireValue)
-        }
-        editor.commit()
+        runCatching { editor.commit() }
     }
 
     private const val LEGACY_AGENT_THINKING_ENABLED = "agent_thinking_enabled"

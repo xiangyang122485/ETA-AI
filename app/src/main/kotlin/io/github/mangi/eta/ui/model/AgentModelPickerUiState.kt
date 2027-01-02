@@ -4,6 +4,9 @@ import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
+import io.github.mangi.eta.data.provider.effectiveProtocolFor
+import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.model.isFreeModelId
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import java.text.NumberFormat
 import java.util.Locale
@@ -32,6 +35,12 @@ internal data class AgentModelOptionUi(
     val modelId: String,
     val displayName: String,
     val contextWindow: Int?,
+    val maxOutputTokens: Int? = null,
+    val supportsVision: Boolean = false,
+    val supportsTools: Boolean = false,
+    val supportsReasoning: Boolean = false,
+    /** OpenAI 协议模型支持 Fast 模式（service_tier=fast）。 */
+    val supportsFastMode: Boolean = false,
 )
 
 @Immutable
@@ -95,7 +104,38 @@ internal data class AgentContextUsageUi(
         get() = contextUsageProgress(contextTokens, contextWindow)
 }
 
+/** 整池都是免费模型的来源，其条目一律并入免费档。 */
+internal val KEYLESS_FREE_MODEL_SOURCES = setOf(
+    ProviderSourceTypes.KILO,
+    ProviderSourceTypes.POLLINATIONS,
+)
+
+/** 不需要 Eta 侧 API Key 的来源：DSH 侧车模型由插件自身处理凭据，但不强行归入“免费档”。 */
+internal val KEYLESS_MODEL_SOURCES = KEYLESS_FREE_MODEL_SOURCES + ProviderSourceTypes.DSH_SIDECAR
+
+/**
+ * 本机真正可发请求的服务商：启用、有可用鉴权（OAuth 或已填 Key，或免 Key 免费源）。
+ * 内置目录会带上一批默认模型，未配置凭证的条目不能出现在任何模型选择器里。
+ */
+internal fun List<ProviderSetting>.usableModelProviders(): List<ProviderSetting> =
+    filter { provider ->
+        provider.isEnabled &&
+            (provider.authMode == ProviderAuthModes.API_KEY || ProviderAuthModes.isOAuth(provider.authMode)) &&
+            (ProviderAuthModes.isOAuth(provider.authMode) ||
+                (provider.authMode == ProviderAuthModes.API_KEY &&
+                    (provider.apiKey.isNotBlank() ||
+                        ProviderSourceRegistry.resolve(provider) in KEYLESS_MODEL_SOURCES)))
+    }
+
 internal object AgentModelPickerProjector {
+    internal const val FREE_TIER_GROUP_ID = "internal-free-tier"
+    internal const val FREE_TIER_GROUP_NAME = "免费档"
+
+    private val KEYLESS_FREE_SOURCES = KEYLESS_FREE_MODEL_SOURCES
+
+    /** 目录里混排付费/免费时，用户明确标记优先；没标记才按 id 后缀判断。 */
+    private fun Model.isFreeCatalogEntry(): Boolean = freeTier ?: modelId.isFreeModelId()
+
     fun project(
         providers: List<ProviderSetting>,
         selectedProviderId: String?,
@@ -119,12 +159,23 @@ internal object AgentModelPickerProjector {
                         .map { model -> provider.toOption(model) }
                 }
                 .firstOrNull { it.id == selectedModelId }
-        val groups = enabledProviders
+        val usableProviders = providers.usableModelProviders().sortedBy(ProviderSetting::sortOrder)
+        val freeOptions = usableProviders
             .asSequence()
-            .filter {
-                ProviderAuthModes.isOAuth(it.authMode) ||
-                    (it.authMode == ProviderAuthModes.API_KEY && it.apiKey.isNotBlank())
+            .filter { provider ->
+                ProviderSourceRegistry.resolve(provider) in KEYLESS_FREE_SOURCES ||
+                    provider.models.any { it.isEnabled && it.isFreeCatalogEntry() }
             }
+            .flatMap { provider ->
+                val wholeFree = ProviderSourceRegistry.resolve(provider) in KEYLESS_FREE_SOURCES
+                provider.models
+                    .asSequence()
+                    .filter { it.isEnabled && (wholeFree || it.isFreeCatalogEntry()) }
+                    .sortedBy { it.sortOrder }
+                    .map { model -> provider.toOption(model) }
+            }
+            .toList()
+        val providerGroups = usableProviders
             .mapNotNull { provider ->
                 val sourceType = ProviderSourceRegistry.resolve(provider)
                 val models = provider.models
@@ -142,7 +193,22 @@ internal object AgentModelPickerProjector {
                     )
                 }
             }
-            .toList()
+        // 免费档固定在第二位；其余分组保持服务商排序。
+        val groups = if (freeOptions.isEmpty()) {
+            providerGroups
+        } else {
+            providerGroups.toMutableList().apply {
+                add(
+                    index = minOf(1, size),
+                    element = AgentModelProviderGroupUi(
+                        providerId = FREE_TIER_GROUP_ID,
+                        providerName = FREE_TIER_GROUP_NAME,
+                        providerSourceType = ProviderSourceTypes.CUSTOM,
+                        models = freeOptions,
+                    ),
+                )
+            }
+        }
         return AgentModelPickerUiState(
             providerGroups = groups,
             selectedModel = selectedModel,
@@ -158,11 +224,20 @@ internal object AgentModelPickerProjector {
             modelId = model.modelId,
             displayName = model.displayName.ifBlank { model.modelId },
             contextWindow = model.effectiveContextWindow,
+            maxOutputTokens = model.effectiveMaxOutputTokens,
+            supportsVision = model.supportsVision,
+            supportsTools = model.supportsTools,
+            supportsReasoning = model.supportsReasoning,
+            supportsFastMode = effectiveProtocolFor(model).isOpenAi,
         )
 }
 
 internal val AgentModelPickerUiState.modelCount: Int
     get() = providerGroups.sumOf { it.models.size }
+
+/** 「全部」视图里不再重复列免费档：那些条目已经挂在各自服务商下面。 */
+internal fun AgentModelPickerUiState.groupsWithoutFreeTier(): List<AgentModelProviderGroupUi> =
+    providerGroups.filterNot { it.providerId == AgentModelPickerProjector.FREE_TIER_GROUP_ID }
 
 /** 服务商名称也参与匹配：搜索服务商时列出它的全部模型。 */
 internal fun AgentModelPickerUiState.filterGroups(query: String): List<AgentModelProviderGroupUi> {

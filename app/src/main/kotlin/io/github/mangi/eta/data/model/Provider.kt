@@ -54,6 +54,10 @@ internal object ProviderSourceTypes {
     const val OPENROUTER = "openrouter"
     const val MISTRAL = "mistral"
     const val MAGPIE = "magpie"
+    const val MODELSCOPE = "modelscope"
+    const val KILO = "kilo"
+    const val POLLINATIONS = "pollinations"
+    const val DSH_SIDECAR = "dsh_sidecar"
 }
 
 @Serializable
@@ -184,7 +188,16 @@ internal val ProviderSetting.runtimeProviderType: String
     }
 
 internal val ProviderSetting.typeLabel: String
-    get() = configuredProtocol.listLabel
+    get() = when (this) {
+        is AnthropicProviderSetting -> "Anthropic Messages"
+        is GeminiProviderSetting -> when (GeminiEndpointMode.normalize(endpointMode)) {
+            GeminiEndpointMode.VERTEX_AI -> "Vertex AI"
+            GeminiEndpointMode.GENERATE_CONTENT -> "Gemini GenerateContent"
+            else -> "Gemini Interactions"
+        }
+        is OpenAiCompatibleProviderSetting -> "OpenAI-compatible"
+        is CustomProviderSetting -> "Custom OpenAI-compatible"
+    }
 
 internal val ProviderSetting.displayApiKeySummary: String
     get() = when {
