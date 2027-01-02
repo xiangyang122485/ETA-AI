@@ -2700,6 +2700,7 @@ internal class AgentAppState(
         editBoundary: AgentConversationRevisionReducer.Boundary?,
         preserveCurrentDraft: Boolean = false,
         explicitContextSource: ContextSourceDescriptor? = null,
+        hiddenUserMessage: Boolean = false,
     ) {
         val fileReferences = pendingFileReferences.map { it.reference }
         val promptReferences = composerReferences.map { AgentPromptReference(it.kind, it.id, it.name) }
@@ -2717,10 +2718,10 @@ internal class AgentAppState(
             isEdited = editBoundary != null,
         )
         val history = editBoundary?.historyPrefix ?: state.history
-        val messages = if (editBoundary == null) {
-            state.messages + userMessage
-        } else {
-            state.messages.take(editBoundary.userMessageIndex) + userMessage
+        val messages = when {
+            hiddenUserMessage -> state.messages
+            editBoundary == null -> state.messages + userMessage
+            else -> state.messages.take(editBoundary.userMessageIndex) + userMessage
         }
         val userHistoryMessage = AgentModelClient.buildUserHistoryMessage(
             text = runtimePrompt,
@@ -3597,9 +3598,63 @@ internal class AgentAppState(
                 updateConversation(conversationId, afterPopState, updateTimestamp = false)
                 if (nextQueued != null) {
                     dispatchQueuedMessage(conversationId, nextQueued)
+                    return@launch
                 }
             }
+            val stoppedByUser = explicitlyStoppedByUser || stoppedDuringSettlement ||
+                (!result.ok && isStoppedResultError(result.error))
+            maybeContinueGoal(conversationId, result, stoppedByUser)
         }
+    }
+
+    /**
+     * 目标模式：一轮结束后若目标尚未完成，自动发起下一轮继续推进，直到模型验证完成并输出标记。
+     * 用户主动停止、运行失败或存在排队消息时不自动续跑。
+     */
+    private fun maybeContinueGoal(
+        conversationId: String,
+        result: AgentRuntimeWire.RunResult,
+        stoppedByUser: Boolean,
+    ) {
+        if (stoppedByUser || !result.ok || result.operation != AgentRuntimeWire.OP_CHAT) return
+        if (conversationId in pendingConversationDeletes || runStore.activeRunId(conversationId) != null) return
+        val state = conversationsById[conversationId] ?: return
+        if (!state.isConversationLoaded) return
+        val goalControl = AgentControlCatalog.active(state.enabledAgentControlIds).firstOrNull { it.goalMode } ?: return
+        val goal = state.goal.trim()
+        if (goal.isEmpty()) return
+        if (result.content.contains(GOAL_DONE_MARKER, ignoreCase = true)) {
+            goalContinuationCounts.remove(conversationId)
+            updateConversation(
+                conversationId,
+                state.copy(
+                    goal = "",
+                    enabledAgentControlIds = state.enabledAgentControlIds - goalControl.id,
+                ),
+            )
+            persistConversations()
+            return
+        }
+        val count = goalContinuationCounts[conversationId] ?: 0
+        if (count >= MAX_GOAL_CONTINUATIONS) {
+            Toast.makeText(
+                appContext,
+                appContext.getString(R.string.agent_goal_auto_continue_limit, MAX_GOAL_CONTINUATIONS),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        goalContinuationCounts[conversationId] = count + 1
+        dispatchMessageToConversation(
+            conversationId = conversationId,
+            state = state,
+            prompt = GOAL_CONTINUE_PROMPT,
+            pendingImages = emptyList(),
+            pendingFileReferences = emptyList(),
+            editBoundary = null,
+            preserveCurrentDraft = true,
+            hiddenUserMessage = true,
+        )
     }
 
     internal fun maybeGenerateConversationTitle(
@@ -4340,6 +4395,10 @@ internal class AgentAppState(
         fun newConversationId(): String = "conv-${UUID.randomUUID()}"
     }
 }
+
+private const val MAX_GOAL_CONTINUATIONS = 8
+private const val GOAL_DONE_MARKER = "<!--GOAL_DONE-->"
+private const val GOAL_CONTINUE_PROMPT = "继续推进当前目标，检查是否已真正完成。若已完成，请在最终回复末尾单独输出 <!--GOAL_DONE-->；否则直接继续执行下一步，不要向用户提问是否继续。"
 
 internal data class MessageRevisionImpact(
     val laterTurnCount: Int,
