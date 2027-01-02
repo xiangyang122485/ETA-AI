@@ -47,12 +47,6 @@ internal fun SpeechConnectionSection(
             AsrProvider.OPENAI_COMPATIBLE -> OpenAiAsrConnectionSection(store)
             AsrProvider.QWEN_REALTIME, AsrProvider.QWEN_FLASH, AsrProvider.QWEN_FILE, AsrProvider.DOUBAO ->
                 QwenDoubaoConnectionSection(store, synthesis = false)
-            AsrProvider.SYSTEM_NATIVE -> SystemVoiceSection(store)
-            AsrProvider.SILICONFLOW -> SiliconFlowAsrConnectionSection(store)
-            AsrProvider.CLOUDFLARE -> CloudflareAsrConnectionSection(store)
-            AsrProvider.GROQ -> GroqAsrConnectionSection(store)
-            AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL ->
-                LocalAsrModelSection(store, onOpenMarket = {})
         }
         return
     }
@@ -67,10 +61,6 @@ internal fun SpeechConnectionSection(
         TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
             LocalTtsModelSection(store, onOpenModelMarket)
         TtsProvider.OPENAI_COMPATIBLE -> OpenAiTtsConnectionSection(store)
-        TtsProvider.SYSTEM -> SystemVoiceSection(store)
-        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-            LocalTtsModelSection(store, onOpenMarket = {})
-        TtsProvider.EDGE -> Unit
     }
 }
 

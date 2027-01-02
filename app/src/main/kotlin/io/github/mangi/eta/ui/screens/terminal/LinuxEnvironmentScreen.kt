@@ -916,8 +916,6 @@ private fun PackageProfileInstallResult.toMessage(
     }
     PackageProfileInstallResult.Installed ->
         context.getString(R.string.linux_profile_installed, profileTitle)
-    PackageProfileInstallResult.UnsupportedDistribution ->
-        context.getString(R.string.linux_android_build_debian_only_summary)
     is PackageProfileInstallResult.Failed -> context.getString(
         R.string.linux_profile_stage_failed,
         PackageProfileInstallProgress(stage).summary(context, profileTitle),

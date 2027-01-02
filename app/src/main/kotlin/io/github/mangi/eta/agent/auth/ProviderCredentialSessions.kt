@@ -115,19 +115,6 @@ internal class ProviderCredentialSessions(
         return try { oauth.revoke(credential, controller) } catch (_: ProviderAuthException) { false }
     }
 
-    fun peek(providerId: String): ProviderCredential? {
-        val session = session(providerId)
-        return session.stateLock.withLock { storage.read(providerId) }
-    }
-
-    fun restore(providerId: String, credential: ProviderCredential) {
-        val session = session(providerId)
-        session.stateLock.withLock {
-            storage.write(providerId, credential)
-            ++session.generation
-        }
-    }
-
     fun forget(providerId: String) {
         val session = session(providerId)
         session.stateLock.withLock {

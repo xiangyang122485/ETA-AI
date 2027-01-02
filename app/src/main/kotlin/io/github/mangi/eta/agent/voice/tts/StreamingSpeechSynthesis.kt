@@ -55,10 +55,6 @@ internal suspend fun streamSpeech(
                 SpeechErrorCode.CONFIGURATION,
                 AppStrings.get(R.string.voice_i18n_tts_uses_segmented_streaming, "当前语音服务使用逐段流式合成"),
             )
-        else -> throw SpeechFailure(
-            SpeechErrorCode.CONFIGURATION,
-            AppStrings.get(R.string.voice_i18n_tts_uses_segmented_streaming, "当前语音服务使用逐段流式合成"),
-        )
     }
 }
 

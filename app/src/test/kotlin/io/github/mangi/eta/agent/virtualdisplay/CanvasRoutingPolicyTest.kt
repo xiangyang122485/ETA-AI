@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.virtualdisplay
 
 import android.view.Display
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy.CanvasTarget
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy.RequestedDisplay
 import org.junit.Assert.assertEquals
@@ -38,7 +39,7 @@ class CanvasRoutingPolicyTest {
     @Test
     fun systemUiAndEtaOwnPackageAlwaysStayOnMainDisplay() {
         listOf(
-            "io.github.mangi.eta",
+            BuildConfig.APPLICATION_ID,
             "com.android.systemui",
             "com.miui.home",
             "com.oppo.launcher",
@@ -106,14 +107,14 @@ class CanvasRoutingPolicyTest {
     }
 
     @Test
-    fun trustedInteractiveFlagsUsePlatformFocusBitsAndTheirPrerequisites() {
+    fun trustedInteractiveFlagsUsePlatformFocusBitsAndDestroyContentOnRemoval() {
         val flags = CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS
         assertTrue((flags and CanvasRoutingPolicy.FLAG_TRUSTED) != 0)
         assertTrue((flags and (1 shl 16)) != 0)
         assertTrue((flags and (1 shl 14)) != 0)
         assertFalse((flags and (1 shl 15)) != 0)
         assertFalse((flags and CanvasRoutingPolicy.FLAG_ROTATES_WITH_CONTENT) != 0)
-        assertFalse((flags and CanvasRoutingPolicy.FLAG_DESTROY_CONTENT_ON_REMOVAL) != 0)
+        assertTrue((flags and CanvasRoutingPolicy.FLAG_DESTROY_CONTENT_ON_REMOVAL) != 0)
     }
 
     @Test

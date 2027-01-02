@@ -7,10 +7,6 @@ import io.github.mangi.eta.agent.terminal.LinuxDistribution
 /** Eta 管理的 Linux 工具环境路径；内部历史包名不参与对外展示。 */
 internal object AlpineEnvironmentPaths {
     const val READY_MARKER = LinuxEnvironmentPaths.READY_MARKER
-    const val ANDROID_BUILD_MARKER = ".eta-android-build-ready"
-    const val ANDROID_BUILD_REVISION = 1
-    const val MAGPIE_MARKER = ".eta-magpie-ready"
-    const val MAGPIE_REVISION = 1
     const val COMMON_TOOLS_MARKER = ".eta-common-tools-ready"
     const val APK_ANALYSIS_MARKER = ".eta-apk-analysis-ready"
     const val PYTHON_TOOLS_MARKER = ".eta-python-tools-ready"

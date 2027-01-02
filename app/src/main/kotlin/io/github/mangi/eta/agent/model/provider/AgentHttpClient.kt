@@ -40,13 +40,6 @@ internal object AgentHttpClient {
      */
     private val modelPool = ConnectionPool(5, 30, TimeUnit.SECONDS)
 
-    /** 工具侧长任务通道：远程 MCP 工具调用、插件媒体下载等请求可能运行很久。 */
-    val toolClient: OkHttpClient by lazy {
-        client.newBuilder()
-            .readTimeout(300_000L, TimeUnit.MILLISECONDS)
-            .build()
-    }
-
     val modelClient: OkHttpClient by lazy {
         client.newBuilder()
             .readTimeout(MODEL_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)

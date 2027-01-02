@@ -69,7 +69,9 @@ internal class CharacterMemoryTools(
                         }
                 }
                 WRITE -> {
-                    val revision = args.getString("revision")
+                    val revision = args.optString("revision").trim().ifBlank {
+                        CharacterMemoryRepository.snapshot(context, characterId).revision
+                    }
                     val mutation = when (args.getString("mode")) {
                         "replace_range" -> AgentMemoryMutation.ReplaceRange(
                             revision, args.getInt("start_line"), args.getInt("end_line"), args.getString("content"),
@@ -97,7 +99,7 @@ internal class CharacterMemoryTools(
         }
     }
 
-    private fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString(), sensitive = true)
+    private fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString())
 
     private fun error(code: String, message: String) =
         JSONObject().put("ok", false).put("code", code).put("message", message)

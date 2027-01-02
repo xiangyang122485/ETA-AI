@@ -617,5 +617,4 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.HomePlatformAuth -> stringResource(R.string.home_platform_market_title)
     is AppRoute.QqBotSettings -> stringResource(R.string.qq_title)
     null -> stringResource(R.string.app_name)
-    else -> ""
 }

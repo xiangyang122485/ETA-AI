@@ -15,9 +15,11 @@ internal object GeminiModelCapabilities {
     private val lowToHigh = listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
     private val lowToXHigh = lowToHigh + ReasoningEffort.XHIGH
     private val minimalToHigh = listOf(ReasoningEffort.MINIMAL) + lowToHigh
-    private val gemini4ModelId = Regex("gemini-4-[a-z0-9][a-z0-9.-]*")
-    val configurableEfforts: List<ReasoningEffort> = minimalToHigh + ReasoningEffort.XHIGH
+    private val minimalToXHigh = minimalToHigh + ReasoningEffort.XHIGH
+    private val validModelId = Regex("[a-z0-9][a-z0-9._-]*")
+    val configurableEfforts: List<ReasoningEffort> = minimalToXHigh
     private val knownModels = mapOf(
+        "gemini-helium" to capabilities(minimalToXHigh, ReasoningEffort.HIGH, hostedSearch = true),
         "gemini-4-neon" to capabilities(lowToXHigh, ReasoningEffort.HIGH, hostedSearch = true),
         "gemini-4-hydrogen" to capabilities(lowToXHigh, ReasoningEffort.HIGH, hostedSearch = true),
         "gemini-4-carbon" to capabilities(lowToHigh, ReasoningEffort.MEDIUM, hostedSearch = true),
@@ -77,14 +79,37 @@ internal object GeminiModelCapabilities {
         }
     }
 
-    fun resolveVertexReasoning(model: Model): ModelReasoningCapabilities {
-        val documented = requestReasoningCapabilities(model.modelId)
-        val allowed = when (model.reasoningOverride) {
-            false -> emptyList()
-            true -> documented.supportedEfforts.filter { it in model.reasoningCapabilitiesOverride?.supportedEfforts.orEmpty() }
-            null -> return documented
+    /** 标准 `generateContent` 同时兼容带档位的 Gemini 3/4、预算制的 Gemini 2.5 以及无思考模型。 */
+    fun resolveGenerateContentReasoning(model: Model): ModelReasoningCapabilities? {
+        if (model.effectiveReasoning == false) return null
+        model.effectiveReasoningCapabilities?.let { return it }
+        val id = normalize(model.modelId)
+        knownModels[id]?.reasoning?.let { return it }
+        return when {
+            "2.5-pro" in id -> ModelReasoningCapabilities(
+                supportedEfforts = minimalToHigh,
+                defaultEnabled = true,
+                mandatory = true,
+                supportsBudget = true,
+                maxBudgetTokens = 32_768,
+            )
+            "2.5-flash" in id -> ModelReasoningCapabilities(
+                supportedEfforts = minimalToHigh,
+                defaultEnabled = true,
+                canDisable = true,
+                supportsBudget = true,
+                maxBudgetTokens = 24_576,
+            )
+            "gemma-4" in id || "gemma4" in id -> ModelReasoningCapabilities(
+                defaultEnabled = true,
+                canDisable = true,
+            )
+            model.effectiveReasoning == true -> ModelReasoningCapabilities(
+                defaultEnabled = true,
+                mandatory = true,
+            )
+            else -> null
         }
-        return documented.copy(supportedEfforts = allowed, defaultEffort = documented.defaultEffort?.takeIf { it in allowed })
     }
 
     // 未知模型只使用服务端默认值；不据此推断支持思考或必须思考。
@@ -95,7 +120,7 @@ internal object GeminiModelCapabilities {
 
     fun supportsHostedSearch(modelId: String): Boolean = knownModels[normalize(modelId)]?.hostedSearch == true
 
-    fun isGemini4(modelId: String): Boolean = gemini4ModelId.matches(normalize(modelId))
+    fun isValidModelId(modelId: String): Boolean = validModelId.matches(normalize(modelId))
 
     fun normalize(modelId: String): String = modelId.trim().lowercase()
         .removePrefix("publishers/google/models/").removePrefix("models/")

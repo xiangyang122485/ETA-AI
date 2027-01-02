@@ -23,7 +23,7 @@ internal interface ConversationDao : ChunkedTextDao {
     )
     suspend fun conversationIndex(): List<ConversationIndexRow>
 
-    @Query("SELECT id, title, created_at, updated_at, is_pinned, project_id, workflow_states_json FROM conversations")
+    @Query("SELECT id, title, created_at, updated_at, is_pinned, project_id FROM conversations")
     suspend fun conversationIdentities(): List<ConversationIdentity>
 
     @Query("SELECT project_id FROM conversations WHERE id = :conversationId")
@@ -82,21 +82,6 @@ internal interface ConversationDao : ChunkedTextDao {
         revisionsJson = restoreText("conversations", row.id, "revisions", row.revisionsJson),
     )
 
-    @Query("SELECT workflow_states_json FROM conversations WHERE id = :conversationId")
-    suspend fun workflowStatesJson(conversationId: String): String?
-
-    @Query("UPDATE conversations SET workflow_states_json = :workflowStatesJson WHERE id = :conversationId")
-    suspend fun updateWorkflowStatesJson(conversationId: String, workflowStatesJson: String): Int
-
-    @Transaction
-    suspend fun mergeWorkflowStatesJson(conversationId: String, updatesJson: String): Int {
-        val current = workflowStatesJson(conversationId) ?: return 0
-        val merged = org.json.JSONObject(current)
-        val updates = org.json.JSONObject(updatesJson)
-        updates.keys().forEach { key -> merged.put(key, updates.get(key)) }
-        return updateWorkflowStatesJson(conversationId, merged.toString())
-    }
-
     @Query("SELECT roleplay_json FROM conversations WHERE id = :conversationId")
     suspend fun roleplayJsonRow(conversationId: String): String?
 
@@ -150,9 +135,6 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query("SELECT * FROM conversations ORDER BY updated_at ASC, id ASC LIMIT :limit OFFSET :offset")
     suspend fun conversationEntityRowsPage(limit: Int, offset: Int): List<ConversationEntity>
-
-    @Query("SELECT role_id FROM conversations WHERE id = :conversationId")
-    suspend fun roleId(conversationId: String): String?
 
     suspend fun restoreConversation(row: ConversationEntity) = row.copy(
         appliedRuntimeRunIdsJson = restoreText("conversations", row.id, "runs", row.appliedRuntimeRunIdsJson),

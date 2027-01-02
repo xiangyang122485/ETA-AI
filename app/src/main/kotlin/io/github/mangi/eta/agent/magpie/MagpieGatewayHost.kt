@@ -498,7 +498,6 @@ internal object MagpieGatewayHost {
         TerminalEnvironment.ALPINE -> LinuxDistribution.ALPINE
         TerminalEnvironment.DEBIAN -> LinuxDistribution.DEBIAN
         TerminalEnvironment.ANDROID -> null
-        else -> null
     }
 
     private fun supervisor(context: Context): DetachedTaskSupervisor = DetachedTaskSupervisor(

@@ -21,6 +21,7 @@ internal sealed interface VirtualTouchEffect {
         val normalizedX: Float,
         val normalizedY: Float,
         val longPress: Boolean = false,
+        val durationMs: Int = 600,
     ) : VirtualTouchEffect
 
     @Immutable
@@ -32,6 +33,7 @@ internal sealed interface VirtualTouchEffect {
         val endX: Float,
         val endY: Float,
         val durationMs: Int = 420,
+        val isScrollAction: Boolean = false,
     ) : VirtualTouchEffect
 }
 

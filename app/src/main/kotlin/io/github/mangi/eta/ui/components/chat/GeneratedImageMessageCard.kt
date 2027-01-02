@@ -1,13 +1,9 @@
 package io.github.mangi.eta.ui.components.chat
 
+import androidx.compose.ui.draw.drawBehind
+import io.github.mangi.eta.ui.components.rememberDrawPhasePulse
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,19 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,9 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -76,8 +62,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Ai
+import top.yukonga.miuix.kmp.icon.symbol.AiWriting
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Error
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.ChatImagePreviewer
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
@@ -132,6 +129,7 @@ internal fun GeneratedImageMessageCard(
                         isError = false,
                         title = message.resultSummary ?: stringResource(R.string.imagegen_card_completed),
                         detail = payload?.prompt,
+                        assistantOverlay = assistantOverlay,
                     )
                 }
             }
@@ -146,6 +144,7 @@ internal fun GeneratedImageMessageCard(
                     isError = true,
                     title = failedTitle,
                     detail = detail,
+                    assistantOverlay = assistantOverlay,
                 )
             }
         }
@@ -165,19 +164,14 @@ private fun GeneratingPlaceholderCard(
             elapsedSeconds += 1
         }
     }
-    val transition = rememberInfiniteTransition(label = "gen_img_shimmer")
-    val pulse by transition.animateFloat(
-        initialValue = 0.36f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "gen_img_pulse",
-    )
+    val pulse = requireNotNull(rememberDrawPhasePulse(active = true, minAlpha = 0.36f, maxAlpha = 0.85f, periodMs = 2_400))
 
     val aspectRatio = remember(payload?.aspectRatio) { parsePlaceholderRatio(payload?.aspectRatio) }
-    val surfaceBg = MiuixTheme.colorScheme.surfaceContainerHigh
+    val surfaceBg = if (assistantOverlay) {
+        MiuixTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
     val accent = MiuixTheme.colorScheme.primary
     val titleColor = MiuixTheme.colorScheme.onSurface
     val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -194,15 +188,18 @@ private fun GeneratingPlaceholderCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.08f * pulse),
-                            accent.copy(alpha = 0.18f * pulse),
-                            accent.copy(alpha = 0.06f * pulse),
+                .drawBehind {
+                    val alpha = pulse.value
+                    drawRect(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.08f * alpha),
+                                accent.copy(alpha = 0.18f * alpha),
+                                accent.copy(alpha = 0.06f * alpha),
+                            ),
                         ),
-                    ),
-                ),
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -218,10 +215,12 @@ private fun GeneratingPlaceholderCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Ai),
                         contentDescription = null,
-                        tint = accent.copy(alpha = pulse),
-                        modifier = Modifier.size(22.dp),
+                        tint = accent,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer { alpha = pulse.value },
                     )
                 }
                 val requestedCount = payload?.requestedCount ?: 1
@@ -276,12 +275,18 @@ private fun GeneratedImagesGalleryCard(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val previewer = LocalChatImagePreviewer.current.takeUnless { assistantOverlay }
-    val imageBounds = remember(messageId) { mutableStateMapOf<Int, Rect>() }
+    // 普通 HashMap 只在点击瞬间或飞行绘制时读取，列表滚动更新坐标不触发重组。
+    val imageBounds = remember(messageId) { HashMap<Int, Rect>() }
+    val imageBitmaps = remember(messageId) { HashMap<Int, ImageBitmap>() }
     val imagePaths = remember(payload.images) { payload.images.map { it.filePath } }
     var promptExpanded by rememberSaveable(messageId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
-    val surfaceBg = MiuixTheme.colorScheme.surfaceContainerHigh
+    val surfaceBg = if (assistantOverlay) {
+        MiuixTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
     val titleColor = MiuixTheme.colorScheme.onSurface
     val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val borderColor = MiuixTheme.colorScheme.outline.copy(alpha = 0.14f)
@@ -293,6 +298,7 @@ private fun GeneratedImagesGalleryCard(
             initialIndex = idx,
             groupKey = messageId,
             sourceBoundsProvider = { page -> imageBounds[page] },
+            placeholderBitmapProvider = { page -> imageBitmaps[page] },
             sourceCornerRadius = 16.dp,
             onEditImage = onEditImage?.let { editCb ->
                 { path -> editCb(toAttachableUri(path)) }
@@ -324,6 +330,7 @@ private fun GeneratedImagesGalleryCard(
                     .fillMaxWidth()
                     .aspectRatio(ratio),
                 onBoundsChanged = { rect -> imageBounds[0] = rect },
+                onBitmapReady = { bmp -> imageBitmaps[0] = bmp },
                 onClick = { openPreviewAt(0) },
             )
         } else {
@@ -347,6 +354,7 @@ private fun GeneratedImagesGalleryCard(
                                     .weight(1f)
                                     .aspectRatio(1f),
                                 onBoundsChanged = { rect -> imageBounds[globalIdx] = rect },
+                                onBitmapReady = { bmp -> imageBitmaps[globalIdx] = bmp },
                                 onClick = { openPreviewAt(globalIdx) },
                             )
                         }
@@ -367,7 +375,7 @@ private fun GeneratedImagesGalleryCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ImageCardChipButton(
-                    icon = Icons.Rounded.Download,
+                    icon = MiuixIcons.Symbol.Download,
                     label = when {
                         saving -> stringResource(R.string.imagegen_card_saving)
                         payload.images.size > 1 -> stringResource(R.string.imagegen_card_save_all)
@@ -405,7 +413,7 @@ private fun GeneratedImagesGalleryCard(
                     },
                 )
                 ImageCardChipButton(
-                    icon = Icons.Rounded.Share,
+                    icon = MiuixIcons.Symbol.Share,
                     label = stringResource(R.string.imagegen_card_action_share),
                     surfaceBg = surfaceBg,
                     contentColor = titleColor,
@@ -426,7 +434,7 @@ private fun GeneratedImagesGalleryCard(
                 )
                 if (onEditImage != null) {
                     ImageCardChipButton(
-                        icon = Icons.Rounded.AutoFixHigh,
+                        icon = MiuixIcons.Symbol.AiWriting,
                         label = stringResource(R.string.imagegen_card_action_edit),
                         surfaceBg = surfaceBg,
                         contentColor = titleColor,
@@ -457,7 +465,9 @@ private fun GeneratedImagesGalleryCard(
                             color = summaryColor,
                         )
                         Icon(
-                            imageVector = if (promptExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            painter = rememberSymbolPainter(
+                                if (promptExpanded) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandList,
+                            ),
                             contentDescription = null,
                             tint = summaryColor,
                             modifier = Modifier.size(14.dp),
@@ -511,9 +521,13 @@ private fun GeneratedImageTile(
     borderColor: Color,
     modifier: Modifier = Modifier,
     onBoundsChanged: (Rect) -> Unit,
+    onBitmapReady: (ImageBitmap) -> Unit,
     onClick: () -> Unit,
 ) {
     val bitmap = rememberChatImageBitmap(source = filePath, maxDimensionPx = 1600)
+    if (bitmap != null) {
+        onBitmapReady(bitmap)
+    }
     val fileMissing = remember(filePath, bitmap) { bitmap == null && !File(filePath.removePrefix("file://")).isFile }
 
     Box(
@@ -545,7 +559,7 @@ private fun GeneratedImageTile(
                     modifier = Modifier.padding(12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Image),
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(22.dp),
@@ -569,8 +583,8 @@ private fun GeneratedImageTile(
 }
 
 @Composable
-private fun ImageCardChipButton(
-    icon: ImageVector,
+internal fun ImageCardChipButton(
+    icon: VariableSymbol,
     label: String,
     surfaceBg: Color,
     contentColor: Color,
@@ -587,7 +601,7 @@ private fun ImageCardChipButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = label,
             tint = contentColor.copy(alpha = if (enabled) 0.85f else 0.4f),
             modifier = Modifier.size(14.dp),
@@ -606,12 +620,15 @@ private fun GeneratedImageStatusNotice(
     isError: Boolean,
     title: String,
     detail: String?,
+    assistantOverlay: Boolean,
 ) {
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val bg = if (isError) {
         StatusError.copy(alpha = if (dark) 0.16f else 0.09f)
-    } else {
+    } else if (assistantOverlay) {
         MiuixTheme.colorScheme.surfaceContainerHigh
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
     }
     val tint = if (isError) StatusError else MiuixTheme.colorScheme.primary
     val titleColor = MiuixTheme.colorScheme.onSurface
@@ -628,7 +645,7 @@ private fun GeneratedImageStatusNotice(
         verticalAlignment = Alignment.Top,
     ) {
         Icon(
-            imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.AutoAwesome,
+            painter = rememberSymbolPainter(if (isError) MiuixIcons.Symbol.Error else MiuixIcons.Symbol.Ai),
             contentDescription = null,
             tint = tint,
             modifier = Modifier
@@ -654,7 +671,7 @@ private fun GeneratedImageStatusNotice(
     }
 }
 
-private fun toAttachableUri(path: String): String =
+internal fun toAttachableUri(path: String): String =
     if (path.startsWith("data:", ignoreCase = true) || path.startsWith("file://", ignoreCase = true) || path.startsWith("content://", ignoreCase = true)) {
         path
     } else {

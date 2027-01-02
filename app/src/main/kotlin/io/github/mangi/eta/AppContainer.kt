@@ -2,6 +2,8 @@ package io.github.mangi.eta
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
+import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.subagent.RoleLibrarySeeder
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
@@ -47,6 +49,7 @@ internal class AppContainer(
      */
     fun initialize() {
         TerminalRuntime.initialize(appContext)
+        MagpieGatewayHost.initialize(appContext)
         RootAccess.initialize(appContext)
         SettingsDataStore.init(appContext)
 
@@ -65,6 +68,8 @@ internal class AppContainer(
 
     private fun scheduleBackgroundWarmup() {
         applicationScope.launch {
+            // 先等 Root 探测结果：启动时与探测抢跑会把无法确认的 root 任务当作运行中。
+            RootAccess.awaitOrRetryIfPreviouslyGranted(appContext)
             TerminalRuntime.backgroundJobs(appContext).resume()
         }
         applicationScope.launch {
@@ -75,6 +80,7 @@ internal class AppContainer(
                     context = appContext,
                 )
             }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
                 AndroidAgentLogger.warn(
                     "Scheduled task reconcile failed: type=${throwable.safeLogType()}",
                 )
@@ -89,10 +95,21 @@ internal class AppContainer(
             }
         }
         applicationScope.launch {
+            runCatching {
+                MindPulseCoordinator.initialize(appContext)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                AndroidAgentLogger.warn(
+                    "Agent mind pulse warmup failed: type=${throwable.safeLogType()}",
+                )
+            }
+        }
+        applicationScope.launch {
             linuxEnvironmentSettingsRepository.initialize(appContext)
             runCatching {
                 SkillRuntime.createIndexService(appContext).listInstalledSkills()
             }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
                 AndroidAgentLogger.warn(
                     "Agent skill index prewarm failed: type=${throwable.safeLogType()}",
                 )

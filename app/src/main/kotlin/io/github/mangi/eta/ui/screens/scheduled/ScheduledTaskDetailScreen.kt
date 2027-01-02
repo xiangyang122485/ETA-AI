@@ -53,7 +53,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -169,7 +169,7 @@ internal fun ScheduledTaskDetailScreen(
         actions = {
             if (currentTask != null) {
                 TopBarActionButton(
-                    icon = MiuixIcons.Glass.Edit,
+                    icon = MiuixIcons.Symbol.Edit,
                     contentDescription = stringResource(R.string.route_scheduled_task_edit),
                     onClick = { onNavigate(AppRoute.ScheduledTaskEditor(taskId = taskId)) },
                 )
@@ -367,15 +367,14 @@ private fun TaskControlCard(
     onToggleEnabled: (Boolean) -> Unit,
 ) {
     val scheduleText = ScheduledTaskScheduleCalculator.describeSchedule(task.schedule)
-    val nextText = if (task.enabled && task.nextRunAt != null) {
-        stringResource(
+    val nextText = when {
+        task.enabled && task.nextRunAt != null -> stringResource(
             R.string.scheduled_next_run_prefix,
             ScheduledTaskScheduleCalculator.formatNextRunLabel(task.nextRunAt, nowMs),
         )
-    } else if (!task.autoDisabledReason.isNullOrBlank()) {
-        task.autoDisabledReason
-    } else {
-        stringResource(R.string.scheduled_status_currently_paused)
+        isRunning -> stringResource(R.string.scheduled_status_running_background)
+        !task.autoDisabledReason.isNullOrBlank() -> task.autoDisabledReason
+        else -> stringResource(R.string.scheduled_status_currently_paused)
     }
 
     Card(

@@ -28,7 +28,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import io.github.mangi.eta.agent.runtime.AgentRuntimeSession
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.agent.runtime.SearchSuggestionsPayload
 import io.github.mangi.eta.agent.runtime.archive.recoveryProjection
 import io.github.mangi.eta.agent.runtime.archive.replayProjection
 
@@ -36,30 +35,23 @@ import io.github.mangi.eta.agent.runtime.archive.replayProjection
 @Config(sdk = [34, 36])
 class AgentRuntimeWireTest {
     @Test
-    fun searchSuggestionsCapabilityIsOptionalAndHtmlIsNeverDurable() {
-        val request = AgentRuntimeWire.RunRequest(
-            runId = "search", prompt = "测试", images = emptyList(),
-            config = AgentModelClient.ModelConfig(
-                baseUrl = "https://example.invalid", apiKey = "fixture", model = "fixture", systemPrompt = "",
-                supportsSearchSuggestions = true,
-            ),
+    fun legacySearchSuggestionsEventsAreIgnoredAndBlockSourcesRoundTrip() {
+        assertNull(AgentEventJsonCodec.decode("""{"type":"search_suggestions","round":2,"index":4,"html":"忽略"}"""))
+        val sources = listOf(
+            io.github.mangi.eta.agent.model.format.CitationSource("https://example.com/a", "来源 A"),
+            io.github.mangi.eta.agent.model.format.CitationSource("https://example.com/b", "来源 B"),
         )
-        val bundle = AgentRuntimeWire.toLegacyBundle(request)
-        assertTrue(AgentRuntimeWire.runRequestFromBundle(bundle).config.supportsSearchSuggestions)
-        bundle.remove("supports_search_suggestions")
-        assertFalse(AgentRuntimeWire.runRequestFromBundle(bundle).config.supportsSearchSuggestions)
-
-        val event = AgentEvent.SearchSuggestions(2, 4, "<div>搜索建议</div>")
-        assertEquals(event, AgentRuntimeWire.eventFromBundle(AgentRuntimeWire.eventToBundle(event)))
-        assertNull(event.recoveryProjection())
-        assertEquals(event, event.replayProjection())
-        assertThrows(IllegalArgumentException::class.java) { AgentEventJsonCodec.encode(event) }
-        assertNull(AgentEventJsonCodec.decode("""{"type":"search_suggestions","round":2,"index":4,"html":"不得恢复"}"""))
-        val oversized = AgentRuntimeWire.eventToBundle(event).apply {
-            putString("html", "中".repeat(SearchSuggestionsPayload.MAX_HTML_BYTES))
-        }
-        assertNull(AgentRuntimeWire.eventFromBundle(oversized))
-        assertFalse(event.toLogLine().contains("搜索建议"))
+        val blockEnd = AgentEvent.AssistantBlockEnd(
+            round = 1,
+            kind = AgentEvent.AssistantBlockKind.TEXT,
+            index = 0,
+            contentChars = 4,
+            sources = sources,
+        )
+        val decoded = AgentRuntimeWire.eventFromBundle(AgentRuntimeWire.eventToBundle(blockEnd)) as AgentEvent.AssistantBlockEnd
+        assertEquals(sources, decoded.sources)
+        val jsonDecoded = AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(blockEnd)) as AgentEvent.AssistantBlockEnd
+        assertEquals(sources, jsonDecoded.sources)
     }
 
     @Test
@@ -124,12 +116,22 @@ class AgentRuntimeWireTest {
                 ),
                 archiveId = "fold-2",
             ),
+            AgentEvent.ContextCompaction(
+                operationId = "failed-detail",
+                phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                tokensBefore = 120_000,
+                reasonCode = "CONTEXT_SUMMARY_TRUNCATED",
+                errorDetail = "模型生成摘要时输出被截断，原始上下文已保留。",
+            ),
         )) {
             val bundle = AgentRuntimeWire.eventToBundle(event)
             assertEquals(event.tokensBefore != null, bundle.containsKey("tokens_before"))
             assertEquals(event.tokensAfter != null, bundle.containsKey("tokens_after"))
             assertEquals(event, AgentRuntimeWire.eventFromBundle(bundle))
             assertEquals(event, AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(event)))
+            if (event.errorDetail.isNotBlank()) {
+                assertFalse(event.toLogLine().contains(event.errorDetail))
+            }
         }
     }
 
@@ -278,8 +280,17 @@ class AgentRuntimeWireTest {
         val drained = AgentRuntimeWire.completedRunsFromBundle(AgentRuntimeWire.completedRunsToBundle(listOf(completed))).single()
         assertNull(drained.result.contextSnapshot)
         assertEquals("compact-1", drained.result.contextSnapshotRef)
-        val event = AgentEvent.ContextCompaction("operation", "completed", 9000, 2000)
+        val event = AgentEvent.ContextCompaction(
+            operationId = "operation",
+            phase = "completed",
+            tokensBefore = 9000,
+            tokensAfter = 2000,
+            archiveId = "fold-1",
+            summaryText = "### 已完成\n- 压缩摘要正文",
+            coveredUserTurns = 5,
+        )
         assertEquals(event, AgentEventJsonCodec.decode(AgentEventJsonCodec.encode(event)))
+        assertFalse(event.toLogLine().contains("压缩摘要正文"))
         val legacy = AgentRuntimeWire.toBundle(result).apply {
             remove("complete_result_json")
             remove("context_snapshot")
@@ -654,6 +665,52 @@ class AgentRuntimeWireTest {
         assertEquals(request, roundTripped)
         assertEquals(262_144, roundTripped.config.contextWindow)
         assertEquals(ReasoningEffort.HIGH, roundTripped.config.reasoningEffort)
+    }
+
+    @Test
+    fun modelCapabilitiesAndReasoningReplayMetadataSurviveIpcAndDefaultForLegacyBundles() {
+        val request = AgentRuntimeWire.RunRequest(
+            runId = "run-model-caps",
+            prompt = "验证新字段往返",
+            config = AgentModelClient.ModelConfig(
+                providerType = ProviderTypes.GEMINI,
+                geminiEndpointMode = io.github.mangi.eta.data.model.GeminiEndpointMode.GENERATE_CONTENT,
+                baseUrl = "https://generativelanguage.googleapis.com",
+                apiKey = "test-key",
+                model = "gemini-4-argon",
+                maxOutputTokens = 65_536,
+                supportsImageInput = false,
+                supportsTemperature = false,
+                reasoningReplayField = "reasoning_details",
+                reasoningEffort = ReasoningEffort.OFF,
+                systemPrompt = "",
+            ),
+            images = emptyList(),
+        )
+
+        val bundle = AgentRuntimeWire.toLegacyBundle(request)
+        val roundTripped = AgentRuntimeWire.runRequestFromBundle(bundle)
+        assertEquals(request, roundTripped)
+        assertEquals(65_536, roundTripped.config.maxOutputTokens)
+        assertFalse(roundTripped.config.supportsImageInput)
+        assertEquals(false, roundTripped.config.supportsTemperature)
+        assertEquals("reasoning_details", roundTripped.config.reasoningReplayField)
+        assertEquals(
+            io.github.mangi.eta.data.model.GeminiEndpointMode.GENERATE_CONTENT,
+            roundTripped.config.geminiEndpointMode,
+        )
+
+        val legacyBundle = AgentRuntimeWire.toLegacyBundle(request).apply {
+            remove("max_output_tokens")
+            remove("supports_image_input")
+            remove("supports_temperature")
+            remove("reasoning_replay_field")
+        }
+        val legacyConfig = AgentRuntimeWire.runRequestFromBundle(legacyBundle).config
+        assertNull(legacyConfig.maxOutputTokens)
+        assertTrue(legacyConfig.supportsImageInput)
+        assertNull(legacyConfig.supportsTemperature)
+        assertNull(legacyConfig.reasoningReplayField)
     }
 
     @Test

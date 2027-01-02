@@ -1,7 +1,5 @@
 package io.github.mangi.eta.ui.screens.tools
 
-import top.yukonga.miuix.kmp.icon.symbol.Error
-import top.yukonga.miuix.kmp.icon.MiuixIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement

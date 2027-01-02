@@ -101,16 +101,6 @@ internal object SpeechText {
     private val HORIZONTAL_SPACE = Regex("[ \\t]+")
     private val BLANK_LINES = Regex("\\n{3,}")
 
-    /** 摘要：首段可读正文，最多约 [limit] 字，尽量收在句末。 */
-    fun summary(markdown: CharSequence, limit: Int = 160): String {
-        val readable = readable(markdown).trim()
-        if (readable.length <= limit) return readable
-        val head = readable.take(limit)
-        val boundary = head.indexOfLast { it in "。！？.!?；;\n" }
-        val cut = if (boundary >= limit / 3) boundary + 1 else limit
-        return readable.take(cut).trimEnd()
-    }
-
     fun chunks(text: String, limit: Int = 500): List<String> {
         require(limit >= 2)
         val result = mutableListOf<String>()

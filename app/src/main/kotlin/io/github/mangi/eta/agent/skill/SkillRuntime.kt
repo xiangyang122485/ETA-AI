@@ -155,8 +155,24 @@ private class BuiltinSkillAssetStore(
 
     fun seedMissingBuiltins(registryStore: SkillRegistryStore) {
         val registry = registryStore.read()
+        val currentBuiltins = listBuiltins()
+        val builtinIds = currentBuiltins.mapTo(mutableSetOf()) { it.id }
         var changed = false
-        listBuiltins().forEach { builtin ->
+
+        // 清理已从 manifest 下线的旧内置技能，不动用户自行安装的同名技能。
+        val retiredIds = registry.entries
+            .filter { (id, entry) -> entry.source == BUILTIN_SOURCE && id !in builtinIds }
+            .map { it.key }
+        retiredIds.forEach { retiredId ->
+            val targetDir = File(skillsRoot, retiredId)
+            if (Files.exists(targetDir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                deleteSkillPathWithoutFollowingLinks(skillsRoot, targetDir)
+            }
+            registry.remove(retiredId)
+            changed = true
+        }
+
+        currentBuiltins.forEach { builtin ->
             val entry = registry[builtin.id]
             if (entry?.installState == INSTALL_STATE_REMOVED_BUILTIN) return@forEach
             if (entry?.source == USER_SOURCE) return@forEach

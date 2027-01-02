@@ -22,11 +22,6 @@ import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 
-
-
-internal const val INSTALLER_EXIT_NOT_STARTED = -1
-internal const val INSTALLER_EXIT_TIMEOUT = -2
-
 internal enum class AlpineEnvironmentState {
     NOT_INSTALLED,
     BASE_READY,

@@ -110,7 +110,7 @@ private fun AgentOverlayState.projectEvent(event: AgentEvent): AgentOverlayState
     }
     is AgentEvent.HostedToolFinished -> running(AgentOverlayStatus.Reasoning, event.round).copy(thought = "")
 
-    is AgentEvent.UserSupplementReceived -> copy(
+    is AgentEvent.UserSupplementReceived -> if (!event.displayInUi) this else copy(
         phase = AgentOverlayPhase.RUNNING,
         status = AgentOverlayStatus.SupplementReceived,
         detailText = "",
@@ -130,7 +130,6 @@ private fun AgentOverlayState.projectEvent(event: AgentEvent): AgentOverlayState
         activeTools = emptyList(),
     )
 
-    is AgentEvent.SearchSuggestions,
     is AgentEvent.AssistantBlockEnd,
     is AgentEvent.AssistantReceived,
     is AgentEvent.ProviderResponseStarted,
