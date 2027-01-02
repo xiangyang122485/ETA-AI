@@ -77,6 +77,14 @@ internal class McpRunSnapshot(
     private val directoryServerIds: Set<String>
         get() = computeDirectoryServerIds(tools.filter(::isToolAvailable))
 
+    fun serverSummaries(): List<Pair<String, Int>> {
+        val counts = LinkedHashMap<String, Int>()
+        tools.forEach { tool ->
+            counts[tool.server.name] = (counts[tool.server.name] ?: 0) + 1
+        }
+        return counts.entries.map { it.key to it.value }
+    }
+
     fun resolve(modelName: String): McpRunTool? = byModelName[modelName]?.takeIf(::isToolAvailable)
 
     fun resolveSnapshotEntry(modelName: String): McpRunTool? = byModelName[modelName]

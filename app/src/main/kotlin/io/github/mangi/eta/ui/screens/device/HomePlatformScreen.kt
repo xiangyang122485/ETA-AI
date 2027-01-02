@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.device
 
+import top.yukonga.miuix.kmp.icon.symbol.MyDevice
 import androidx.compose.foundation.layout.fillMaxWidth
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import androidx.compose.foundation.layout.padding

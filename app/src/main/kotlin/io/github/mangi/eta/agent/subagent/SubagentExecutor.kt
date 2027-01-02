@@ -434,7 +434,6 @@ internal class SubagentExecutor(
                     }
                 },
                 subagentTools = false,
-                supportsSearchSuggestions = false,
             )
             val combinedToolFilter: (JSONArray) -> JSONArray = { sourceTools ->
                 val profileFiltered = profile.filterTools(sourceTools)
@@ -514,7 +513,6 @@ internal class SubagentExecutor(
                 operationId = "${toolCall.id}-$subagentId",
                 extraSystemContext = extraSystemContext,
                 toolFilter = combinedToolFilter,
-                toolResultSpillRoot = toolResultSpillRoot,
                 onEvent = { childEvent ->
                     val force = tracker.onChildEvent(childEvent)
                     publishSnapshot(force = force)

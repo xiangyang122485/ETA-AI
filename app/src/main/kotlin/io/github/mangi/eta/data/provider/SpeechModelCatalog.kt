@@ -421,6 +421,7 @@ internal object SpeechModelCatalog {
             supportsModelSelection = true,
             supportsOpenAiLanguage = true,
         )
+        else -> AsrCapabilities(streaming = false, supportsModelSelection = true)
     }
 
     fun normalizeGeminiModelId(value: String): String {

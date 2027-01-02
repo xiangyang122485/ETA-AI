@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.AgentAssistantBlock
 import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.format.CitationSource

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.knowledge
 
+import top.yukonga.miuix.kmp.icon.symbol.Document
 import android.content.Context
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import android.net.Uri

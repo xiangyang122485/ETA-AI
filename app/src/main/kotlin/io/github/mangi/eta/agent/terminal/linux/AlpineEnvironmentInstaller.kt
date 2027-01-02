@@ -15,15 +15,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import kotlin.coroutines.coroutineContext
-
-internal const val INSTALLER_EXIT_NOT_STARTED = -1
-internal const val INSTALLER_EXIT_TIMEOUT = -2
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
+
+
+
+internal const val INSTALLER_EXIT_NOT_STARTED = -1
+internal const val INSTALLER_EXIT_TIMEOUT = -2
 
 internal enum class AlpineEnvironmentState {
     NOT_INSTALLED,

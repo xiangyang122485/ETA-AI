@@ -1899,7 +1899,22 @@ class AgentAccessibilityService : AccessibilityService() {
         val clipboardWritten: Boolean = false,
         val verified: Boolean? = null,
     ) {
-        companion object {
+        /** 当前活动窗口 id；用于等待内容静默，只认这一块窗口的变化。 */
+    fun activeWindowIdForSettle(): Int = runCatching { rootInActiveWindow?.windowId ?: -1 }.getOrDefault(-1)
+
+    /** 等待界面稳定：没有细粒度内容事件时按定额等待，宁可慢一点也不能在界面未动时交卷。 */
+    fun awaitContentQuiet(windowId: Int, maxMillis: Long): Boolean {
+        if (windowId < 0 || maxMillis <= 0L) return false
+        return try {
+            Thread.sleep(maxMillis)
+            false
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
+
+    companion object {
             fun success(method: String, verified: Boolean? = null): NodeActionResult =
                 NodeActionResult(ok = true, method = method, verified = verified)
 

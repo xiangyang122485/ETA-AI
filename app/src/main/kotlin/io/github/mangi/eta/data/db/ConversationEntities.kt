@@ -30,6 +30,8 @@ internal data class ConversationEntity(
     @ColumnInfo(name = "is_pinned", defaultValue = "0") val isPinned: Boolean = false,
     /** 所属项目 ID；null 表示独立历史对话。 */
     @ColumnInfo(name = "project_id") val projectId: String? = null,
+    /** 绑定的角色库角色 id（`agents/<id>.md`）；null 表示普通会话。 */
+    @ColumnInfo(name = "role_id") val roleId: String? = null,
 )
 
 internal data class ConversationMetadata(
@@ -45,6 +47,7 @@ internal data class ConversationMetadata(
     @ColumnInfo(name = "model_id") val modelId: String? = null,
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
+    @ColumnInfo(name = "role_id") val roleId: String? = null,
 )
 
 /** 会话侧栏只读取定长预览，不读取上下文、角色卡与修订正文。 */

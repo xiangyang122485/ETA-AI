@@ -47,6 +47,11 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
         AsrProvider.MIMO -> R.string.speech_asr_note_mimo
         AsrProvider.DEEPSEEK -> R.string.speech_asr_note_deepseek
         AsrProvider.OPENAI_COMPATIBLE -> R.string.speech_asr_note_openai
+        AsrProvider.SYSTEM_NATIVE -> R.string.speech_asr_note_system
+        AsrProvider.SILICONFLOW -> R.string.speech_siliconflow_asr_note
+        AsrProvider.CLOUDFLARE -> R.string.speech_cloudflare_asr_note
+        AsrProvider.GROQ -> R.string.speech_groq_asr_note
+        AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> R.string.speech_local_market
     }
 
     ScaffoldPage(

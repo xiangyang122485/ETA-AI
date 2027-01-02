@@ -44,6 +44,8 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.update.AppLatestRelease
 import io.github.mangi.eta.data.update.AppUpdateChecker
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.SettingsEntryContribution
 import io.github.mangi.eta.ui.state.EnhancementSettingsHistory
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LanguagePreference
@@ -117,6 +119,12 @@ private fun SettingsPageContent(
     onRunOnboarding: (() -> Unit)? = null,
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val pluginHost = EtaKernel.pluginHost()
+    val pluginSurfaceRevision by (pluginHost?.surfaceRevision ?: kotlinx.coroutines.flow.flowOf(0L))
+        .collectAsStateWithLifecycle(initialValue = 0L)
+    val pluginSettingsEntries = remember(pluginHost, pluginSurfaceRevision) {
+        EtaKernel.settingsEntries(pluginHost)
+    }
     val enhancementHistory = remember(context.applicationContext) { EnhancementSettingsHistory(context) }
     var hasConnectedFramework by remember { mutableStateOf(enhancementHistory.hasConnected) }
 
@@ -526,6 +534,12 @@ private fun SettingsPageContent(
                     onClick = { onNavigate(AppRoute.Memory) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.Memory),
                 )
+                ArrowPreference(
+                    title = stringResource(R.string.conversation_flow_title),
+                    summary = stringResource(R.string.conversation_flow_summary),
+                    onClick = { onNavigate(AppRoute.ConversationFlowSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.ConversationFlowSettings),
+                )
             }
         }
 
@@ -557,6 +571,36 @@ private fun SettingsPageContent(
                     summary = stringResource(R.string.settings_characters_summary),
                     onClick = { onNavigate(AppRoute.Characters) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.Characters),
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.route_plugins),
+                    summary = "市场（插件 / Skill / MCP）、已安装插件、镜像下载与 Node 兼容",
+                    onClick = { onNavigate(AppRoute.PluginSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.PluginSettings),
+                )
+                pluginSettingsEntries.forEach { entry ->
+                    ArrowPreference(
+                        title = entry.title,
+                        summary = entry.summary,
+                        onClick = {
+                            onNavigate(
+                                when (entry.target) {
+                                    SettingsEntryContribution.Target.PluginPage -> AppRoute.PluginPage(entry.id)
+                                    SettingsEntryContribution.Target.PluginSettings -> AppRoute.PluginSettingsTarget(entry.id)
+                                },
+                            )
+                        },
+                    )
+                }
+                ArrowPreference(
+                    title = stringResource(R.string.agent_team_title),
+                    onClick = { onNavigate(AppRoute.AgentTeam) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.AgentTeam),
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.route_evolution),
+                    onClick = { onNavigate(AppRoute.Evolution) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.Evolution),
                 )
                 ArrowPreference(
                     title = stringResource(R.string.route_scheduled_tasks),
@@ -595,6 +639,27 @@ private fun SettingsPageContent(
                     history = enhancementHistory,
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.web_search_settings_title),
+                    onClick = { onNavigate(AppRoute.WebSearchSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.WebSearchSettings),
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.route_device_space),
+                    summary = stringResource(R.string.device_space_summary),
+                    onClick = { onNavigate(AppRoute.DeviceSpace) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.DeviceSpace),
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.multimodal_settings_title),
+                    onClick = { onNavigate(AppRoute.MultimodalSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.MultimodalSettings),
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.virtual_screen_settings_title),
+                    onClick = { onNavigate(AppRoute.VirtualScreenSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.VirtualScreenSettings),
+                )
+                ArrowPreference(
                     title = stringResource(R.string.ui_linux_tool_environment_314d22),
                     onClick = { onNavigate(AppRoute.LinuxEnvironment) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.LinuxEnvironment),
@@ -612,6 +677,11 @@ private fun SettingsPageContent(
                     summary = stringResource(R.string.appearance_summary),
                     onClick = { onNavigate(AppRoute.AppearanceSettings) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.AppearanceSettings),
+                )
+                ArrowPreference(
+                    title = "宠物",
+                    onClick = { onNavigate(AppRoute.PetSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.PetSettings),
                 )
                 ArrowPreference(
                     title = stringResource(R.string.speech_settings_title),
@@ -742,9 +812,35 @@ private fun SettingsPageContent(
                     )
                 }
                 ArrowPreference(
+                    title = stringResource(R.string.settings_security_entry_title),
+                    summary = stringResource(R.string.settings_security_entry_summary),
+                    onClick = { onNavigate(AppRoute.SecuritySettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.SecuritySettings),
+                )
+                ArrowPreference(
                     title = stringResource(R.string.capability_enhancements),
                     onClick = { onNavigate(AppRoute.SystemEnhance) },
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.SystemEnhance),
+                )
+            }
+        }
+
+        item(key = "section_developer_title") {
+            SmallTitle("开发者")
+        }
+        item(key = "section_developer") {
+            SettingsGroupCard {
+                ArrowPreference(
+                    title = stringResource(R.string.doctor_title),
+                    summary = stringResource(R.string.doctor_entry_summary),
+                    onClick = { onNavigate(AppRoute.Doctor) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.Doctor),
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.settings_developer_options),
+                    summary = stringResource(R.string.settings_developer_options_summary),
+                    onClick = { onNavigate(AppRoute.DeveloperOptions) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.DeveloperOptions),
                 )
             }
         }
@@ -940,10 +1036,31 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     AppRoute.Permissions -> AppRoute.Permissions
     AppRoute.SystemEnhance -> AppRoute.SystemEnhance
 
+    AppRoute.ConversationFlowSettings -> AppRoute.ConversationFlowSettings
+    AppRoute.AgentTeam -> AppRoute.AgentTeam
+    AppRoute.Evolution -> AppRoute.Evolution
+    AppRoute.WebSearchSettings -> AppRoute.WebSearchSettings
+    AppRoute.DeviceSpace -> AppRoute.DeviceSpace
+    AppRoute.MultimodalSettings,
+    AppRoute.VideoGenSettings,
+    AppRoute.AudioGenSettings,
+    -> AppRoute.MultimodalSettings
+    AppRoute.VirtualScreenSettings -> AppRoute.VirtualScreenSettings
+    AppRoute.PetSettings -> AppRoute.PetSettings
+    AppRoute.SecuritySettings -> AppRoute.SecuritySettings
+    AppRoute.PluginSettings,
+    is AppRoute.PluginSettingsTarget,
+    -> AppRoute.PluginSettings
+    AppRoute.Doctor -> AppRoute.Doctor
+    AppRoute.DeveloperOptions,
+    AppRoute.DeveloperPrompt,
+    -> AppRoute.DeveloperOptions
+
     AppRoute.Home,
     is AppRoute.Browser,
     AppRoute.Terminal,
     AppRoute.Workspace,
     AppRoute.Settings,
     -> null
+    else -> null
 }

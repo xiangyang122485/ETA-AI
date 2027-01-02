@@ -115,10 +115,18 @@ internal interface ConversationDao : ChunkedTextDao {
     @Query("SELECT * FROM conversations ORDER BY updated_at ASC, id ASC LIMIT :limit OFFSET :offset")
     suspend fun conversationEntityRowsPage(limit: Int, offset: Int): List<ConversationEntity>
 
+    @Query("SELECT role_id FROM conversations WHERE id = :conversationId")
+    suspend fun roleId(conversationId: String): String?
+
     suspend fun restoreConversation(row: ConversationEntity) = row.copy(
         appliedRuntimeRunIdsJson = restoreText("conversations", row.id, "runs", row.appliedRuntimeRunIdsJson),
         roleplayJson = restoreText("conversations", row.id, "roleplay", row.roleplayJson),
         revisionsJson = restoreText("conversations", row.id, "revisions", row.revisionsJson),
+    )
+
+    /** 只还原角色绑定字段；导出时避免为取头像顺带还原整段修订历史。 */
+    suspend fun restoreConversationRoleplay(row: ConversationEntity) = row.copy(
+        roleplayJson = restoreText("conversations", row.id, "roleplay", row.roleplayJson),
     )
 
     @Query("SELECT * FROM conversation_messages ORDER BY conversation_id ASC, sort_index ASC LIMIT :limit OFFSET :offset")

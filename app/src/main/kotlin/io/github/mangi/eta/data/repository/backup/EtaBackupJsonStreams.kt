@@ -13,6 +13,7 @@ import io.github.mangi.eta.data.db.ConversationMessageEntity
 import java.io.File
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -192,10 +193,35 @@ internal object EtaBackupJsonStreams {
             firstRecord = true
         }
 
-        fun <T> record(serializer: SerializationStrategy<T>, value: T) {
+        /**
+         * 记录里的大文本字段先写占位符，再在字节层面替换成逐块转义后的内容。
+         * 这样导出 17 MB 级消息时不需要先把整段内容还原成一个 String。
+         */
+        suspend fun <T> record(
+            serializer: SerializationStrategy<T>,
+            value: T,
+            streamed: List<StreamedField> = emptyList(),
+        ) {
             if (!firstRecord) literal(",")
             firstRecord = false
-            json.encodeToStream(serializer, value, output)
+            if (streamed.isEmpty()) {
+                json.encodeToStream(serializer, value, output)
+                return
+            }
+            val encoded = ByteArrayOutputStream()
+            json.encodeToStream(serializer, value, encoded)
+            val bytes = encoded.toByteArray()
+            var cursor = 0
+            for (field in streamed) {
+                val marker = "\"${field.placeholder}\"".toByteArray(Charsets.UTF_8)
+                val index = indexOf(bytes, marker, cursor)
+                if (index < 0) continue
+                // 前缀保留到占位符的开引号，闭引号留给后缀。
+                output.write(bytes, cursor, index - cursor + 1)
+                field.write(output)
+                cursor = index + marker.size - 1
+            }
+            output.write(bytes, cursor, bytes.size - cursor)
         }
 
         fun endArray() = literal("]")
@@ -209,6 +235,46 @@ internal object EtaBackupJsonStreams {
         }
 
         private fun literal(value: String) = output.write(value.toByteArray(Charsets.UTF_8))
+
+        private fun indexOf(source: ByteArray, target: ByteArray, from: Int): Int {
+            if (target.isEmpty()) return -1
+            val last = source.size - target.size
+            var index = from
+            while (index <= last) {
+                var matched = true
+                for (offset in target.indices) {
+                    if (source[index + offset] != target[offset]) { matched = false; break }
+                }
+                if (matched) return index
+                index++
+            }
+            return -1
+        }
+    }
+
+    /** 占位符只能由 ASCII 字母数字与短横线组成，保证在 JSON 编码后仍逐字出现。 */
+    class StreamedField(val placeholder: String, val write: suspend (OutputStream) -> Unit)
+
+    /** 把一段文本写成 JSON 字符串内容（不含两侧引号），分块调用时内存占用与块大小同阶。 */
+    fun writeJsonStringContent(output: OutputStream, text: String) {
+        val escaped = StringBuilder(text.length + 16)
+        for (ch in text) {
+            when (ch) {
+                '"' -> escaped.append("\\\"")
+                '\\' -> escaped.append("\\\\")
+                '\n' -> escaped.append("\\n")
+                '\r' -> escaped.append("\\r")
+                '\t' -> escaped.append("\\t")
+                '\b' -> escaped.append("\\b")
+                '\u000C' -> escaped.append("\\f")
+                else -> if (ch < ' ') {
+                    escaped.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    escaped.append(ch)
+                }
+            }
+        }
+        output.write(escaped.toString().toByteArray(Charsets.UTF_8))
     }
 
     internal class LimitedInput(

@@ -1,4 +1,4 @@
-﻿package io.github.mangi.eta.ui.components
+package io.github.mangi.eta.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +28,8 @@ import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.icon.symbol.NextForward
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -54,7 +55,7 @@ internal fun EtaArrowPreference(
             Spacer(Modifier.width(8.dp))
             val direction = LocalLayoutDirection.current
             Icon(
-                imageVector = MiuixIcons.Symbol.NextForward,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.NextForward),
                 contentDescription = null,
                 modifier = Modifier.size(8.dp, 14.dp).graphicsLayer {
                     scaleX = if (direction == LayoutDirection.Rtl) -1f else 1f

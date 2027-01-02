@@ -544,7 +544,7 @@ internal object EtaKernel {
             launch = launch,
             fallback = {
                 val payload = ShellProcessSupervisor().buildAndroidPayload(
-                    ExecutionIdentity.require(request.identity),
+                    ExecutionIdentity.require(request.identity).wireName,
                     request.command,
                     interactivePty = request.interactivePty,
                 )

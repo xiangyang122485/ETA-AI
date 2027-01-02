@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.screens.tools
 
+import top.yukonga.miuix.kmp.icon.symbol.Error
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -510,7 +512,7 @@ private fun WebToolsNote(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun WebToolsLoadingState(failure: String?) {
     if (failure != null) {
-        ListEmptyState(title = failure, icon = Icons.Rounded.ErrorOutline)
+        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error)
     } else {
         Box(
             modifier = Modifier

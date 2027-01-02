@@ -80,7 +80,8 @@ internal class RuntimePlanProbeActivity : Activity() {
                     record("tool_failed round=${event.round} name=${event.name} summary=${event.resultSummary.take(200)}")
                 }
             }
-            record("run ok=${result.ok} error=${result.error?.take(120).orEmpty()} chars=${result.content.length}")
+            val runResult = (result as? AgentRuntimeClient.RunOutcome.Completed)?.result
+            record("run ok=${runResult?.ok} error=${runResult?.error?.take(120).orEmpty()} chars=${runResult?.content?.length ?: 0}")
             val stored = TaskPlanStore(applicationContext, conversationId).load()
             if (stored == null) {
                 record("plan_missing")

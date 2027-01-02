@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.terminal.linux
 
+import io.github.mangi.eta.agent.terminal.LinuxDistribution
+
 /** 在 Alpine / Debian rootfs 里按需安装包，并确认关键可执行文件已就位。 */
 internal fun linuxEnsurePackagesCommand(
     distribution: LinuxDistribution,

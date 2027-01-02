@@ -1,5 +1,6 @@
 package io.github.mangi.eta.plugin
 
+import io.github.mangi.eta.agent.model.provider.legacyProviderMessagesToTyped
 import android.content.Context
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote

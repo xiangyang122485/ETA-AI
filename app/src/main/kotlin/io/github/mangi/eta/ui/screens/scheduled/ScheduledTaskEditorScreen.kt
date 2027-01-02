@@ -575,6 +575,7 @@ internal fun ScheduledTaskEditorScreen(
                             )
                         }
                     }
+                    ScheduledTaskTriggerKind.EVENT -> Unit
                 }
             }
         }

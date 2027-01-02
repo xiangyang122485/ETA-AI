@@ -101,6 +101,48 @@ internal class RootShellTerminalController(
         else -> errorJson("UNKNOWN_TOOL", "未知终端工具：$name")
     }
 
+    fun runProgrammatic(
+        identity: String,
+        environment: String,
+        command: String,
+        timeoutSeconds: Long,
+        stdin: ByteArray? = null,
+        maxOutputBytes: Int = MAX_COMMAND_OUTPUT_BYTES,
+    ): ProgrammaticCommandResult {
+        val env = try {
+            normalizeEnvironment(environment)
+        } catch (failure: IllegalArgumentException) {
+            return ProgrammaticCommandResult.failure("INVALID_ARGUMENT", failure.message ?: "environment 无效")
+        }
+        val execIdentity = try {
+            normalizeIdentity(identity.ifBlank { "user" })
+        } catch (failure: IllegalArgumentException) {
+            return ProgrammaticCommandResult.failure("INVALID_ARGUMENT", failure.message ?: "identity 无效")
+        }
+        environmentPreflight(execIdentity, env)?.let { raw ->
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            return ProgrammaticCommandResult.failure(
+                json?.optString("code").orEmpty().ifBlank { "PREFLIGHT_FAILED" },
+                json?.optString("message").orEmpty().ifBlank { raw.take(300) },
+            )
+        }
+        val result = runProcess(
+            identity = execIdentity,
+            command = command,
+            timeoutSeconds = timeoutSeconds.coerceIn(1, MAX_TIMEOUT_SECONDS.toLong()),
+            stdin = stdin,
+            environment = env,
+            maxOutputBytes = maxOutputBytes,
+        )
+        return ProgrammaticCommandResult(
+            exitCode = result.exitCode,
+            stdout = result.output,
+            stderr = result.stderr,
+            stdoutTruncated = result.outputTruncated,
+            stderrTruncated = result.stderrTruncated,
+        )
+    }
+
     private fun terminal(args: JSONObject): String = when (args.optString("action", "exec").lowercase()) {
         "open" -> openSession(
             identity = args.optString("identity"),

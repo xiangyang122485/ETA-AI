@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -50,6 +51,8 @@ fun ScaffoldPage(
     listState: LazyListState = rememberLazyListState(),
     scrollBehavior: ScrollBehavior = MiuixScrollBehavior(),
     compactTitle: Boolean = false,
+    navigationExtra: @Composable () -> Unit = {},
+    itemSpacing: Dp = 0.dp,
     content: LazyListScope.() -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
@@ -98,7 +101,14 @@ fun ScaffoldPage(
                 expandable = expandable,
                 scrollBehavior = scrollBehavior,
                 isContentScrolled = isContentScrolled,
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
+                navigationIcon = {
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        TopBarBackButton(onClick = onBack)
+                        navigationExtra()
+                    }
+                },
                 actions = actions,
                 bottomContent = { topBarBottomContent(demandPageBackdrop) },
             )
@@ -123,6 +133,7 @@ fun ScaffoldPage(
                         top = innerPadding.calculateTopPadding(),
                         end = sidePadding,
                     ),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 ) {
                     content()
                     item(key = "bottom_spacer") {
@@ -148,6 +159,8 @@ fun PageScaffold(
     topBarBottomContent: @Composable (Backdrop?) -> Unit = {},
     overlay: @Composable () -> Unit = {},
     scrollBehavior: ScrollBehavior = MiuixScrollBehavior(),
+    compactTitle: Boolean = false,
+    navigationExtra: @Composable () -> Unit = {},
     isContentScrolled: Boolean? = null,
     content: @Composable (
         paddingValues: PaddingValues,
@@ -191,9 +204,17 @@ fun PageScaffold(
             AdaptiveTopAppBar(
                 title = title,
                 backdrop = if (isTopBarGlassActive) pageBackdrop else null,
+                expandable = !compactTitle && !rememberIsWideScreen(),
                 scrollBehavior = scrollBehavior,
                 isContentScrolled = isContentScrolled,
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
+                navigationIcon = {
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        TopBarBackButton(onClick = onBack)
+                        navigationExtra()
+                    }
+                },
                 actions = actions,
                 bottomContent = { topBarBottomContent(demandPageBackdrop) },
             )

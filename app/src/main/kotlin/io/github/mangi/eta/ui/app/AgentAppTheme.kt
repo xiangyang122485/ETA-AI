@@ -1,5 +1,12 @@
 package io.github.mangi.eta.ui.app
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.Image
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,6 +57,10 @@ fun AgentAppTheme(
     provideGlassHost: Boolean = false,
     captureSceneBackdrop: Boolean = provideGlassHost,
     applyDensityScale: Boolean = true,
+    applyInterfaceScale: Boolean = true,
+    pluginThemeColors: Map<String, Long> = emptyMap(),
+    pluginThemeBackground: ByteArray? = null,
+    pluginThemeBackgroundAlpha: Float = 0.22f,
     onResolvedDarkModeChange: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -77,9 +88,63 @@ fun AgentAppTheme(
         // MiuixTheme 的 LocalColors 持有原地更新的 mutableStateOf 属性；直接读取并派生纯黑配色，
         // 让 Compose 快照跟踪所有 53 个色值字段，避免以可变 Colors 引用做 remember key 导致切换遗漏。
         val baseColors = MiuixTheme.colorScheme
-        val themedColors = applyPureBlackBackground(baseColors, appearance, isDark)
+        val pluginThemeImage by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, pluginThemeBackground) {
+            value = withContext(Dispatchers.IO) {
+                pluginThemeBackground?.let { bytes ->
+                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+                }
+            }
+        }
+        val baseThemedColors = applyPureBlackBackground(baseColors, appearance, isDark)
+        val themedColors = remember(baseThemedColors, pluginThemeColors) {
+            if (pluginThemeColors.isEmpty()) {
+                baseThemedColors
+            } else {
+                val c = baseThemedColors
+                fun color(key: String, fallback: Color): Color = pluginThemeColors[key]?.let(::Color) ?: fallback
+                c.copy(
+                    primary = color("primary", c.primary),
+                    onPrimary = color("onPrimary", c.onPrimary),
+                    primaryVariant = color("primaryVariant", c.primaryVariant),
+                    onPrimaryVariant = color("onPrimaryVariant", c.onPrimaryVariant),
+                    primaryContainer = color("primaryContainer", c.primaryContainer),
+                    onPrimaryContainer = color("onPrimaryContainer", c.onPrimaryContainer),
+                    secondary = color("secondary", c.secondary),
+                    onSecondary = color("onSecondary", c.onSecondary),
+                    secondaryVariant = color("secondaryVariant", c.secondaryVariant),
+                    onSecondaryVariant = color("onSecondaryVariant", c.onSecondaryVariant),
+                    secondaryContainer = color("secondaryContainer", c.secondaryContainer),
+                    onSecondaryContainer = color("onSecondaryContainer", c.onSecondaryContainer),
+                    tertiaryContainer = color("tertiaryContainer", c.tertiaryContainer),
+                    onTertiaryContainer = color("onTertiaryContainer", c.onTertiaryContainer),
+                    background = color("background", c.background),
+                    onBackground = color("onBackground", c.onBackground),
+                    onBackgroundVariant = color("onBackgroundVariant", c.onBackgroundVariant),
+                    surface = color("surface", c.surface),
+                    onSurface = color("onSurface", c.onSurface),
+                    surfaceVariant = color("surfaceVariant", c.surfaceVariant),
+                    onSurfaceSecondary = color("onSurfaceSecondary", c.onSurfaceSecondary),
+                    onSurfaceVariantSummary = color("onSurfaceVariantSummary", c.onSurfaceVariantSummary),
+                    onSurfaceContainerVariant = color("onSurfaceContainerVariant", c.onSurfaceContainerVariant),
+                    surfaceContainer = color("surfaceContainer", c.surfaceContainer),
+                    onSurfaceContainer = color("onSurfaceContainer", c.onSurfaceContainer),
+                    surfaceContainerHigh = color("surfaceContainerHigh", c.surfaceContainerHigh),
+                    onSurfaceContainerHigh = color("onSurfaceContainerHigh", c.onSurfaceContainerHigh),
+                    surfaceContainerHighest = color("surfaceContainerHighest", c.surfaceContainerHighest),
+                    onSurfaceContainerHighest = color("onSurfaceContainerHighest", c.onSurfaceContainerHighest),
+                    error = color("error", c.error),
+                    onError = color("onError", c.onError),
+                    errorContainer = color("errorContainer", c.errorContainer),
+                    onErrorContainer = color("onErrorContainer", c.onErrorContainer),
+                    outline = color("outline", c.outline),
+                    dividerLine = color("dividerLine", c.dividerLine),
+                    disabledPrimary = color("disabledPrimary", c.disabledPrimary),
+                    disabledOnPrimary = color("disabledOnPrimary", c.disabledOnPrimary),
+                )
+            }
+        }
         val baseDensity = LocalDensity.current
-        val effectiveScale = if (applyDensityScale) {
+        val effectiveScale = if (applyDensityScale && applyInterfaceScale) {
             normalizeAppearanceDensityScale(appearance.densityScale)
         } else {
             DEFAULT_APPEARANCE_DENSITY_SCALE
@@ -149,6 +214,15 @@ fun AgentAppTheme(
                             LocalTopLayer provides topLayer,
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
+                                pluginThemeImage?.let { image ->
+                                    Image(
+                                        bitmap = image,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                        alpha = pluginThemeBackgroundAlpha,
+                                    )
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()

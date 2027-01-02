@@ -68,8 +68,8 @@ internal interface FileToolBackend {
         path: String,
         bytes: ByteArray,
         append: Boolean,
-        expectedRevision: String?,
-        expectedSha256: String?,
+        expectedRevision: String? = null,
+        expectedSha256: String? = null,
         requireAbsent: Boolean = false,
     ): FileToolWriteResult {
         if (requireAbsent) {

@@ -90,6 +90,9 @@ import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+/** 透明图在浅色画布上的统一底色。 */
+internal val LightImageCanvasColor = androidx.compose.ui.graphics.Color(0xFFF8F8F6)
+
 @Stable
 internal class ChatImagePreviewer {
     internal var request by mutableStateOf<ChatImagePreviewRequest?>(null)
@@ -107,6 +110,10 @@ internal class ChatImagePreviewer {
         sourceCornerRadius: Dp = 16.dp,
         referers: List<String?>? = null,
         captions: List<String?>? = null,
+        placeholderBitmapProvider: ((Int) -> Any?)? = null,
+        sourceTopAlignedProvider: ((Int) -> Boolean)? = null,
+        preferLightCanvasProvider: ((Int) -> Boolean)? = null,
+        editActionLabel: String? = null,
         onEditImage: ((String) -> Unit)? = null,
     ) {
         if (images.isEmpty()) return
@@ -141,6 +148,11 @@ internal class ChatImagePreviewer {
     fun isPresenting(groupKey: Any?, index: Int): Boolean {
         val current = request ?: return false
         return groupKey != null && current.groupKey == groupKey && activePage == index
+    }
+
+    fun isPresentingInRange(groupKey: Any?, range: IntRange): Boolean {
+        val current = request ?: return false
+        return groupKey != null && current.groupKey == groupKey && activePage in range
     }
 
     internal fun clearIfClosed(id: Int) {

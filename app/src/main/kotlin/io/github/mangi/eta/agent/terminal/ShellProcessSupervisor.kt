@@ -56,8 +56,15 @@ internal class ShellProcessSupervisor(
         pty: Boolean = false,
         ptyCols: Int = DEFAULT_PTY_COLS,
         ptyRows: Int = DEFAULT_PTY_ROWS,
+        terminalProfileId: String? = null,
+        terminalProfileBinding: io.github.mangi.eta.plugin.TerminalProfileBinding? = null,
     ): Process? {
         if (isClosing) return null
+        if (terminalProfileId != null) {
+            val resolved = resolveTerminalProfile(terminalProfileId) ?: return null
+            if (terminalProfileBinding != null && terminalProfileBinding.profile.id != terminalProfileId) return null
+            if (resolved.environment != environment) return null
+        }
         require(identity == "root" || identity == "user") { "identity 仅支持 root/user" }
         require(!environment.isLinux || identity == "root" || LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) {
             "Linux 工具环境仅支持 root identity"
@@ -613,6 +620,8 @@ internal fun runOneShotShell(
     linuxSharedMounts: List<SharedFolderMount> = emptyList(),
     maxOutputBytes: Int = Int.MAX_VALUE,
     keepTail: Boolean = false,
+    terminalProfileId: String? = null,
+    terminalProfileBinding: io.github.mangi.eta.plugin.TerminalProfileBinding? = null,
 ): OneShotShellResult {
     val process = processSupervisor.startShellProcess(
         identity = identity,
@@ -621,6 +630,8 @@ internal fun runOneShotShell(
         environment = environment,
         linuxRootfsPath = linuxRootfsPath,
         linuxSharedMounts = linuxSharedMounts,
+        terminalProfileId = terminalProfileId,
+        terminalProfileBinding = terminalProfileBinding,
     ) ?: return OneShotShellResult(
         if (processSupervisor.isClosing) -3 else -1,
         ByteArray(0),

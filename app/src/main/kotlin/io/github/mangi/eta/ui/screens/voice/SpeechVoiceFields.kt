@@ -118,4 +118,5 @@ private fun voiceNoteText(provider: TtsProvider, modelId: String, voiceGroup: St
     TtsProvider.DEEPSEEK -> stringResource(R.string.speech_deepseek_voice_note)
     TtsProvider.OPENAI_COMPATIBLE -> stringResource(R.string.speech_openai_voice_note)
     TtsProvider.NONE -> ""
+    else -> ""
 }

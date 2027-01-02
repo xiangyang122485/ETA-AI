@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
+import io.github.mangi.eta.agent.model.AgentControlCatalog
+import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 
 import android.content.Context
@@ -1630,6 +1632,75 @@ internal class AgentAppState(
         }
     }
 
+    fun toggleAgentControl(controlId: String, enabled: Boolean) {
+        if (!homeState.isConversationLoaded || homeState.isStreaming) return
+        val current = homeState.enabledAgentControlIds
+        val next = if (enabled) current + controlId else current - controlId
+        if (next == current) return
+        updateCurrentConversation(homeState.copy(enabledAgentControlIds = next))
+        if (selectedConversationId != null) persistConversations()
+    }
+
+    /** 角色绑定：写入当前会话的 roleId，供提示词与会话摘要使用。 */
+    fun selectRole(roleId: String?) {
+        if (!homeState.isConversationLoaded || homeState.isStreaming || homeState.roleplay != null) return
+        val normalized = roleId?.trim()?.takeUnless { it.isEmpty() }
+        if (homeState.roleId == normalized) return
+        updateCurrentConversation(homeState.copy(roleId = normalized))
+        refreshConversationSummaries()
+        if (selectedConversationId != null) persistConversations()
+    }
+
+    suspend fun bindableModels(): List<Pair<String, String>> = withContext(Dispatchers.Main) {
+        providers.usableModelProviders().flatMap { provider ->
+            provider.models.filter { it.isEnabled }
+                .map { model -> model.id to "${provider.name} / ${model.displayName}" }
+        }
+    }
+
+    fun ensureTeamConversation(): String = ensureControlConversation(
+        AgentControlCatalog.TEAM_CONTROL_ID, "新团队",
+    )
+
+    fun ensureSuperAgentConversation(): String = ensureControlConversation(
+        AgentControlCatalog.SUPER_AGENT_CONTROL_ID, "Super Agent",
+    )
+
+    private fun ensureControlConversation(controlId: String, defaultTitle: String): String {
+        val existing = selectedConversationId
+        if (existing != null) {
+            if (controlId !in homeState.enabledAgentControlIds) toggleAgentControl(controlId, true)
+            return existing
+        }
+        createConversation()
+        val id = newConversationId()
+        selectedConversationId = id
+        homeState = homeState.copy(
+            enabledAgentControlIds = homeState.enabledAgentControlIds + controlId,
+        )
+        conversationTitles = conversationTitles + (id to defaultTitle)
+        updateConversation(id, homeState)
+        conversationPaneState = conversationPaneState.copy(selectedConversationId = id, searchQuery = "")
+        refreshConversationSummaries()
+        persistConversations()
+        return id
+    }
+
+    fun startEvolutionSkillAdoption(suggestion: EvolutionSkillSuggestion) {
+        createConversation()
+        val prompt = buildString {
+            appendLine("用户采纳了一条来自历史任务复盘的本机技能建议，建议编号：${suggestion.id}。")
+            appendLine("第一步先用 evolution_status 读取这条建议的完整内容。")
+            appendLine("第二步向用户确认方案：用 ask_user 询问是否按建议创建或更新技能、技能名称与适用范围，")
+            appendLine("以及哪些步骤需要调整。选项里给出「按原方案创建」「调整后创建」「暂不创建」这类明确选择。")
+            appendLine("第三步只在用户确认后写入技能文件；若用户选择调整，先复述调整后的方案再写入。")
+            appendLine("第四步重新读取技能内容，核对名称、适用场景与步骤是否与确认的方案一致，并把核对结果告诉用户。")
+            append("不要在确认之前写入任何文件，也不要把建议里的步骤直接当成用户已经同意的内容。")
+        }
+        homeState = homeState.copy(input = prompt, enabledAgentControlIds = homeState.enabledAgentControlIds)
+        sendCurrentMessage(prompt)
+    }
+
     fun createConversation(projectId: String? = null) {
         val validProjectId = projectId?.takeIf { id -> projects.any { it.id == id } }
         conversationSelectionVersion += 1
@@ -2030,6 +2101,7 @@ internal class AgentAppState(
             SystemNoticeCode.ModelRetry -> R.string.system_notice_model_retry
             SystemNoticeCode.RuntimeFailed -> R.string.system_notice_runtime_failed
             SystemNoticeCode.Interrupted -> R.string.system_notice_interrupted
+            SystemNoticeCode.Resumed -> R.string.system_notice_resumed
         },
     )
 

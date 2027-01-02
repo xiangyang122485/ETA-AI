@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.approval
 
+import io.github.mangi.eta.agent.model.provider.legacyProviderMessagesToTyped
 import io.github.mangi.eta.agent.model.AgentToolParallelism
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient

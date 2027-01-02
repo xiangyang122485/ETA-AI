@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.screens.mcp
 
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.MoreConnections
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Resources

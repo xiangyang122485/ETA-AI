@@ -468,10 +468,10 @@ internal class AgentRuntimeRunExecutor(
                 request.history
             }
 
+            var baseToolExecutorRef: AgentModelClient.ToolExecutor? = null
             val subagentExecutor = SubagentExecutor(
-                appContext = appContext,
+                conversationKey = browserKey,
                 parentRunId = request.runId,
-                sessionScopeKey = browserKey,
                 conversationId = conversationId,
                 parentController = runController,
                 settingsProvider = {
@@ -541,8 +541,16 @@ internal class AgentRuntimeRunExecutor(
                 memoryContext = memoryContext,
                 roleplayContext = roleplayContext,
                 extraSystemContext = extraSystemContext,
-                deviceProfile = deviceProfile,
                 additionalToolsProvider = { JSONArray(runTools.toString()) },
+                baseToolExecutor = AgentModelClient.ToolExecutor { call ->
+                    baseToolExecutorRef?.execute(call)
+                        ?: AgentModelClient.ToolResult(
+                            JSONObject().put("ok", false).put("code", "SUBAGENT_UNAVAILABLE")
+                                .put("message", "Subagent 执行器尚未就绪").toString(),
+                        )
+                },
+                mcpTools = JSONArray(runTools.toString()),
+                context = appContext,
                 parentToolFilter = scheduledToolFilter,
                 forkHistoryProvider = { forkHistoryProviderRef.get().invoke() },
                 executionContext = executor.terminalExecutionContext,
@@ -618,6 +626,7 @@ internal class AgentRuntimeRunExecutor(
                     }
                 }
             }
+            baseToolExecutorRef = baseRunToolExecutor
             val activePulseGate = pulseGate
             val runToolExecutor = if (activePulseGate != null) {
                 AgentModelClient.ToolExecutor { call ->

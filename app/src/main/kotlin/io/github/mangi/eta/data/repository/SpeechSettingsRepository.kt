@@ -21,15 +21,37 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+
+internal fun speechCredentialsRequired(settings: SpeechSettings): Boolean =
+    settings.asr !in setOf(
+        AsrProvider.SYSTEM_NATIVE, AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL,
+    ) || settings.tts !in setOf(
+        TtsProvider.NONE, TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA,
+        TtsProvider.LOCAL_MODEL,
+    )
 
 internal object SpeechSettingsRepository {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun settingsFlow(): Flow<SpeechSettings> = SettingsDataStore.speechSettingsFlow()
-    suspend fun settings(): SpeechSettings = SettingsDataStore.speechSettings()
-    suspend fun save(settings: SpeechSettings) = SettingsDataStore.setSpeechSettings(settings)
+    fun settingsFlow(): Flow<SpeechSettings> =
+        SettingsDataStore.speechSettingsFlow().onEach { cached = it }
+    suspend fun settings(): SpeechSettings = SettingsDataStore.speechSettings().also { cached = it }
+    suspend fun save(settings: SpeechSettings) {
+        SettingsDataStore.setSpeechSettings(settings)
+        cached = settings
+    }
+
+    @Volatile
+    private var cached: SpeechSettings? = null
+
+    /** 通知构建等非挂起上下文里的同步读取；没有缓存时短暂等待读盘，超时按未配置处理。 */
+    fun settingsSnapshot(timeoutMs: Long = 250): SpeechSettings? =
+        cached ?: runBlocking { withTimeoutOrNull(timeoutMs) { settings() } }
 
     suspend fun deepSeekProviderCredentials(): Pair<String, String>? =
         WebToolsSettingsRepository.deepSeekProviderCredentials()

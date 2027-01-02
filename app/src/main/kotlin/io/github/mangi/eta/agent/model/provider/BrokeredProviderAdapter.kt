@@ -54,8 +54,8 @@ internal class BrokeredProviderClient(
         val input = BrokeredProviderInput(
             model = config.model,
             systemPrompt = config.systemPrompt,
-            messagesJson = request.messages.toString(),
-            toolsJson = request.effectiveTools.toString(),
+            messagesJson = legacyMessagesJson(request.messages).toString(),
+            toolsJson = legacyToolsJson(request.effectiveTools).toString(),
             toolResultImagesJson = JSONObject().apply {
                 request.toolResultImages.forEach { (id, images) ->
                     put(id, JSONArray().apply {
@@ -92,7 +92,7 @@ internal class BrokeredProviderClient(
         }
         val completion = broker.execute(binding, config, prepared, runController)
         checkCurrent(binding, runController)
-        return ProviderResponse(completion.assistantMessage)
+        return ProviderResponse(legacyAssistantMessageFromJson(completion.assistantMessage))
     }
 
     private fun <T> invokeAdapter(controller: AgentRunController, code: String, action: () -> T): T {

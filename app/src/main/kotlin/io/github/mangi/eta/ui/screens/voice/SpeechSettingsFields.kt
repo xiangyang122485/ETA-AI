@@ -38,6 +38,13 @@ internal fun AsrProvider.label(): String = stringResource(
         AsrProvider.MIMO -> R.string.speech_asr_mimo
         AsrProvider.DEEPSEEK -> R.string.speech_asr_deepseek
         AsrProvider.OPENAI_COMPATIBLE -> R.string.speech_asr_openai
+        AsrProvider.SYSTEM_NATIVE -> R.string.speech_asr_system
+        AsrProvider.SILICONFLOW -> R.string.speech_asr_siliconflow
+        AsrProvider.CLOUDFLARE -> R.string.speech_asr_cloudflare
+        AsrProvider.LOCAL_SENSEVOICE -> R.string.speech_asr_local_sensevoice
+        AsrProvider.LOCAL_WHISPER -> R.string.speech_asr_local_whisper
+        AsrProvider.GROQ -> R.string.speech_asr_groq
+        AsrProvider.LOCAL_MODEL -> R.string.speech_asr_local_model
     },
 )
 
@@ -52,6 +59,12 @@ internal fun TtsProvider.label(): String = stringResource(
         TtsProvider.MIMO -> R.string.speech_tts_mimo
         TtsProvider.DEEPSEEK -> R.string.speech_tts_deepseek
         TtsProvider.OPENAI_COMPATIBLE -> R.string.speech_tts_openai
+        TtsProvider.SYSTEM -> R.string.speech_tts_system
+        TtsProvider.KOKORO -> R.string.speech_tts_kokoro
+        TtsProvider.PIPER -> R.string.speech_tts_piper
+        TtsProvider.MATCHA -> R.string.speech_tts_matcha
+        TtsProvider.EDGE -> R.string.speech_tts_edge
+        TtsProvider.LOCAL_MODEL -> R.string.speech_tts_local_model
     },
 )
 

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.provider.anthropic.AnthropicMessagesProvider
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiGenerateContentProvider
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsProvider
 import io.github.mangi.eta.agent.model.provider.gemini.VertexGenerateContentProvider
@@ -97,12 +98,7 @@ internal object ProviderClientFactory {
                 }
                 val adapterCapabilities = ProviderCapabilities(
                     endpoint = endpointKind(config),
-                    streamingText = false,
-                    streamingToolCalls = false,
-                    imageInput = false,
                     toolResultImages = false,
-                    strictTools = false,
-                    parallelToolCalls = false,
                 )
                 return BrokeredProviderClient(
                     binding,

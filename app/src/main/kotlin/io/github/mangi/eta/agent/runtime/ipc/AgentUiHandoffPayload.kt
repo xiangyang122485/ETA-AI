@@ -11,6 +11,8 @@ internal data class AgentUiHandoffPayload(
     val supplements: List<Supplement> = emptyList(),
     val explicitSkillIds: List<String> = emptyList(),
     val contextReferences: List<AgentContextReference> = emptyList(),
+    /** 该会话已因进程中断自动续跑的次数；新载荷为 0，旧载荷缺省也是 0。 */
+    val autoResumeCount: Int = 0,
 ) {
     val lastSupplementIndex: Int
         get() = (listOfNotNull(promptSupplement?.index) + supplements.map { it.index }).maxOrNull() ?: 0
@@ -32,6 +34,7 @@ internal data class AgentUiHandoffPayload(
             .put("type", TYPE)
             .put("version", VERSION)
             .put("conversationId", conversationId)
+            .put("autoResumeCount", autoResumeCount)
             .also { json ->
                 promptSupplement?.let { json.put("promptSupplement", it.toJson()) }
             }
@@ -94,6 +97,7 @@ internal data class AgentUiHandoffPayload(
                     },
                     explicitSkillIds = explicitSkills,
                     contextReferences = contextReferences,
+                    autoResumeCount = json.optInt("autoResumeCount", 0).coerceAtLeast(0),
                 )
             }.getOrDefault(AgentUiHandoffPayload(conversationId = trimmed))
         }

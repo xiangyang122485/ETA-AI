@@ -41,7 +41,7 @@ internal class ShellCommandExecutor(
 
     override fun run(request: CommandRequest): OneShotShellResult = runOneShotShell(
         processSupervisor = processSupervisor,
-        identity = identity,
+        identity = identity.wireName,
         command = request.command,
         timeoutSeconds = request.timeoutSeconds,
         stdin = request.stdin,

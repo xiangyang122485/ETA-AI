@@ -417,6 +417,12 @@ internal object AgentPromptBuilder {
      * 开发者选项“身份与规则”的替换：只替换内置英文规则段，
      * 模型名、当前运行身份、工具说明与安全边界保持原样。
      */
+    private fun privilegeInstructions(privilegedAvailable: Boolean): String = when {
+        privilegedAvailable && io.github.mangi.eta.agent.device.RootAccess.isGranted -> PRIVILEGE_ROOT_TEXT
+        privilegedAvailable -> PRIVILEGE_ADB_TEXT
+        else -> PRIVILEGE_NONE_TEXT
+    }
+
     private fun applyCoreRulesOverride(
         body: String,
         override: String?,

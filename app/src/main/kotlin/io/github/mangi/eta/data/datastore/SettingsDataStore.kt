@@ -327,6 +327,7 @@ internal object SettingsDataStore {
     private const val STORE_NAME = "eta_settings"
 
     private val SELECTED_PROVIDER_ID = stringPreferencesKey("selected_provider_id")
+    private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
     private val SELECTED_MODEL_ID = stringPreferencesKey("selected_model_id")
     private val OFFICIAL_MODEL_CATALOG_REVISION = intPreferencesKey("official_model_catalog_revision")
     private val ETAP_MARKET_INDEXES = stringPreferencesKey("etap_market_indexes_v1")
@@ -522,6 +523,7 @@ internal object SettingsDataStore {
             val updated = transform(current)
             prefs.putOrRemove(SELECTED_PROVIDER_ID, updated.selectedProviderId)
             prefs.putOrRemove(SELECTED_MODEL_ID, updated.selectedModelId)
+            prefs[STARTUP_CONVERSATION_MODE] = updated.startupConversationMode.persistedValue
             prefs[MEMORY_ENABLED] = updated.memoryEnabled
             prefs.putAppearance(updated.appearance.normalized())
             prefs.putVirtualScreen(updated.virtualScreen.normalized())
@@ -533,6 +535,13 @@ internal object SettingsDataStore {
 
     fun selectedModelIdFlow(): Flow<String?> =
         settingsFlow().map { it.selectedModelId }
+    fun startupConversationModeFlow(): Flow<io.github.mangi.eta.data.model.StartupConversationMode> =
+        settingsFlow().map { it.startupConversationMode }
+
+    suspend fun setStartupConversationMode(mode: io.github.mangi.eta.data.model.StartupConversationMode) {
+        updateSettings { it.copy(startupConversationMode = mode) }
+    }
+
 
     suspend fun selectedModelIdForProvider(providerId: String): String? {
         ensureInitialized()
@@ -733,6 +742,9 @@ internal object SettingsDataStore {
     private fun Preferences.toSettings(): Settings = Settings(
         selectedProviderId = this[SELECTED_PROVIDER_ID],
         selectedModelId = this[SELECTED_MODEL_ID],
+        startupConversationMode = io.github.mangi.eta.data.model.StartupConversationMode.fromPersistedValue(
+            this[STARTUP_CONVERSATION_MODE],
+        ),
         memoryEnabled = this[MEMORY_ENABLED] ?: true,
         appearance = AppearanceSettings(
             themeMode = AppearanceThemeMode.fromPersistedValue(this[APPEARANCE_THEME_MODE]),

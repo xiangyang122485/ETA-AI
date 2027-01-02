@@ -54,6 +54,17 @@ internal suspend fun recognizeSpeechFile(
                     SpeechErrorCode.CONFIGURATION,
                     AppStrings.get(R.string.voice_i18n_asr_requires_streaming, "当前语音服务需要流式识别"),
                 )
+            AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE, AsrProvider.GROQ ->
+                recognizeFreeCloudSpeech(settings, credentials, wav, onProgress)
+            AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL ->
+                recognizeLocalSpeech(context, settings, wav)
+            AsrProvider.SYSTEM_NATIVE -> recognizeSystemSpeech(
+                context = context,
+                settings = settings,
+                holdToTalk = false,
+                onPreview = {},
+                registerFinish = {},
+            )
         }
     }
 }

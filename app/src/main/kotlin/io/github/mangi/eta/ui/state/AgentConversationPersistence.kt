@@ -128,6 +128,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
                 projectId == other.projectId &&
                 reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
-                roleplayMessages == other.roleplayMessages && modelId == other.modelId
+                roleplayMessages == other.roleplayMessages && modelId == other.modelId &&
+                roleId == other.roleId
     }
 }

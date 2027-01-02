@@ -36,6 +36,7 @@ internal fun SpeechAsrModelRow(store: SpeechSettingsStore) {
         AsrProvider.MIMO -> settings.mimoAsr.model
         AsrProvider.OPENAI_COMPATIBLE -> settings.openaiAsr.model
         AsrProvider.DEEPSEEK -> ""
+        else -> ""
     }
     val entry = DropdownEntry(
         presets.mapIndexed { index, preset ->
@@ -124,6 +125,7 @@ internal fun SpeechTtsModelRow(store: SpeechSettingsStore) {
         TtsProvider.MIMO -> settings.mimoTts.model
         TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.model
         TtsProvider.NONE, TtsProvider.DEEPSEEK -> ""
+        else -> ""
     }
     val entry = DropdownEntry(
         presets.mapIndexed { index, preset ->

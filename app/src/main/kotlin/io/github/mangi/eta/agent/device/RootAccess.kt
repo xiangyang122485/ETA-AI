@@ -49,6 +49,10 @@ internal object RootAccess {
      * 只按名字拉起会报"找不到命令"。这里先落到常见绝对路径，都找不到才退回 PATH 的 `su`。
      */
     val suBinary: String get() = resolveSuBinary(::suExecutable, pathDirectories()) ?: "su"
+
+    fun command(script: String): List<String> = listOf(suBinary, "-c", script)
+
+    fun processBuilder(script: String): ProcessBuilder = ProcessBuilder(command(script))
     private var preferences: SharedPreferences? = null
     private var probeJob: Job? = null
     @Volatile
