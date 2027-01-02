@@ -249,19 +249,14 @@ internal object AgentPromptBuilder {
             }
         }
         if (config.compactInstructions) {
-            val original: List<AgentMessage> = toList()
-            val compacted = original.map { message: AgentMessage ->
-                if (message is AgentMessage.System) {
-                    AgentMessage.System(compactSystemText(message.content), message.messageId, message.isCharacterPersona)
-                } else message
+            val compacted: List<AgentMessage.System> = map { message: AgentMessage.System ->
+                AgentMessage.System(compactSystemText(message.content), message.messageId, message.isCharacterPersona)
             }
             clear()
             if (compacted.isNotEmpty()) {
                 val first = compacted.first()
-                if (first is AgentMessage.System) {
-                    add(AgentMessage.system("【省Token精简指令集】以下为压缩后的系统规则，仍须完整遵守。\n" + first.content))
-                    addAll(compacted.drop(1))
-                } else addAll(compacted)
+                add(AgentMessage.System("【省Token精简指令集】以下为压缩后的系统规则，仍须完整遵守。\n" + first.content, first.messageId, first.isCharacterPersona))
+                addAll(compacted.drop(1))
             }
         }
     }
