@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskAlarmScheduler
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskScheduleCalculator
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.db.EtaDatabase
@@ -21,6 +22,8 @@ import io.github.mangi.eta.data.model.ScheduledTaskSchedule
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
+import io.github.mangi.eta.data.model.requireValidScheduledTaskOwnership
+import io.github.mangi.eta.plugin.PluginCapability
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +32,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 internal object ScheduledTaskRepository {
+    private const val MAX_PLUGIN_TASKS = 32
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -41,14 +46,11 @@ internal object ScheduledTaskRepository {
         appContext = context.applicationContext
     }
 
-    private fun database(context: Context? = null): EtaDatabase {
+    private fun dao(context: Context? = null): ScheduledTaskDao {
         val ctx = context?.applicationContext ?: appContext
             ?: error("ScheduledTaskRepository 未初始化")
-        return EtaDatabase.get(ctx)
+        return EtaDatabase.get(ctx).scheduledTaskDao()
     }
-
-    private fun dao(context: Context? = null): ScheduledTaskDao =
-        database(context).scheduledTaskDao()
 
     fun observeTasks(context: Context? = null): Flow<List<ScheduledTask>> =
         dao(context).observeTasks().map { list -> list.map { it.toDomain() } }
@@ -88,53 +90,197 @@ internal object ScheduledTaskRepository {
         defaultZone: ZoneId = ZoneId.systemDefault(),
         rescheduleAlarm: Boolean = true,
         context: Context? = null,
-    ): ScheduledTask {
-        val normalizedId = task.id.ifBlank { UUID.randomUUID().toString() }
-        val existing = dao(context).getTask(normalizedId)?.toDomain()
-        val dedicatedKey = if (task.sessionMode == ScheduledTaskSessionMode.DEDICATED) {
-            task.dedicatedConversationKey?.takeIf { it.isNotBlank() }
-                ?: existing?.dedicatedConversationKey?.takeIf { it.isNotBlank() }
-                ?: "task-$normalizedId"
-        } else {
-            task.dedicatedConversationKey
-        }
-        val nextRunAt = if (task.enabled) {
-            ScheduledTaskScheduleCalculator.computeNextRunAt(
-                schedule = task.schedule,
-                afterMs = nowMs,
-                quietHours = task.quietHours,
-                defaultZone = defaultZone,
-            )
-        } else {
-            null
-        }
-        val effectiveEnabled = if (task.schedule.kind == ScheduledTaskTriggerKind.ONCE && task.enabled && nextRunAt == null) {
-            false
-        } else {
-            task.enabled
-        }
-        val normalized = task.copy(
-            id = normalizedId,
-            name = task.name.trim(),
-            prompt = task.prompt.trim(),
-            enabled = effectiveEnabled,
-            dedicatedConversationKey = dedicatedKey,
-            timeoutSeconds = task.timeoutSeconds.coerceIn(
-                ScheduledTask.MIN_TIMEOUT_SECONDS,
-                ScheduledTask.MAX_TIMEOUT_SECONDS,
-            ),
-            misfireWindowMinutes = task.misfireWindowMinutes.coerceIn(5, 24 * 60),
-            memo = task.memo.take(ScheduledTask.MAX_MEMO_CHARS),
-            nextRunAt = if (effectiveEnabled) nextRunAt else null,
-            consecutiveFailures = if (effectiveEnabled) 0 else task.consecutiveFailures,
-            autoDisabledReason = if (effectiveEnabled) null else task.autoDisabledReason,
-            createdAt = existing?.createdAt?.takeIf { it > 0L } ?: task.createdAt.takeIf { it > 0L } ?: nowMs,
-            updatedAt = nowMs,
-        )
-        dao(context).upsertTask(normalized.toEntity())
-        if (rescheduleAlarm) {
+    ): ScheduledTask = saveTaskInternal(task, null, nowMs, defaultZone, rescheduleAlarm, context) { true }
+
+    suspend fun pluginTasks(
+        ownerId: String,
+        context: Context? = null,
+    ): List<ScheduledTask> = dao(context).tasksForPlugin(ownerId).map { it.toDomain() }
+
+    suspend fun getPluginTask(
+        taskId: String,
+        ownerId: String,
+        context: Context? = null,
+    ): ScheduledTask? = dao(context).getPluginTask(taskId, ownerId)?.toDomain()
+
+    suspend fun disablePluginTasks(
+        ownerId: String,
+        activationGeneration: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        rescheduleAlarm: Boolean = true,
+        context: Context? = null,
+    ) {
+        dao(context).disablePluginTasks(ownerId, activationGeneration, nowMs)
+        if (rescheduleAlarm) resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it) }
+    }
+
+    suspend fun deletePluginTasks(
+        ownerId: String,
+        rescheduleAlarm: Boolean = true,
+        context: Context? = null,
+    ) {
+        if (dao(context).deletePluginTasks(ownerId) > 0 && rescheduleAlarm) {
             resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it) }
         }
+    }
+
+    suspend fun deletePluginTask(
+        taskId: String,
+        ownerId: String,
+        activationGeneration: Long,
+        rescheduleAlarm: Boolean = true,
+        context: Context? = null,
+    ): Boolean {
+        val database = EtaDatabase.get(resolveContext(context) ?: error("ScheduledTaskRepository 未初始化"))
+        val d = database.scheduledTaskDao()
+        val deleted = database.withTransaction {
+            val task = d.getPluginTask(taskId, ownerId) ?: return@withTransaction false
+            if (task.pluginActivationGeneration != activationGeneration) return@withTransaction false
+            d.deletePluginTask(taskId, ownerId, activationGeneration) > 0
+        }
+        if (deleted && rescheduleAlarm) resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it) }
+        return deleted
+    }
+
+    suspend fun savePluginTask(
+        task: ScheduledTask,
+        ownerId: String,
+        activationGeneration: Long,
+        grantedCapabilities: Set<String>,
+        isCurrent: () -> Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        defaultZone: ZoneId = ZoneId.systemDefault(),
+        rescheduleAlarm: Boolean = true,
+        context: Context? = null,
+    ): ScheduledTask {
+        requireValidScheduledTaskOwnership(ownerId, activationGeneration)
+        require(task.pluginOwnerId == null || task.pluginOwnerId == ownerId) {
+            "Scheduled task ownership does not match the plugin"
+        }
+        check(isCurrent()) { "PLUGIN_DISABLED" }
+        if (task.schedule.kind == ScheduledTaskTriggerKind.EVENT || task.schedule.eventKey.isNotBlank()) {
+            // 宿主没有实现的事件类型保持原有拒绝码，不因为放开了 EVENT 而顺手放行。
+            require(
+                task.schedule.kind == ScheduledTaskTriggerKind.EVENT &&
+                    task.schedule.eventKey in ScheduledTaskEvents.all,
+            ) { "SCHEDULER_EVENT_TRIGGERS_UNAVAILABLE" }
+            // 能力门：只有 SCHEDULER 的插件到此为止。事件触发要求 BACKGROUND_EVENTS 在宿主有效授予集合里
+            // （该集合由 PluginHost 与清单能力取交集，声明与用户授权缺一不可），且绑定仍然有效
+            // （owner 处于启用态且 activationGeneration 匹配）。任意一条不成立即拒绝。
+            require(PluginCapability.BACKGROUND_EVENTS in grantedCapabilities && isCurrent()) {
+                "SCHEDULER_EVENT_CAPABILITY_DENIED"
+            }
+        }
+        require(taskCapabilitiesAllowed(task, grantedCapabilities)) {
+            "SCHEDULER_TASK_CAPABILITY_DENIED"
+        }
+        return saveTaskInternal(
+            task,
+            ownerId to activationGeneration,
+            nowMs,
+            defaultZone,
+            rescheduleAlarm,
+            context,
+            isCurrent,
+        )
+    }
+
+    private suspend fun saveTaskInternal(
+        task: ScheduledTask,
+        pluginOwner: Pair<String, Long>?,
+        nowMs: Long,
+        defaultZone: ZoneId,
+        rescheduleAlarm: Boolean,
+        context: Context?,
+        isCurrent: () -> Boolean,
+    ): ScheduledTask {
+        val appContext = resolveContext(context) ?: error("ScheduledTaskRepository 未初始化")
+        val db = EtaDatabase.get(appContext)
+        val taskDao = db.scheduledTaskDao()
+        val normalizedId = task.id.ifBlank { UUID.randomUUID().toString() }
+        val normalized = db.withTransaction {
+            check(isCurrent()) { "PLUGIN_DISABLED" }
+            val existing = taskDao.getTask(normalizedId)?.toDomain()
+            if (pluginOwner == null) {
+                require(
+                    if (existing == null) {
+                        task.pluginOwnerId == null && task.pluginActivationGeneration == null
+                    } else {
+                        task.pluginOwnerId == existing.pluginOwnerId &&
+                            task.pluginActivationGeneration == existing.pluginActivationGeneration
+                    },
+                ) { "Scheduled task ownership cannot be changed through saveTask" }
+                if (existing?.pluginOwnerId != null) {
+                    require(!task.enabled || existing.enabled) {
+                        "A plugin-owned task must be re-enabled by its current plugin activation"
+                    }
+                }
+            } else {
+                if (existing == null) {
+                    require(task.pluginOwnerId == null || task.pluginOwnerId == pluginOwner.first) {
+                        "Scheduled task belongs to a different plugin"
+                    }
+                    require(taskDao.countPluginTasks(pluginOwner.first) < MAX_PLUGIN_TASKS) {
+                        "PLUGIN_TASK_LIMIT_EXCEEDED"
+                    }
+                } else {
+                    require(existing.pluginOwnerId == pluginOwner.first) {
+                        "Scheduled task belongs to a different plugin"
+                    }
+                }
+            }
+            val dedicatedKey = if (task.sessionMode == ScheduledTaskSessionMode.DEDICATED) {
+                task.dedicatedConversationKey?.takeIf { it.isNotBlank() }
+                    ?: existing?.dedicatedConversationKey?.takeIf { it.isNotBlank() }
+                    ?: "task-$normalizedId"
+            } else {
+                task.dedicatedConversationKey
+            }
+            val nextRunAt = if (task.enabled) {
+                ScheduledTaskScheduleCalculator.computeNextRunAt(
+                    schedule = task.schedule,
+                    afterMs = nowMs,
+                    quietHours = task.quietHours,
+                    defaultZone = defaultZone,
+                )
+            } else {
+                null
+            }
+            val effectiveEnabled = if (task.schedule.kind == ScheduledTaskTriggerKind.ONCE && task.enabled && nextRunAt == null) {
+                false
+            } else {
+                task.enabled
+            }
+            task.copy(
+                id = normalizedId,
+                name = task.name.trim(),
+                prompt = task.prompt.trim(),
+                enabled = effectiveEnabled,
+                dedicatedConversationKey = dedicatedKey,
+                timeoutSeconds = task.timeoutSeconds.coerceIn(
+                    ScheduledTask.MIN_TIMEOUT_SECONDS,
+                    ScheduledTask.MAX_TIMEOUT_SECONDS,
+                ),
+                misfireWindowMinutes = task.misfireWindowMinutes.coerceIn(5, 24 * 60),
+                memo = task.memo.take(ScheduledTask.MAX_MEMO_CHARS),
+                nextRunAt = if (effectiveEnabled) nextRunAt else null,
+                consecutiveFailures = if (effectiveEnabled) 0 else task.consecutiveFailures,
+                autoDisabledReason = if (effectiveEnabled) null else task.autoDisabledReason,
+                createdAt = existing?.createdAt?.takeIf { it > 0L } ?: task.createdAt.takeIf { it > 0L } ?: nowMs,
+                updatedAt = nowMs,
+                pluginOwnerId = existing?.pluginOwnerId ?: pluginOwner?.first,
+                pluginActivationGeneration = pluginOwner?.second ?: existing?.pluginActivationGeneration,
+            ).also {
+                requireValidScheduledTaskOwnership(it.pluginOwnerId, it.pluginActivationGeneration)
+                taskDao.upsertTask(it.toEntity())
+            }
+        }
+        if (!isCurrent() && pluginOwner != null) {
+            taskDao.disablePluginTasks(pluginOwner.first, pluginOwner.second, System.currentTimeMillis())
+            if (rescheduleAlarm) ScheduledTaskAlarmScheduler.syncNextAlarm(appContext)
+            throw IllegalStateException("PLUGIN_DISABLED")
+        }
+        if (rescheduleAlarm) ScheduledTaskAlarmScheduler.syncNextAlarm(appContext)
         return normalized
     }
 
@@ -184,45 +330,48 @@ internal object ScheduledTaskRepository {
         }
     }
 
-    /**
-     * 写入运行中记录并更新任务状态；当 [advanceSchedule] 为 true（定时排期触发）时，
-     * 在同一事务内同步推进 `nextRunAt` 消费本次排期槽位，防止主闹钟立即重复唤醒。
-     */
     suspend fun recordRunStarted(
         run: ScheduledTaskRun,
-        advanceSchedule: Boolean = false,
-        nowMs: Long = run.startedAt,
-        defaultZone: ZoneId = ZoneId.systemDefault(),
+        advanceSchedule: Boolean = true,
         context: Context? = null,
-    ): ScheduledTask? = database(context).withTransaction {
+        expectedPluginOwnerId: String? = null,
+        expectedPluginActivationGeneration: Long? = null,
+        isCurrentBinding: (() -> Boolean)? = null,
+    ): Boolean {
         val d = dao(context)
-        d.upsertRun(run.toEntity())
-        val current = d.getTask(run.taskId)?.toDomain() ?: return@withTransaction null
-        val nextRunAt = when {
-            !current.enabled -> null
-            advanceSchedule -> ScheduledTaskScheduleCalculator.computeNextRunAt(
-                schedule = current.schedule,
-                afterMs = maxOf(nowMs, run.scheduledForAt ?: nowMs),
-                quietHours = current.quietHours,
-                defaultZone = defaultZone,
+        return EtaDatabase.get(resolveContext(context) ?: error("ScheduledTaskRepository 未初始化")).withTransaction {
+            val current = d.getTask(run.taskId)?.toDomain() ?: return@withTransaction false
+            if (expectedPluginOwnerId != null &&
+                (current.pluginOwnerId != expectedPluginOwnerId ||
+                    current.pluginActivationGeneration != expectedPluginActivationGeneration ||
+                    isCurrentBinding?.invoke() == false)
+            ) return@withTransaction false
+            d.upsertRun(run.toEntity())
+            // 认领即推进排期：执行期间主闹钟即使再次醒来，也不会把同一个运行中的任务当成新到期任务重复触发。
+            val claimedNextRunAt = if (current.enabled && advanceSchedule) {
+                ScheduledTaskScheduleCalculator.computeNextRunAt(
+                    schedule = current.schedule,
+                    afterMs = maxOf(run.startedAt, run.scheduledForAt ?: run.startedAt),
+                    quietHours = current.quietHours,
+                    defaultZone = ZoneId.systemDefault(),
+                )
+            } else {
+                current.nextRunAt
+            }
+            d.upsertTask(
+                current.copy(
+                    lastRunAt = run.startedAt,
+                    lastStatus = ScheduledTaskRunStatus.RUNNING,
+                    nextRunAt = claimedNextRunAt,
+                    updatedAt = run.startedAt,
+                ).toEntity()
             )
-            else -> current.nextRunAt
+            true
         }
-        val updated = current.copy(
-            nextRunAt = nextRunAt,
-            lastRunAt = run.startedAt,
-            lastStatus = ScheduledTaskRunStatus.RUNNING,
-            updatedAt = nowMs,
-        )
-        d.upsertTask(updated.toEntity())
-        updated
     }
 
     /**
-     * 提交单次执行结果，更新任务状态、在需要时推进下一次触发时间，并在连续失败达阈值时自动熔断暂停。
-     *
-     * 当任务启动阶段已通过 [recordRunStarted] 推进排期时，结束阶段应传 `advanceSchedule = false`，
-     * 仅收敛终态、失败熔断与已完成的一次性任务开关，避免重复推进或覆盖运行期间的新排期。
+     * 提交单次执行结果，更新任务状态、推进下一次触发时间，并在连续失败达阈值时自动熔断暂停。
      *
      * 返回更新后的任务快照（含是否触发了自动熔断）。
      */
@@ -233,71 +382,80 @@ internal object ScheduledTaskRepository {
         defaultZone: ZoneId = ZoneId.systemDefault(),
         rescheduleAlarm: Boolean = true,
         context: Context? = null,
+        expectedPluginOwnerId: String? = null,
+        expectedPluginActivationGeneration: Long? = null,
+        isCurrentBinding: (() -> Boolean)? = null,
     ): FinishedRunCommit? {
-        val commit = database(context).withTransaction {
-            val d = dao(context)
+        val d = dao(context)
+        val commit = EtaDatabase.get(resolveContext(context) ?: error("ScheduledTaskRepository 未初始化")).withTransaction {
+            val current = d.getTask(run.taskId)?.toDomain()
+            if (current == null) {
+                if (run.status == ScheduledTaskRunStatus.CANCELLED) d.upsertRun(run.toEntity())
+                return@withTransaction null
+            }
+            if (expectedPluginOwnerId != null &&
+                (current.pluginOwnerId != expectedPluginOwnerId ||
+                    current.pluginActivationGeneration != expectedPluginActivationGeneration ||
+                    isCurrentBinding?.invoke() == false)
+            ) {
+                if (run.status == ScheduledTaskRunStatus.CANCELLED) {
+                    d.upsertRun(run.toEntity())
+                    d.trimRuns(run.taskId, keepCount = 100)
+                }
+                return@withTransaction null
+            }
             d.upsertRun(run.toEntity())
             d.trimRuns(run.taskId, keepCount = 100)
-            val current = d.getTask(run.taskId)?.toDomain() ?: return@withTransaction null
 
             val nextFailures = when {
-                run.status.isSuccess -> 0
-                run.status.countsAsFailure -> current.consecutiveFailures + 1
-                else -> current.consecutiveFailures
-            }
-            val autoDisabled = run.status.countsAsFailure &&
-                current.enabled &&
-                nextFailures >= ScheduledTask.MAX_CONSECUTIVE_FAILURES
-            val autoDisableReason = if (autoDisabled) {
-                AppStrings.quantity(
-                    R.plurals.scheduled_auto_disabled_consecutive_failures,
-                    nextFailures,
-                    "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
-                    "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
-                    nextFailures,
-                )
-            } else if (run.status.isSuccess) {
-                null
-            } else {
-                current.autoDisabledReason
-            }
-
-            val candidateNextRunAt = when {
-                autoDisabled || !current.enabled -> null
-                advanceSchedule -> ScheduledTaskScheduleCalculator.computeNextRunAt(
-                    schedule = current.schedule,
-                    afterMs = maxOf(nowMs, run.scheduledForAt ?: nowMs),
-                    quietHours = current.quietHours,
-                    defaultZone = defaultZone,
-                )
-                else -> current.nextRunAt
-            }
-            val isOneShotFinished = current.schedule.kind == ScheduledTaskTriggerKind.ONCE &&
-                candidateNextRunAt == null &&
-                run.status != ScheduledTaskRunStatus.RUNNING
-            val nextEnabled = when {
-                autoDisabled -> false
-                isOneShotFinished -> false
-                else -> current.enabled
-            }
-            val nextRunAt = if (nextEnabled) candidateNextRunAt else null
-            val updatedTask = current.copy(
-                enabled = nextEnabled,
-                nextRunAt = nextRunAt,
-                lastRunAt = run.finishedAt ?: nowMs,
-                lastStatus = run.status,
-                lastSummary = run.summary.take(300),
-                consecutiveFailures = nextFailures,
-                autoDisabledReason = autoDisableReason,
-                updatedAt = nowMs,
-            )
-            d.upsertTask(updatedTask.toEntity())
-            FinishedRunCommit(task = updatedTask, autoDisabledNow = autoDisabled)
-        } ?: return null
-
-        if (rescheduleAlarm) {
-            resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it, nowMs = nowMs) }
+            run.status.isSuccess -> 0
+            run.status.countsAsFailure -> current.consecutiveFailures + 1
+            else -> current.consecutiveFailures
         }
+        val autoDisabled = run.status.countsAsFailure &&
+            current.enabled &&
+            nextFailures >= ScheduledTask.MAX_CONSECUTIVE_FAILURES
+        val autoDisableReason = if (autoDisabled) {
+            AppStrings.quantity(
+                R.plurals.scheduled_auto_disabled_consecutive_failures,
+                nextFailures,
+                "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
+                "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
+                nextFailures,
+            )
+        } else if (run.status.isSuccess) {
+            null
+        } else {
+            current.autoDisabledReason
+        }
+
+        val isOneShotFinished = advanceSchedule &&
+            current.schedule.kind == ScheduledTaskTriggerKind.ONCE &&
+            run.status != ScheduledTaskRunStatus.RUNNING
+        val nextEnabled = when {
+            autoDisabled -> false
+            isOneShotFinished -> false
+            else -> current.enabled
+        }
+        // 排期已在 recordRunStarted 认领时推进；这里只收敛终态、熔断与一次性任务开关，避免重复推进或回退。
+        val nextRunAt = when {
+            !nextEnabled -> null
+            else -> current.nextRunAt
+        }
+        val updatedTask = current.copy(
+            enabled = nextEnabled,
+            nextRunAt = nextRunAt,
+            lastRunAt = run.finishedAt ?: nowMs,
+            lastStatus = run.status,
+            lastSummary = run.summary.take(300),
+            consecutiveFailures = nextFailures,
+            autoDisabledReason = autoDisableReason,
+            updatedAt = nowMs,
+        )
+        d.upsertTask(updatedTask.toEntity())
+        FinishedRunCommit(task = updatedTask, autoDisabledNow = autoDisabled)
+        }
+        if (rescheduleAlarm) resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it) }
         return commit
     }
 
@@ -366,6 +524,14 @@ internal object ScheduledTaskRepository {
         val autoDisabledNow: Boolean,
     )
 
+    private fun taskCapabilitiesAllowed(task: ScheduledTask, grants: Set<String>): Boolean =
+        (!task.capabilities.browserTools || PluginCapability.AGENT_TOOLS in grants) &&
+            (!(task.capabilities.deviceReadTools || task.capabilities.deviceActionTools) || PluginCapability.DEVICE in grants) &&
+            (!task.capabilities.deviceActionTools || PluginCapability.UI_AUTOMATION in grants) &&
+            (!task.capabilities.terminalTools || PluginCapability.TERMINAL in grants) &&
+            (!task.capabilities.mcpTools || PluginCapability.MCP in grants) &&
+            (!task.capabilities.guiTools || PluginCapability.UI_AUTOMATION in grants)
+
     private fun resolveContext(context: Context?): Context? =
         context?.applicationContext ?: appContext
 
@@ -395,6 +561,7 @@ internal object ScheduledTaskRepository {
             dedicatedConversationKey = dedicatedConversationKey,
             modelId = modelId,
             reasoningEffort = reasoningEffort,
+            roleId = roleId,
             capabilities = parsedCaps,
             timeoutSeconds = timeoutSeconds,
             memo = memo,
@@ -407,6 +574,8 @@ internal object ScheduledTaskRepository {
             autoDisabledReason = autoDisabledReason,
             createdAt = createdAt,
             updatedAt = updatedAt,
+            pluginOwnerId = pluginOwnerId,
+            pluginActivationGeneration = pluginActivationGeneration,
         )
     }
 
@@ -427,6 +596,7 @@ internal object ScheduledTaskRepository {
             dedicatedConversationKey = dedicatedConversationKey,
             modelId = modelId,
             reasoningEffort = reasoningEffort,
+            roleId = roleId,
             capabilitiesJson = json.encodeToString(capabilities),
             timeoutSeconds = timeoutSeconds,
             memo = memo,
@@ -439,6 +609,8 @@ internal object ScheduledTaskRepository {
             autoDisabledReason = autoDisabledReason,
             createdAt = createdAt,
             updatedAt = updatedAt,
+            pluginOwnerId = pluginOwnerId,
+            pluginActivationGeneration = pluginActivationGeneration,
         )
 
     private fun ScheduledTaskRunEntity.toDomain(): ScheduledTaskRun =
