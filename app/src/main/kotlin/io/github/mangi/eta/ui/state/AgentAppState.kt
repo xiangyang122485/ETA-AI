@@ -79,6 +79,9 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.enabledModel
 import io.github.mangi.eta.data.repository.ProjectRepository
 import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
+import io.github.mangi.eta.data.repository.migration.EtaMigrationManifest
+import io.github.mangi.eta.data.repository.migration.EtaMigrationRepository
+import io.github.mangi.eta.data.repository.migration.EtaMigrationSummary
 import io.github.mangi.eta.data.repository.backup.EtaBackupSummary
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
@@ -104,6 +107,7 @@ import io.github.mangi.eta.ui.model.ProactiveHomeCallbacks
 import io.github.mangi.eta.ui.model.ProactivePendingActionUi
 import io.github.mangi.eta.ui.model.ProjectSummaryUi
 import io.github.mangi.eta.ui.model.QueuedMessageUi
+import io.github.mangi.eta.ui.app.AgentRunAutoResume
 import io.github.mangi.eta.ui.model.QuietDeskFocusOverviewUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
@@ -663,7 +667,26 @@ internal class AgentAppState(
     suspend fun exportBackup(output: OutputStream): EtaBackupSummary =
         EtaBackupRepository.export(appContext, output)
 
-    suspend fun importBackup(input: InputStream): EtaBackupSummary {
+    suspend fun exportMigrationPackage(output: OutputStream, passphrase: String?): EtaMigrationSummary =
+        EtaMigrationRepository.export(appContext, output, passphrase)
+
+    suspend fun inspectMigrationPackage(input: InputStream): EtaMigrationManifest =
+        EtaMigrationRepository.inspect(appContext, input)
+
+    suspend fun importMigrationPackage(input: InputStream, passphrase: String?): EtaMigrationSummary =
+        runExclusiveAgentImport { onCommitted ->
+            EtaMigrationRepository.import(appContext, input, passphrase, onCommitted)
+        }
+
+    suspend fun importBackup(input: InputStream): EtaBackupSummary =
+        runExclusiveAgentImport { onCommitted ->
+            EtaBackupRepository.import(appContext, input, onCommitted = onCommitted)
+        }
+
+    /** 普通备份与完整迁移包共用：先确认没有运行的 Agent 任务，再暂停会话持久化后整包替换。 */
+    private suspend fun <T> runExclusiveAgentImport(
+        importBlock: suspend (onCommitted: () -> Unit) -> T,
+    ): T {
         val locallyBusy = withContext(Dispatchers.Main.immediate) {
             branchingConversationId != null || runStore.hasActiveRuns || conversationsById.values.any { it.isStreaming }
         }
@@ -698,7 +721,7 @@ internal class AgentAppState(
             pendingPersistence?.join()
             return conversationLoadMutex.withLock {
                 try {
-                    val summary = EtaBackupRepository.import(appContext, input, onCommitted = { imported = true })
+                    val summary = importBlock { imported = true }
                     reloadConversationsAfterBackup()
                     reloaded = true
                     summary
@@ -942,7 +965,59 @@ internal class AgentAppState(
             preparingRuns.forEach { run ->
                 withContext(Dispatchers.Main) { startReattachedRun(run.runId, run.conversationId, run.operation) }
             }
+            // 中断的普通对话在 trace 恢复后自动续跑；预算与时间窗口由 AgentRunAutoResume 判定。
+            val autoResumeCandidates = if (plan.interrupted.isEmpty()) {
+                emptyList()
+            } else {
+                val snapshots = withContext(Dispatchers.Main) { conversationsById.toMap() }
+                val conversationIds = snapshots.keys
+                val busyIds = withContext(Dispatchers.Main) {
+                    snapshots.keys.filterTo(mutableSetOf()) { runStore.activeRunId(it) != null }
+                }
+                val resumableIds = withContext(Dispatchers.IO) {
+                    snapshots.filterValues { state ->
+                        RuntimeConfigRepository.runtimeConfigFor(state.effectiveModelId) != null
+                    }.keys
+                }
+                AgentRunAutoResume.plan(
+                    interrupted = plan.interrupted,
+                    now = System.currentTimeMillis(),
+                    conversationIds = conversationIds,
+                    busyConversationIds = busyIds,
+                    resumableConversationIds = resumableIds,
+                )
+            }
+            autoResumeCandidates.forEach { candidate ->
+                withContext(Dispatchers.Main) { launchAutoResumeRun(candidate) }
+            }
         }
+    }
+
+    /** 用恢复后的会话状态发起一次续跑；界面留一条“已自动继续”的通知，不把机器指令当用户发言展示。 */
+    private fun launchAutoResumeRun(candidate: AgentRunAutoResume.Candidate) {
+        val conversationId = candidate.conversationId
+        if (conversationId in pendingConversationDeletes) return
+        if (runStore.activeRunId(conversationId) != null) return
+        val state = conversationsById[conversationId] ?: return
+        val runId = "run-${UUID.randomUUID()}"
+        launchConversationRun(
+            conversationId = conversationId,
+            runId = runId,
+            prompt = AgentRunAutoResume.RESUME_PROMPT,
+            images = emptyList(),
+            history = state.history,
+            userHistoryMessage = AgentModelClient.buildUserHistoryMessage(
+                AgentRunAutoResume.RESUME_PROMPT,
+                emptyList(),
+            ),
+            messages = state.messages + SystemNoticeMessageUi(
+                id = "resumed-$runId",
+                code = SystemNoticeCode.Resumed,
+            ),
+            state = state,
+            reasoningEffort = state.reasoningEffort,
+            autoResumeCount = candidate.resumeCount,
+        )
     }
 
     /** 把安全事件恢复为 UI 轨迹；半截回复不进入模型 history，设备工具也不会重放。 */
@@ -1766,6 +1841,24 @@ internal class AgentAppState(
         updateCurrentConversation(homeState.copy(roleId = normalized))
         refreshConversationSummaries()
         if (selectedConversationId != null) persistConversations()
+        if (normalized != null) applyRoleModelBinding(normalized)
+    }
+
+    /** 角色自带的模型只在本机已启用时随绑定一并生效；否则沿用会话原模型。 */
+    private fun applyRoleModelBinding(roleId: String) {
+        val targetConversationId = selectedConversationId ?: return
+        scope.launch(Dispatchers.IO) {
+            val modelId = SubagentProfileCatalog.get(roleId)?.modelId ?: return@launch
+            if (providers.usableModelProviders().enabledModel(modelId) == null) return@launch
+            withContext(Dispatchers.Main) {
+                if (selectedConversationId != targetConversationId) return@withContext
+                val current = conversationsById[targetConversationId] ?: return@withContext
+                if (current.roleId != roleId || current.modelId == modelId) return@withContext
+                updateConversation(targetConversationId, current.copy(modelId = modelId))
+                refreshConversationModel()
+                persistConversations()
+            }
+        }
     }
 
     suspend fun bindableModels(): List<Pair<String, String>> = withContext(Dispatchers.Main) {
@@ -3028,6 +3121,7 @@ internal class AgentAppState(
         rewriteTargetMessageId: String? = null,
         directives: AgentComposerDirectives = AgentComposerDirectives.EMPTY,
         explicitContextSource: ContextSourceDescriptor? = null,
+        autoResumeCount: Int = 0,
     ) {
         if (conversationId in pendingConversationDeletes || !runStore.register(runId, conversationId)) return
         // 发送即绑定：会话记住本轮实际使用的模型，回落到默认模型时也随之更新。
@@ -3183,13 +3277,14 @@ internal class AgentAppState(
                 return@launch
             }
             val normalizedDirectives = directives.normalized()
-            val handoffPayload = if (normalizedDirectives.isEmpty) {
+            val handoffPayload = if (normalizedDirectives.isEmpty && autoResumeCount == 0) {
                 conversationId
             } else {
                 AgentUiHandoffPayload(
                     conversationId = conversationId,
                     explicitSkillIds = normalizedDirectives.explicitSkillIds,
                     contextReferences = normalizedDirectives.contextReferences,
+                    autoResumeCount = autoResumeCount,
                 ).toJson()
             }
             val outcome = runInterruptible {
