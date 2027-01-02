@@ -47,13 +47,31 @@ internal object FileToolDispatcher {
                     activityPayload = runCatching { FileActivityPayload.fromWriteResult(JSONObject(raw), content) }.getOrNull(),
                 )
             }
-            "edit_file" -> operations.editFileDetailed(
-                path = args.requiredText("path"),
-                oldText = args.requiredText("old_text"),
-                newText = args.requiredText("new_text"),
-                replaceAll = args.optBoolean("replace_all", false),
-                expectedRevision = revision,
-            )
+            "edit_file" -> {
+                val editsJson = args.optJSONArray("edits")
+                if (editsJson != null) {
+                    val edits = buildList {
+                        for (index in 0 until editsJson.length()) {
+                            val item = editsJson.optJSONObject(index)
+                                ?: throw FileToolException("INVALID_ARGUMENT", "edits[$index] 必须是对象")
+                            val oldText = item.optString("old_text")
+                            val newText = item.optString("new_text")
+                            if (oldText.isEmpty()) throw FileToolException("EMPTY_MATCH", "edits[$index].old_text 不能为空")
+                            add(TextEditOperation(oldText, newText, item.optBoolean("replace_all", false)))
+                        }
+                    }
+                    if (edits.isEmpty()) throw FileToolException("INVALID_ARGUMENT", "edits 不能为空")
+                    operations.editFileBatchDetailed(args.requiredText("path"), edits, revision)
+                } else {
+                    operations.editFileDetailed(
+                        path = args.requiredText("path"),
+                        oldText = args.requiredText("old_text"),
+                        newText = args.requiredText("new_text"),
+                        replaceAll = args.optBoolean("replace_all", false),
+                        expectedRevision = revision,
+                    )
+                }
+            }
             "list_directory" -> {
                 val raw = operations.listDirectory(path, args.optBoolean("show_hidden", false), args.optInt("limit", 80), args.optInt("offset", 0), revision)
                 FileToolExecutionResult(

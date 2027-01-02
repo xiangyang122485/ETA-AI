@@ -138,12 +138,31 @@ internal class AgentFileOperations(
         newText: String,
         replaceAll: Boolean = false,
         expectedRevision: String? = null,
+    ): FileToolExecutionResult =
+        applyEdits(path, listOf(TextEditOperation(oldText, newText, replaceAll)), expectedRevision)
+
+    fun editFileBatchDetailed(
+        path: String,
+        edits: List<TextEditOperation>,
+        expectedRevision: String? = null,
+    ): FileToolExecutionResult {
+        if (edits.isEmpty()) throw FileToolException("INVALID_ARGUMENT", "edits 不能为空")
+        return applyEdits(path, edits, expectedRevision)
+    }
+
+    private fun applyEdits(
+        path: String,
+        edits: List<TextEditOperation>,
+        expectedRevision: String?,
     ): FileToolExecutionResult {
         var activityPayload: FileActivityPayload? = null
         val content = fileToolOperation("edit_file") {
-            if (oldText.isEmpty()) throw FileToolException("EMPTY_MATCH", "old_text 不能为空；创建文件请使用 write_file")
-            encodeBounded(oldText)
-            encodeBounded(newText)
+            for (edit in edits) {
+                if (edit.oldText.isEmpty()) throw FileToolException("EMPTY_MATCH", "old_text 不能为空；创建文件请使用 write_file")
+                if (edit.oldText == edit.newText) throw FileToolException("NO_CHANGE", "new_text 与 old_text 相同，文件未修改")
+                encodeBounded(edit.oldText)
+                encodeBounded(edit.newText)
+            }
             val stat = regularFile(path, expectedRevision)
             if (stat.sizeBytes > MAX_EDIT_BYTES) throw FileToolException("FILE_TOO_LARGE", "精确编辑仅支持不超过 512 KiB 的文本文件")
             val buffer = ByteArrayOutputStream(stat.sizeBytes.toInt())
@@ -156,27 +175,37 @@ internal class AgentFileOperations(
             }
             val originalBytes = buffer.toByteArray()
             val original = originalBytes.toString(Charsets.UTF_8)
-            var count = 0
-            var position = 0
-            while (true) {
-                backend.checkActive()
-                val found = original.indexOf(oldText, position)
-                if (found < 0) break
-                count++
-                if (!replaceAll && count > 1) throw FileToolException("AMBIGUOUS_MATCH", "old_text 命中多处，请提供更多上下文或明确 replace_all=true")
-                position = found + oldText.length
+            var working = original
+            var totalReplacements = 0
+            for ((index, edit) in edits.withIndex()) {
+                var count = 0
+                var position = 0
+                while (true) {
+                    backend.checkActive()
+                    val found = working.indexOf(edit.oldText, position)
+                    if (found < 0) break
+                    count++
+                    if (!edit.replaceAll && count > 1) {
+                        throw FileToolException("AMBIGUOUS_MATCH", "第 ${index + 1} 条 old_text 命中多处，请提供更多上下文或明确 replace_all=true")
+                    }
+                    position = found + edit.oldText.length
+                }
+                if (count == 0) throw FileToolException("MATCH_NOT_FOUND", "第 ${index + 1} 条未找到 old_text，文件未修改；请重新读取并使用原文")
+                val estimatedChars = working.length.toLong() + count.toLong() * (edit.newText.length - edit.oldText.length)
+                if (estimatedChars > MAX_EDIT_BYTES) throw FileToolException("CONTENT_TOO_LARGE", "替换后的文本超过编辑大小限制")
+                working = if (edit.replaceAll) working.replace(edit.oldText, edit.newText) else working.replaceFirst(edit.oldText, edit.newText)
+                totalReplacements += count
             }
-            if (count == 0) throw FileToolException("MATCH_NOT_FOUND", "未找到 old_text，文件未修改；请重新读取并使用原文")
-            val estimatedChars = original.length.toLong() + count.toLong() * (newText.length - oldText.length)
-            if (estimatedChars > MAX_EDIT_BYTES) throw FileToolException("CONTENT_TOO_LARGE", "替换后的文本超过编辑大小限制")
-            val replacement = encodeBounded(original.replace(oldText, newText))
+            val replacement = encodeBounded(working)
             verifyUnchanged(stat)
             val sha256 = MessageDigest.getInstance("SHA-256").digest(originalBytes)
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
             val result = backend.write(stat.path, replacement, append = false, expectedRevision = stat.revision, expectedSha256 = sha256)
             val json = base("edit_file").put("path", result.stat.path).put("revision", result.stat.revision)
-                .put("replacements", count).put("bytes_written", replacement.size).put("atomic", result.atomic)
-            val diff = FileActivityDiff.computeEditDiff(original, oldText, newText, replaceAll)
+                .put("replacements", totalReplacements).put("edits_applied", edits.size)
+                .put("bytes_written", replacement.size).put("atomic", result.atomic)
+            val first = edits.first()
+            val diff = FileActivityDiff.computeEditDiff(original, first.oldText, first.newText, edits.size == 1 && first.replaceAll)
             activityPayload = FileActivityPayload.fromEditResult(json, diff)
             json
         }
@@ -243,3 +272,9 @@ internal inline fun fileToolOperation(tool: String, block: () -> JSONObject): St
 } catch (_: IOException) {
     JSONObject().put("ok", false).put("tool", tool).put("code", "FILE_IO_ERROR").put("message", "文件读写失败，请检查当前授权和文件状态").toString()
 }
+
+internal data class TextEditOperation(
+    val oldText: String,
+    val newText: String,
+    val replaceAll: Boolean = false,
+)
