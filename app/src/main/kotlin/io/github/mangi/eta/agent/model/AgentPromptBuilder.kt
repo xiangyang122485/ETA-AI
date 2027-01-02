@@ -221,6 +221,7 @@ internal object AgentPromptBuilder {
                 append("Core device, terminal, file, web, memory, knowledge and cloud-drive tools are in the catalog. Less common families (documents, browser, UI macros, personal-data search, media, calendar/alarm, notes/SMS/clipboard, integrations, debugging) stay cold to keep the prompt small. ")
                 append("If you know an exact tool name, call it directly in the same round (runtime auto-enables it); otherwise call ${io.github.mangi.eta.agent.model.catalog.ToolCatalogSplit.TOOLS_ENABLE_NAME} once with its family/name, then call the tools in the next response without searching again. A cold-family error means enable that family and retry. ")
                 append("For .docx/.xlsx/.pptx/.pdf tasks, enable families=[\"documents\"] and use read_document/write_document/edit_document instead of write_file or terminal. For web pages, enable families=[\"browser\"] and use browser_use unless the user explicitly wants the app UI. ")
+                append("Some low-frequency built-in tools live in the extended catalog behind ${io.github.mangi.eta.agent.model.catalog.AgentToolGateway.TOOL_NAME}: inspect their schemas with action=\"search\" (by names or query) and invoke them with action=\"call\"; direct calls to deferred names are rejected with guidance. ")
             } else {
                 append("Device, terminal, file, web, memory, knowledge and cloud-drive tools are all in the current catalog; call them by name. ")
             }

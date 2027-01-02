@@ -50,6 +50,7 @@ import java.io.File
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiEphemeralState
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalogInputs
 import io.github.mangi.eta.agent.model.catalog.ToolCatalogSplit
+import io.github.mangi.eta.agent.model.catalog.AgentToolGateway
 import io.github.mangi.eta.agent.model.AgentPromptPreset
 import io.github.mangi.eta.agent.model.AgentToolResultView
 
@@ -274,6 +275,7 @@ internal object AgentModelClient {
             extraSystemContext = extraSystemContext,
             toolGatingEnabled = toolActivation != null,
         ).length()
+        var gatewayState = AgentToolGateway.Wrapped(JSONArray(), emptyMap())
         fun toolsFor(capabilities: AgentToolCapabilities): JSONArray {
             if (rewriteReply) return JSONArray()
             val tools = AgentToolCatalog.build(
@@ -312,9 +314,11 @@ internal object AgentModelClient {
                 ToolCatalogSplit.split(tools, toolActivation).hot
             }
             val filtered = toolFilter?.invoke(gated) ?: gated
-            val finalTools = promptPreset?.filterTools(filtered) ?: filtered
-            onToolCatalog(finalTools)
-            return finalTools
+            val presetFiltered = promptPreset?.filterTools(filtered) ?: filtered
+            val wrapped = AgentToolGateway.wrap(presetFiltered)
+            gatewayState = wrapped
+            onToolCatalog(wrapped.tools)
+            return wrapped.tools
         }
         val tools = toolsFor(initialCapabilities)
         // 目录大小直接落盘：验收时要能对照"新会话这一轮到底发了多少工具"，不能靠猜。
@@ -448,20 +452,14 @@ internal object AgentModelClient {
                 messages.put(index, systemMessages.getJSONObject(index))
             }
         }
-        val loop = AgentLoop(
-            transcript = transcript,
-            systemCount = systemCount,
-            operationId = operationId,
-            onContextSnapshot = if (rewriteReply) ({ _ -> }) else onContextSnapshot,
-            onTranscript = onTranscript,
-            sessionId = sessionId,
-            config = config,
-            messages = messages,
-            tools = tools,
-            provider = provider,
-            // 目录在运行内只增不减，可见不再等于可用：执行前用同一规则复核，
-            // 中途失去的能力返回与目录过滤一致的错误码，而不是让底层接口给出含糊的失败。
-            toolExecutor = AgentModelClient.ToolExecutor { call ->
+        lateinit var guardedToolExecutor: (AgentModelClient.ToolCall) -> ToolResult
+        guardedToolExecutor = { call ->
+            val gatewayHandled = AgentToolGateway.handle(call, gatewayState) { inner ->
+                guardedToolExecutor(inner)
+            }
+            if (gatewayHandled != null) {
+                gatewayHandled
+            } else {
                 val arguments = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull()
                 val unavailable = if (arguments == null) {
                     null
@@ -509,6 +507,23 @@ internal object AgentModelClient {
                 } else {
                     raw
                 }
+            }
+        }
+        val loop = AgentLoop(
+            transcript = transcript,
+            systemCount = systemCount,
+            operationId = operationId,
+            onContextSnapshot = if (rewriteReply) ({ _ -> }) else onContextSnapshot,
+            onTranscript = onTranscript,
+            sessionId = sessionId,
+            config = config,
+            messages = messages,
+            tools = tools,
+            provider = provider,
+            // 目录在运行内只增不减，可见不再等于可用：执行前用同一规则复核，
+            // 中途失去的能力返回与目录过滤一致的错误码，而不是让底层接口给出含糊的失败。
+            toolExecutor = AgentModelClient.ToolExecutor { call ->
+                guardedToolExecutor(call)
             },
             runController = runController,
             modelMiddleware = modelMiddleware,
@@ -520,7 +535,9 @@ internal object AgentModelClient {
             toolsForRound = ::toolsForRound,
             stepBudget = if (rewriteReply) 0 else stepBudget,
             finalCheckNudge = finalCheckNudge,
-            unknownToolHint = unknownToolHint ?: { null },
+            unknownToolHint = { name ->
+                AgentToolGateway.directCallHint(name, gatewayState) ?: unknownToolHint?.invoke(name)
+            },
             onUnknownTool = onUnknownTool,
             toolResultSpillRoot = toolResultSpillRoot,
             toolBatchPreflight = toolBatchPreflight,

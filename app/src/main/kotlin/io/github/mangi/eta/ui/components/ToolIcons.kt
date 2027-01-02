@@ -94,6 +94,7 @@ internal fun iconForTool(toolId: String): ImageVector = when (toolId) {
     "open_app", "launch_app" -> Icons.Rounded.Apps
     "open_uri" -> Icons.AutoMirrored.Rounded.OpenInNew
     "app_functions" -> Icons.Rounded.Extension
+    "use_tool" -> Icons.Rounded.Build
     "return_to_main_screen" -> Icons.Rounded.SwapVert
     "browser_use", "网页浏览", "網頁瀏覽", "Web browsing", "Browse web" -> Icons.Rounded.Language
     "browser_devtools", "网页调试" -> Icons.Rounded.BugReport
