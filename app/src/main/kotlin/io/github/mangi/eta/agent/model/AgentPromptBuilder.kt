@@ -317,7 +317,7 @@ internal object AgentPromptBuilder {
         if (completeSections.size > 1) {
             throw SystemPromptConflictException(
                 "conflicting complete system prompt sections: " +
-                    completeSections.sortedWith(compareBy<Pair<String, Int>, String> { it.second }.thenBy { it.first })
+                    completeSections.sortedWith(compareBy<Triple<String, Int, Pair<String, Boolean>>> { it.second }.thenBy { it.first })
                         .joinToString { it.first },
             )
         }
