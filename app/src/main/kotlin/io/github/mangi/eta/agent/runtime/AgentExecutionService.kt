@@ -34,6 +34,22 @@ internal class AgentExecutionService : Service() {
     private var foregroundActive = false
     @Volatile private var startRejected = false
 
+    /**
+     * 系统「锁屏显示敏感内容」默认允许，VISIBILITY_PRIVATE 只在用户主动关闭时才生效；
+     * 后台命令通知的正文可能包含敏感命令，因此在息屏或锁定期间主动改发脱敏内容。
+     * 息屏时键盘锁可能延迟上锁，故 SCREEN_OFF 即视为锁定，直到 USER_PRESENT 或亮屏且未上锁。
+     */
+    private var lockScreenRedacted = false
+    private val lockStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> updateLockScreenRedaction(true)
+                Intent.ACTION_USER_PRESENT -> updateLockScreenRedaction(false)
+                Intent.ACTION_SCREEN_ON -> updateLockScreenRedaction(isKeyguardLocked())
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -106,7 +122,6 @@ internal class AgentExecutionService : Service() {
         val conversationIdSnapshot = currentConversationId
         val archivedSourceSnapshot = currentArchivedSource
         val archivedKeySnapshot = currentArchivedKey
-        val startedAtSnapshot = currentStartedAtEpochMs
 
         val openIntent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -151,26 +166,12 @@ internal class AgentExecutionService : Service() {
                 .addAction(Notification.Action.Builder(null, getString(R.string.execution_stop), stop).build())
         }
 
-        if (status != null) {
-            val guiPackage = currentGuiTargetPackage
-            val guiText = guiPackage?.takeIf(String::isNotBlank)
-                ?.let { getString(R.string.execution_gui_task_running) }
-            val shortText = guiText ?: status.shortText()
-            // 原子岛的主副两行都换成 GUI 文案：只换正文那行时，第一行还留着「思考中」。
-            if (guiText != null) builder.setContentTitle(guiText)
-            builder.setContentText(shortText)
-            if (startedAtSnapshot > 0L) {
-                builder
-                    .setWhen(startedAtSnapshot)
-                    .setShowWhen(true)
-                    .setUsesChronometer(true)
-            }
-            // 运行期一律走 promoted ongoing + ProgressStyle：OriginOS 的原子岛只认这条通道，
-            // BigTextStyle 只能拿到提升标记，不会转岛（真机验证）。GUI 任务也走同一条，
-            // 主屏胶囊与原子岛是两个位置，不再互相让位。
-            builder.promoteLiveUpdate(shortText)
-            guiPackage?.takeIf(String::isNotBlank)?.let { packageName ->
-                notificationLargeIcon(packageName)?.let(builder::setLargeIcon)
+        when (content.kind) {
+            // Live Update 卡片保持极简（模型名 + 当前动作），不启用 Chronometer（ColorOS 开启后会用计时器独占正文槽位并忽略 contentText），
+            // 也不放操作按钮，点按卡片直达对话，仅在状态变化时刷新。
+            ExecutionNotificationContent.Kind.AGENT_RUN -> {
+                builder.setShowWhen(false)
+                publicBuilder.setShowWhen(false)
             }
         } else {
             builder.setContentText(resources.getQuantityString(R.plurals.execution_summary, taskCount, taskCount))
@@ -228,9 +229,9 @@ internal class AgentExecutionService : Service() {
         private var currentConversationId: String = ""
         private var currentArchivedSource: String = ""
         private var currentArchivedKey: String = ""
-        private var currentStartedAtEpochMs: Long = 0L
-        /** GUI 任务此刻操作的应用包名；非 GUI 运行时为 null。 */
-        private var currentGuiTargetPackage: String? = null
+        private var currentTaskTitle: String = ""
+        private var backgroundCommandLabels: List<String> = emptyList()
+        private var suppressLiveUpdate: Boolean = false
         private var publishedSignature: String? = null
 
         /**
@@ -244,8 +245,8 @@ internal class AgentExecutionService : Service() {
             conversationId: String = "",
             archivedSource: String = "",
             archivedKey: String = "",
-            startedAtEpochMs: Long = 0L,
-            guiTargetPackage: String? = null,
+            taskTitle: String = "",
+            suppressLiveUpdate: Boolean = false,
         ) {
             mainHandler.post {
                 runStatus = status
@@ -253,11 +254,13 @@ internal class AgentExecutionService : Service() {
                 currentConversationId = conversationId
                 currentArchivedSource = archivedSource
                 currentArchivedKey = archivedKey
-                currentStartedAtEpochMs = startedAtEpochMs
-                this.currentGuiTargetPackage = guiTargetPackage
+                currentTaskTitle = taskTitle
+                this.suppressLiveUpdate = suppressLiveUpdate
                 val count = if (activeRunCount > 0) activeRunCount else leases.count()
-                val headline = executionHeadline(context, status, count)
-                val signature = "$headline|$conversationId|$archivedSource|$archivedKey|$count|${status != null}|$guiTargetPackage"
+                val content = ExecutionNotificationContent.of(context.resources, status, count, taskTitle, backgroundCommandLabels)
+                val signature = listOf(
+                    content, conversationId, archivedSource, archivedKey, suppressLiveUpdate,
+                ).joinToString("|")
                 if (signature == publishedSignature) return@post
                 publishedSignature = signature
                 instance?.takeIf { it.foregroundActive }?.refreshNotification()

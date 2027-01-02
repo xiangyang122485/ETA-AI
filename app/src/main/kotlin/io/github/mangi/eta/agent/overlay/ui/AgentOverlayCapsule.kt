@@ -76,6 +76,15 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Compress
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.Pause
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
@@ -259,6 +268,63 @@ internal fun AgentOverlayCapsule(
                             )
                         }
                     }
+                },
+                modifier = vesselModifier.layoutId(ID_VESSEL),
+            ) { measurables, _ ->
+                val vp = spatialState.viewport
+                val metrics = spatialState.metrics
+                val collapsedRect = spatialState.collapsedRect
+                val expRaw = expandProgressProvider()
+                val exp = expRaw.coerceIn(0f, 1f)
+                val miniP = spatialState.miniProgress.coerceIn(0f, 1f)
+                val peekP = spatialState.peekProgress.coerceIn(0f, 1f)
+
+                val stagePlaceable = measurables.firstOrNull { it.layoutId == ID_STAGE }
+                    ?.measure(Constraints.fixedWidth(stageTargetWidthPx.coerceAtLeast(1)))
+                measuredStage.size = if (stagePlaceable != null) {
+                    Size(stagePlaceable.width.toFloat(), stagePlaceable.height.toFloat())
+                } else {
+                    Size.Zero
+                }
+
+                val liveRect = if (stagePlaceable != null && (expanded || exp > 0.001f)) {
+                    val targetStageRect = AgentOverlayDockGeometry.resolveExpandedStageRect(
+                        originAnchor = spatialState.stageOriginAnchor,
+                        viewport = vp,
+                        metrics = metrics,
+                        stageWidthPx = stagePlaceable.width.toFloat(),
+                        stageHeightPx = stagePlaceable.height.toFloat(),
+                    )
+                    OverlayRect.lerp(collapsedRect, targetStageRect, expRaw)
+                } else {
+                    collapsedRect
+                }
+
+                val vesselW = liveRect.width.roundToInt().coerceAtLeast(1)
+                val vesselH = liveRect.height.roundToInt().coerceAtLeast(1)
+
+                val coverAlphas = AgentOverlayDockGeometry.resolveCoverAlphas(
+                    miniProgress = miniP,
+                    peekProgress = peekP,
+                    expandProgress = exp,
+                )
+                val capsuleAlpha = coverAlphas.capsule
+                val miniAlpha = coverAlphas.mini
+                val peekAlpha = coverAlphas.peek
+
+                // 胶囊行固定以标准胶囊宽度测量，确保向侧边收缩及拖回顶中过程中文字与微缩镜不重排跳动。
+                val nominalCapsuleW = AgentOverlayDockGeometry.topCapsuleWidth(metrics, virtualDisplayActive)
+                    .roundToInt()
+                    .coerceAtLeast(1)
+                val capsulePlaceable = if (capsuleAlpha > 0.005f) {
+                    measurables.first { it.layoutId == ID_CAPSULE }.measure(
+                        Constraints.fixed(
+                            width = nominalCapsuleW,
+                            height = metrics.topCapsuleHeightPx.roundToInt().coerceAtLeast(1),
+                        ),
+                    )
+                } else {
+                    null
                 }
 
                 AnimatedVisibility(
@@ -353,7 +419,42 @@ private fun PhaseIndicator(phase: AgentOverlayPhase, accent: Color) {
                     } else {
                         drawCircle(accent, radius * 0.6f)
                     }
-                },
+                    CapsuleAction(
+                        icon = MiuixIcons.Symbol.Compress,
+                        label = stringResource(R.string.overlay_tuck_edge),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        onClick = onTuckToEdge,
+                    )
+                    CapsuleAction(
+                        icon = MiuixIcons.Symbol.Close,
+                        label = stringResource(R.string.action_stop),
+                        tint = MiuixTheme.colorScheme.error,
+                        onClick = onStop,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusTextHeadline(statusText: String) {
+    AnimatedContent(
+        targetState = statusText,
+        transitionSpec = {
+            (slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(220))) togetherWith
+                (slideOutVertically(tween(180)) { -it / 2 } + fadeOut(tween(160))) using
+                SizeTransform(clip = true) { _, _ -> snap() }
+        },
+        label = "capsule_status",
+    ) { text ->
+        Text(
+            text = text,
+            color = MiuixTheme.colorScheme.onSurface,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         return
     }

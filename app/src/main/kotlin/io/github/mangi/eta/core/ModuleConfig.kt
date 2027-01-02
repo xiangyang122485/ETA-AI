@@ -7,8 +7,7 @@ internal object ModuleConfig {
     const val HOT_PATH_LOG_WINDOW_MS = 60_000L
 
     const val GOOGLE_PACKAGE = "com.google.android.googlequicksearchbox"
-    // 随构建变体变化（debug 带 .dev 后缀），因此不能写成字面量。
-    val ETA_PACKAGE = BuildConfig.APPLICATION_ID
+    const val ETA_PACKAGE = BuildConfig.APPLICATION_ID
     const val COLOROS_MEMORY_PACKAGE = "com.oplus.aimemory"
     const val XIAOAI_PACKAGE = "com.miui.voiceassist"
     const val XIAOMI_LAUNCHER_PACKAGE = "com.miui.home"

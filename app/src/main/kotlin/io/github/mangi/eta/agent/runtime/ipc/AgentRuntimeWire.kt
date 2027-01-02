@@ -1,15 +1,20 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
 import io.github.mangi.eta.BuildConfig
+import io.github.mangi.eta.agent.model.AgentComposerDirectivesCodec
 import io.github.mangi.eta.agent.model.AgentContextReference
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 
 import android.content.ComponentName
 import android.content.Intent
+import android.os.Binder
 import android.os.Bundle
+import android.os.Message
+import android.os.Messenger
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import io.github.mangi.eta.agent.media.ToolImageActivityPayload
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
@@ -50,6 +55,7 @@ internal object AgentRuntimeWire {
     const val AGENT_UI_HANDOFF_SOURCE = "agent_ui"
     const val ETA_VOICE_HANDOFF_SOURCE = "eta_voice"
     const val SCHEDULED_TASK_HANDOFF_SOURCE = "scheduled_task"
+    const val ETA_MIND_PULSE_HANDOFF_SOURCE = "eta_mind_pulse"
 
     internal class PayloadTooLargeException(sizeBytes: Int) : IllegalArgumentException(
         "Agent Runtime 请求元数据过大（$sizeBytes bytes）；请缩短输入或会话历史后重试"
@@ -116,16 +122,15 @@ internal object AgentRuntimeWire {
     /** client -> service：单独取消当前活跃 run 中的某一个子智能体实例，不中断父运行或兄弟实例。 */
     const val MSG_CANCEL_SUBAGENT = 22
 
-    // 包名取安装身份（debug 变体带 .dev），类名取 namespace，两者在后缀变体下不同。
-    private val MODULE_PACKAGE = BuildConfig.APPLICATION_ID
+    private const val MODULE_PACKAGE = BuildConfig.APPLICATION_ID
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
 
     private const val KEY_TYPE = "type"
     private const val KEY_RUN_ID = "run_id"
     private const val KEY_PROMPT = "prompt"
     private const val KEY_ASSISTANT_SCREEN_CONTEXT = "assistant_screen_context"
-    private const val KEY_CONTEXT_OWNER_ID = "context_owner_id"
-    private const val KEY_CONTEXT_SOURCE_ID = "context_source_id"
+    private const val KEY_EXPLICIT_SKILL_IDS_JSON = "explicit_skill_ids_json"
+    private const val KEY_CONTEXT_REFERENCES_JSON = "context_references_json"
     private const val KEY_MODEL_SESSION_ID = "model_session_id"
     private const val KEY_WORKFLOW_ID = "workflow_id"
     private const val KEY_PROVIDER_ID = "provider_id"
@@ -207,6 +212,8 @@ internal object AgentRuntimeWire {
     private const val MAX_RESULT_REASONING_CHARS = 32_000
     private const val MAX_DRAIN_CONTENT_CHARS = 16_000
     private const val MAX_DRAIN_REASONING_CHARS = 4_000
+    private const val MAX_COMPACTION_SUMMARY_WIRE_CHARS = 32_000
+    private const val MAX_COMPACTION_ERROR_WIRE_CHARS = 512
     private const val TRUNCATED_SUFFIX = "\n\n[跨进程结果过长，已截断]"
     private const val MAX_START_REQUEST_PARCEL_BYTES = 768 * 1024
 
@@ -221,8 +228,8 @@ internal object AgentRuntimeWire {
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
         val assistantScreenContext: String = "",
-        val explicitContextReference: Pair<String, String>? = null,
-        val workflowId: String? = null,
+        val explicitSkillIds: List<String> = emptyList(),
+        val contextReferences: List<AgentContextReference> = emptyList(),
     ) {
         // 旧入口沿用会话 handoff；无持久会话的入口以首个 run 为会话起点。
         val effectiveModelSessionId: String
@@ -373,9 +380,19 @@ internal object AgentRuntimeWire {
         putString(KEY_RUN_ID, request.runId)
         AgentWireText.put(this, KEY_PROMPT, request.prompt, payloadDirectory)
         putString(KEY_ASSISTANT_SCREEN_CONTEXT, request.assistantScreenContext)
-        request.explicitContextReference?.let { (ownerId, sourceId) ->
-            putString(KEY_CONTEXT_OWNER_ID, ownerId)
-            putString(KEY_CONTEXT_SOURCE_ID, sourceId)
+        if (request.explicitSkillIds.isNotEmpty()) {
+            val encodedSkills = AgentComposerDirectivesCodec.encodeSkillIdsJson(request.explicitSkillIds)
+            require(encodedSkills.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) {
+                "显式 Skill 指令列表超过容量预算"
+            }
+            putString(KEY_EXPLICIT_SKILL_IDS_JSON, encodedSkills)
+        }
+        if (request.contextReferences.isNotEmpty()) {
+            val encodedReferences = AgentComposerDirectivesCodec.encodeContextReferencesJson(request.contextReferences)
+            require(encodedReferences.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) {
+                "显式上下文引用超过容量预算"
+            }
+            putString(KEY_CONTEXT_REFERENCES_JSON, encodedReferences)
         }
         putString(KEY_MODEL_SESSION_ID, request.modelSessionId)
         request.workflowId?.let {
@@ -487,6 +504,53 @@ internal object AgentRuntimeWire {
         }
     }
 
+    /**
+     * 发送 `MSG_START_RUN`。
+     *
+     * 同进程 [Messenger] 不经过 Binder Parcel 序列化，必须像 [AgentWireText] 一样显式复制图片描述符所有权，
+     * 使调用方在发送返回后即可立即关闭自身的传输资源，无需与 Runtime 后台物化竞态。
+     */
+    fun sendStartRequest(target: Messenger, message: Message) {
+        val original = message.data
+        var localCopy: Bundle? = null
+        var sentThroughWireText = false
+        try {
+            if (target.binder is Binder) {
+                val copy = duplicateImageDescriptorsForLocalSend(original)
+                localCopy = copy
+                message.data = copy
+            }
+            sentThroughWireText = true
+            AgentWireText.send(target, message)
+            localCopy = null
+        } finally {
+            localCopy?.let(::closeImageDescriptors)
+            if (!sentThroughWireText) AgentWireText.close(original)
+        }
+    }
+
+    private fun duplicateImageDescriptorsForLocalSend(bundle: Bundle): Bundle {
+        val copy = Bundle(bundle)
+        val images = bundle.getParcelableArrayList(KEY_IMAGES, Bundle::class.java) ?: return copy
+        val copiedImages = ArrayList<Bundle>(images.size)
+        try {
+            images.forEach { image ->
+                val imageCopy = Bundle(image)
+                image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.let { fd ->
+                    imageCopy.putParcelable(KEY_IMAGE_FD, fd.dup())
+                }
+                copiedImages += imageCopy
+            }
+            copy.putParcelableArrayList(KEY_IMAGES, copiedImages)
+            return copy
+        } catch (throwable: Throwable) {
+            copiedImages.forEach { image ->
+                runCatching { image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close() }
+            }
+            throw throwable
+        }
+    }
+
     /** 拒绝或解析失败的请求不会进入 [IncomingRunRequest]，需显式释放其中的描述符。 */
     fun closeImageDescriptors(bundle: Bundle?) {
         bundle?.let(AgentWireText::close)
@@ -541,7 +605,14 @@ internal object AgentRuntimeWire {
             assistantScreenContext = bundle.getString(KEY_ASSISTANT_SCREEN_CONTEXT).orEmpty().also {
                 require(it.length <= AssistantScreenContextProjection.MAX_CHARS) { "助理屏幕上下文超过容量预算" }
             },
-            explicitContextReference = explicitContextReferenceFromBundle(bundle),
+            explicitSkillIds = bundle.getString(KEY_EXPLICIT_SKILL_IDS_JSON)?.let { raw ->
+                require(raw.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) { "显式 Skill 指令列表超过容量预算" }
+                AgentComposerDirectivesCodec.decodeSkillIdsJson(raw)
+            }.orEmpty(),
+            contextReferences = bundle.getString(KEY_CONTEXT_REFERENCES_JSON)?.let { raw ->
+                require(raw.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) { "显式上下文引用超过容量预算" }
+                AgentComposerDirectivesCodec.decodeContextReferencesJson(raw)
+            }.orEmpty(),
             operation = bundle.getString("operation")?.also { require(it in setOf(OP_CHAT, OP_COMPACT, OP_REWRITE_REPLY)) } ?: OP_CHAT,
             rewriteTargetMessageId = bundle.getString("rewrite_target_message_id")?.also {
                 require(it.isNotBlank() && it.length <= 256) { "Invalid rewrite target" }
@@ -871,6 +942,15 @@ internal object AgentRuntimeWire {
                 event.tokensAfter?.let { putInt("tokens_after", it) }
                 putString("reason_code", event.reasonCode)
                 if (event.archiveId.isNotBlank()) putString("compaction_archive_id", event.archiveId)
+                if (event.summaryText.isNotBlank()) {
+                    putString("compaction_summary", event.summaryText.take(MAX_COMPACTION_SUMMARY_WIRE_CHARS))
+                }
+                if (event.coveredUserTurns > 0) {
+                    putInt("compaction_covered_turns", event.coveredUserTurns)
+                }
+                if (event.errorDetail.isNotBlank()) {
+                    putString("compaction_error_detail", event.errorDetail.take(MAX_COMPACTION_ERROR_WIRE_CHARS))
+                }
                 event.usage?.takeUnless { it.isEmpty }?.let { putTokenUsage(it, prefix = "compaction_usage_") }
             }
 
@@ -951,6 +1031,7 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "user_supplement_received")
                 putInt("index", event.index)
                 putString("text", event.text)
+                putBoolean("display_in_ui", event.displayInUi)
             }
 
             is AgentEvent.ToolStarted -> {
@@ -990,9 +1071,11 @@ internal object AgentRuntimeWire {
                         event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
                             io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                                 ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        ToolImageActivityPayload.isEncoded(raw) ->
+                            ToolImageActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                         else -> raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                     }
-                    putString("command", safeCommand)
+                    if (safeCommand != null) putString("command", safeCommand)
                 }
             }
 
@@ -1069,6 +1152,9 @@ internal object AgentRuntimeWire {
             reasonCode = bundle.getString("reason_code").orEmpty(),
             usage = bundle.getTokenUsage(prefix = "compaction_usage_").takeUnless { it.isEmpty },
             archiveId = bundle.getString("compaction_archive_id").orEmpty(),
+            summaryText = bundle.getString("compaction_summary").orEmpty(),
+            coveredUserTurns = bundle.getInt("compaction_covered_turns", 0),
+            errorDetail = bundle.getString("compaction_error_detail").orEmpty(),
         )
         "model_retry_scheduled" -> AgentEvent.ModelRetryScheduled(
             round = bundle.getInt("round"),
@@ -1143,6 +1229,7 @@ internal object AgentRuntimeWire {
         "user_supplement_received" -> AgentEvent.UserSupplementReceived(
             index = bundle.getInt("index"),
             text = bundle.getString("text").orEmpty(),
+            displayInUi = bundle.getBoolean("display_in_ui", true),
         )
 
         "tool_started" -> AgentEvent.ToolStarted(

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
@@ -25,10 +26,7 @@ internal object ProviderSourceRegistry {
         ProviderSourceTypes.SILICONFLOW,
         ProviderSourceTypes.OPENROUTER,
         ProviderSourceTypes.MISTRAL,
-        ProviderSourceTypes.MODELSCOPE,
-        ProviderSourceTypes.KILO,
-        ProviderSourceTypes.POLLINATIONS,
-        ProviderSourceTypes.DSH_SIDECAR,
+        ProviderSourceTypes.MAGPIE,
     )
 
     fun normalize(sourceType: String?): String {
@@ -102,10 +100,7 @@ internal object ProviderSourceRegistry {
             BuiltinProviders.STEPFUN_ID -> ProviderSourceTypes.STEPFUN
             BuiltinProviders.SILICONFLOW_ID -> ProviderSourceTypes.SILICONFLOW
             BuiltinProviders.OPENROUTER_ID -> ProviderSourceTypes.OPENROUTER
-            BuiltinProviders.MODELSCOPE_ID -> ProviderSourceTypes.MODELSCOPE
-            BuiltinProviders.KILO_ID -> ProviderSourceTypes.KILO
-            BuiltinProviders.POLLINATIONS_ID -> ProviderSourceTypes.POLLINATIONS
-            BuiltinProviders.DSH_SIDECAR_ID -> ProviderSourceTypes.DSH_SIDECAR
+            MagpieGatewayHost.LOCAL_PROVIDER_ID -> ProviderSourceTypes.MAGPIE
             else -> null
         }
 
@@ -132,9 +127,7 @@ internal object ProviderSourceRegistry {
             httpUrl.host == "api.siliconflow.cn" -> ProviderSourceTypes.SILICONFLOW
             httpUrl.host == "openrouter.ai" -> ProviderSourceTypes.OPENROUTER
             httpUrl.host == "api.mistral.ai" -> ProviderSourceTypes.MISTRAL
-            httpUrl.host == "api-inference.modelscope.cn" -> ProviderSourceTypes.MODELSCOPE
-            httpUrl.host == "ai-gateway.kilo.ai" || httpUrl.host == "api.kilo.ai" -> ProviderSourceTypes.KILO
-            httpUrl.host == "text.pollinations.ai" -> ProviderSourceTypes.POLLINATIONS
+            MagpieGatewayHost.isLocalMagpieEndpoint(httpUrl) -> ProviderSourceTypes.MAGPIE
             else -> null
         }
     }

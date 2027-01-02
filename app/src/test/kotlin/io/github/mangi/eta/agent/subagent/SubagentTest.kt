@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.subagent
 
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
@@ -92,20 +93,144 @@ class SubagentTest {
     }
 
     @Test
-    fun subagentsCanNeitherInspectNorRevokeEvolutionRecords() {
-        val catalog = AgentToolCatalog.build(
-            terminalTools = false,
-            browserTools = false,
-            evolutionTools = true,
-        ).also { it.put(AgentSubagentToolCatalog.schema()) }
+    fun subagentPreservesParentSystemAndToolPrefixWhileInjectingZeroTurnContextEnvelope() {
+        val scopeKey = "test-prefix-scope"
+        SubagentSessionStore.clearConversation(scopeKey)
+        try {
+            val baseConfig = testModelConfig(
+                model = "primary-model",
+                systemPrompt = "自定义主系统约束",
+                terminalTools = true,
+                browserTools = true,
+                subagentTools = true,
+            )
+            val mcpTool = JSONObject()
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", "mcp_docs__lookup")
+                        .put("description", "查询外部文档")
+                        .put("parameters", JSONObject().put("type", "object")),
+                )
+            val capturedRequest = AtomicReference<ProviderRequest>()
 
-        // 先证明工具确实在目录里，下面的"没露出来"才不是目录本来就空。
-        assertTrue("evolution_status" in catalog.toolNames())
-        assertTrue("evolution_delete" in catalog.toolNames())
-        listOf(SubagentProfile.EXPLORE, SubagentProfile.PLAN, SubagentProfile.CODER).forEach { profile ->
-            val allowed = profile.filterTools(catalog).toolNames()
-            assertFalse("${profile.name} 不该翻主 Agent 的进化记录", "evolution_status" in allowed)
-            assertFalse("${profile.name} 不该替主 Agent 撤销记录", "evolution_delete" in allowed)
+            val fakeProvider = singleTurnTextProvider { request ->
+                capturedRequest.set(request)
+                "只读取证结论：未发现异常"
+            }
+
+            val executor = SubagentExecutor(
+                sessionScopeKey = scopeKey,
+                parentController = AgentRunController(),
+                configProvider = { baseConfig },
+                providerFactory = { fakeProvider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = true) },
+                scopedToolsFactory = { _, _, _ ->
+                    AgentModelClient.ToolExecutor { error("unexpected tool call") }
+                },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = {
+                    JSONArray()
+                        .put(AgentSubagentToolCatalog.schema())
+                        .put(mcpTool)
+                },
+                executionContext = null,
+                onProgress = {},
+            )
+
+            val toolResult = executor.execute(
+                parentRound = 1,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_ro_1",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("description", "扫描崩溃日志")
+                        .put("prompt", "排查最近一次崩溃原因")
+                        .put("readonly", true)
+                        .toString(),
+                ),
+            )
+
+            val payload = JSONObject(toolResult.content)
+            assertTrue(payload.getBoolean("ok"))
+            assertEquals("agent-1", payload.getString("subagent_id"))
+            assertTrue(payload.getBoolean("readonly"))
+
+            val request = capturedRequest.get()
+            assertNotNull(request)
+
+            // 验证 System Messages 与父会话完全一致（不在系统提示词层注入差异化角色文本）。
+            val fullTools = io.github.mangi.eta.agent.model.catalog.AgentToolCatalog.build(
+                terminalTools = baseConfig.terminalTools,
+                browserTools = baseConfig.browserTools,
+                deviceDirectTools = baseConfig.deviceDirectTools,
+                deviceSensitiveReadTools = baseConfig.deviceSensitiveReadTools,
+                deviceSensitiveActionTools = baseConfig.deviceSensitiveActionTools,
+                skillGitHubDiscovery = true,
+                skillGitHubInstall = true,
+                memoryTools = false,
+                memoryWritable = true,
+                capabilities = AgentToolCapabilities(rootAvailable = true),
+                localWebSearch = !baseConfig.usesHostedWebSearch,
+            ).also { array ->
+                array.put(AgentSubagentToolCatalog.schema())
+                array.put(mcpTool)
+            }
+            val expectedLoadout = io.github.mangi.eta.agent.model.AgentToolLoadout.build(
+                io.github.mangi.eta.agent.model.AgentToolDefinition.fromJsonArray(fullTools),
+                hasInstalledSkills = false,
+            )
+            val expectedSystemMessages = AgentPromptBuilder.buildSystemMessages(
+                config = baseConfig,
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                rootAvailable = true,
+                executionContext = null,
+                visibleToolNames = expectedLoadout.directToolNames,
+                allReachableToolNames = expectedLoadout.allToolNames,
+                deferredSummary = expectedLoadout.renderDeferredSummary(),
+            )
+            val actualSystemMessages = request!!.messages.filterIsInstance<AgentMessage.System>()
+            assertEquals(expectedSystemMessages, actualSystemMessages)
+
+            // 验证 Tools Schema 保留与父会话一致的稳定前缀（含 subagent 与扩展网关），不因只读模式做动态裁剪破坏缓存前缀。
+            val requestedToolNames = request.tools.map { it.name }.toSet()
+            assertTrue("subagent" in requestedToolNames)
+            assertTrue("write_file" in requestedToolNames)
+            assertTrue("terminal" in requestedToolNames)
+            assertTrue(io.github.mangi.eta.agent.model.AgentToolLoadout.GATEWAY_TOOL_NAME in requestedToolNames)
+            assertTrue(actualSystemMessages.joinToString("\n") { it.content }.contains("mcp_docs__lookup"))
+
+            // 验证首条 User 消息头部注入 <subagent_context> 零轮次环境快照。
+            val firstUser = request.messages.filterIsInstance<AgentMessage.User>().single()
+            val userText = firstUser.plainText()
+            assertTrue(userText.startsWith("<subagent_context>\n"))
+            assertTrue(userText.contains("subagent_id: agent-1"))
+            assertTrue(userText.contains("delegation_depth: 1/1"))
+            assertTrue(userText.contains("access_mode: readonly"))
+            assertTrue(userText.contains("root_status: granted"))
+            assertTrue(userText.endsWith("排查最近一次崩溃原因"))
+        } finally {
+            SubagentSessionStore.clearConversation(scopeKey)
+        }
+    }
+
+    @Test
+    fun forkSubagentClonesBalancedCompletedTurnsAndModelRoutingPinsPrimaryForFork() {
+        val primaryConfig = testModelConfig(model = "primary-pro", modelDisplayName = "Primary Pro")
+        val workerModel = Model(id = "worker-id", modelId = "fast-worker", displayName = "Fast Worker")
+        val providerSetting = OpenAiCompatibleProviderSetting(
+            id = "p1",
+            name = "TestProvider",
+            baseUrl = "https://example.com/v1",
+            apiKey = "key",
+            models = listOf(workerModel),
+        )
+        val settings = SubagentSettings(modelId = "worker-id")
+        val resolver: (String) -> Pair<OpenAiCompatibleProviderSetting, Model>? = { id ->
+            providerSetting.models.firstOrNull { it.id == id }?.let { providerSetting to it }
         }
 
         // 自定义 Subagent 可以点名要工具，但这两个名字即便被点名也不许放行。
@@ -533,28 +658,127 @@ class SubagentTest {
     }
 
     @Test
-    fun sessionStoreBoundsHistoryAtUserBoundaryAndClearsByConversation() {
-        val key = "conv-subagent-bound-test"
-        SubagentSessionStore.clearConversation(key)
-        try {
-            val entry = requireNotNull(SubagentSessionStore.create(key, SubagentProfile.EXPLORE))
-            val messages = (1..40).flatMap { index ->
-                listOf(
-                    AgentModelClient.ConversationMessage(role = "user", content = "q-$index"),
-                    AgentModelClient.ConversationMessage(role = "assistant", content = "a-$index"),
+    fun subagentRetriesTransientStreamServiceUnavailableErrorAndReportsRetryProgress() {
+        val context = RuntimeEnvironment.getApplication()
+        val scopeKey = "test-retry-${System.nanoTime()}"
+        val attempts = AtomicInteger(0)
+        val progressActions = Collections.synchronizedList(mutableListOf<String>())
+        val provider = object : AgentProviderClient {
+            override val id: String = "retry-fake"
+            override val capabilities = ProviderCapabilities(
+                endpoint = EndpointKind.CHAT_COMPLETIONS,
+                toolResultImages = false,
+            )
+
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                if (attempts.incrementAndGet() == 1) {
+                    throw AgentModelFailure.stream(
+                        JSONObject()
+                            .put("type", "service_unavailable_error")
+                            .put("message", "upstream temporarily overloaded"),
+                        "模型接口 SSE 返回错误 (type=service_unavailable_error)：upstream temporarily overloaded",
+                    )
+                }
+                return ProviderResponse(
+                    assistantMessage = AgentMessage.assistant(
+                        content = "重试后完成检索",
+                        rawStopReason = "stop",
+                    ),
                 )
             }
-            SubagentSessionStore.complete(key, entry.subagentId, messages)
-            val stored = SubagentSessionStore.get(key, entry.subagentId)
-            assertNotNull(stored)
-            assertTrue(stored!!.history.size <= 64)
-            assertEquals("user", stored.history.first().role)
-            assertEquals("a-40", stored.history.last().content)
+        }
 
-            SubagentSessionStore.clearConversation(key)
-            assertEquals(null, SubagentSessionStore.get(key, entry.subagentId))
+        try {
+            val executor = SubagentExecutor(
+                appContext = context,
+                sessionScopeKey = scopeKey,
+                conversationId = "subagent-retry-test",
+                parentController = AgentRunController(),
+                configProvider = { testModelConfig(model = "test-model", modelDisplayName = "Test Model") },
+                providerFactory = { provider },
+                capabilitiesProvider = { AgentToolCapabilities(rootAvailable = false) },
+                scopedToolsFactory = { _, _, _ -> AgentModelClient.ToolExecutor { error("unused") } },
+                skillContext = SkillContext.EMPTY,
+                memoryContext = AgentMemoryContext.DISABLED,
+                additionalToolsProvider = { JSONArray() },
+                executionContext = null,
+                onProgress = { progress ->
+                    SubagentActivitySnapshot.decode(progress.snapshotJson)?.let { snap ->
+                        progressActions += snap.currentAction
+                    }
+                },
+            )
+
+            val result = executor.execute(
+                parentRound = 1,
+                toolCall = AgentModelClient.ToolCall(
+                    id = "call_retry",
+                    name = "subagent",
+                    argumentsJson = JSONObject()
+                        .put("name", "retry-worker")
+                        .put("description", "验证过载重试")
+                        .put("prompt", "执行检索任务")
+                        .put("readonly", true)
+                        .toString(),
+                ),
+            )
+
+            val json = JSONObject(result.content)
+            assertTrue(json.getBoolean("ok"))
+            assertEquals("重试后完成检索", json.getString("summary"))
+            assertEquals(2, attempts.get())
+            assertTrue(
+                "Expected retry progress action, got: $progressActions",
+                progressActions.any { it.contains("1/8") },
+            )
         } finally {
-            SubagentSessionStore.clearConversation(key)
+            SubagentSessionStore.clearConversation(scopeKey)
+        }
+    }
+
+    private fun testModelConfig(
+        model: String = "test-model",
+        modelDisplayName: String = "Test Model",
+        systemPrompt: String = "",
+        terminalTools: Boolean = true,
+        browserTools: Boolean = true,
+        subagentTools: Boolean = true,
+    ) = AgentModelClient.ModelConfig(
+        baseUrl = "https://example.com/v1",
+        apiKey = "test-key",
+        model = model,
+        modelDisplayName = modelDisplayName,
+        systemPrompt = systemPrompt,
+        terminalTools = terminalTools,
+        browserTools = browserTools,
+        subagentTools = subagentTools,
+    )
+
+    private fun singleTurnTextProvider(
+        handler: (ProviderRequest) -> String,
+    ): AgentProviderClient = object : AgentProviderClient {
+        override val id: String = "single-turn-fake"
+        override val capabilities = ProviderCapabilities(
+            endpoint = EndpointKind.CHAT_COMPLETIONS,
+            toolResultImages = false,
+        )
+
+        override fun complete(
+            request: ProviderRequest,
+            runController: AgentRunController,
+            onEvent: (ProviderEvent) -> Unit,
+        ): ProviderResponse {
+            val reply = handler(request)
+            return ProviderResponse(
+                assistantMessage = AgentMessage.assistant(
+                    content = reply,
+                    rawStopReason = "stop",
+                ),
+            )
         }
     }
 

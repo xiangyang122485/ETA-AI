@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
+import io.github.mangi.eta.agent.terminal.shellQuote
 import io.github.mangi.eta.agent.terminal.terminalEnvironment
 import io.github.mangi.eta.agent.terminal.shellQuote
 
@@ -27,10 +28,7 @@ internal sealed interface PackageProfileInstallResult {
     data object AlreadyReady : PackageProfileInstallResult
     data object EnvironmentNotReady : PackageProfileInstallResult
 
-    /** 当前发行版没有这一档的规格（例如交叉编译器只有 Debian 侧的 arm64 包）。 */
-    data object UnsupportedDistribution : PackageProfileInstallResult
-
-    /** 依赖的 profile 尚未安装，按依赖链先装它。 */
+    /** 依赖的前置工具集尚未安装，按依赖链先装它。 */
     data class DependencyMissing(val profileId: String) : PackageProfileInstallResult
     data object Installed : PackageProfileInstallResult
 
@@ -172,12 +170,8 @@ internal data class LinuxPackageProfile(
     val markerName: String,
     val revision: Int,
     val specs: Map<LinuxDistribution, LinuxPackageSpec>,
-    /** 安装前必须就绪的前置 profile；界面按此顺序先装前置。 */
-    val dependsOn: List<LinuxPackageProfile> = emptyList(),
-    /** 装包与自检各占一段超时；闭包大的档位需要比默认更长的窗口。 */
-    val timeoutSeconds: Long = DEFAULT_PACKAGE_PROFILE_TIMEOUT_SECONDS,
-    /** 有规格的发行版才可安装；交叉编译器只有 Debian 侧的 arm64 包，Alpine 侧无对应规格。 */
-    val supportedDistributions: Set<LinuxDistribution> = specs.keys,
+    /** 安装前必须就绪的前置工具集。 */
+    val dependsOn: LinuxPackageProfile? = null,
 ) {
     fun spec(distribution: LinuxDistribution): LinuxPackageSpec = requireNotNull(specs[distribution])
 
@@ -582,7 +576,67 @@ internal fun linuxPackageProfileReady(rootfs: File, profile: LinuxPackageProfile
     }
 }
 
-/** 为当前选中的发行版按需安装单个工具 profile；成功后只写对应完成标记。 */
+/**
+ * 仅安装尚未就绪的系统包；若确需联网安装，先原子刷新环境内的 eta-apk / eta-apt 脚本，
+ * 让既有 rootfs 也能直接获得最新的镜像与超时修复，避免重复拉取或无超时挂死。
+ */
+internal fun linuxEnsurePackagesCommand(
+    distribution: LinuxDistribution,
+    packages: List<String>,
+    requiredExecutables: List<String> = emptyList(),
+): String {
+    require(packages.isNotEmpty())
+    val quotedPackages = packages.joinToString(" ", transform = ::shellQuote)
+    val checkInstalled = when (distribution) {
+        LinuxDistribution.ALPINE -> "apk info -e \"\$eta_pkg\" >/dev/null 2>&1"
+        LinuxDistribution.DEBIAN ->
+            "dpkg-query -W -f='\${Status}' \"\$eta_pkg\" 2>/dev/null | grep -qx 'install ok installed'"
+    }
+    val helperPath = when (distribution) {
+        LinuxDistribution.ALPINE -> "/usr/local/bin/eta-apk"
+        LinuxDistribution.DEBIAN -> "/usr/local/bin/eta-apt"
+    }
+    val helperContent = when (distribution) {
+        LinuxDistribution.ALPINE -> AlpineEnvironmentInstaller.apkMirrorScript()
+        LinuxDistribution.DEBIAN -> DebianEnvironmentInstaller.aptMirrorScript()
+    }
+    return buildString {
+        appendLine("set -e")
+        appendLine("eta_missing=\"\"")
+        appendLine("for eta_pkg in $quotedPackages; do")
+        appendLine("  if ! $checkInstalled; then")
+        appendLine("    eta_missing=\"\$eta_missing \$eta_pkg\"")
+        appendLine("  fi")
+        appendLine("done")
+        if (requiredExecutables.isNotEmpty()) {
+            val quotedExecs = requiredExecutables.joinToString(" ", transform = ::shellQuote)
+            appendLine("if [ -z \"\$eta_missing\" ]; then")
+            appendLine("  for eta_bin in $quotedExecs; do")
+            appendLine("    if [ ! -x \"\$eta_bin\" ]; then")
+            appendLine("      eta_missing=${shellQuote(packages.joinToString(" "))}")
+            appendLine("      break")
+            appendLine("    fi")
+            appendLine("  done")
+            appendLine("fi")
+        }
+        appendLine("if [ -z \"\$eta_missing\" ]; then exit 0; fi")
+        appendLine("mkdir -p /usr/local/bin")
+        if (distribution == LinuxDistribution.DEBIAN) {
+            appendLine("mkdir -p /etc/apt/apt.conf.d")
+            appendLine("cat > /etc/apt/apt.conf.d/99eta-network <<'ETA_APT_NET_EOF'")
+            appendLine(DebianEnvironmentInstaller.APT_NETWORK_CONFIG)
+            appendLine("ETA_APT_NET_EOF")
+        }
+        appendLine("cat > $helperPath.eta.tmp <<'ETA_PKG_HELPER_EOF'")
+        appendLine(helperContent.trimEnd())
+        appendLine("ETA_PKG_HELPER_EOF")
+        appendLine("chmod 0755 $helperPath.eta.tmp")
+        appendLine("mv $helperPath.eta.tmp $helperPath")
+        append("exec $helperPath install \$eta_missing")
+    }
+}
+
+/** 为当前选中的发行版按需安装单个可选工具集；成功后只写对应完成标记。 */
 internal class LinuxPackageProfileInstaller(
     private val context: Context,
     private val distribution: LinuxDistribution,
@@ -657,37 +711,23 @@ internal class LinuxPackageProfileInstaller(
             }
         }
 
-        val helperPath = when (distribution) {
-            LinuxDistribution.ALPINE -> "/usr/local/bin/eta-apk"
-            LinuxDistribution.DEBIAN -> "/usr/local/bin/eta-apt"
-        }
+        onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.INSTALLING))
         if (spec.packages.isNotEmpty()) {
-            val helperRefreshed = refreshPackageHelper(helperPath)
-            for (segment in packageInstallSegments(helperRefreshed, helperPath, spec.packages, profile.timeoutSeconds)) {
-                onProgress(PackageProfileInstallProgress(segment.stage))
-                val startedAt = System.nanoTime()
-                val result = InstallerShellRunner.run(
-                    command = segment.command,
-                    timeoutSeconds = segment.timeoutSeconds,
-                    environment = distribution.terminalEnvironment,
-                    linuxRootfsPath = rootfs.absolutePath,
-                )
-                val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
-                if (result.exitCode != 0) {
-                    val failure = failureDetail(
-                        step = segment.step,
-                        exitCode = result.exitCode,
-                        windowSeconds = segment.timeoutSeconds,
-                        elapsedMs = elapsedMs,
-                        outputChars = result.output.length,
-                    )
-                    logFailure(failure)
-                    return@withContext PackageProfileInstallResult.Failed(segment.stage, failure)
-                }
+            val installResult = InstallerShellRunner.run(
+                command = linuxEnsurePackagesCommand(distribution, spec.packages),
+                timeoutSeconds = INSTALL_TIMEOUT_SECONDS,
+                environment = distribution.terminalEnvironment,
+                linuxRootfsPath = rootfs.absolutePath,
+            )
+            if (installResult.exitCode != 0) {
+                val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(installResult.exitCode, installResult.output)
                 AndroidAgentLogger.info(
-                    "Package profile action=install_step distribution=${distribution.wireName} " +
-                        "profile=${profile.id} step=${segment.step} outcome=succeeded exitCode=0 " +
-                        "windowSeconds=${segment.timeoutSeconds} elapsedMs=$elapsedMs",
+                    "Package profile action=install_packages distribution=${distribution.wireName} profile=${profile.id} " +
+                        "outcome=failed exitCode=${installResult.exitCode} outputChars=${installResult.output.length}" +
+                        (launchFailure?.let { " failure=$it" }.orEmpty()),
+                )
+                return@withContext PackageProfileInstallResult.Failed(
+                    PackageProfileInstallStage.INSTALLING,
                 )
             }
         }
@@ -709,25 +749,12 @@ internal class LinuxPackageProfileInstaller(
             environment = distribution.terminalEnvironment,
             linuxRootfsPath = rootfs.absolutePath,
         )
-        val activateElapsedMs = (System.nanoTime() - activateStartedAt) / 1_000_000L
-        if (result.exitCode != 0) {
-            val failure = failureDetail(
-                step = "activate",
-                exitCode = result.exitCode,
-                windowSeconds = profile.timeoutSeconds,
-                elapsedMs = activateElapsedMs,
-                outputChars = result.output.length,
-            )
-            logFailure(failure)
-            return@withContext PackageProfileInstallResult.Failed(
-                PackageProfileInstallStage.INSTALLING,
-                failure,
-            )
-        }
+        val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
             "Package profile action=activate distribution=${distribution.wireName} profile=${profile.id} " +
-                "outcome=succeeded exitCode=${result.exitCode} outputChars=${result.output.length} " +
-                "windowSeconds=${profile.timeoutSeconds} elapsedMs=$activateElapsedMs",
+                "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
+                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
+                (launchFailure?.let { " failure=$it" }.orEmpty()),
         )
 
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.COMPLETE))

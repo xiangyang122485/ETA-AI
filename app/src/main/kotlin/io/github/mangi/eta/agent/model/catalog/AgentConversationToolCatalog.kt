@@ -2,19 +2,21 @@ package io.github.mangi.eta.agent.model.catalog
 
 import org.json.JSONObject
 
-/** 只声明当前会话的历史检索，不允许模型指定其他会话身份。 */
+/** 声明会话历史检索工具：默认读取当前会话，传入 `conversation_id` 时可跨会话分页或按关键词检索历史原文。 */
 internal object AgentConversationToolCatalog {
     const val READ_HISTORY = "conversation_history"
 
     fun schema(): JSONObject = AgentToolSchema.function(
         name = READ_HISTORY,
-        description = "Search or page through this conversation's full redacted history, including early messages collapsed by context compaction. " +
-            "With query, search by keyword and return matched excerpts plus message_index, offset and total_chars; " +
-            "without query, expand a message's original text by message_index and offset, or read sequentially. " +
-            "Continue along next_message_index and next_offset; a continued read stays on the same snapshot of the history, " +
-            "while starting over refreshes it. Never mistake one page for the whole history. " +
-            "Raw sensitive-tool text and transient images are not kept in the persistent history.",
+        description = "Search or read full persisted conversation history, including messages folded by context compaction. Omit conversation_id for the current conversation, or pass a past conversation ID to inspect it. Pass query to search snippets with message_index, offset, and total_chars; omit query to paginate from message_index and offset using next_message_index and next_offset. Do not mistake a page slice for full history; transient images and thinking signatures are not persisted.",
         parameters = JSONObject().put("type", "object").put("properties", JSONObject()
+            .put(
+                "conversation_id",
+                JSONObject()
+                    .put("type", "string")
+                    .put("maxLength", 128)
+                    .put("description", "Optional target conversation ID; omit for the current conversation."),
+            )
             .put("query", JSONObject().put("type", "string").put("maxLength", 500))
             .put("message_index", JSONObject().put("type", "integer").put("minimum", 0))
             .put("offset", JSONObject().put("type", "integer").put("minimum", 0))

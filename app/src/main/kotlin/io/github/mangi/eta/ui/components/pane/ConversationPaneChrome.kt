@@ -83,13 +83,16 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.SearchCleanup
-import top.yukonga.miuix.kmp.icon.glass.Close
-import top.yukonga.miuix.kmp.icon.glass.Contacts
-import top.yukonga.miuix.kmp.icon.glass.NewMessage
-import top.yukonga.miuix.kmp.icon.glass.Search
-import top.yukonga.miuix.kmp.icon.glass.SecurityStatus
-import top.yukonga.miuix.kmp.icon.glass.SettingsFill
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.MoveFile
+import top.yukonga.miuix.kmp.icon.symbol.NewMessage
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
+import top.yukonga.miuix.kmp.icon.symbol.SecurityCheck
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
@@ -269,11 +272,9 @@ private fun PaneNewChatButton(
         ),
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.NewMessage,
-            contentDescription = newChatText,
-            modifier = Modifier
-                .size(28.dp)
-                .glassPopupAnchorContent(anchor),
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+            contentDescription = cancelLabel,
+            modifier = Modifier.size(22.dp),
             tint = colors.onSurface,
         )
     }
@@ -509,7 +510,7 @@ internal fun ConversationPaneBottomDock(
                                     size = ConversationPanelMetrics.DockButtonSize,
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Glass.Close,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                                         contentDescription = cancelText,
                                         modifier = Modifier.size(24.dp),
                                         tint = colors.onSurface,
@@ -619,7 +620,7 @@ private fun PaneDockActionButtons(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         PaneDockCircleButton(
-            icon = MiuixIcons.Glass.SecurityStatus,
+            icon = MiuixIcons.Symbol.SecurityCheck,
             contentDescription = permissionsDesc,
             showBadge = hasPermissionAttention,
             enabled = enabled,

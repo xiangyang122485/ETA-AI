@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
+import io.github.mangi.eta.agent.browser.BrowserViewportMode
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -62,6 +63,14 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.Lock
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.NextForward
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -77,6 +86,7 @@ internal fun BrowserAddressBar(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onRefreshOrStop: () -> Unit,
+    onToggleViewportMode: () -> Unit,
     onOpenExternal: () -> Unit,
     onOpenDevtools: () -> Unit,
     onNewTab: () -> Unit,
@@ -175,8 +185,15 @@ internal fun BrowserAddressBar(
         BrowserOverflowMenu(
             items = listOf(
                 DropdownItem(
-                    text = stringResource(R.string.browser_new_tab),
-                    onClick = onNewTab,
+                    text = stringResource(
+                        if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
+                            R.string.browser_stage_mobile_mode
+                        } else {
+                            R.string.browser_stage_desktop_mode
+                        },
+                    ),
+                    enabled = !actionPending,
+                    onClick = onToggleViewportMode,
                 ),
                 DropdownItem(
                     text = stringResource(R.string.browser_open_external),
@@ -223,7 +240,9 @@ private fun BrowserRefreshButton(
             label = "browser_refresh_icon",
         ) { isLoading ->
             Icon(
-                imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                painter = rememberSymbolPainter(
+                    if (isLoading) MiuixIcons.Symbol.Close else MiuixIcons.Symbol.Refresh,
+                ),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = tint,

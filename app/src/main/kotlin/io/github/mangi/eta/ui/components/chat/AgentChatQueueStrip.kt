@@ -47,12 +47,11 @@ import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassPopupItem
-import top.yukonga.miuix.kmp.glass.GlassPopupSizing
-import top.yukonga.miuix.kmp.glass.GlassTransformPopup
-import top.yukonga.miuix.kmp.glass.glassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
-import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Rocket
+import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -375,6 +374,18 @@ private fun QueueItemActions(
                     }
                 }
             }
+        }
+        IconButton(
+            onClick = onRemove,
+            minWidth = QueueActionSize,
+            minHeight = QueueActionSize,
+        ) {
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+                contentDescription = stringResource(R.string.chat_queue_remove),
+                modifier = Modifier.size(14.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            )
         }
     }
 }

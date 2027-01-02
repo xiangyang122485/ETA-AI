@@ -15,7 +15,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 
 class GeminiToolSchemaTest {
     @Test
-    fun nativeRequestProjectsWebCatalogWithoutChangingItsExclusiveArgumentContract() {
+    fun nativeRequestProjectsExclusiveUnionToolWithoutChangingItsArgumentContract() {
         val catalog = JSONArray().also { array ->
             AgentWebToolCatalog.appendTo(array)
             array.put(
@@ -52,7 +52,7 @@ class GeminiToolSchemaTest {
             JSONArray().put(AgentConversationCodec.userTextMessage("测试")), catalog,
         )
         val fetchProjected = request.getJSONArray("tools").getJSONObject(1).getJSONObject("parameters")
-        assertFalse("flat fetch_url 不应被伪装成 oneOf 合同", fetchProjected.has("oneOf"))
+        assertFalse(fetchProjected.has("oneOf"))
         val projected = request.getJSONArray("tools").getJSONObject(2).getJSONObject("parameters")
         assertEquals(original, catalog.toString())
         assertFalse(projected.getBoolean("additionalProperties"))

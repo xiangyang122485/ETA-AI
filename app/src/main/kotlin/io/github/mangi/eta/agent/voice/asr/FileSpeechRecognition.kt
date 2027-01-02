@@ -13,7 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONArray
@@ -176,8 +175,8 @@ private suspend fun awaitQwenFileTranscript(base: String, key: String, task: Str
             "PENDING", "RUNNING" -> Unit
             "SUCCEEDED" -> {
                 val url = qwenFileTranscriptionUrl(
-                    result.getJSONObject("result").getString("transcription_url"),
-                    base,
+                    rawUrl = result.getJSONObject("result").getString("transcription_url"),
+                    baseUrl = base,
                 )
                 // 下载签名结果链接时不附带百炼认证，避免凭据随跨域请求外传。
                 val transcription = SpeechHttp.json(Request.Builder().url(url).build())

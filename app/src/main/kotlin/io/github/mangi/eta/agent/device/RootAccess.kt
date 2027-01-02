@@ -73,36 +73,12 @@ internal object RootAccess {
     fun request(context: Context): Job = startProbe(context, explicit = true)
 
     /**
-     * 回到前台时用：只要存在根迹象就真正复探一次。
-     *
-     * 之前这里把"明确拒绝"永久挡在外面，而 KernelSU/APatch 的授权是在管理器里后补的，
-     * 用户授完权回到 App 永远看不到变化。现在拒绝态也会复探，只是间隔拉长：这些管理器对
-     * 已有决定是静默返回，不会因此反复弹框。
+     * 统一构造进入全局 mount namespace 的 su 参数序列（`-mm` 必须置于 `-c` 之前）。
+     * 现代 Root 实现直接切入 PID 1 挂载命名空间以消除应用数据隔离遮蔽；传统 POSIX su 下退化为幂等的 `-m` 组合。
      */
-    fun refreshOnForeground(context: Context) {
-        val prefs = preferences ?: context.applicationContext
-            .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            .also { preferences = it }
-        val current = mutableState.value
-        if (current.isChecking) return
-        val wasGranted = prefs.getBoolean(LAST_GRANTED, false)
-        val now = SystemClock.elapsedRealtime()
-        val cooldown = if (current.status == RootAccessStatus.DENIED) {
-            DENIED_FOREGROUND_COOLDOWN_MS
-        } else {
-            FOREGROUND_COOLDOWN_MS
-        }
-        if (!shouldProbeOnForeground(
-                status = current.status,
-                rootSignal = current.suPresent || rootManagerPresent,
-                wasGranted = wasGranted,
-                elapsedSinceLastProbeMs = now - lastForegroundProbeAtElapsedMs,
-                cooldownMs = cooldown,
-            )
-        ) return
-        lastForegroundProbeAtElapsedMs = now
-        request(context)
-    }
+    fun command(script: String): List<String> = listOf("su", "-mm", "-c", script)
+
+    fun processBuilder(script: String): ProcessBuilder = ProcessBuilder(command(script))
 
     /**
      * 工具或 Runtime 启动阶段等待探测完成；若此前已授过权（last_granted=true）但本次探测处于临时失败态
@@ -164,7 +140,11 @@ internal object RootAccess {
                     return@launch
                 }
                 val result = runInterruptible {
-                    BoundedRootCommandExecutor(AndroidAgentLogger, rootAvailable = { true }).use {
+                    BoundedRootCommandExecutor(
+                        logger = AndroidAgentLogger,
+                        rootAvailable = { true },
+                        onRootDenied = {},
+                    ).use {
                         it.execute("id -u", timeoutMillis = 30_000L, maxOutputBytes = 256)
                     }
                 }
@@ -282,6 +262,7 @@ internal fun classifyRootProbeOutcome(
         result.errorCode == "ROOT_UNAVAILABLE" -> RootAccessStatus.UNAVAILABLE
         result.timedOut -> RootAccessStatus.TIMED_OUT
         result.errorCode == "ROOT_INPUT_FAILED" || result.errorCode == "ROOT_OUTPUT_FAILED" -> RootAccessStatus.UNAVAILABLE
+        result.rootGranted -> RootAccessStatus.UNAVAILABLE
         else -> RootAccessStatus.DENIED
     }
     // 临时不可用或超时不擦除历史授权，仅在确认被拒绝时清除 last_granted。

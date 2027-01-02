@@ -71,7 +71,6 @@ internal object AgentToolCatalog {
                 allowList = deviceDirectTools,
                 allowExecute = deviceSensitiveActionTools,
             )
-            AgentMainScreenReturnToolCatalog.appendTo(tools)
             AgentGestureToolCatalog.appendTo(tools)
             AgentGuiModeToolCatalog.appendTo(tools)
             AgentTextSystemToolCatalog.appendTo(tools)
@@ -103,10 +102,10 @@ internal object AgentToolCatalog {
                 githubDiscovery = skillGitHubDiscovery,
                 githubInstall = skillGitHubInstall,
             )
-            if (memoryTools) AgentMemoryToolCatalog.appendTo(tools, writable = memoryWritable)
-            if (knowledgeTools) AgentKnowledgeToolCatalog.appendTo(tools, writable = knowledgeWritable)
-            if (cloudDriveTools) AgentCloudDriveToolCatalog.appendTo(tools)
-            if (evolutionTools) AgentEvolutionToolCatalog.appendTo(tools)
+            if (memoryTools) {
+                AgentMemoryToolCatalog.appendTo(tools, writable = memoryWritable)
+                AgentMindToolCatalog.appendTo(tools, writable = memoryWritable)
+            }
             if (terminalTools) {
                 AgentFileVisionToolCatalog.appendTo(tools)
                 AgentTerminalToolCatalog.appendTo(tools)

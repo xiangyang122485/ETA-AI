@@ -11,32 +11,47 @@ internal object McpProtocolMode {
 internal object McpAuthorizationType {
     const val NONE = "none"
     const val BEARER = "bearer"
-    /** 自定义请求头（如腾讯文档的原始 Authorization、飞书的 X-Lark-MCP-*）。 */
-    const val CUSTOM_HEADERS = "headers"
-    /** 浏览器授权换到的可刷新令牌；与静态 Bearer 分开，过期时要先刷新再连。 */
-    const val OAUTH2 = "oauth2"
-    /** 密钥拼在 URL 查询参数里（如 `?key=`）；库里只存参数名，值进 Keystore。 */
-    const val URL_KEY = "url_key"
+    const val OAUTH = "oauth"
 }
 
-internal object McpTransportKind {
-    const val HTTP = "http"
-    const val SSE = "sse"
-    const val STDIO = "stdio"
-    /** 由 App 进程内实现的内置服务器（目前是 Outlook / Microsoft Graph）；url 仅作标识与显示。 */
-    const val BUILTIN = "builtin"
-}
+/** 单个 MCP 服务器的 OAuth 2.1 加密凭据快照；仅保存于 Android Keystore 密文存储中。 */
+@Serializable
+internal data class McpOAuthCredential(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresAt: Long? = null,
+    val scope: String = "",
+    val clientId: String = "",
+    val clientSecret: String = "",
+    val tokenEndpointAuthMethod: String = "none",
+    val issuer: String = "",
+    val authorizationEndpoint: String = "",
+    val tokenEndpoint: String = "",
+    val revocationEndpoint: String? = null,
+    val resource: String = "",
+    val customClientId: String = "",
+    val customClientSecret: String = "",
+    val customScope: String = "",
+    val needsReauthorization: Boolean = false,
+) {
+    val isAuthorized: Boolean
+        get() = !needsReauthorization && accessToken.isNotBlank()
 
-/**
- * stdio 子进程在哪一类运行环境里启动。
- *
- * 安卓原生是默认档，也是主档：子进程直接由 App 自己的 UID 起，不依赖任何附加环境。
- * `linux` 是后加的附加环境（免 Root Linux），只在用户显式选中时才用。
- * 运行环境 ID 由插件内核的 execution-environment registry 解析；这里仅保留兼容旧设置的默认值。
- */
-internal object McpProcessHost {
-    const val NATIVE = "native"
-    const val LINUX = "linux"
+    fun isExpiredOrExpiring(nowMillis: Long, marginMillis: Long = 60_000L): Boolean {
+        val expiry = expiresAt ?: return false
+        return expiry <= nowMillis + marginMillis
+    }
+
+    fun withoutTokens(needsReauth: Boolean = true): McpOAuthCredential = copy(
+        accessToken = "",
+        refreshToken = "",
+        expiresAt = null,
+        needsReauthorization = needsReauth,
+    )
+
+    override fun toString(): String =
+        "McpOAuthCredential(authorized=$isAuthorized, hasRefresh=${refreshToken.isNotBlank()}, " +
+            "needsReauthorization=$needsReauthorization)"
 }
 
 internal enum class McpDiscoveryTruncation(val wireValue: String) {

@@ -58,27 +58,8 @@ internal object SessionStatusProtocol {
     data class Status(val exitCode: Int, val cwd: String?)
 }
 
-/** 常驻会话每条流留住的字节上限；agent 侧与用户侧共用一个数，别各写一份。 */
-internal const val SESSION_STREAM_MAX_BYTES = 1024 * 1024
-
-/**
- * 用户终端面板那条流的页尾窗口。
- *
- * 状态行只要 4 KiB 就够判命令结束，但页首被上限削掉之后，面板看得见的那段就停在上限处；
- * 这一窗口是命令结束时补出末尾的唯一来源，所以按可读的末尾一截来给，不按状态行给。
- */
-internal const val SESSION_PANEL_TAIL_BYTES = 64 * 1024
-
-/**
- * 有界输出收集器：读取线程持续排空管道，超过上限后丢弃后续内容并标记截断。
- *
- * [tailCapacityBytes] > 0 时另外留住**最后**这么多字节（[tailText]）。常驻会话按末尾的状态行
- * 判命令结束，只留页首的话，一条输出超过上限的命令会把状态行一起挤掉，宿主侧只能一直等到超时
- * 或被无限期挂住；页尾窗口让"输出很长"和"命令结束了"这两件事各自成立。
- */
-internal class ByteArrayOutputCollector(
-    private val tailCapacityBytes: Int = 0,
-) {
+/** 有界输出收集器：读取线程持续排空管道；默认留头截尾，keepTail=true 时滚动保留末尾字节。 */
+internal class ByteArrayOutputCollector {
     private val output = ByteArrayOutputStream()
     private val tail = ByteArray(tailCapacityBytes.coerceAtLeast(0))
     private var tailLength = 0
@@ -93,7 +74,6 @@ internal class ByteArrayOutputCollector(
                 if (read < 0) break
                 synchronized(this) {
                     totalBytesRead += read.toLong()
-                    appendTail(buffer, read)
                     if (!keepTail) {
                         val allowed = (maxBytes - output.size()).coerceAtLeast(0)
                         if (allowed > 0) {
@@ -110,11 +90,21 @@ internal class ByteArrayOutputCollector(
                         truncated = true
                     } else {
                         output.write(buffer, 0, read)
+                        // 超过 2 倍预算时压缩回最近 maxBytes，避免大输出长期占内存。
                         if (output.size() > maxBytes) {
                             truncated = true
                             val limit = if (maxBytes <= Int.MAX_VALUE / 2) maxBytes * 2 else Int.MAX_VALUE
-                            if (output.size() >= limit) compactTailLocked(maxBytes)
+                            if (output.size() >= limit) {
+                                compactTailLocked(maxBytes)
+                            }
                         }
+                    }
+                }
+            }
+            if (keepTail && maxBytes > 0) {
+                synchronized(this) {
+                    if (output.size() > maxBytes) {
+                        compactTailLocked(maxBytes)
                     }
                 }
             }
@@ -141,27 +131,12 @@ internal class ByteArrayOutputCollector(
     fun text(): String {
         val raw = bytes()
         if (!isTruncated() || raw.isEmpty()) return raw.decodeToString()
+        // 尾部滚动截断可能落在 UTF-8 多字节字符中间，跳过开头的续字节（10xxxxxx）。
         var start = 0
-        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) start++
+        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) {
+            start++
+        }
         return raw.decodeToString(startIndex = start)
-    }
-
-    /** 最近读到的这段，可能与 [text] 的末尾重叠，也可能整段都在被丢弃的中段之后。 */
-    fun tailText(): String = synchronized(this) { tail.copyOfRange(0, tailLength).decodeToString() }
-
-    /** 页首窗口实际留住的字节数。 */
-    fun headBytes(): Int = synchronized(this) { output.size() }
-
-    /**
-     * 页尾窗口里绝对位置不低于 [fromByte] 的那段：前面的字节已经由 [text] 给过消费方，
-     * 从这里起才是消费方没见过的内容。
-     */
-    fun tailTextSince(fromByte: Long): String = synchronized(this) {
-        val windowStart = totalBytesRead - tailLength
-        var cursor = (fromByte - windowStart).coerceIn(0L, tailLength.toLong()).toInt()
-        // 切点落在多字节字符中间时，那半个字符已在页首窗口的末尾出现过，续字节不能再算一次。
-        while (cursor < tailLength && (tail[cursor].toInt() and 0xC0) == 0x80) cursor++
-        tail.copyOfRange(cursor, tailLength).decodeToString()
     }
 
     fun totalBytesRead(): Long = synchronized(this) { totalBytesRead }

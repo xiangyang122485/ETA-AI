@@ -193,7 +193,7 @@ internal object ProviderRepository {
             }
             val appliedRevision = SettingsDataStore.officialModelCatalogRevision()
             if (appliedRevision < OfficialModelCatalog.CURRENT_REVISION) {
-                if (appliedRevision < 2) {
+                if (appliedRevision < 9) {
                     current.filter { ProviderSourceRegistry.resolve(it) == ProviderSourceTypes.OPENAI }
                         .forEach { refreshOpenAiPresets(it, appliedRevision) }
                 }
@@ -211,9 +211,53 @@ internal object ProviderRepository {
                         refreshLegacyCatalogReasoningCapabilities(provider)
                     }
                 }
-                if (appliedRevision < 3) {
+                if (appliedRevision < 9) {
                     current.filter { ProviderSourceRegistry.resolve(it) == ProviderSourceTypes.OPENAI }.forEach { provider ->
                         fillOpenAiContextWindows(requireNotNull(providerById(provider.id)))
+                    }
+                    // 清理已从精简官方预设中淘汰的 CATALOG 型号（保留用户手动与远端拉取的模型），并同步最新展示名。
+                    current.filter {
+                        it.isBuiltIn &&
+                            it.authMode == ProviderAuthModes.API_KEY &&
+                            BuiltinProviders.providerById(it.id) != null &&
+                            ProviderSourceRegistry.resolve(it) != ProviderSourceTypes.OPENAI
+                    }.forEach { seed ->
+                        val latest = providerById(seed.id) ?: return@forEach
+                        val currentPresets = OfficialModelCatalog.modelsForProvider(latest)
+                        val currentPresetsById = currentPresets.associateBy { it.modelId.normalizedModelId() }
+                        val presetOrderById = currentPresets.mapIndexed { index, preset ->
+                            preset.modelId.normalizedModelId() to index
+                        }.toMap()
+                        val kept = latest.models.mapNotNull { model ->
+                            if (model.source != ModelSource.CATALOG) {
+                                model
+                            } else {
+                                val preset = currentPresetsById[model.modelId.normalizedModelId()] ?: return@mapNotNull null
+                                if (
+                                    model.modelId.normalizedModelId() == "hy4-flash" &&
+                                    model.displayName == "Hunyuan 4 Flash"
+                                ) {
+                                    model.copy(displayName = preset.displayName)
+                                } else {
+                                    model
+                                }
+                            }
+                        }
+                        val orderedCatalog = kept
+                            .filter { it.source == ModelSource.CATALOG }
+                            .sortedBy { presetOrderById[it.modelId.normalizedModelId()] ?: Int.MAX_VALUE }
+                            .iterator()
+                        // 仅在原 CATALOG 槽位内按官方预设序重排，不改动用户 MANUAL / REMOTE 模型的位置与序号。
+                        val updated = kept.mapIndexed { index, model ->
+                            if (model.source == ModelSource.CATALOG) {
+                                orderedCatalog.next().copy(sortOrder = index)
+                            } else {
+                                model.copy(sortOrder = index)
+                            }
+                        }
+                        if (updated != latest.models) {
+                            replaceModels(latest.id, updated)
+                        }
                     }
                 }
                 if (appliedRevision < 7) {

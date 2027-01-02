@@ -44,12 +44,15 @@ class AgentToolRequirementsTest {
     }
 
     @Test
-    fun projectionWithoutPrivilegedChannelDropsPrivilegedToolsAndNarrowsMixedSchemas() {
-        val original = catalog(privileged = true)
-        val projected = AgentToolRequirements.project(original, privilegedAvailable = false)
-        assertTrue(ToolAccessMap.privilegedReady.isNotEmpty())
-        assertTrue(ToolAccessMap.privilegedReady.none { it in projected.names() })
-        assertTrue(setOf("terminal", "terminal_job", "terminal_daemon", "read_file", "read_image", "read_media_frames", "observe_screen", "browser_use").all {
+    fun rootlessProjectionRemovesPrivilegedToolsAndNarrowsMixedSchemasWithoutMutatingSource() {
+        val original = catalog(root = true)
+        val projected = AgentToolRequirements.project(original, rootAvailable = false)
+        val required = AgentToolRequirements.toolNames.filter {
+            AgentToolRequirements.rootRequirement(it) == RootRequirement.REQUIRED
+        }
+        assertTrue(required.isNotEmpty())
+        assertTrue(required.none { it in projected.names() })
+        assertTrue(setOf("terminal", "terminal_job", "terminal_daemon", "read_file", "read_image", "show_image", "observe_screen", "browser_use").all {
             it in projected.names()
         })
         assertEquals("[\"user\"]", projected.properties("terminal").getJSONObject("identity").getJSONArray("enum").toString())
@@ -57,9 +60,7 @@ class AgentToolRequirementsTest {
         assertFalse(projected.properties("press_key").getJSONObject("button").getJSONArray("enum").toString().contains("PASTE"))
         assertFalse(projected.toString().contains("/data/local/tmp/eta"))
         assertFalse(projected.properties("read_image").getJSONObject("path").toString().contains("Root"))
-        // 抽帧与读图同一条落地路由：没有特权通道时，说明里不许留着"由 adb 读取"这种承诺。
-        assertFalse(projected.properties("read_media_frames").getJSONObject("path").toString().contains("adb"))
-        assertFalse(projected.properties("read_media_frames").getJSONObject("path").toString().contains("Root"))
+        assertFalse(projected.properties("show_image").getJSONObject("path").toString().contains("Root"))
     }
 
     @Test
@@ -145,29 +146,24 @@ class AgentToolRequirementsTest {
     }
 
     @Test
-    fun rootIdentityFollowsTheActualRootGrant() {
-        assertEquals(
-            setOf(ExecutionIdentity.USER, ExecutionIdentity.ADB),
-            AgentToolRequirements.availableIdentities(true, rootAvailable = false),
+    fun nonColorOsNarrowsPersonalSearchMatchEnumToNameOnly() {
+        val nonColorOsCatalog = AgentToolCatalog.build(
+            terminalTools = true, browserTools = true, deviceDirectTools = true,
+            deviceSensitiveReadTools = true, deviceSensitiveActionTools = true,
+            skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true,
+            capabilities = AgentToolCapabilities(rootAvailable = true, colorOs = false),
         )
-        assertEquals(
-            setOf(ExecutionIdentity.USER),
-            AgentToolRequirements.availableIdentities(false, rootAvailable = false),
-        )
-        assertEquals(
-            setOf(ExecutionIdentity.USER, ExecutionIdentity.ROOT, ExecutionIdentity.ADB),
-            AgentToolRequirements.availableIdentities(true, rootAvailable = true),
-        )
-        assertEquals(
-            setOf(ExecutionIdentity.USER, ExecutionIdentity.ROOT),
-            AgentToolRequirements.availableIdentities(false, rootAvailable = true),
-        )
-        // 有 root 时 identity=root 直接放行，走官方那条 su 链路。
-        assertNull(AgentToolRequirements.privilegedUnavailableCode(
-            "terminal", JSONObject().put("identity", "root"), privilegedAvailable = true, rootAvailable = true))
+        val matchEnum = nonColorOsCatalog.properties("personal_search")
+            .getJSONObject("match")
+            .getJSONArray("enum")
+        assertEquals(listOf("name"), (0 until matchEnum.length()).map { matchEnum.getString(it) })
+        val colorOsMatchEnum = catalog(root = true).properties("personal_search")
+            .getJSONObject("match")
+            .getJSONArray("enum")
+        assertEquals(listOf("name", "content"), (0 until colorOsMatchEnum.length()).map { colorOsMatchEnum.getString(it) })
     }
 
-    private fun catalog(privileged: Boolean) = AgentToolCatalog.build(
+    private fun catalog(root: Boolean) = AgentToolCatalog.build(
         terminalTools = true, browserTools = true, deviceDirectTools = true,
         deviceSensitiveReadTools = true, deviceSensitiveActionTools = true,
         skillGitHubDiscovery = true, skillGitHubInstall = true, memoryTools = true,

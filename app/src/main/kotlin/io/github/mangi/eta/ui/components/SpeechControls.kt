@@ -114,6 +114,10 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Mic
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -508,11 +512,13 @@ internal fun SpeechDictationButton(
             label = "mic_glyph_transition",
         ) { targetGlyph ->
             Icon(
-                imageVector = when (targetGlyph) {
-                    MicGlyphState.HOLD_CANCEL -> Icons.Rounded.Close
-                    MicGlyphState.TAP_FINISH -> Icons.Rounded.Check
-                    MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> Icons.Rounded.Mic
-                },
+                painter = rememberSymbolPainter(
+                    when (targetGlyph) {
+                        MicGlyphState.HOLD_CANCEL -> MiuixIcons.Symbol.Close
+                        MicGlyphState.TAP_FINISH -> MiuixIcons.Symbol.Ok
+                        MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> MiuixIcons.Symbol.Mic
+                    },
+                ),
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = iconTint,
@@ -660,7 +666,7 @@ internal fun SpeechInputFeedback(
             } else if (isHold && state.phase == EtaSpeechPhase.RECOGNIZING) {
                 IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -676,7 +682,7 @@ internal fun SpeechInputFeedback(
                 }
                 IconButton(onClick = controller::cancel, minWidth = 48.dp, minHeight = 48.dp) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,

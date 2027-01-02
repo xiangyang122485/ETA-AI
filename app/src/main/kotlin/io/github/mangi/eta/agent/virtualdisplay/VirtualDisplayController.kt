@@ -441,84 +441,7 @@ internal object VirtualDisplayController {
         }
     }
 
-    /**
-     * 让 adb 虚拟屏接管快照流：屏号/尺寸来自设备侧账本，画面随后由 [publishExternalFrame] 喂。
-     *
-     * 只在没有进程内会话时接管。接管之后官方胶囊微缩镜、画廊画布、涟漪坐标换算都照常复用；
-     * 唯一区别是帧不是本类解码出来的，而是外部抓帧/推流。
-     */
-    fun publishExternalDisplay(
-        displayId: Int,
-        width: Int,
-        height: Int,
-        identity: VirtualDisplayIdentity?,
-    ) {
-        if (displayId <= 0 || width <= 0 || height <= 0 || identity == null) return
-        synchronized(lock) {
-            if (sessionState.active != null) return
-            externalDisplayId = displayId
-            val current = mutableSnapshots.value
-            if (current.active && current.displayId == displayId && current.identity == identity) {
-                if (current.width != width || current.height != height) {
-                    mutableSnapshots.value = current.copy(width = width, height = height)
-                }
-                return
-            }
-            externalIdentity = identity
-            externalAppName = ""
-            mutableSnapshots.value = VirtualDisplaySnapshot(
-                active = true,
-                displayId = displayId,
-                width = width,
-                height = height,
-                identity = identity,
-            )
-        }
-    }
-
-    /**
-     * 外部屏的一帧。已在快照里被画着的那张不回收——Compose 可能还压在渲染队列里；
-     * 交给 GC 处理比冒一次 "trying to use a recycled bitmap" 稳定。
-     */
-    fun publishExternalFrame(
-        bitmap: Bitmap,
-        appPackage: String,
-        appName: String = "",
-        identity: VirtualDisplayIdentity?,
-    ) {
-        synchronized(lock) {
-            val accepted = sessionState.active == null && externalDisplayId > 0 && identity != null &&
-                externalIdentity == identity &&
-                mutableSnapshots.value.let { it.active && it.identity == identity && it.displayId == externalDisplayId }
-            if (!accepted) {
-                if (!bitmap.isRecycled) bitmap.recycle()
-                return
-            }
-            if (appName.isNotBlank()) externalAppName = appName
-            val current = mutableSnapshots.value
-            mutableSnapshots.value = current.copy(
-                frame = bitmap.asImageBitmap(),
-                frameSequence = frameSequenceGenerator.incrementAndGet(),
-                packageName = appPackage.ifBlank { current.packageName },
-                appName = externalAppName.ifBlank { current.appName },
-            )
-        }
-    }
-
-    /** adb 屏收掉了/降载了：快照回到 Inactive，胶囊与画布跟着收。 */
-    fun clearExternalDisplay() {
-        synchronized(lock) {
-            if (externalDisplayId < 0) return
-            externalDisplayId = -1
-            externalIdentity = null
-            externalAppName = ""
-            if (sessionState.active == null) {
-                mutableSnapshots.value = VirtualDisplaySnapshot.Inactive
-            }
-        }
-    }
-
-    fun emitTapEffect(x: Int, y: Int, longPress: Boolean = false) {
+    fun emitTapEffect(x: Int, y: Int, longPress: Boolean = false, durationMs: Int = 600) {
         synchronized(lock) {
             val current = mutableSnapshots.value
             if (!current.active || current.width <= 0 || current.height <= 0) return
@@ -530,12 +453,20 @@ internal object VirtualDisplayController {
                 normalizedX = nx,
                 normalizedY = ny,
                 longPress = longPress,
+                durationMs = durationMs.coerceIn(180, 3_000),
             )
             mutableSnapshots.value = current.copy(touchEffect = effect)
         }
     }
 
-    fun emitSwipeEffect(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 420) {
+    fun emitSwipeEffect(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Int = 420,
+        isScrollAction: Boolean = false,
+    ) {
         synchronized(lock) {
             val current = mutableSnapshots.value
             if (!current.active || current.width <= 0 || current.height <= 0) return
@@ -546,7 +477,8 @@ internal object VirtualDisplayController {
                 startY = (y1.toFloat() / current.height).coerceIn(0f, 1f),
                 endX = (x2.toFloat() / current.width).coerceIn(0f, 1f),
                 endY = (y2.toFloat() / current.height).coerceIn(0f, 1f),
-                durationMs = durationMs.coerceIn(160, 1_500),
+                durationMs = durationMs.coerceIn(100, 2_000),
+                isScrollAction = isScrollAction,
             )
             mutableSnapshots.value = current.copy(touchEffect = effect)
         }

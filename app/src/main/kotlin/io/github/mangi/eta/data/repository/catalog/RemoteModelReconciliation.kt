@@ -61,18 +61,6 @@ internal fun reconcileRemoteModels(
                         contextWindowOverride = preservedUserWindow,
                         maxOutputTokens = remote.maxOutputTokens ?: stored.maxOutputTokens,
                         maxOutputTokensOverride = stored.maxOutputTokensOverride,
-                        inputModalities = remote.inputModalities.ifEmpty { stored.inputModalities },
-                        outputModalities = remote.outputModalities.ifEmpty { stored.outputModalities },
-                        attachment = remote.attachment ?: stored.attachment,
-                        toolCall = remote.toolCall ?: stored.toolCall,
-                        reasoning = remote.reasoning ?: stored.reasoning,
-                        reasoningCapabilities = when {
-                            remote.reasoning == false -> null
-                            remote.reasoningCapabilities != null -> remote.reasoningCapabilities
-                            else -> stored.reasoningCapabilities
-                        },
-                        structuredOutput = remote.structuredOutput ?: stored.structuredOutput,
-                        supportsTemperature = remote.supportsTemperature ?: stored.supportsTemperature,
                         reasoningField = remote.reasoningField ?: stored.reasoningField,
                         reasoningOverride = stored.reasoningOverride,
                         reasoningCapabilitiesOverride = stored.reasoningCapabilitiesOverride,

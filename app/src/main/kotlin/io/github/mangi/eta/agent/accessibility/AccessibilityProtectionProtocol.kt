@@ -17,9 +17,7 @@ internal object AccessibilityProtectionProtocol {
         "io.github.mangi.eta.action.SET_ACCESSIBILITY_PROTECTION"
     const val ACTION_RECOVER =
         "io.github.mangi.eta.action.RECOVER_ACCESSIBILITY_SERVICE"
-    // 权限名与 Provider authority 必须与本机的安装包名一致：debug 变体带 .dev 后缀，
-    // 若写成字面量会和官方发布包撞名导致安装失败。
-    val PERMISSION =
+    const val PERMISSION =
         "${BuildConfig.APPLICATION_ID}.permission.CONTROL_ACCESSIBILITY_PROTECTION"
     const val RECEIVER_PACKAGE = "android"
 
@@ -33,7 +31,7 @@ internal object AccessibilityProtectionProtocol {
     const val SETTING_NAME = "eta_accessibility_protection_enabled"
     const val DEFAULT_ENABLED = false
 
-    val HEALTH_AUTHORITY = "${BuildConfig.APPLICATION_ID}.accessibility.health"
+    const val HEALTH_AUTHORITY = "${BuildConfig.APPLICATION_ID}.accessibility.health"
     const val HEALTH_METHOD = "accessibility_health"
     const val VIRTUAL_DISPLAY_SURFACE_METHOD = "virtual_display_surface"
     const val EXTRA_SURFACE_TOKEN = "surface_token"

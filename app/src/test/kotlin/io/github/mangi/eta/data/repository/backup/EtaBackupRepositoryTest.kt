@@ -330,7 +330,7 @@ class EtaBackupRepositoryTest {
         ProviderRepository.ensureBuiltInsMerged()
         val providers = EtaDatabase.get(context).providerDao().providers().map { row ->
             val models = if (row.provider.id == BuiltinProviders.OPENAI_ID) {
-                row.models.filterNot { it.modelId == "gpt-6.1-sol" }
+                row.models.filterNot { it.modelId == "gpt-6.2-sol" }
             } else {
                 row.models
             }
@@ -340,7 +340,8 @@ class EtaBackupRepositoryTest {
         EtaBackupRepository.import(context, ByteArrayInputStream(Json.encodeToString(oldBackup).toByteArray()))
 
         val restored = ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)!!.models
-        assertTrue(restored.any { it.modelId == "gpt-6-astra" })
+        assertTrue(restored.any { it.modelId == "gpt-6.3-astra" })
+        assertTrue(restored.any { it.modelId == "gpt-6.2-sol" })
         assertTrue(restored.none { it.modelId == "gpt-5.6-terra" })
         assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
         assertEquals(ProviderAuthModes.API_KEY, ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)?.authMode)
@@ -350,7 +351,7 @@ class EtaBackupRepositoryTest {
     fun currentBackupKeepsDeletionOfNewCatalogModel() = runBlocking {
         ProviderRepository.ensureBuiltInsMerged()
         val provider = ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)!!
-        val removed = provider.models.first { it.modelId == "gpt-6.1-sol" }
+        val removed = provider.models.first { it.modelId == "gpt-6.2-sol" }
         ModelRepository.deleteModel(provider.id, removed.id)
         val output = ByteArrayOutputStream()
         EtaBackupRepository.export(context, output)

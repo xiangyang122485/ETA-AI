@@ -225,12 +225,24 @@ internal class VertexGenerateContentStream(
         }
 
         val reason = if (calls.isNotEmpty()) "tool_calls" else "stop"
-        val result = JSONObject()
-            .put("role", "assistant")
-            .put("content", textBlocks.joinToString("\n") { it.content.toString() })
-            .put("finish_reason", reason)
-        if (thoughtChunks.any(String::isNotEmpty)) {
-            result.put("reasoning_content", thoughtChunks.joinToString("\n"))
+        val joinedText = textBlocks.joinToString("\n") { it.content.toString() }
+        val joinedThought = thoughtChunks.joinToString("\n").takeIf { thoughtChunks.any(String::isNotEmpty) }.orEmpty()
+        val blocks = buildList {
+            if (joinedThought.isNotBlank()) {
+                add(AgentAssistantBlock.Thinking(thinking = joinedThought))
+            }
+            if (joinedText.isNotEmpty()) {
+                add(AgentAssistantBlock.Text(text = joinedText))
+            }
+            calls.forEach { call ->
+                add(
+                    AgentAssistantBlock.ToolCall(
+                        id = call.id,
+                        name = call.name,
+                        argumentsJson = call.argumentsJson,
+                    ),
+                )
+            }
         }
         if (calls.isNotEmpty()) {
             result.put(

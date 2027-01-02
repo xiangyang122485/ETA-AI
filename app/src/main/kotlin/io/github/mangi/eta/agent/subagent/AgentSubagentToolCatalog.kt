@@ -21,41 +21,8 @@ internal object AgentSubagentToolCatalog {
         tools.put(profileToolSchema())
     }
 
-    fun schema(
-        profiles: List<SubagentProfile> = SubagentProfileCatalog.listAll(),
-    ): JSONObject {
-        val (libraryRoles, plainProfiles) = profiles.partition { it.group != null }
-        val profileLines = plainProfiles.joinToString("\n") { profile ->
-            val tag = if (profile.builtin) "" else " [custom]"
-            "- ${profile.name}$tag: ${profile.whenToUse} (Tools: ${profile.toolHighlights.joinToString(", ")})"
-        }
-        val libraryLines = if (libraryRoles.isEmpty()) {
-            ""
-        } else {
-            val groups = libraryRoles.groupBy { it.group.orEmpty() }
-                .entries
-                .sortedByDescending { it.value.size }
-                .joinToString("、") { (group, roles) -> "$group ${roles.size}" }
-            "\n\nRole library (${libraryRoles.size} expert roles bundled by department: $groups). " +
-                "These are NOT listed individually. Call `subagent_profile` with action \"list\" and a `query` " +
-                "(e.g. \"代码审查\", \"SEO\", \"财务\") or `group` to find one, then pass its `name` as `subagent_type`. " +
-                "Do not save or re-create library roles."
-        }
-        val description = buildString {
-            append("Launch a subagent in an isolated context to handle an autonomous subtask and return a concise summary. ")
-            append("You can freely spawn as many specialized ephemeral subagents as needed for the conversation without saving them to disk, ")
-            append("or use one of the preset types below. When multiple independent subtasks can run in parallel, issue multiple `subagent` tool calls in the same turn — the runtime executes them concurrently.\n\n")
-            append("Writing the prompt:\n")
-            append("- A fresh subagent starts with zero conversation history. State the goal clearly and include any known file paths, time ranges, package names, or constraints.\n")
-            append("- Prefer resuming an existing subagent (pass its `resume` id) when continuing earlier work so it retains its prior context.\n")
-            append("- For ad-hoc specialized roles (e.g. `bill-analyzer`, `log-auditor`, `schedule-checker`), pass the role name in `subagent_type` and optionally specify `role` or `tools` — it runs immediately as an ephemeral subagent.\n")
-            append("- The subagent's output is only returned to you; summarize relevant findings for the user in your own reply.\n")
-            append("- For on-screen work use the `gui` type: give `intent` (goal plus success condition) and `target_app` (package), optionally `max_steps` (default 40) and a stable `agent_id` for later resumption. ")
-            append("Its result adds `steps`, `action_log` and `terminal` (final observation id, package, activity, focused node). Only one GUI subagent can hold the screen at a time — do not launch several `gui` subagents in parallel.\n\n")
-            append("Preset agent types (or pass any custom kebab-case `subagent_type` for an ephemeral subagent):\n")
-            append(profileLines)
-            append(libraryLines)
-        }
+    fun schema(): JSONObject {
+        val description = "Delegate a focused subtask to an isolated subagent and return its summary, keeping verbose tool outputs out of the main context. Call multiple independent subtasks in parallel. Use readonly=true for research/evidence gathering; fork=true inherits completed turns and reuses the prefix cache, while fork=false starts clean."
         val properties = JSONObject()
             .put(
                 "prompt",
@@ -71,7 +38,7 @@ internal object AgentSubagentToolCatalog {
                     .put("type", "string")
                     .put("minLength", 1)
                     .put("maxLength", 120)
-                    .put("description", "Short task label (3-5 words) displayed in the timeline UI."),
+                    .put("description", "Short timeline title in the user's language (3-8 words/chars)."),
             )
             .put(
                 "subagent_type",
@@ -80,18 +47,16 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 48)
                     .put(
                         "description",
-                        "Preset type (\"explore\", \"coder\", \"plan\", or a saved custom profile) OR any ad-hoc kebab-case role name (e.g. \"bill-analyzer\", \"apk-inspector\") to spawn an ephemeral specialized subagent on the fly. Defaults to \"explore\" when omitted. Do not set when `resume` is provided.",
+                        "Optional unique slug within this conversation: 1-32 lowercase letters, digits, or hyphens starting with a letter (e.g. \"crash-log\", \"ui-fixer\"), cannot be \"lead\"; defaults to \"agent-1\", \"agent-2\".",
                     ),
             )
             .put(
                 "role",
                 JSONObject()
                     .put("type", "string")
-                    .put("maxLength", 2_000)
-                    .put(
-                        "description",
-                        "Optional system role or persona instructions for an ad-hoc ephemeral subagent (only used for this subagent instance, not saved to disk).",
-                    ),
+                    .put("minLength", 1)
+                    .put("maxLength", 24_000)
+                    .put("description", "Task instructions: include goal, paths, scope, and done criteria when fork=false; write only incremental instructions when using fork=true or resume."),
             )
             .put(
                 "tools",
@@ -101,7 +66,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxItems", 48)
                     .put(
                         "description",
-                        "Optional tool allowlist for an ad-hoc subagent (e.g. [\"summarize_bills\", \"search_bills\"]). For built-in presets, this only narrows allowed tools. Omit to use the preset's tools or all non-GUI read/file/terminal/MCP tools (device-state write tools require explicit naming).",
+                        "Optional (default false). Enables an executor-level read-only sandbox blocking file writes, shell commands, device changes, and screen gestures.",
                     ),
             )
             .put(
@@ -111,7 +76,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 64)
                     .put(
                         "description",
-                        "Optional subagent_id from a previous `subagent` result in this conversation to continue its existing context.",
+                        "Optional (default false). Inherits completed turns from the current conversation and reuses the prefix cache; cannot be combined with resume.",
                     ),
             )
             .put(
@@ -121,38 +86,7 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 48)
                     .put(
                         "description",
-                        "Optional stable handle (lowercase letters, digits, `-`, `_`). Reusing the same `agent_id` resumes that subagent instead of starting a new one; the result echoes it back.",
-                    ),
-            )
-            .put(
-                "intent",
-                JSONObject()
-                    .put("type", "string")
-                    .put("maxLength", 2_000)
-                    .put(
-                        "description",
-                        "Optional for GUI work: the goal and what counts as success in plain language. Appended to the subagent's system prompt and echoed in the result.",
-                    ),
-            )
-            .put(
-                "target_app",
-                JSONObject()
-                    .put("type", "string")
-                    .put("maxLength", 200)
-                    .put(
-                        "description",
-                        "Optional for GUI work: target package name (e.g. \"com.android.settings\"); the subagent is told to do its on-screen work inside it.",
-                    ),
-            )
-            .put(
-                "max_steps",
-                JSONObject()
-                    .put("type", "integer")
-                    .put("minimum", 1)
-                    .put("maximum", 120)
-                    .put(
-                        "description",
-                        "Optional cap on tool calls for this run. `gui` subagents default to 40; once the cap is reached, tools stop executing and the subagent is told to wrap up and report.",
+                        "Optional subagent_id returned earlier in this conversation (e.g. \"crash-log\" or \"agent-1\") to continue its context.",
                     ),
             )
         val parameters = JSONObject()

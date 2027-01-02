@@ -46,11 +46,14 @@ internal object ScheduledTaskRepository {
         appContext = context.applicationContext
     }
 
-    private fun dao(context: Context? = null): ScheduledTaskDao {
+    private fun database(context: Context? = null): EtaDatabase {
         val ctx = context?.applicationContext ?: appContext
             ?: error("ScheduledTaskRepository 未初始化")
-        return EtaDatabase.get(ctx).scheduledTaskDao()
+        return EtaDatabase.get(ctx)
     }
+
+    private fun dao(context: Context? = null): ScheduledTaskDao =
+        database(context).scheduledTaskDao()
 
     fun observeTasks(context: Context? = null): Flow<List<ScheduledTask>> =
         dao(context).observeTasks().map { list -> list.map { it.toDomain() } }
@@ -330,48 +333,45 @@ internal object ScheduledTaskRepository {
         }
     }
 
+    /**
+     * 写入运行中记录并更新任务状态；当 [advanceSchedule] 为 true（定时排期触发）时，
+     * 在同一事务内同步推进 `nextRunAt` 消费本次排期槽位，防止主闹钟立即重复唤醒。
+     */
     suspend fun recordRunStarted(
         run: ScheduledTaskRun,
-        advanceSchedule: Boolean = true,
+        advanceSchedule: Boolean = false,
+        nowMs: Long = run.startedAt,
+        defaultZone: ZoneId = ZoneId.systemDefault(),
         context: Context? = null,
-        expectedPluginOwnerId: String? = null,
-        expectedPluginActivationGeneration: Long? = null,
-        isCurrentBinding: (() -> Boolean)? = null,
-    ): Boolean {
+    ): ScheduledTask? = database(context).withTransaction {
         val d = dao(context)
-        return EtaDatabase.get(resolveContext(context) ?: error("ScheduledTaskRepository 未初始化")).withTransaction {
-            val current = d.getTask(run.taskId)?.toDomain() ?: return@withTransaction false
-            if (expectedPluginOwnerId != null &&
-                (current.pluginOwnerId != expectedPluginOwnerId ||
-                    current.pluginActivationGeneration != expectedPluginActivationGeneration ||
-                    isCurrentBinding?.invoke() == false)
-            ) return@withTransaction false
-            d.upsertRun(run.toEntity())
-            // 认领即推进排期：执行期间主闹钟即使再次醒来，也不会把同一个运行中的任务当成新到期任务重复触发。
-            val claimedNextRunAt = if (current.enabled && advanceSchedule) {
-                ScheduledTaskScheduleCalculator.computeNextRunAt(
-                    schedule = current.schedule,
-                    afterMs = maxOf(run.startedAt, run.scheduledForAt ?: run.startedAt),
-                    quietHours = current.quietHours,
-                    defaultZone = ZoneId.systemDefault(),
-                )
-            } else {
-                current.nextRunAt
-            }
-            d.upsertTask(
-                current.copy(
-                    lastRunAt = run.startedAt,
-                    lastStatus = ScheduledTaskRunStatus.RUNNING,
-                    nextRunAt = claimedNextRunAt,
-                    updatedAt = run.startedAt,
-                ).toEntity()
+        d.upsertRun(run.toEntity())
+        val current = d.getTask(run.taskId)?.toDomain() ?: return@withTransaction null
+        val nextRunAt = when {
+            !current.enabled -> null
+            advanceSchedule -> ScheduledTaskScheduleCalculator.computeNextRunAt(
+                schedule = current.schedule,
+                afterMs = maxOf(nowMs, run.scheduledForAt ?: nowMs),
+                quietHours = current.quietHours,
+                defaultZone = defaultZone,
             )
-            true
+            else -> current.nextRunAt
         }
+        val updated = current.copy(
+            nextRunAt = nextRunAt,
+            lastRunAt = run.startedAt,
+            lastStatus = ScheduledTaskRunStatus.RUNNING,
+            updatedAt = nowMs,
+        )
+        d.upsertTask(updated.toEntity())
+        updated
     }
 
     /**
-     * 提交单次执行结果，更新任务状态、推进下一次触发时间，并在连续失败达阈值时自动熔断暂停。
+     * 提交单次执行结果，更新任务状态、在需要时推进下一次触发时间，并在连续失败达阈值时自动熔断暂停。
+     *
+     * 当任务启动阶段已通过 [recordRunStarted] 推进排期时，结束阶段应传 `advanceSchedule = false`，
+     * 仅收敛终态、失败熔断与已完成的一次性任务开关，避免重复推进或覆盖运行期间的新排期。
      *
      * 返回更新后的任务快照（含是否触发了自动熔断）。
      */
@@ -386,76 +386,70 @@ internal object ScheduledTaskRepository {
         expectedPluginActivationGeneration: Long? = null,
         isCurrentBinding: (() -> Boolean)? = null,
     ): FinishedRunCommit? {
-        val d = dao(context)
-        val commit = EtaDatabase.get(resolveContext(context) ?: error("ScheduledTaskRepository 未初始化")).withTransaction {
-            val current = d.getTask(run.taskId)?.toDomain()
-            if (current == null) {
-                if (run.status == ScheduledTaskRunStatus.CANCELLED) d.upsertRun(run.toEntity())
-                return@withTransaction null
-            }
-            if (expectedPluginOwnerId != null &&
-                (current.pluginOwnerId != expectedPluginOwnerId ||
-                    current.pluginActivationGeneration != expectedPluginActivationGeneration ||
-                    isCurrentBinding?.invoke() == false)
-            ) {
-                if (run.status == ScheduledTaskRunStatus.CANCELLED) {
-                    d.upsertRun(run.toEntity())
-                    d.trimRuns(run.taskId, keepCount = 100)
-                }
-                return@withTransaction null
-            }
+        val commit = database(context).withTransaction {
+            val d = dao(context)
             d.upsertRun(run.toEntity())
             d.trimRuns(run.taskId, keepCount = 100)
+            val current = d.getTask(run.taskId)?.toDomain() ?: return@withTransaction null
 
             val nextFailures = when {
-            run.status.isSuccess -> 0
-            run.status.countsAsFailure -> current.consecutiveFailures + 1
-            else -> current.consecutiveFailures
-        }
-        val autoDisabled = run.status.countsAsFailure &&
-            current.enabled &&
-            nextFailures >= ScheduledTask.MAX_CONSECUTIVE_FAILURES
-        val autoDisableReason = if (autoDisabled) {
-            AppStrings.quantity(
-                R.plurals.scheduled_auto_disabled_consecutive_failures,
-                nextFailures,
-                "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
-                "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
-                nextFailures,
-            )
-        } else if (run.status.isSuccess) {
-            null
-        } else {
-            current.autoDisabledReason
-        }
+                run.status.isSuccess -> 0
+                run.status.countsAsFailure -> current.consecutiveFailures + 1
+                else -> current.consecutiveFailures
+            }
+            val autoDisabled = run.status.countsAsFailure &&
+                current.enabled &&
+                nextFailures >= ScheduledTask.MAX_CONSECUTIVE_FAILURES
+            val autoDisableReason = if (autoDisabled) {
+                AppStrings.quantity(
+                    R.plurals.scheduled_auto_disabled_consecutive_failures,
+                    nextFailures,
+                    "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
+                    "连续失败 %1\$d 次，已自动暂停以避免反复耗电与重试",
+                    nextFailures,
+                )
+            } else if (run.status.isSuccess) {
+                null
+            } else {
+                current.autoDisabledReason
+            }
 
-        val isOneShotFinished = advanceSchedule &&
-            current.schedule.kind == ScheduledTaskTriggerKind.ONCE &&
-            run.status != ScheduledTaskRunStatus.RUNNING
-        val nextEnabled = when {
-            autoDisabled -> false
-            isOneShotFinished -> false
-            else -> current.enabled
+            val candidateNextRunAt = when {
+                autoDisabled || !current.enabled -> null
+                advanceSchedule -> ScheduledTaskScheduleCalculator.computeNextRunAt(
+                    schedule = current.schedule,
+                    afterMs = maxOf(nowMs, run.scheduledForAt ?: nowMs),
+                    quietHours = current.quietHours,
+                    defaultZone = defaultZone,
+                )
+                else -> current.nextRunAt
+            }
+            val isOneShotFinished = current.schedule.kind == ScheduledTaskTriggerKind.ONCE &&
+                candidateNextRunAt == null &&
+                run.status != ScheduledTaskRunStatus.RUNNING
+            val nextEnabled = when {
+                autoDisabled -> false
+                isOneShotFinished -> false
+                else -> current.enabled
+            }
+            val nextRunAt = if (nextEnabled) candidateNextRunAt else null
+            val updatedTask = current.copy(
+                enabled = nextEnabled,
+                nextRunAt = nextRunAt,
+                lastRunAt = run.finishedAt ?: nowMs,
+                lastStatus = run.status,
+                lastSummary = run.summary.take(300),
+                consecutiveFailures = nextFailures,
+                autoDisabledReason = autoDisableReason,
+                updatedAt = nowMs,
+            )
+            d.upsertTask(updatedTask.toEntity())
+            FinishedRunCommit(task = updatedTask, autoDisabledNow = autoDisabled)
+        } ?: return null
+
+        if (rescheduleAlarm) {
+            resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it, nowMs = nowMs) }
         }
-        // 排期已在 recordRunStarted 认领时推进；这里只收敛终态、熔断与一次性任务开关，避免重复推进或回退。
-        val nextRunAt = when {
-            !nextEnabled -> null
-            else -> current.nextRunAt
-        }
-        val updatedTask = current.copy(
-            enabled = nextEnabled,
-            nextRunAt = nextRunAt,
-            lastRunAt = run.finishedAt ?: nowMs,
-            lastStatus = run.status,
-            lastSummary = run.summary.take(300),
-            consecutiveFailures = nextFailures,
-            autoDisabledReason = autoDisableReason,
-            updatedAt = nowMs,
-        )
-        d.upsertTask(updatedTask.toEntity())
-        FinishedRunCommit(task = updatedTask, autoDisabledNow = autoDisabled)
-        }
-        if (rescheduleAlarm) resolveContext(context)?.let { ScheduledTaskAlarmScheduler.syncNextAlarm(it) }
         return commit
     }
 

@@ -43,6 +43,7 @@ internal data class TerminalBlockUi(
     val exitCode: Int? = null,
     val running: Boolean = false,
     val truncated: Boolean = false,
+    val revision: Long = 0L,
 )
 
 @Immutable
@@ -121,8 +122,7 @@ internal data class UserTerminalUiState(
     val cwd: String = "",
     val running: Boolean = false,
     val linuxReady: Boolean = false,
-    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.DEBIAN,
-    val environmentOptions: List<TerminalEnvironmentOption> = emptyList(),
+    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.ALPINE,
     val daemonTasks: List<DaemonTaskUi> = emptyList(),
     val failMessage: String? = null,
 )
@@ -135,7 +135,7 @@ internal class UserTerminalStore(
     context: Context,
     private val scope: CoroutineScope,
 ) {
-    private companion object {
+    internal companion object {
         const val MAX_BLOCKS = 200
         const val MAX_BLOCK_OUTPUT_CHARS = 64_000
 
@@ -251,8 +251,14 @@ internal class UserTerminalStore(
     fun refreshDaemonTasks() {
         scope.launch {
             val statuses = withContext(Dispatchers.IO) { daemonSupervisor.list() }
+            val sorted = statuses
+                .map(::toDaemonTaskUi)
+                .sortedWith(
+                    compareByDescending<DaemonTaskUi> { it.running }
+                        .thenByDescending { it.startedAt },
+                )
             _uiState.update { state ->
-                state.copy(daemonTasks = statuses.map(::toDaemonTaskUi))
+                state.copy(daemonTasks = sorted)
             }
         }
     }
@@ -260,6 +266,13 @@ internal class UserTerminalStore(
     fun stopDaemonTask(id: String) {
         scope.launch {
             withContext(Dispatchers.IO) { daemonSupervisor.stop(id) }
+            refreshDaemonTasks()
+        }
+    }
+
+    fun clearFinishedDaemonTasks() {
+        scope.launch {
+            withContext(Dispatchers.IO) { daemonSupervisor.clearFinished() }
             refreshDaemonTasks()
         }
     }
@@ -421,9 +434,14 @@ internal class UserTerminalStore(
         val sessionId = _uiState.value.activeSessionId ?: return
         if (!_uiState.value.running) return
         scope.launch(Dispatchers.IO) { controller.writeInput(sessionId, text + "\n") }
-        val runningBlockId = sessionBlocks[sessionId]?.lastOrNull { it.running }?.id
-        if (runningBlockId != null) {
-            pushWindow(sessionId, runningBlockId, "\u001B[2m" + text + "\u001B[0m\n")
+        updateSessionBlocks(sessionId) { blocks ->
+            blocks.map { block ->
+                if (block.running) {
+                    appendTerminalBlockOutput(block, "\u001B[2m" + text + "\u001B[0m\n")
+                } else {
+                    block
+                }
+            }
         }
     }
 
@@ -689,7 +707,7 @@ internal class UserTerminalStore(
                 if (block.id != blockId) {
                     block
                 } else {
-                    block.copy(output = view.first, truncated = view.second > 0)
+                    appendTerminalBlockOutput(block, chunk)
                 }
             }
         }
@@ -790,3 +808,61 @@ internal val TerminalEnvironment.displayName: String
         TerminalEnvironment.DEBIAN -> "Debian"
         TerminalEnvironment.CUSTOM_LINUX -> "Linux"
     }
+
+/**
+ * 向块输出追加分片并推进版本号：超过字符上限时丢弃较早的头部、保留尾部最新输出，
+ * 避免长日志在 64,000 字符后停滞。切分优先落在换行边界，否则避开代理对和 ANSI CSI 序列中间。
+ */
+internal fun appendTerminalBlockOutput(
+    block: TerminalBlockUi,
+    chunk: String,
+    maxChars: Int = UserTerminalStore.MAX_BLOCK_OUTPUT_CHARS,
+): TerminalBlockUi {
+    if (chunk.isEmpty()) return block
+    require(maxChars > 0) { "maxChars 必须为正" }
+    val combined = block.output + chunk
+    if (combined.length <= maxChars) {
+        return block.copy(
+            output = combined,
+            revision = block.revision + 1,
+        )
+    }
+    var start = combined.length - maxChars
+    if (start > 0 && combined[start - 1] != '\n') {
+        val nextNewline = combined.indexOf('\n', start)
+        val maxLineAlignSkip = minOf(maxChars / 2, 1024)
+        if (nextNewline in start until (combined.length - 1) && (nextNewline - start) <= maxLineAlignSkip) {
+            start = nextNewline + 1
+        }
+    }
+    start = advancePastSplitAnsiCsi(combined, start)
+    if (start < combined.length - 1 && combined[start].isLowSurrogate()) {
+        start++
+    }
+    return block.copy(
+        output = combined.substring(start),
+        truncated = true,
+        revision = block.revision + 1,
+    )
+}
+
+/** 截断点恰好落在 ESC [ ... <final> 中间时，前进到该控制序列之后，避免残留可见的 `[31m` 片段。 */
+private fun advancePastSplitAnsiCsi(text: String, start: Int): Int {
+    if (start <= 0 || start >= text.length) return start
+    val scanLimit = (start - 32).coerceAtLeast(0)
+    for (index in (start - 1) downTo scanLimit) {
+        val ch = text[index]
+        if (ch == '\u001B' && index + 1 < text.length && text[index + 1] == '[') {
+            var end = index + 2
+            while (end < text.length && text[end] !in '@'..'~') end++
+            return if (end < text.length && end >= start) end + 1 else start
+        }
+        if (ch == '[' && index > 0 && text[index - 1] == '\u001B') {
+            var end = index + 1
+            while (end < text.length && text[end] !in '@'..'~') end++
+            return if (end < text.length && end >= start) end + 1 else start
+        }
+        if (ch !in '0'..'?' && ch !in ' '..'/') return start
+    }
+    return start
+}

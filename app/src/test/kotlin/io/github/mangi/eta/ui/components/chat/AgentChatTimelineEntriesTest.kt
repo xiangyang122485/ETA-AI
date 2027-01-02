@@ -1,14 +1,16 @@
 package io.github.mangi.eta.ui.components.chat
 
+import io.github.mangi.eta.agent.media.ToolImageActivityPayload
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.UserMessageUi
-import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentChatTimelineEntriesTest {
@@ -71,33 +73,91 @@ class AgentChatTimelineEntriesTest {
     }
 
     @Test
-    fun pluginMediaResultStaysInMainTimeline() {
-        val payload = JSONObject()
-            .put("version", 1)
-            .put("mediaKind", "image")
-            .put("prompt", "a cat")
-            .put("images", org.json.JSONArray())
-            .toString()
-        val pluginCard = ToolActivityMessageUi(
-            id = "tool-plugin-image",
-            toolName = "plugin_demo_pollinations_image_url",
-            argumentsSummary = "prompt: a cat",
-            resultSummary = "done",
-            status = ToolActivityStatusUi.Success,
-            command = payload,
+    fun completedBlankThinkingIsExcludedFromTimelineAndWorkSummary() {
+        val messages = listOf(
+            UserMessageUi("user", "问题"),
+            ThinkingMessageUi("think-valid", "分析过程", isStreaming = false),
+            AgentMessageUi("answer", "最终回答"),
+            ThinkingMessageUi("think-blank", " ", isStreaming = false),
         )
-        val ordinaryTool = ToolActivityMessageUi(
-            id = "tool-ordinary",
+
+        val entries = messages.toTimelineEntries()
+        assertEquals(3, entries.size)
+        assertEquals(1, messages.workSummary().thinkingCount)
+    }
+
+    @Test
+    fun mcpImageToolProjectsMediaEntryBelowWorkProcessWithoutSplittingIt() {
+        val imagePayload = ToolImageActivityPayload(
+            serverName = "ChartMCP",
+            toolName = "render_line",
+            images = listOf(
+                ToolImageActivityPayload.ToolImageItem(
+                    id = "mcpimg_1",
+                    filePath = "/tmp/mcpimg_1.png",
+                    width = 1200,
+                    height = 800,
+                ),
+            ),
+        )
+        val thinking = ThinkingMessageUi("think-1", "规划绘图", isStreaming = false)
+        val mcpTool = ToolActivityMessageUi(
+            id = "tool-mcp-1",
+            toolName = "mcp_srv_render_line_1234",
+            status = ToolActivityStatusUi.Success,
+            argumentsSummary = "调用 MCP 工具",
+            command = imagePayload.encode(),
+            resultSummary = "1 张图片",
+            imageCount = 1,
+        )
+        val followUpTool = ToolActivityMessageUi(
+            id = "tool-read-2",
             toolName = "read_file",
-            argumentsSummary = "a.txt",
-            resultSummary = "ok",
             status = ToolActivityStatusUi.Success,
+            argumentsSummary = "读取文件",
+        )
+        val messages = listOf(
+            UserMessageUi("user-1", "画一个图表"),
+            thinking,
+            mcpTool,
+            followUpTool,
+            AgentMessageUi("agent-1", "图表已完成", isStreaming = true),
         )
 
-        val entries = listOf(pluginCard, ordinaryTool).toTimelineEntries()
+        val entries = messages.toTimelineEntries()
+        assertEquals(4, entries.size)
+        val work = entries[1] as AgentTimelineEntry.WorkProcess
+        assertEquals(3, work.messages.size)
+        val media = entries[2] as AgentTimelineEntry.ToolMedia
+        assertEquals("media-tool-mcp-1", media.key)
+        assertEquals(1, media.payload.images.size)
 
-        assertEquals(2, entries.size)
-        assertEquals("tool-plugin-image", (entries[0] as AgentTimelineEntry.Message).message.id)
-        assertEquals(1, (entries[1] as AgentTimelineEntry.WorkProcess).messages.size)
+        // 流式正文刷新时，WorkProcess 与 ToolMedia 实例均被复用，跳过无谓重组。
+        val next = messages.dropLast(1) + AgentMessageUi("agent-1", "图表已完成，说明如下", isStreaming = true)
+        val nextEntries = next.toTimelineEntries(entries)
+        assertSame(entries[1], nextEntries[1])
+        assertSame(entries[2], nextEntries[2])
+    }
+
+    @Test
+    fun singleToolImageSpecClampsTallWideAndTinyDimensionsGracefully() {
+        val tall = resolveSingleToolImageSpec(1080, 2600, assistantOverlay = false, isWideScreen = false)
+        assertTrue(tall.isTallCrop)
+        assertFalse(tall.isWideCrop)
+        assertTrue(tall.height.value <= 308f)
+
+        val wide = resolveSingleToolImageSpec(2400, 320, assistantOverlay = false, isWideScreen = false)
+        assertTrue(wide.isWideCrop)
+        assertFalse(wide.isTallCrop)
+        assertTrue(wide.height.value >= 112f)
+
+        val tiny = resolveSingleToolImageSpec(160, 160, assistantOverlay = false, isWideScreen = false)
+        assertTrue(tiny.isTinyInside)
+        assertEquals(164f, tiny.width.value)
+
+        val normal = resolveSingleToolImageSpec(1600, 900, assistantOverlay = false, isWideScreen = false)
+        assertFalse(normal.isTallCrop)
+        assertFalse(normal.isWideCrop)
+        assertFalse(normal.isTinyInside)
     }
 }

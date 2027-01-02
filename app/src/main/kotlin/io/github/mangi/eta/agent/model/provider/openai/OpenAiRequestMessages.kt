@@ -1,5 +1,15 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
+import io.github.mangi.eta.agent.model.AgentAssistantBlock
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentMessageTransforms
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.OpenAiChatProtocolCompat
+import io.github.mangi.eta.agent.model.provider.OpenAiChatThinkingFormat
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.ChatToolCallHistory
@@ -32,31 +42,63 @@ internal object OpenAiRequestMessages {
         source: JSONArray,
         compat: OpenAiChatProtocolCompat? = null,
         supportsImages: Boolean = true,
+        compat: OpenAiChatProtocolCompat = DEFAULT_CHAT_COMPAT,
+        toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONArray {
-        val system = collectInstructions(source, SYSTEM_ROLES)
-        val copied = JSONArray().also { messages ->
-            for (index in 0 until source.length()) {
-                val item = source.opt(index)
-                messages.put(if (item is JSONObject) JSONObject(item.toString()) else item)
-            }
-        }
-        // system 合并前保留原始边界，不能把跨消息的工具结果误配为完整批次。
-        ChatToolCallHistory.repairCompleteBatches(copied)
-        if (compat != null) {
-            normalizeToolCallIds(copied, compat)
-        }
-        val instructionRole = if (compat?.supportsDeveloperRole == true) "developer" else "system"
-        return JSONArray().also { messages ->
+        val normalized = AgentMessageTransforms.prepareForProvider(
+            messages = source,
+            targetOrigin = targetOrigin,
+            supportsImages = supportsImages,
+            toolResultImages = toolResultImages,
+            chatToolCallIdFormat = compat.toolCallIdFormat,
+        )
+        return forNormalizedChatCompletions(normalized, compat)
+    }
+
+    fun forNormalizedChatCompletions(
+        normalized: List<AgentMessage>,
+        compat: OpenAiChatProtocolCompat = DEFAULT_CHAT_COMPAT,
+    ): JSONArray {
+        val system = collectInstructions(normalized)
+        val instructionRole = if (compat.supportsDeveloperRole) "developer" else "system"
+        return JSONArray().also { out ->
             if (system.isNotBlank()) {
                 messages.put(JSONObject().put("role", instructionRole).put("content", system))
             }
-            for (index in 0 until copied.length()) {
-                val message = copied.optJSONObject(index) ?: continue
-                if (message.optString("role") !in SYSTEM_ROLES) {
-                    STRIP_FIELDS.forEach(message::remove)
-                    if (!supportsImages) downgradeUserImageParts(message)
-                    if (compat != null) adaptAssistantMessage(message, compat)
-                    messages.put(message)
+            var index = 0
+            while (index < normalized.size) {
+                when (val message = normalized[index]) {
+                    is AgentMessage.System -> index++
+                    is AgentMessage.User -> {
+                        out.put(serializeChatUser(message))
+                        index++
+                    }
+                    is AgentMessage.Assistant -> {
+                        out.put(serializeChatAssistant(message, compat))
+                        index++
+                    }
+                    is AgentMessage.ToolResult -> {
+                        val batchImages = mutableListOf<AgentModelClient.ModelImage>()
+                        while (index < normalized.size && normalized[index] is AgentMessage.ToolResult) {
+                            val toolMsg = normalized[index] as AgentMessage.ToolResult
+                            val content = if (toolMsg.content.isBlank() && toolMsg.images.isNotEmpty()) {
+                                "(see attached image)"
+                            } else {
+                                toolMsg.content
+                            }
+                            out.put(
+                                JSONObject()
+                                    .put("role", "tool")
+                                    .put("tool_call_id", toolMsg.toolCallId)
+                                    .put("content", content),
+                            )
+                            toolMsg.images.filterTo(batchImages) { it.reference.isNotBlank() }
+                            index++
+                        }
+                        if (batchImages.isNotEmpty()) {
+                            out.put(serializeToolResultImagesUser(batchImages))
+                        }
+                    }
                 }
             }
         }
@@ -149,53 +191,94 @@ internal object OpenAiRequestMessages {
         }
     }
 
-    private fun normalizeChatToolCallId(id: String): String {
-        if (!id.contains('|')) return id
-        val callId = id.substringBefore('|').replace(Regex("[^a-zA-Z0-9_-]"), "_").trim('_')
-        val itemId = id.substringAfter('|').replace(Regex("[^a-zA-Z0-9_-]"), "_").trim('_')
-        val combined = when {
-            callId.isNotEmpty() && itemId.isNotEmpty() -> "${callId}_$itemId"
-            callId.isNotEmpty() -> callId
-            itemId.isNotEmpty() -> itemId
-            else -> "call"
+    private fun serializeToolResultImagesUser(images: List<AgentModelClient.ModelImage>): JSONObject {
+        val parts = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", "Attached image(s) from tool result:"))
+        images.forEach { image ->
+            parts.put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", image.reference)),
+            )
         }
-        if (combined.length <= CHAT_MAX_PIPE_TOOL_ID_LEN) return combined
-        val hash = shortHexHash(id)
-        val prefix = callId.ifEmpty { combined }
-            .take((CHAT_MAX_PIPE_TOOL_ID_LEN - hash.length - 1).coerceAtLeast(1))
-            .trimEnd('_')
-            .ifEmpty { "call" }
-        return "${prefix}_$hash"
+        return JSONObject()
+            .put("role", "user")
+            .put("content", parts)
     }
 
-    private fun allocateUniqueNormalizedId(
-        candidate: String,
-        original: String,
-        reserved: MutableSet<String>,
-        maxLength: Int,
-    ): String {
-        if (reserved.add(candidate)) return candidate
-        val hash = shortHexHash(original)
-        var attempt = 0
-        while (true) {
-            val suffix = if (attempt == 0) "_$hash" else "_${hash}_$attempt"
-            val maxPrefix = (maxLength - suffix.length).coerceAtLeast(1)
-            val basePrefix = candidate.take(maxPrefix).trimEnd('_')
-                .ifEmpty { "call".take(maxPrefix) }
-            val candidateWithHash = basePrefix + suffix
-            if (reserved.add(candidateWithHash)) return candidateWithHash
-            attempt++
-        }
-    }
+    private val DEFAULT_CHAT_COMPAT = OpenAiChatProtocolCompat(
+        sourceType = "",
+        dialectLabel = "OpenAI",
+        thinkingFormat = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+    )
 
-    private fun normalizeAlnum9ToolCallId(id: String, attempt: Int = 0): String {
-        if (attempt == 0 && ALNUM_9_TOOL_ID_REGEX.matches(id)) return id
-        val input = if (attempt == 0) id else "$id#$attempt"
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        return buildString(9) {
-            for (i in 0 until 9) {
-                val value = digest[i].toInt() and 0xff
-                append(ALNUM_ALPHABET[value % ALNUM_ALPHABET.length])
+    private fun serializeChatAssistant(
+        message: AgentMessage.Assistant,
+        compat: OpenAiChatProtocolCompat,
+    ): JSONObject {
+        val text = message.textContent
+        val calls = message.blocks.filterIsInstance<AgentAssistantBlock.ToolCall>()
+        val replay = message.replayState as? ProviderReplayState.OpenAiChatReasoning
+        return JSONObject()
+            .put("role", "assistant")
+            .also { target ->
+                val detailsArray = replay?.detailsJson
+                    ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
+                    ?.takeIf { it.length() > 0 }
+                val reasoning = message.reasoningContent
+                if (replay?.contentThinkingChunks == true && reasoning.isNotBlank()) {
+                    val parts = JSONArray().put(
+                        JSONObject()
+                            .put("type", "thinking")
+                            .put(
+                                "thinking",
+                                JSONArray().put(JSONObject().put("type", "text").put("text", reasoning)),
+                            ),
+                    )
+                    if (text.isNotEmpty()) {
+                        parts.put(JSONObject().put("type", "text").put("text", text))
+                    }
+                    target.put("content", parts)
+                } else {
+                    target.put("content", text)
+                    // 仅按同源流式观测到的线协议格式回放思考，不从历史或跨模型文本臆造额外字段。
+                    if (detailsArray != null) {
+                        target.put("reasoning_details", detailsArray)
+                    } else if (reasoning.isNotBlank()) {
+                        val rawField = replay?.field
+                        if (rawField != null) {
+                            val field = if (compat.normalizeOpencodeReasoningField && rawField == "reasoning") {
+                                "reasoning_content"
+                            } else {
+                                rawField
+                            }
+                            target.put(field, reasoning)
+                        }
+                    }
+                }
+                if (compat.requiresReasoningContentOnAssistantMessages && !target.has("reasoning_content")) {
+                    target.put("reasoning_content", "")
+                }
+                if (calls.isNotEmpty()) {
+                    target.put(
+                        "tool_calls",
+                        JSONArray().also { array ->
+                            calls.forEachIndexed { index, call ->
+                                array.put(
+                                    JSONObject()
+                                        .put("id", call.id.ifBlank { "tool_call_$index" })
+                                        .put("type", "function")
+                                        .put(
+                                            "function",
+                                            JSONObject()
+                                                .put("name", call.name)
+                                                .put("arguments", call.argumentsJson.ifBlank { "{}" }),
+                                        ),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }

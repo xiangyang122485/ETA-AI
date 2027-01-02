@@ -14,13 +14,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal class LoopbackAuthorizationReceiver(
     port: Int = CodexOAuth.CALLBACK_PORT,
     private val expectedIssuer: String? = OAuthProvider.OPENAI.issuer,
-    /** 飞书的动态注册只接受 `/callback`，多数服务接受任意路径；回调地址由调用方按服务选定。 */
-    private val callbackPath: String = "/auth/callback",
+    private val requireIssuer: Boolean = false,
 ) : AutoCloseable {
-    init {
-        require(callbackPath.startsWith('/') && '?' !in callbackPath) { "回调路径不合法" }
-    }
-
     private val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 1_000 }
     val redirectUri: String = "http://127.0.0.1:${server.localPort}$callbackPath"
 
@@ -94,7 +89,11 @@ internal class LoopbackAuthorizationReceiver(
             if (values.size > 1) invalid()
             return values.singleOrNull()
         }
-        val receivedState = value("state")
+        val receivedState = value("state") ?: invalid()
+        if (!MessageDigest.isEqual(state.toByteArray(Charsets.UTF_8), receivedState.toByteArray(Charsets.UTF_8))) invalid()
+        val receivedIssuer = value("iss")
+        if (requireIssuer && expectedIssuer != null && receivedIssuer == null) invalid()
+        if (receivedIssuer != null && expectedIssuer != null && receivedIssuer != expectedIssuer) invalid()
         value("error")?.let {
             if (receivedState != null && !sameState(state, receivedState)) invalid()
             // 拒绝授权时 OpenRouter 不回传 state；这种回调只能终止本次登录。

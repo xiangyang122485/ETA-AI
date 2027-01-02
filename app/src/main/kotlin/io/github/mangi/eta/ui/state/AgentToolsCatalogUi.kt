@@ -128,10 +128,7 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                 title = context.getString(R.string.state_document_vision_6a65a7),
                 tools = listOf(
                     ToolItemUi("read_image", context.getString(R.string.tool_ui_read_pictures_ae993b), context.getString(R.string.tool_ui_read_pictures_of_known_paths_and_hand_them_over__7f9569)),
-                    ToolItemUi("read_media_frames", context.getString(R.string.tool_media_frames), context.getString(R.string.tool_media_frames_description)),
-                    ToolItemUi("read_document", context.getString(R.string.tool_document), context.getString(R.string.tool_document_description)),
-                    ToolItemUi("write_document", context.getString(R.string.tool_write_document), context.getString(R.string.tool_write_document_description)),
-                    ToolItemUi("edit_document", context.getString(R.string.tool_edit_document), context.getString(R.string.tool_edit_document_description)),
+                    ToolItemUi("show_image", context.getString(R.string.tool_ui_show_image), context.getString(R.string.tool_ui_show_image_description)),
                     ToolItemUi("generate_image", context.getString(R.string.tool_generate_image), context.getString(R.string.tool_generate_image_description)),
                     ToolItemUi("generate_video", context.getString(R.string.tool_generate_video), context.getString(R.string.tool_generate_video_description)),
                     ToolItemUi("generate_audio", context.getString(R.string.tool_generate_audio), context.getString(R.string.tool_generate_audio_description)),

@@ -47,6 +47,9 @@ data class Model(
             ?: maxOutputTokens
             ?: ModelMetadataCatalog.resolve(modelId)?.maxOutputTokens
 
+    val effectiveMaxOutputTokens: Int?
+        get() = maxOutputTokensOverride ?: maxOutputTokens
+
     val effectiveReasoning: Boolean?
         get() = reasoningOverride
             ?: reasoning

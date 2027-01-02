@@ -21,9 +21,6 @@
     <string name="trace_arg_search_apps">搜索应用</string>
     <string name="trace_arg_launch_app">打开应用</string>
     <string name="trace_arg_app_functions_list">发现 AppFunctions</string>
-    <string name="trace_arg_use_tool_search">检索扩展工具</string>
-    <string name="trace_arg_use_tool_call">调用扩展工具</string>
-    <string name="trace_arg_use_tool">扩展工具</string>
     <string name="trace_arg_app_functions_execute">调用 AppFunction</string>
     <string name="trace_arg_present_to_user">呈现到主屏</string>
     <string name="trace_arg_get_current_context">读取时间与位置</string>
@@ -44,6 +41,7 @@
     <string name="trace_arg_wait_for_package">等待应用就绪</string>
     <string name="trace_arg_open_system_panel">打开系统面板</string>
     <string name="trace_arg_read_image">查看图片</string>
+    <string name="trace_arg_show_image">展示图片</string>
     <string name="trace_arg_edit_image">编辑图片</string>
     <string name="trace_arg_generate_image">生成图片</string>
     <string name="trace_arg_image_count">%1$s · %2$d 张</string>
@@ -52,7 +50,7 @@
     <string name="trace_arg_fetch_url">读取网页</string>
     <string name="trace_arg_fetch_continue">继续读取网页</string>
     <string name="trace_arg_terminal_async">后台</string>
-    <string name="trace_arg_read_history">读取当前会话历史</string>
+    <string name="trace_arg_read_history">读取会话历史</string>
     <string name="trace_arg_memory_fallback">记忆</string>
     <string name="trace_arg_skills_list">查看技能列表</string>
     <string name="trace_arg_skills_read">读取技能</string>
@@ -60,6 +58,8 @@
     <string name="trace_arg_skills_list_curated">浏览精选技能</string>
     <string name="trace_arg_skills_inspect_github">查看技能详情</string>
     <string name="trace_arg_skills_install_from_github">安装技能</string>
+    <string name="trace_arg_mcp_search_tools">检索 MCP 工具</string>
+    <string name="trace_arg_mcp_call_tool">调用 MCP 工具</string>
     <string name="trace_arg_search_notes">查询便签</string>
     <string name="trace_arg_search_system_memories">查询系统记忆</string>
     <string name="trace_arg_read_personal_item">读取检索详情</string>
@@ -124,32 +124,50 @@
 
     <!-- AgentTraceFormatter: browser, directions, keys, terminal -->
     <string name="trace_browser_act_navigate">打开网页</string>
+    <string name="trace_browser_act_snapshot">扫描页面元素</string>
     <string name="trace_browser_act_get_readable">提取正文</string>
     <string name="trace_browser_act_get_text">读取文本</string>
     <string name="trace_browser_act_find_elements">查找元素</string>
     <string name="trace_browser_act_click">点击网页</string>
+    <string name="trace_browser_act_fill">填写表单</string>
     <string name="trace_browser_act_type">输入内容</string>
+    <string name="trace_browser_act_select_option">选择下拉项</string>
+    <string name="trace_browser_act_set_checked">切换勾选项</string>
+    <string name="trace_browser_act_press_key">发送按键</string>
     <string name="trace_browser_act_scroll">滚动网页</string>
+    <string name="trace_browser_act_swipe">滑动网页</string>
     <string name="trace_browser_act_screenshot">网页截图</string>
     <string name="trace_browser_act_get_page_info">查看网页信息</string>
     <string name="trace_browser_act_go_back">网页后退</string>
     <string name="trace_browser_act_go_forward">网页前进</string>
     <string name="trace_browser_act_reload">刷新网页</string>
+    <string name="trace_browser_act_wait_for">等待页面就绪</string>
     <string name="trace_browser_act_wait_for_selector">等待网页元素</string>
+    <string name="trace_browser_act_handle_dialog">处理网页弹窗</string>
+    <string name="trace_browser_act_set_viewport_mode">切换浏览视口</string>
 
     <string name="trace_browser_res_navigate">已打开</string>
+    <string name="trace_browser_res_snapshot">已扫描页面</string>
     <string name="trace_browser_res_get_readable">已提取正文</string>
     <string name="trace_browser_res_get_text">已读取文本</string>
     <string name="trace_browser_res_find_elements">已找到元素</string>
     <string name="trace_browser_res_click">已点击网页</string>
+    <string name="trace_browser_res_fill">已填写表单</string>
     <string name="trace_browser_res_type">已输入内容</string>
+    <string name="trace_browser_res_select_option">已选择选项</string>
+    <string name="trace_browser_res_set_checked">已切换状态</string>
+    <string name="trace_browser_res_press_key">已发送按键</string>
     <string name="trace_browser_res_scroll">已滚动网页</string>
+    <string name="trace_browser_res_swipe">已滑动网页</string>
     <string name="trace_browser_res_screenshot">已截图</string>
     <string name="trace_browser_res_get_page_info">已读取页面信息</string>
     <string name="trace_browser_res_go_back">已后退</string>
     <string name="trace_browser_res_go_forward">已前进</string>
     <string name="trace_browser_res_reload">已刷新</string>
+    <string name="trace_browser_res_wait_for">条件已满足</string>
     <string name="trace_browser_res_wait_for_selector">已等到目标元素</string>
+    <string name="trace_browser_res_handle_dialog">已处理弹窗</string>
+    <string name="trace_browser_res_set_viewport_mode">已切换视口</string>
 
     <string name="trace_browser_title">《%1$s》</string>
     <string name="trace_browser_approx_chars">约 %1$s</string>
@@ -205,6 +223,7 @@
         <item quantity="other">已生成 %1$d 张图片</item>
     </plurals>
     <string name="trace_res_image_gen_done">图片生成完成</string>
+    <string name="trace_res_image_shown">已展示图片</string>
     <string name="trace_res_done">完成</string>
     <string name="trace_res_failed">失败</string>
     <string name="trace_res_saved">已保存</string>
@@ -704,6 +723,10 @@
     <string name="compactor_err_no_history">没有可压缩的历史内容。</string>
     <string name="compactor_err_no_reduction">摘要未能缩小上下文，原始上下文已保留。</string>
     <string name="summarizer_err_invalid_summary">模型未返回完整且有界的摘要，原始上下文已保留。</string>
+    <string name="summarizer_err_truncated">模型生成摘要时输出被截断，原始上下文已保留。</string>
+    <string name="summarizer_err_content_filter">模型生成摘要时触发内容审核限制，原始上下文已保留。</string>
+    <string name="summarizer_err_empty">模型未返回有效摘要内容，原始上下文已保留。</string>
+    <string name="summarizer_err_too_long">模型生成的摘要超出长度上限（%1$d/%2$d 字符），原始上下文已保留。</string>
     <string name="summarizer_err_tool_call">模型在生成摘要时尝试调用工具，原始上下文已保留。</string>
 
     <!-- AgentRuntime errors & details -->

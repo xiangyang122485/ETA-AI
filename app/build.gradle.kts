@@ -1,3 +1,6 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,17 +8,38 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// 用 providers.environmentVariable 而不是 System.getenv：配置缓存会把 env 读取记为输入，
-// 签名变量从无到有时缓存自动失效，不会像 getenv 那样沿用"无签名"的旧快照出 debug 包。
-val releaseStoreFile = providers.environmentVariable("ETA_RELEASE_STORE_FILE").orNull
-val releaseStorePassword = providers.environmentVariable("ETA_RELEASE_STORE_PASSWORD").orNull
-val releaseKeyAlias = providers.environmentVariable("ETA_RELEASE_KEY_ALIAS").orNull
-val releaseKeyPassword = providers.environmentVariable("ETA_RELEASE_KEY_PASSWORD").orNull
+val localProperties = Properties().apply {
+    providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+        .asText
+        .orNull
+        ?.let { load(StringReader(it)) }
+}
+
+val versionProperties = Properties().apply {
+    val content = providers.fileContents(rootProject.layout.projectDirectory.file("version.properties"))
+        .asText
+        .orNull
+        ?: error("缺少根目录 version.properties")
+    load(StringReader(content))
+}
+val appVersionCode = versionProperties.getProperty("versionCode")?.trim()?.toIntOrNull()
+    ?: error("version.properties 缺少有效的整数 versionCode")
+val appVersionName = versionProperties.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: error("version.properties 缺少有效的 versionName")
+
+fun signingOption(name: String): String? =
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingOption("ETA_RELEASE_STORE_FILE")
+val releaseStorePassword = signingOption("ETA_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = signingOption("ETA_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = signingOption("ETA_RELEASE_KEY_PASSWORD")
 val hasReleaseSigning = listOf(
     releaseStoreFile,
     releaseStorePassword,
     releaseKeyAlias,
-    releaseKeyPassword
+    releaseKeyPassword,
 ).all { !it.isNullOrBlank() }
 
 java {
@@ -50,8 +74,8 @@ android {
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2027010148
-        versionName = "4.0.7-r58"
+        versionCode = 2027010149
+        versionName = "4.0.7-r59"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -77,8 +101,11 @@ android {
 
     signingConfigs {
         if (hasReleaseSigning) {
+            val rawStorePath = requireNotNull(releaseStoreFile)
+            val resolvedStoreFile = file(rawStorePath).takeIf { it.exists() }
+                ?: rootProject.file(rawStorePath)
             create("release") {
-                storeFile = file(requireNotNull(releaseStoreFile))
+                storeFile = resolvedStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -93,6 +120,8 @@ android {
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
             versionNameSuffix = "-DEV" + buildMetadataSuffix
             isDebuggable = true
+            // CI 或本地提供发布证书时复用固定签名，确保 Debug 包可连续覆盖安装
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
         }
@@ -139,7 +168,12 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += setOf("**/libproot_exec.so", "**/libproot_loader.so", "**/libeta_pty.so")
+            keepDebugSymbols += setOf(
+                "**/libproot_exec.so",
+                "**/libproot_loader.so",
+                "**/libeta_pty.so",
+                "**/libeta_ghostty_vt.so",
+            )
         }
         resources {
             // 合并 Xposed 模块声明，避免 release 裁剪后模块入口失效
@@ -151,6 +185,10 @@ android {
             // J2V8 的 AAR 资源里带有桌面平台原生库，Android 只保留 jniLibs 下的 arm64 .so
             excludes += "libj2v8-*.dylib"
             excludes += "libj2v8-*.dll"
+            // 运行期不读取的库内资源：commons-codec 的人名语音规则、仅完整 kotlin-reflect 使用的内建元数据、协程调试探针
+            excludes += "org/apache/commons/codec/language/**"
+            excludes += "kotlin/**.kotlin_builtins"
+            excludes += "DebugProbesKt.bin"
         }
     }
 
@@ -239,12 +277,13 @@ dependencies {
     implementation(libs.miuix.ui)
     implementation(libs.miuix.blur)
     implementation(libs.miuix.glass)
-    implementation(libs.miuix.glass.icons)
+    implementation(libs.miuix.icons.symbol)
     implementation(libs.miuix.material)
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
     implementation(libs.material.icons.extended)
     implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.activity.compose)
@@ -269,7 +308,6 @@ dependencies {
     implementation(libs.health.connect.client)
 
     // androidx.webkit：document-start 脚本，让浏览器钩子在页面脚本之前就位。
-    implementation(libs.androidx.webkit)
 
     // Kotlinx Serialization：Provider 设置与运行时配置 JSON
     implementation(libs.kotlinx.serialization.json)

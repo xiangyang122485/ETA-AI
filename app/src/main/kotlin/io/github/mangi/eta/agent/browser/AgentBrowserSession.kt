@@ -13,10 +13,11 @@ import android.net.http.SslError
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.util.Base64
-import android.view.InputDevice
-import android.view.MotionEvent
+import android.util.DisplayMetrics
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -31,10 +32,9 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -65,44 +65,6 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
-
-internal data class BrowserSessionSnapshot(
-    val available: Boolean = false,
-    val url: String = "",
-    val displayUrl: String = "",
-    val host: String = "",
-    val title: String = "",
-    val isLoading: Boolean = false,
-    val isPageVisible: Boolean = false,
-    val hasCommittedPage: Boolean = false,
-    val progress: Int = 0,
-    val canGoBack: Boolean = false,
-    val canGoForward: Boolean = false,
-    val error: String? = null,
-    val isUserControlling: Boolean = false,
-    val isUserViewing: Boolean = false,
-    val isAgentActing: Boolean = false,
-    val agentActionName: String = "",
-    val lastAgentRunId: String? = null,
-    val lastAgentToolCallId: String? = null,
-)
-
-/** 网页 `alert/confirm/prompt` 要用户回答的东西；回答走 [AgentBrowserSession.respondToJsDialog]。 */
-internal enum class BrowserJsDialogKind { Alert, Confirm, Prompt }
-
-internal data class BrowserJsDialog(
-    val kind: BrowserJsDialogKind,
-    val host: String,
-    val message: String,
-    val defaultValue: String,
-)
-
-/** 网页要用户上传文件。`acceptTypes` 是页面写的类型（常为空），`multiple` 决定能不能选好几个。 */
-internal data class BrowserFilePicker(
-    val host: String,
-    val acceptTypes: List<String>,
-    val multiple: Boolean,
-)
 
 internal data class BrowserImage(
     val dataUrl: String,
@@ -168,22 +130,32 @@ internal interface BrowserSession : BrowserToolSession {
 }
 
 /**
- * 同一会话内由 Agent 与用户共享的浏览器页面。
+ * 同一会话内由 Agent 与用户共享的浏览器页面控制器。
  *
- * WebView 可以离屏工作，也可以临时挂到 App 的浏览器页面供用户接管。
+ * 负责动作串行化、取消与代际守卫、活体渲染宿主协调、跨帧语义快照、双引擎可信输入、
+ * 网页弹窗闭环、120fps 归一化轨迹事件发布以及用户无缝接管。
  */
-// 共享 WebView 必须跨工具调用存活；Activity 容器只在浏览器页面可见时持有，并在 dispose 时解绑。
+// 共享 WebView 必须跨工具调用存活；宿主容器只在界面可见时附着，并在销毁或解绑时安全摘离。
 @SuppressLint("StaticFieldLeak")
 internal class AgentBrowserSession(
     override val sessionKey: String = "",
     private val onIdle: () -> Unit = {},
     private val isDataClearing: () -> Boolean = { false },
-) : BrowserSession {
+    private val isolatedProfileName: String? = null,
+) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val operationLock = ReentrantLock()
     private val interrupted = AtomicBoolean(false)
     private val operationEpoch = AtomicLong(0L)
     private val navigationGeneration = AtomicLong(0L)
+    private val snapshotSequence = AtomicLong(0L)
+    private val effectSequence = AtomicLong(0L)
+    private val frameSequence = AtomicLong(0L)
+    private val dialogSequence = AtomicLong(0L)
+    private val receiptSequence = AtomicLong(0L)
+
+    private val frameBridge = BrowserFrameBridge()
+    private val liveSurfaceHost = BrowserLiveSurfaceHost()
 
     private val mutableSnapshots = MutableStateFlow(BrowserSessionSnapshot())
     override val snapshots: StateFlow<BrowserSessionSnapshot> = mutableSnapshots.asStateFlow()
@@ -226,6 +198,12 @@ internal class AgentBrowserSession(
 
     @Volatile
     private var pendingFullscreenCallback: WebChromeClient.CustomViewCallback? = null
+
+    private val mutableLiveFrames = MutableStateFlow<BrowserLiveFrame?>(null)
+    val liveFrames: StateFlow<BrowserLiveFrame?> = mutableLiveFrames.asStateFlow()
+
+    private val mutableReceipts = MutableStateFlow<List<BrowserActionReceipt>>(emptyList())
+    val receipts: StateFlow<List<BrowserActionReceipt>> = mutableReceipts.asStateFlow()
 
     @Volatile
     private var appContext: Context? = null
@@ -335,6 +313,54 @@ internal class AgentBrowserSession(
     override val networkFailures: StateFlow<List<String>> = mutableNetworkFailures.asStateFlow()
 
     @Volatile
+    private var activeActionName: String? = null
+
+    @Volatile
+    private var activeActionLabel: String? = null
+
+    @Volatile
+    private var viewportMode: BrowserViewportMode = BrowserViewportMode.DESKTOP
+
+    @Volatile
+    private var logicalViewportWidth: Int = 1_280
+
+    @Volatile
+    private var logicalViewportHeight: Int = 800
+
+    @Volatile
+    private var audioMuted: Boolean = true
+
+    @Volatile
+    private var lastVisualEffect: BrowserLiveVisualEffect? = null
+
+    @Volatile
+    private var lastSnapshotId: String? = null
+
+    @Volatile
+    private var lastSnapshotElements: List<BrowserSnapshotElement> = emptyList()
+
+    @Volatile
+    private var blockedExternalSchemeNotice: String? = null
+
+    @Volatile
+    private var pendingDialogHandle: PendingJsDialogHandle? = null
+
+    @Volatile
+    private var pendingMainNavigationAtMs: Long = 0L
+
+    @Volatile
+    private var livePreviewCanvasWidthPx: Int = 0
+
+    @Volatile
+    private var livePreviewCanvasHeightPx: Int = 0
+
+    @Volatile
+    private var livePreviewClipToViewport: Boolean = true
+
+    @Volatile
+    private var idlePaused: Boolean = false
+
+    @Volatile
     private var closed = false
 
     override fun initialize(context: Context) {
@@ -431,6 +457,40 @@ internal class AgentBrowserSession(
     override fun reloadFromUser(): BrowserToolResult =
         executeFromExistingContext("reload", userInitiated = true)
 
+    fun setViewportModeFromUser(context: Context, mode: BrowserViewportMode): BrowserToolResult =
+        executeInternal(
+            context = context,
+            args = JSONObject().put("action", "set_viewport_mode").put("mode", mode.wireName),
+            userInitiated = true,
+        )
+
+    fun resolvePendingDialogFromUser(accept: Boolean, promptText: String? = null): Boolean {
+        val handle = pendingDialogHandle ?: return false
+        return callOnMain {
+            if (pendingDialogHandle !== handle) return@callOnMain false
+            pendingDialogHandle = null
+            handle.settle(accept = accept, promptText = promptText)
+            publishSnapshotOnMain()
+            true
+        }
+    }
+
+    /** 切换原地接管态（供平板伴随分屏或手机画中画舞台就地暂停 AI / 交还控制权）。 */
+    fun setInlineUserControl(controlling: Boolean) {
+        if (closed) return
+        val changed = userControlActive != controlling
+        userControlActive = controlling
+        if (controlling && changed) {
+            interruptCurrentAction(force = true)
+        }
+        runOnMain {
+            audioMuted = !controlling
+            webView?.let { BrowserWebViewController.applyAudioMuted(it, audioMuted) }
+            publishSnapshotOnMain()
+            if (!controlling) onIdle()
+        }
+    }
+
     /** 停止必须能越过串行操作锁，才能立刻唤醒正在等待导航的工具调用。 */
     override fun stopFromUser(): BrowserToolResult {
         // 只停这一次加载；不因此把后面的代理动作全部挡回去。
@@ -522,21 +582,167 @@ internal class AgentBrowserSession(
         currentLoadWaiter?.complete(LoadOutcome(false, "CANCELLED", "操作已取消"))
         mainHandler.post {
             runCatching { webView?.stopLoading() }
+            pendingMainNavigationAtMs = 0L
             currentLoading = false
             currentPageVisible = committedMainFrameUrl.isNotBlank()
+            activeActionName = null
+            activeActionLabel = null
             publishSnapshotOnMain()
         }
     }
 
-    override fun attachTo(container: ViewGroup, hostContext: Context) {
+    /**
+     * 将活体渲染输出绑定到前台 Compose `AndroidEmbeddedExternalSurface` 提供的 GPU Surface。
+     *
+     * 仅在未挂载全屏容器时启用，避免与全屏 `AgentBrowserActivity` 抢占同一 WebView 父容器。
+     */
+    fun attachLivePreviewSurface(
+        hostContext: Context,
+        surface: Surface,
+        widthPx: Int,
+        heightPx: Int,
+        densityDpi: Int,
+        canvasWidthPx: Int = widthPx,
+        canvasHeightPx: Int = heightPx,
+        clipToViewport: Boolean = true,
+    ): Boolean {
+        if (closed || attachedContainer != null) return false
+        initialize(hostContext)
+        return callOnMain {
+            if (closed || attachedContainer != null) return@callOnMain false
+            val view = webView ?: return@callOnMain false
+            resumeWebViewIfPausedOnMain(view)
+            val targetW = widthPx.coerceAtLeast(360)
+            val targetH = heightPx.coerceAtLeast(360)
+            livePreviewCanvasWidthPx = canvasWidthPx.coerceAtLeast(360)
+            livePreviewCanvasHeightPx = canvasHeightPx.coerceAtLeast(200)
+            livePreviewClipToViewport = clipToViewport
+            logicalViewportWidth = targetW
+            logicalViewportHeight = targetH
+            val ok = liveSurfaceHost.attachSurfaceOnMain(
+                hostContext = hostContext,
+                surface = surface,
+                widthPx = targetW,
+                heightPx = targetH,
+                densityDpi = densityDpi,
+                webView = view,
+            )
+            if (ok) {
+                liveSurfaceHost.presentationContext?.let { displayCtx ->
+                    contextWrapper?.baseContext = displayCtx
+                }
+            }
+            publishSnapshotOnMain()
+            ok
+        }
+    }
+
+    fun resizeLivePreviewSurface(
+        widthPx: Int,
+        heightPx: Int,
+        densityDpi: Int,
+        canvasWidthPx: Int = livePreviewCanvasWidthPx,
+        canvasHeightPx: Int = livePreviewCanvasHeightPx,
+        clipToViewport: Boolean = livePreviewClipToViewport,
+    ) {
+        if (closed || attachedContainer != null) return
+        runOnMain {
+            if (closed || attachedContainer != null || !liveSurfaceHost.isActive) return@runOnMain
+            val targetW = widthPx.coerceAtLeast(360)
+            val targetH = heightPx.coerceAtLeast(360)
+            if (canvasWidthPx > 0) livePreviewCanvasWidthPx = canvasWidthPx.coerceAtLeast(360)
+            if (canvasHeightPx > 0) livePreviewCanvasHeightPx = canvasHeightPx.coerceAtLeast(200)
+            livePreviewClipToViewport = clipToViewport
+            logicalViewportWidth = targetW
+            logicalViewportHeight = targetH
+            liveSurfaceHost.resizeOnMain(targetW, targetH, densityDpi)
+            publishSnapshotOnMain()
+        }
+    }
+
+    fun detachLivePreviewSurface() {
+        runOnMain {
+            liveSurfaceHost.detachOnMain(webView)
+            if (attachedContainer == null) {
+                appContext?.let { contextWrapper?.baseContext = it }
+            }
+            webView?.let { view ->
+                if (attachedContainer == null) {
+                    layoutOffscreenOnMain(view)
+                }
+            }
+            publishSnapshotOnMain()
+        }
+    }
+
+    /** 舞台隐藏后暂停后台 WebView 动画与定时器，保留页面状态供多轮连续追问。 */
+    fun setIdlePaused(paused: Boolean) {
+        if (closed) return
+        runOnMain {
+            val view = webView ?: return@runOnMain
+            if (paused && (userControlActive || activeAgentRunId != null || pendingDialogHandle != null)) {
+                return@runOnMain
+            }
+            if (idlePaused == paused) return@runOnMain
+            idlePaused = paused
+            runCatching {
+                if (paused) view.onPause() else view.onResume()
+            }.getOrNull()
+        }
+    }
+
+    private fun resumeWebViewIfPausedOnMain(view: WebView) {
+        if (!idlePaused) return
+        idlePaused = false
+        runCatching { view.onResume() }.getOrNull()
+    }
+
+    /** 对话结束后在主线程安全回收空闲页面，不打断进行中的任务、待处理弹窗或用户接管。 */
+    fun releaseIdlePageAsync() {
+        runOnMain {
+            if (!closed && !userControlActive && activeAgentRunId == null && pendingDialogHandle == null) {
+                releaseIdlePage(dispose = false)
+            }
+        }
+    }
+
+    /** 平板伴随分屏下将用户手指触控直接转发到活体 WebView，实现零切页原位接管。 */
+    fun forwardInlineTouch(
+        action: Int,
+        normalizedX: Float,
+        normalizedY: Float,
+        downTime: Long,
+        eventTime: Long,
+    ): Boolean {
+        val view = webView ?: return false
+        return callOnMain {
+            if (webView !== view) return@callOnMain false
+            liveSurfaceHost.forwardNormalizedMotionOnMain(
+                webView = view,
+                action = action,
+                normalizedX = normalizedX,
+                normalizedY = normalizedY,
+                downTime = downTime,
+                eventTime = eventTime,
+            )
+        }
+    }
+
+    fun attachTo(container: ViewGroup, hostContext: Context) {
         if (closed) return
         initialize(hostContext)
         userViewing = true
         runOnMain {
+            liveSurfaceHost.detachOnMain(webView)
             attachedContainer?.takeIf { it !== container }?.removeAllViews()
             attachedContainer = container
             contextWrapper?.baseContext = hostContext
-            webView?.let { attachWebViewOnMain(it, container) }
+            audioMuted = false
+            webView?.let { view ->
+                resumeWebViewIfPausedOnMain(view)
+                BrowserWebViewController.applyAudioMuted(view, false)
+                attachWebViewOnMain(view, container)
+            }
             publishSnapshotOnMain()
         }
     }
@@ -549,8 +755,11 @@ internal class AgentBrowserSession(
                 attachedContainer = null
                 webView?.takeIf { it.parent === container }?.let(container::removeView)
                 appContext?.let { contextWrapper?.baseContext = it }
-                // 页面回到离屏状态：此刻界面上已没有人能看到弹窗，挂起的必须替用户答复。
-                clearPagePromptsOnMain()
+                audioMuted = true
+                webView?.let { view ->
+                    BrowserWebViewController.applyAudioMuted(view, true)
+                    layoutOffscreenOnMain(view)
+                }
                 publishSnapshotOnMain()
                 onIdle()
             }
@@ -571,13 +780,8 @@ internal class AgentBrowserSession(
         }
     }
 
-    /**
-     * 聊天页工具卡片的实时预览截图。
-     *
-     * 只在主线程绘制当前视口，不占用串行操作锁、不中断 Agent 或用户操作；
-     * 页面不存在或绘制失败时返回 null，由调用方显示占位。
-     */
-    override fun capturePreview(): BrowserImage? {
+    /** 兼容旧调用方的预览截图方法，并同步刷新内存实时帧流。 */
+    fun capturePreview(): BrowserImage? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
         val view = webView ?: return null
         if (currentUrl.isBlank()) return null
@@ -586,60 +790,24 @@ internal class AgentBrowserSession(
         }.getOrNull()
     }
 
-    /**
-     * 用户回答网页弹窗。必须在主线程调用（回调对象只在创建它的那条线程可用）。
-     * 没有待办时静默返回：对话框被系统回收、或代理已经换了页面，都不该再抛错。
-     */
-    override fun respondToJsDialog(accepted: Boolean, value: String?) {
-        val result = pendingJsResult ?: return
-        pendingJsResult = null
-        mutableJsDialog.value = null
-        runCatching {
-            when {
-                !accepted -> result.cancel()
-                result is JsPromptResult -> result.confirm(value.orEmpty())
-                else -> result.confirm()
-            }
-        }
-    }
-
-    /** 用户在系统选择器里挑完文件。空列表按"取消"处理：网页拿不到值就会解除挂起的 input。 */
-    override fun resolveFilePicker(uris: List<Uri>) {
-        val callback = pendingFileCallback ?: return
-        pendingFileCallback = null
-        mutableFilePicker.value = null
-        runCatching { callback.onReceiveValue(uris.takeIf { it.isNotEmpty() }?.toTypedArray()) }
-    }
-
-    override fun cancelFilePicker() = resolveFilePicker(emptyList())
-
-    /** 用户退出网页全屏；播放器要拿到 `onCustomViewHidden` 才会把视频交回页面。 */
-    override fun exitFullscreen() {
-        val callback = pendingFullscreenCallback
-        pendingFullscreenCallback = null
-        mutableFullscreen.value = null
-        runCatching { callback?.onCustomViewHidden() }
-    }
-
-    /** 页面有没有真正挂在屏幕上给用户看——只有这时才允许往界面上弹东西。 */
-    private fun pageIsOnScreen(): Boolean = attachedContainer != null
-
-    /** 站点常按 UA 分支，代理发起的下载跟着页面自己的 UA 走更不容易被拒。 */
-    private fun pageUserAgent(): String {
-        val view = webView ?: return ""
-        return runCatching { callOnMain { view.settings.userAgentString } }.getOrNull().orEmpty()
-    }
-
-    private fun clearPagePromptsOnMain() {
-        pendingJsResult?.let { runCatching { it.cancel() } }
-        pendingJsResult = null
-        pendingFileCallback?.let { runCatching { it.onReceiveValue(null) } }
-        pendingFileCallback = null
-        pendingFullscreenCallback?.let { runCatching { it.onCustomViewHidden() } }
-        pendingFullscreenCallback = null
-        mutableJsDialog.value = null
-        mutableFilePicker.value = null
-        mutableFullscreen.value = null
+    /** 零 JPEG/Base64 编解码的轻量内存帧刷新，用于无 VirtualDisplay 时的预览舞台。 */
+    fun refreshLiveFrame(): BrowserLiveFrame? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
+        val view = webView ?: return null
+        if (currentUrl.isBlank()) return null
+        return runCatching {
+            val bitmap = captureViewportBitmap(view, preview = true)
+            val seq = frameSequence.incrementAndGet()
+            val frame = BrowserLiveFrame(
+                sequence = seq,
+                bitmap = bitmap.asImageBitmap(),
+                width = bitmap.width,
+                height = bitmap.height,
+            )
+            mutableLiveFrames.value = frame
+            mainHandler.post { publishSnapshotOnMain() }
+            frame
+        }.getOrNull()
     }
 
     private fun executeFromExistingContext(action: String, userInitiated: Boolean): BrowserToolResult {
@@ -678,15 +846,7 @@ internal class AgentBrowserSession(
         }
         checkCancellation()
         if (isDataClearing()) return errorResult(action, "BROWSER_DATA_CLEARING", "正在清除浏览器数据，请稍后再试", "blocked")
-        if (userInitiated) {
-            // 用户的地址栏动作排在代理那一步之后，但不许排到看不见的地方：等不到就把话讲明白。
-            if (!lockWithin(USER_ACTION_LOCK_WAIT_MS)) {
-                return blockedUserResult(action, "BROWSER_AGENT_BUSY", "Agent 正在这个页面上操作，这一步排在它后面还没轮到；要立刻拿回页面就在页顶点「停止并接管」")
-            }
-        } else {
-            // 等待另一动作时也响应本 run 的取消，不能获得锁后清掉已经到达的取消信号。
-            while (!operationLock.tryLock(100L, TimeUnit.MILLISECONDS)) checkCancellation()
-        }
+        while (!operationLock.tryLock(100L, TimeUnit.MILLISECONDS)) checkCancellation()
         return try {
             checkCancellation()
             if (closed) return errorResult(action, "BROWSER_SESSION_CLOSED", "浏览器会话已关闭")
@@ -695,8 +855,17 @@ internal class AgentBrowserSession(
                 return errorResult(
                     action = action,
                     code = "USER_CONTROL_ACTIVE",
-                    message = "用户按了「停止并接管」，这个页面暂时归用户。等用户离开浏览器页、或在页顶点「交还 Agent」之后这一步再做得到；" +
-                        "现在先做别的，或在回复里请用户让开，不要照旧状态重放这一步。",
+                    message = "用户正在接管浏览器，请等待用户交还控制权后再继续",
+                    status = "blocked",
+                )
+            }
+            // 未处理的 JS 弹窗会阻塞渲染线程，除 handle_dialog 与导航重置外先提醒模型处理弹窗。
+            val pending = pendingDialogHandle
+            if (!userInitiated && pending != null && action !in setOf("handle_dialog", "navigate", "reload", "get_page_info")) {
+                return errorResult(
+                    action = action,
+                    code = "DIALOG_PENDING",
+                    message = "网页正在显示 ${pending.state.kind} 弹窗（${pending.state.message}），请先调用 handle_dialog 处理",
                     status = "blocked",
                 )
             }
@@ -706,49 +875,55 @@ internal class AgentBrowserSession(
             activeActionIsUserInitiated = userInitiated
             activeActionName = action
             activeAgentRunId = agentRunId.takeUnless { userInitiated }
+            activeActionName = action
+            activeActionLabel = defaultActionLabel(action, args)
             try {
                 checkCancellation()
                 callOnMain {
+                    webView?.let(::resumeWebViewIfPausedOnMain)
                     currentError = null
                     publishSnapshotOnMain()
                 }
-                runCatching {
+                val result = runCatching {
                     when (action) {
                         "navigate" -> navigate(args)
+                        "snapshot" -> captureSemanticSnapshot(args)
                         "get_readable" -> readPage(args, readable = true)
                         "get_text" -> readPage(args, readable = false)
                         "find_elements" -> findElements(args)
                         "click" -> click(args)
+                        "fill" -> fillOrTypeAction(args, action = "fill", defaultReplace = true)
                         "type" -> type(args)
+                        "select_option" -> selectOption(args)
+                        "set_checked" -> setChecked(args)
+                        "press_key" -> pressKey(args)
                         "scroll" -> scroll(args)
+                        "swipe" -> swipe(args)
                         "screenshot" -> screenshot(args)
                         "get_page_info" -> pageInfo()
                         "go_back" -> historyNavigation(action, backwards = true)
                         "go_forward" -> historyNavigation(action, backwards = false)
                         "reload" -> reload()
+                        "wait_for" -> waitForCondition(args)
                         "wait_for_selector" -> waitForSelector(args)
-                        "console" -> devtoolsConsole(args)
-                        "network" -> devtoolsNetwork(args)
-                        "network_body" -> devtoolsNetworkBody(args)
-                        "dom" -> devtoolsDom(args)
-                        "query" -> devtoolsQuery(args)
-                        "act" -> devtoolsAct(args)
-                        "touch" -> devtoolsTouch(args)
-                        "request" -> devtoolsRequest(args)
-                        "eval" -> devtoolsEval(args)
-                        "media" -> devtoolsMedia(args)
-                        "download" -> devtoolsDownload(args)
-                        "download_status" -> devtoolsDownloadStatus(args)
-                        "download_cancel" -> devtoolsDownloadCancel(args)
+                        "handle_dialog" -> handleDialog(args)
+                        "set_viewport_mode" -> setViewportMode(args)
                         else -> throw BrowserFailure("INVALID_ACTION", "浏览器 action 无效")
                     }
                 }.getOrElse { throwable -> failureResult(action, throwable) }
+
+                // 非活体 GPU 直通时，在关键动作后异步刷新一次内存预览帧，保持手机/平板预览最新。
+                if (!liveSurfaceHost.isActive && action in FRAME_REFRESH_ACTIONS) {
+                    runCatching { refreshLiveFrame() }
+                }
+                result
             } finally {
                 if (activeOperationEpoch == epoch) activeOperationEpoch = 0L
                 activeActionIsUserInitiated = false
                 activeActionName = ""
                 if (activeAgentRunId == agentRunId) activeAgentRunId = null
-                // 读正文、找元素这类动作不动页面，没有加载回调替我们发快照；界面要等得到"这一步做完了"。
+                activeActionName = null
+                activeActionLabel = null
                 runOnMain { publishSnapshotOnMain() }
             }
         } finally {
@@ -778,12 +953,11 @@ internal class AgentBrowserSession(
     private fun navigate(args: JSONObject): BrowserToolResult {
         val rawUrl = args.optString("url").trim()
         if (rawUrl.isBlank()) throw BrowserFailure("INVALID_ARGUMENT", "navigate 缺少 url")
-        // 只允许网络页面：file:// 能借 WebView 读应用私有目录，其余 scheme 交给系统应用。
-        val scheme = runCatching { Uri.parse(rawUrl).scheme?.lowercase(Locale.ROOT) }.getOrNull()
-        if (scheme !in setOf("http", "https", "about")) {
+        if (BrowserWebViewController.isExternalAppScheme(rawUrl)) {
+            val scheme = BrowserWebViewController.externalSchemeLabel(rawUrl)
             throw BrowserFailure(
-                "INVALID_ARGUMENT",
-                "navigate 只接受 http/https 地址；本地文件与其它协议不在代理浏览范围内",
+                "EXTERNAL_SCHEME_BLOCKED",
+                "检测到外部应用协议 $scheme://；内置浏览器仅加载网页，如需拉起外部应用请显式调用 open_uri",
             )
         }
         val view = ensureWebView()
@@ -798,6 +972,11 @@ internal class AgentBrowserSession(
             if (navigationGeneration.get() != generation) {
                 throw BrowserFailure("NAVIGATION_SUPERSEDED", "页面导航已被新的操作替代", "cancelled")
             }
+            dismissPendingDialogOnMain()
+            frameBridge.onMainNavigationStarted()
+            lastSnapshotId = null
+            lastSnapshotElements = emptyList()
+            blockedExternalSchemeNotice = null
             currentError = null
             currentHttpStatus = null
             currentUrl = rawUrl
@@ -830,10 +1009,85 @@ internal class AgentBrowserSession(
         currentHttpStatus?.takeIf { it >= 400 }?.let { code ->
             throw BrowserFailure("HTTP_$code", "网页返回 HTTP $code")
         }
-        return toolResult(
-            baseEnvelope("navigate", ok = true, status = "ok")
-                .put("redirected", rawUrl != currentUrl)
+        recordReceipt(action = "navigate", label = "打开 ${currentHost.ifBlank { rawUrl.take(40) }}", point = null, rect = null, sensitive = false)
+        val envelope = baseEnvelope("navigate", ok = true, status = "ok")
+            .put("redirected", rawUrl != currentUrl)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
+    }
+
+    private fun captureSemanticSnapshot(args: JSONObject): BrowserToolResult {
+        val view = requirePage()
+        val scope = args.optString("scope", "viewport").trim().lowercase(Locale.ROOT)
+            .takeIf { it == "viewport" || it == "document" }
+            ?: throw BrowserFailure("INVALID_ARGUMENT", "scope 仅支持 viewport 或 document")
+        val filterRole = args.optString("filter_role").trim().takeIf(String::isNotBlank)
+        val filterText = args.optString("filter_text").trim().takeIf(String::isNotBlank)
+        val offset = args.optInt("offset", 0).coerceIn(0, 2_000)
+        val limit = args.optInt("limit", 90).coerceIn(1, 150)
+        val snapshotId = "snap-${snapshotSequence.incrementAndGet()}"
+
+        emitVisualEffect(BrowserLiveVisualEffect.ScanBeam(effectSequence.incrementAndGet(), label = "扫描页面元素"))
+        val raw = evaluateRawObject(
+            view,
+            BrowserSnapshotScript.captureSnapshot(
+                snapshotId = snapshotId,
+                scope = scope,
+                filterRole = filterRole,
+                filterText = filterText,
+                offset = offset,
+                limit = limit,
+            ),
         )
+        val vw = raw.optInt("viewport_width", logicalViewportWidth).coerceAtLeast(1)
+        val vh = raw.optInt("viewport_height", logicalViewportHeight).coerceAtLeast(1)
+        val scrollY = raw.optInt("scroll_y", 0)
+        val scrollHeight = raw.optInt("scroll_height", vh)
+
+        val mainElements = BrowserSnapshotScript.parseSnapshotElements(
+            array = raw.optJSONArray("elements"),
+            viewportWidth = vw.toFloat(),
+            viewportHeight = vh.toFloat(),
+        )
+        val iframeLayouts = BrowserFrameBridge.parseIframeLayouts(raw.optJSONArray("iframes"))
+        val subElements = if (offset == 0 && frameBridge.hasSubFrames()) {
+            frameBridge.collectSubFrameElements(
+                snapshotId = snapshotId,
+                iframeLayouts = iframeLayouts,
+                viewportWidth = vw.toFloat(),
+                viewportHeight = vh.toFloat(),
+                filterRole = filterRole,
+                filterText = filterText,
+            )
+        } else {
+            emptyList()
+        }
+        val allElements = mainElements + subElements
+        lastSnapshotId = snapshotId
+        lastSnapshotElements = allElements
+
+        val compactTree = BrowserSnapshotScript.formatCompactTree(
+            url = currentUrl,
+            title = currentTitle,
+            mode = viewportMode,
+            viewportWidth = vw,
+            viewportHeight = vh,
+            scrollY = scrollY,
+            scrollHeight = scrollHeight,
+            elements = allElements,
+        )
+        val envelope = baseEnvelope("snapshot", ok = true, status = "ok")
+            .put("snapshot_id", snapshotId)
+            .put("scope", scope)
+            .put("element_count", allElements.size)
+            .put("total", raw.optInt("total", mainElements.size) + subElements.size)
+            .put("offset", offset)
+            .put("next_offset", if (raw.isNull("next_offset")) JSONObject.NULL else raw.optInt("next_offset"))
+            .put("truncated", raw.optBoolean("truncated", false))
+            .put("cross_origin_frames", subElements.mapNotNull { it.frameId }.distinct().size)
+            .put("text", compactTree)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
     }
 
     private fun readPage(args: JSONObject, readable: Boolean): BrowserToolResult {
@@ -845,87 +1099,441 @@ internal class AgentBrowserSession(
         val offset = args.optInt("offset", 0).coerceIn(0, 200_000)
         val maxChars = args.optInt("max_chars", DEFAULT_TEXT_CHARS)
             .coerceIn(256, MAX_TEXT_CHARS)
-        val selector = if (readable) null else selectorFrom(args, required = false)
+        val selector = if (readable) null else validatedSelector(args, required = false)
+        emitVisualEffect(
+            BrowserLiveVisualEffect.ScanBeam(
+                sequence = effectSequence.incrementAndGet(),
+                label = if (readable) "提取正文" else "读取文本",
+            ),
+        )
         val value = evaluateObject(
             view,
             if (readable) {
                 BrowserDomScripts.readable(offset, maxChars)
             } else {
                 BrowserDomScripts.text(selector, offset, maxChars)
-            }
+            },
         )
         rememberPageStamp(value)
         val action = if (readable) "get_readable" else "get_text"
-        return toolResult(
-            mergeValue(baseEnvelope(action, true, "ok"), value)
-                .put("content_format", if (readable) "markdown" else "text")
-        )
+        val envelope = mergeValue(baseEnvelope(action, true, "ok"), value)
+            .put("content_format", if (readable) "markdown" else "text")
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
     }
 
     private fun findElements(args: JSONObject): BrowserToolResult {
         val view = requirePage()
         val selector = validatedSelector(args, required = false)
-        // 分页从网页那边取：一次给的条数有限，但剩下的必须还能翻页取回，不许悄悄丢尾巴。
-        DeviceListPaging.rejectOutOfRange(args, Bound("offset", 0, Int.MAX_VALUE))
-            ?.let { throw BrowserFailure("INVALID_ARGUMENT", it) }
-        val offset = args.optInt("offset", 0).coerceIn(0, MAX_ELEMENT_OFFSET)
-        val value = evaluateObject(view, BrowserDomScripts.findElements(selector, offset))
-        rememberPageStamp(value)
-        val minted = mintElementRefs(value)
-        return toolResult(
-            mergeValue(baseEnvelope("find_elements", true, "ok"), value)
-                .put("refs_minted", minted)
-        )
+        emitVisualEffect(BrowserLiveVisualEffect.ScanBeam(effectSequence.incrementAndGet(), label = "查找元素"))
+        val value = evaluateObject(view, BrowserDomScripts.findElements(selector))
+        return toolResult(mergeValue(baseEnvelope("find_elements", true, "ok"), value))
     }
 
     private fun click(args: JSONObject): BrowserToolResult {
         val target = targetFrom(args)
+        val clickType = args.optString("click_type", "single").trim().lowercase(Locale.ROOT)
+            .takeIf { it in setOf("single", "double", "long") }
+            ?: throw BrowserFailure("INVALID_ARGUMENT", "click_type 仅支持 single、double 或 long")
+        val safeVisual = args.optBoolean("safe_visual", false)
         val view = requirePage()
-        val baseline = stampBaseline()
-        val value = evaluateObject(
+        val beforeUrl = currentUrl
+        val beforeTitle = currentTitle
+
+        // 1. 跨源子帧 ref（如 f1:e2）
+        val subFrameTarget = parseSubFrameRef(target.ref)
+        if (subFrameTarget != null) {
+            return clickInSubFrame(view, subFrameTarget.first, subFrameTarget.second, clickType, beforeUrl, beforeTitle)
+        }
+
+        // 2. 坐标安全探测模式：防视觉坐标偏移几像素误点空白
+        if (safeVisual && target.ref == null && target.selector == null && target.x != null && target.y != null) {
+            val probe = evaluateRawObject(view, BrowserSnapshotScript.probeVisualPoint(target.x, target.y))
+            if (!probe.optBoolean("interactive", true)) {
+                return toolResult(
+                    baseEnvelope("click", ok = false, status = "no_target")
+                        .put("code", "NO_INTERACTIVE_TARGET")
+                        .put("message", "指定坐标处没有可交互控件，未发送点击；请改用附近候选坐标或先调用 snapshot 获取 ref")
+                        .put("nearby", probe.optJSONArray("nearby") ?: JSONArray()),
+                )
+            }
+        }
+
+        // 3. 9 点遮挡检测与坐标归一化准备
+        val prepared = evaluateRawObject(
             view,
-            BrowserDomScripts.click(
+            BrowserSnapshotScript.prepareTarget(
+                ref = target.ref,
+                snapshotId = target.snapshotId,
                 selector = target.selector,
                 x = target.x,
                 y = target.y,
-                expect = target.expect,
-                strict = args.optBoolean("strict", false),
+                requireEditable = false,
+            ),
+        )
+        val vw = prepared.optDouble("viewport_width", logicalViewportWidth.toDouble()).toFloat().coerceAtLeast(1f)
+        val vh = prepared.optDouble("viewport_height", logicalViewportHeight.toDouble()).toFloat().coerceAtLeast(1f)
+        val cssX = prepared.optDouble("css_x", (target.x ?: 0).toDouble()).toFloat()
+        val cssY = prepared.optDouble("css_y", (target.y ?: 0).toDouble()).toFloat()
+        val point = BrowserNormalizedPoint((cssX / vw).coerceIn(0f, 1f), (cssY / vh).coerceIn(0f, 1f))
+        val rect = parseNormalizedRect(prepared.optJSONObject("rect"), vw, vh)
+        val label = prepared.optString("label", "").take(48)
+        val sensitive = prepared.optBoolean("sensitive", false)
+        val mayNavigate = prepared.optBoolean("may_navigate", false)
+        val actionLabel = if (label.isNotBlank() && !sensitive) "点击「$label」" else "点击网页"
+        updateActiveLabel(actionLabel)
+
+        // 先行游走光标 + 高亮目标框，留出 ~140ms 视觉预告，让眼睛跟上 AI 意图
+        emitVisualEffect(BrowserLiveVisualEffect.CursorMove(effectSequence.incrementAndGet(), point, actionLabel, rect))
+        Thread.sleep(CURSOR_LEAD_IN_MS)
+        throwIfInterrupted()
+
+        emitVisualEffect(
+            BrowserLiveVisualEffect.TapRipple(
+                sequence = effectSequence.incrementAndGet(),
+                point = point,
+                longPress = clickType == "long",
+                doubleTap = clickType == "double",
+                label = actionLabel,
+                rect = rect,
+            ),
+        )
+
+        val actionStartMs = SystemClock.uptimeMillis()
+        val usedNative = BrowserNativeInputDriver.tap(
+            mainHandler = mainHandler,
+            view = view,
+            point = point,
+            longPress = clickType == "long",
+            doubleTap = clickType == "double",
+            checkInterrupted = ::throwIfInterrupted,
+        )
+        if (!usedNative) {
+            evaluateRawObject(
+                view,
+                BrowserSnapshotScript.clickFallback(
+                    ref = target.ref,
+                    snapshotId = target.snapshotId,
+                    selector = target.selector,
+                    x = target.x,
+                    y = target.y,
+                    doubleClick = clickType == "double",
+                ),
             )
-        )
-        waitForPostAction()
-        return toolResult(
-            mergeValue(baseEnvelope("click", true, "ok"), value)
-                .put("side_effect", "possible")
-                .put("target_source", target.source)
-                .withPageChange(baseline, readStampAfterAction(view))
-        )
+        }
+
+        waitForPostAction(beforeUrl = beforeUrl, actionStartMs = actionStartMs, expectNavigation = mayNavigate)
+        recordReceipt("click", actionLabel, point, rect, sensitive)
+        val envelope = baseEnvelope("click", ok = true, status = "ok")
+            .put("side_effect", "possible")
+            .put("input_mode", if (usedNative) "native_touch" else "dom_synthetic")
+            .put("click_type", clickType)
+            .put("target_label", if (sensitive) "" else label)
+        appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
     }
 
-    private fun type(args: JSONObject): BrowserToolResult {
+    private fun clickInSubFrame(
+        view: WebView,
+        frameId: String,
+        localRef: String,
+        clickType: String,
+        beforeUrl: String,
+        beforeTitle: String,
+    ): BrowserToolResult {
+        val cached = lastSnapshotElements.firstOrNull { it.ref == "$frameId:$localRef" }
+        val point = cached?.normalizedRect?.let { r ->
+            BrowserNormalizedPoint((r.x + r.width / 2f).coerceIn(0f, 1f), (r.y + r.height / 2f).coerceIn(0f, 1f))
+        }
+        val label = cached?.name.orEmpty().take(48)
+        val sensitive = cached?.sensitive == true
+        val actionLabel = if (label.isNotBlank() && !sensitive) "点击「$label」" else "点击内嵌区域"
+        updateActiveLabel(actionLabel)
+
+        if (point != null) {
+            emitVisualEffect(BrowserLiveVisualEffect.CursorMove(effectSequence.incrementAndGet(), point, actionLabel, cached.normalizedRect))
+            Thread.sleep(CURSOR_LEAD_IN_MS)
+            throwIfInterrupted()
+            emitVisualEffect(
+                BrowserLiveVisualEffect.TapRipple(
+                    sequence = effectSequence.incrementAndGet(),
+                    point = point,
+                    longPress = clickType == "long",
+                    doubleTap = clickType == "double",
+                    label = actionLabel,
+                    rect = cached.normalizedRect,
+                ),
+            )
+        }
+
+        val usedNative = if (point != null) {
+            BrowserNativeInputDriver.tap(
+                mainHandler = mainHandler,
+                view = view,
+                point = point,
+                longPress = clickType == "long",
+                doubleTap = clickType == "double",
+                checkInterrupted = ::throwIfInterrupted,
+            )
+        } else false
+
+        if (!usedNative) {
+            val response = frameBridge.invokeSubFrameCommand(
+                frameId,
+                JSONObject().put("cmd", "click").put("ref", localRef),
+            )
+            if (response == null || !response.optBoolean("ok", false)) {
+                throw BrowserFailure(
+                    response?.optString("code").orEmpty().ifBlank { "SUBFRAME_FAILED" },
+                    response?.optString("message").orEmpty().ifBlank { "跨源子框架元素点击失败，请重新 snapshot" },
+                )
+            }
+        }
+        waitForPostAction()
+        recordReceipt("click", actionLabel, point, cached?.normalizedRect, sensitive)
+        val envelope = baseEnvelope("click", ok = true, status = "ok")
+            .put("side_effect", "possible")
+            .put("frame_id", frameId)
+            .put("input_mode", if (usedNative) "native_touch" else "subframe_bridge")
+        appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
+    }
+
+    private fun type(args: JSONObject): BrowserToolResult =
+        fillOrTypeAction(args, action = "type", defaultReplace = !args.optBoolean("append", false))
+
+    private fun fillOrTypeAction(
+        args: JSONObject,
+        action: String,
+        defaultReplace: Boolean,
+    ): BrowserToolResult {
         val inputText = args.requiredText("text")
         val submit = args.optBoolean("submit", false)
+        val replace = args.optBoolean("replace", defaultReplace)
         val target = targetFrom(args)
         val view = requirePage()
-        val baseline = stampBaseline()
-        val value = evaluateObject(
+        val beforeUrl = currentUrl
+        val beforeTitle = currentTitle
+
+        val subFrameTarget = parseSubFrameRef(target.ref)
+        if (subFrameTarget != null) {
+            val cached = lastSnapshotElements.firstOrNull { it.ref == target.ref }
+            val sensitive = cached?.sensitive == true
+            val label = if (sensitive) "输入敏感内容" else "输入内嵌表单"
+            updateActiveLabel(label)
+            emitVisualEffect(
+                BrowserLiveVisualEffect.InputPulse(
+                    sequence = effectSequence.incrementAndGet(),
+                    rect = cached?.normalizedRect,
+                    sensitive = sensitive,
+                    label = label,
+                ),
+            )
+            val response = frameBridge.invokeSubFrameCommand(
+                subFrameTarget.first,
+                JSONObject()
+                    .put("cmd", if (replace) "fill" else "type")
+                    .put("ref", subFrameTarget.second)
+                    .put("text", inputText)
+                    .put("submit", submit),
+            )
+            if (response == null || !response.optBoolean("ok", false)) {
+                throw BrowserFailure(
+                    response?.optString("code").orEmpty().ifBlank { "SUBFRAME_FAILED" },
+                    response?.optString("message").orEmpty().ifBlank { "跨源子框架输入失败，请重新 snapshot" },
+                )
+            }
+            waitForPostAction()
+            recordReceipt(action, label, null, cached?.normalizedRect, sensitive)
+            val envelope = baseEnvelope(action, ok = true, status = "ok")
+                .put("typed_chars", inputText.length)
+                .put("submitted", submit)
+                .put("frame_id", subFrameTarget.first)
+                .put("side_effect", if (submit) "possible" else "local_input")
+            appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+            appendPendingNotices(envelope)
+            return toolResult(envelope)
+        }
+
+        val prepared = evaluateRawObject(
             view,
-            BrowserDomScripts.type(
+            BrowserSnapshotScript.prepareTarget(
+                ref = target.ref,
+                snapshotId = target.snapshotId,
                 selector = target.selector,
                 x = target.x,
                 y = target.y,
-                expect = target.expect,
+                requireEditable = true,
+            ),
+        )
+        val vw = prepared.optDouble("viewport_width", logicalViewportWidth.toDouble()).toFloat().coerceAtLeast(1f)
+        val vh = prepared.optDouble("viewport_height", logicalViewportHeight.toDouble()).toFloat().coerceAtLeast(1f)
+        val cssX = prepared.optDouble("css_x", (target.x ?: 0).toDouble()).toFloat()
+        val cssY = prepared.optDouble("css_y", (target.y ?: 0).toDouble()).toFloat()
+        val point = BrowserNormalizedPoint((cssX / vw).coerceIn(0f, 1f), (cssY / vh).coerceIn(0f, 1f))
+        val rect = parseNormalizedRect(prepared.optJSONObject("rect"), vw, vh)
+        val sensitive = prepared.optBoolean("sensitive", false)
+        val fieldLabel = prepared.optString("label", "").take(36)
+        val visualLabel = when {
+            sensitive -> "输入隐私字段"
+            fieldLabel.isNotBlank() -> "输入「$fieldLabel」"
+            else -> "输入内容"
+        }
+        updateActiveLabel(visualLabel)
+
+        emitVisualEffect(BrowserLiveVisualEffect.CursorMove(effectSequence.incrementAndGet(), point, visualLabel, rect))
+        Thread.sleep(100L)
+        throwIfInterrupted()
+        emitVisualEffect(
+            BrowserLiveVisualEffect.InputPulse(
+                sequence = effectSequence.incrementAndGet(),
+                rect = rect,
+                point = point,
+                sensitive = sensitive,
+                label = visualLabel,
+            ),
+        )
+
+        val actionStartMs = SystemClock.uptimeMillis()
+        val value = evaluateRawObject(
+            view,
+            BrowserSnapshotScript.fillOrType(
+                ref = target.ref,
+                snapshotId = target.snapshotId,
+                selector = target.selector,
+                x = target.x,
+                y = target.y,
                 text = inputText,
+                replace = replace,
                 submit = submit,
-                strict = args.optBoolean("strict", false),
+            ),
+        )
+        waitForPostAction(beforeUrl = beforeUrl, actionStartMs = actionStartMs, expectNavigation = submit)
+        recordReceipt(action, visualLabel, point, rect, sensitive)
+        val envelope = mergeValue(baseEnvelope(action, ok = true, status = "ok"), value)
+            .put("side_effect", if (submit) "possible" else "local_input")
+        appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
+    }
+
+    private fun selectOption(args: JSONObject): BrowserToolResult {
+        val target = targetFrom(args, allowCoordinates = false)
+        val valueArg = args.optString("value").takeIf { args.has("value") && !args.isNull("value") }
+        val labelArg = args.optString("label").takeIf { args.has("label") && !args.isNull("label") }
+        val indexArg = if (args.has("index") && !args.isNull("index")) {
+            coordinateFrom(args, "index")
+        } else null
+        if (valueArg == null && labelArg == null && indexArg == null) {
+            throw BrowserFailure("INVALID_ARGUMENT", "select_option 需要 value、label 或 index 之一")
+        }
+        val view = requirePage()
+        val beforeUrl = currentUrl
+        val beforeTitle = currentTitle
+
+        val subFrameTarget = parseSubFrameRef(target.ref)
+        val result = if (subFrameTarget != null) {
+            val cmd = JSONObject().put("cmd", "select_option").put("ref", subFrameTarget.second)
+            valueArg?.let { cmd.put("value", it) }
+            labelArg?.let { cmd.put("label", it) }
+            indexArg?.let { cmd.put("index", it) }
+            val resp = frameBridge.invokeSubFrameCommand(subFrameTarget.first, cmd)
+            if (resp == null || !resp.optBoolean("ok", false)) {
+                throw BrowserFailure(
+                    resp?.optString("code").orEmpty().ifBlank { "SELECT_FAILED" },
+                    resp?.optString("message").orEmpty().ifBlank { "子框架下拉框选择失败" },
+                )
+            }
+            resp
+        } else {
+            evaluateRawObject(
+                view,
+                BrowserSnapshotScript.selectOption(
+                    ref = target.ref,
+                    snapshotId = target.snapshotId,
+                    selector = target.selector,
+                    value = valueArg,
+                    label = labelArg,
+                    index = indexArg,
+                ),
             )
-        )
+        }
         waitForPostAction()
-        return toolResult(
-            mergeValue(baseEnvelope("type", true, "ok"), value)
-                .put("side_effect", if (submit) "possible" else "local_input")
-                .put("target_source", target.source)
-                .withPageChange(baseline, readStampAfterAction(view))
+        val envelope = mergeValue(baseEnvelope("select_option", ok = true, status = "ok"), result)
+            .put("side_effect", "possible")
+        appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
+    }
+
+    private fun setChecked(args: JSONObject): BrowserToolResult {
+        val target = targetFrom(args, allowCoordinates = false)
+        if (!args.has("checked") || args.isNull("checked") || args.opt("checked") !is Boolean) {
+            throw BrowserFailure("INVALID_ARGUMENT", "set_checked 缺少布尔参数 checked")
+        }
+        val checked = args.getBoolean("checked")
+        val view = requirePage()
+        val beforeUrl = currentUrl
+        val beforeTitle = currentTitle
+
+        val subFrameTarget = parseSubFrameRef(target.ref)
+        val result = if (subFrameTarget != null) {
+            val resp = frameBridge.invokeSubFrameCommand(
+                subFrameTarget.first,
+                JSONObject().put("cmd", "set_checked").put("ref", subFrameTarget.second).put("checked", checked),
+            )
+            if (resp == null || !resp.optBoolean("ok", false)) {
+                throw BrowserFailure(
+                    resp?.optString("code").orEmpty().ifBlank { "CHECK_FAILED" },
+                    resp?.optString("message").orEmpty().ifBlank { "子框架勾选控件操作失败" },
+                )
+            }
+            resp
+        } else {
+            evaluateRawObject(
+                view,
+                BrowserSnapshotScript.setChecked(
+                    ref = target.ref,
+                    snapshotId = target.snapshotId,
+                    selector = target.selector,
+                    checked = checked,
+                ),
+            )
+        }
+        waitForPostAction()
+        val envelope = mergeValue(baseEnvelope("set_checked", ok = true, status = "ok"), result)
+            .put("side_effect", "possible")
+        appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
+    }
+
+    private fun pressKey(args: JSONObject): BrowserToolResult {
+        val key = args.optString("key").trim()
+        if (key.isBlank()) throw BrowserFailure("INVALID_ARGUMENT", "press_key 缺少 key")
+        val view = requirePage()
+        val beforeUrl = currentUrl
+        val beforeTitle = currentTitle
+        updateActiveLabel("按键 $key")
+        val actionStartMs = SystemClock.uptimeMillis()
+        val usedNative = BrowserNativeInputDriver.pressKey(mainHandler, view, key)
+        if (!usedNative) {
+            evaluateRawObject(view, BrowserSnapshotScript.pressKeyFallback(key))
+        }
+        waitForPostAction(
+            beforeUrl = beforeUrl,
+            actionStartMs = actionStartMs,
+            expectNavigation = key.equals("Enter", ignoreCase = true),
         )
+        val envelope = baseEnvelope("press_key", ok = true, status = "ok")
+            .put("key", key)
+            .put("input_mode", if (usedNative) "native_key" else "dom_synthetic")
+            .put("side_effect", "possible")
+        appendPostActionDelta(view, envelope, beforeUrl, beforeTitle)
+        appendPendingNotices(envelope)
+        return toolResult(envelope)
     }
 
     private fun scroll(args: JSONObject): BrowserToolResult {
@@ -934,637 +1542,201 @@ internal class AgentBrowserSession(
             .takeIf { it == "up" || it == "down" }
             ?: throw BrowserFailure("INVALID_ARGUMENT", "direction 仅支持 up 或 down")
         val amount = args.optInt("amount", 600).coerceIn(1, 5_000)
-        val selector = selectorFrom(args, required = false)
+        val selector = validatedSelector(args, required = false)
+        val start = if (direction == "down") BrowserNormalizedPoint(0.5f, 0.72f) else BrowserNormalizedPoint(0.5f, 0.28f)
+        val end = if (direction == "down") BrowserNormalizedPoint(0.5f, 0.28f) else BrowserNormalizedPoint(0.5f, 0.72f)
+        emitVisualEffect(
+            BrowserLiveVisualEffect.SwipeTrail(
+                sequence = effectSequence.incrementAndGet(),
+                start = start,
+                end = end,
+                durationMs = 300,
+                label = if (direction == "down") "向下滚动" else "向上滚动",
+            ),
+        )
         val value = evaluateObject(view, BrowserDomScripts.scroll(selector, direction, amount))
-        Thread.sleep(200)
-        return toolResult(mergeValue(baseEnvelope("scroll", true, "ok"), value))
+        val moved = value.optBoolean("moved", false)
+        val atEdge = (direction == "down" && value.optBoolean("at_bottom", false)) ||
+            (direction == "up" && value.optBoolean("at_top", false))
+        var scrollMode = "dom_instant"
+        // 若页面尚未到顶/到底但 DOM scrollBy 未产生位移（例如视觉视口或自定义手势滚动），自动回退原生手势滑动。
+        if (!moved && !atEdge && selector == null) {
+            val swiped = BrowserNativeInputDriver.swipe(
+                mainHandler = mainHandler,
+                view = view,
+                start = start,
+                end = end,
+                durationMs = 300,
+                checkInterrupted = ::throwIfInterrupted,
+            )
+            if (swiped) {
+                Thread.sleep(220L)
+                val refreshed = runCatching { evaluateObject(view, BrowserDomScripts.pageInfo()) }.getOrNull()
+                if (refreshed != null) {
+                    val before = value.optInt("before", 0)
+                    val after = refreshed.optDouble("scroll_y", before.toDouble()).roundToInt()
+                    val maxScroll = (refreshed.optInt("content_height", 0) - refreshed.optInt("viewport_height", 0))
+                        .coerceAtLeast(0)
+                    value.put("after", after)
+                    value.put("moved", kotlin.math.abs(after - before) >= 1)
+                    value.put("max_scroll", maxScroll)
+                    value.put("at_top", after <= 1)
+                    value.put("at_bottom", after >= (maxScroll - 1).coerceAtLeast(0))
+                }
+                scrollMode = "native_swipe_fallback"
+            }
+        } else {
+            Thread.sleep(100L)
+        }
+        return toolResult(
+            mergeValue(baseEnvelope("scroll", true, "ok"), value)
+                .put("scroll_mode", scrollMode),
+        )
     }
 
+    private fun swipe(args: JSONObject): BrowserToolResult {
+        val view = requirePage()
+        val direction = args.optString("direction", "").trim().lowercase(Locale.ROOT)
+        val (start, end) = when (direction) {
+            "up" -> BrowserNormalizedPoint(0.5f, 0.76f) to BrowserNormalizedPoint(0.5f, 0.24f)
+            "down" -> BrowserNormalizedPoint(0.5f, 0.24f) to BrowserNormalizedPoint(0.5f, 0.76f)
+            "left" -> BrowserNormalizedPoint(0.82f, 0.5f) to BrowserNormalizedPoint(0.18f, 0.5f)
+            "right" -> BrowserNormalizedPoint(0.18f, 0.5f) to BrowserNormalizedPoint(0.82f, 0.5f)
+            "" -> {
+                val sx = args.optDouble("start_x", Double.NaN).toFloat()
+                val sy = args.optDouble("start_y", Double.NaN).toFloat()
+                val ex = args.optDouble("end_x", Double.NaN).toFloat()
+                val ey = args.optDouble("end_y", Double.NaN).toFloat()
+                if (listOf(sx, sy, ex, ey).any { it.isNaN() }) {
+                    throw BrowserFailure("INVALID_ARGUMENT", "swipe 需要 direction 或 start_x/start_y/end_x/end_y")
+                }
+                val normalize: (Float, Int) -> Float = { v, dim -> if (v in 0f..1f) v else (v / dim.coerceAtLeast(1)).coerceIn(0f, 1f) }
+                BrowserNormalizedPoint(normalize(sx, logicalViewportWidth), normalize(sy, logicalViewportHeight)) to
+                    BrowserNormalizedPoint(normalize(ex, logicalViewportWidth), normalize(ey, logicalViewportHeight))
+            }
+            else -> throw BrowserFailure("INVALID_ARGUMENT", "swipe direction 仅支持 up/down/left/right")
+        }
+        val durationMs = args.optInt("duration_ms", 340).coerceIn(140, 1_400)
+        emitVisualEffect(
+            BrowserLiveVisualEffect.SwipeTrail(
+                sequence = effectSequence.incrementAndGet(),
+                start = start,
+                end = end,
+                durationMs = durationMs,
+                label = "滑动页面",
+            ),
+        )
+        val usedNative = BrowserNativeInputDriver.swipe(
+            mainHandler = mainHandler,
+            view = view,
+            start = start,
+            end = end,
+            durationMs = durationMs,
+            checkInterrupted = ::throwIfInterrupted,
+        )
+        if (!usedNative) {
+            val deltaY = ((start.y - end.y) * logicalViewportHeight).roundToInt()
+            val fallbackDir = if (deltaY >= 0) "down" else "up"
+            val fallbackAmount = kotlin.math.abs(deltaY).coerceIn(100, 3_000)
+            evaluateObject(view, BrowserDomScripts.scroll(null, fallbackDir, fallbackAmount))
+        }
+        Thread.sleep(200L)
+        return toolResult(
+            baseEnvelope("swipe", ok = true, status = "ok")
+                .put("input_mode", if (usedNative) "native_swipe" else "dom_scroll_fallback"),
+        )
+    }
+
+    // captureViewportBitmap 经 callOnMain 在主线程绘制 WebView，后续标注、裁剪与位图编码在浏览器执行线程完成；
+    // Lint ThreadConstraint 无法识别跨线程同步桥接。
+    @SuppressLint("ThreadConstraint")
     private fun screenshot(args: JSONObject): BrowserToolResult {
         val view = requirePage()
-        val captured = captureViewport(view)
+        val annotate = args.optBoolean("annotate", false)
         val includeImage = args.optBoolean("read_image", true)
-        val envelope = baseEnvelope("screenshot", true, "ok")
-            .put("image_width", captured.width)
-            .put("image_height", captured.height)
-            .put("image_bytes", captured.bytes)
-        val image = captured.takeIf { includeImage }
-        return toolResult(envelope, listOfNotNull(image))
+        val hasCrop = args.has("crop_x") || args.has("crop_y") || args.has("crop_width") || args.has("crop_height")
+
+        var rawBitmap: Bitmap? = captureViewportBitmap(view, preview = false)
+        var marksCount = 0
+        var drawnMarks: List<BrowserSnapshotElement> = emptyList()
+        try {
+            if (annotate) {
+                val marks = if (lastSnapshotElements.isNotEmpty()) {
+                    lastSnapshotElements
+                } else {
+                    val snapId = "snap-${snapshotSequence.incrementAndGet()}"
+                    val raw = runCatching {
+                        evaluateRawObject(view, BrowserSnapshotScript.captureSnapshot(snapId, scope = "viewport", limit = 60))
+                    }.getOrNull()
+                    if (raw != null) {
+                        val vw = raw.optInt("viewport_width", logicalViewportWidth).coerceAtLeast(1).toFloat()
+                        val vh = raw.optInt("viewport_height", logicalViewportHeight).coerceAtLeast(1).toFloat()
+                        BrowserSnapshotScript.parseSnapshotElements(raw.optJSONArray("elements"), vw, vh).also {
+                            lastSnapshotId = snapId
+                            lastSnapshotElements = it
+                        }
+                    } else emptyList()
+                }
+                if (marks.isNotEmpty()) {
+                    val current = checkNotNull(rawBitmap)
+                    val annotated = BrowserScreenshotRenderer.annotateSetOfMarks(current, marks)
+                    current.recycle()
+                    rawBitmap = annotated
+                    drawnMarks = marks
+                    marksCount = marks.count { it.inViewport && it.normalizedRect != null }.coerceAtMost(60)
+                }
+            }
+            if (hasCrop) {
+                val cx = args.optDouble("crop_x", 0.0).toFloat()
+                val cy = args.optDouble("crop_y", 0.0).toFloat()
+                val cw = args.optDouble("crop_width", 0.0).toFloat()
+                val ch = args.optDouble("crop_height", 0.0).toFloat()
+                if (cw <= 0f || ch <= 0f) {
+                    throw BrowserFailure("INVALID_ARGUMENT", "crop_width 与 crop_height 必须大于 0")
+                }
+                val normalized = cx in 0f..1f && cy in 0f..1f && cw in 0f..1f && ch in 0f..1f
+                val current = checkNotNull(rawBitmap)
+                if (annotate && drawnMarks.isNotEmpty()) {
+                    marksCount = BrowserScreenshotRenderer.countMarksInRegion(
+                        elements = drawnMarks,
+                        sourceWidth = current.width,
+                        sourceHeight = current.height,
+                        x = cx,
+                        y = cy,
+                        width = cw,
+                        height = ch,
+                        normalized = normalized,
+                    )
+                }
+                val cropped = BrowserScreenshotRenderer.cropRegion(current, cx, cy, cw, ch, normalized)
+                current.recycle()
+                rawBitmap = cropped
+            }
+            val captured = encodeViewportBitmap(checkNotNull(rawBitmap), preview = false)
+            rawBitmap = null // encodeViewportBitmap 已回收
+            val envelope = baseEnvelope("screenshot", true, "ok")
+                .put("image_width", captured.width)
+                .put("image_height", captured.height)
+                .put("image_bytes", captured.bytes)
+                .put("annotated", annotate && marksCount > 0)
+                .put("marks_count", marksCount)
+                .put("cropped", hasCrop)
+            lastSnapshotId?.let { envelope.put("snapshot_id", it) }
+            val image = captured.takeIf { includeImage }
+            return toolResult(envelope, listOfNotNull(image))
+        } finally {
+            rawBitmap?.recycle()
+        }
     }
 
     private fun pageInfo(): BrowserToolResult {
         val view = requirePage()
         val value = evaluateObject(view, BrowserDomScripts.pageInfo())
         val envelope = mergeValue(baseEnvelope("get_page_info", true, "ok"), value)
-        pageDiagnostics.appendTo(envelope)
+            .put("viewport_mode", viewportMode.wireName)
+        lastSnapshotId?.let { envelope.put("snapshot_id", it) }
+        appendPendingNotices(envelope)
         return toolResult(envelope)
-    }
-
-    private fun devtoolsConsole(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val level = args.optString("level", "all").trim().lowercase(Locale.ROOT)
-            .takeIf { it in CONSOLE_LEVELS } ?: "all"
-        val since = args.optLong("since_id", 0L).coerceAtLeast(0L)
-        val limit = args.optInt("limit", DEVTOOLS_DEFAULT_LIMIT).coerceIn(1, DEVTOOLS_MAX_LIMIT)
-        val clear = args.optBoolean("clear", false)
-        val value = evaluateObject(
-            view,
-            BrowserDevtoolsScripts.consoleEntries(level, since, limit, clear),
-        )
-        return toolResult(mergeValue(baseEnvelope("console", true, "ok"), value))
-    }
-
-    private fun devtoolsNetwork(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val needle = args.optString("url_contains").trim().take(200)
-        val method = args.optString("method").trim().uppercase(Locale.ROOT)
-            .takeIf { it in HTTP_METHODS } ?: ""
-        val onlyErrors = args.optBoolean("only_errors", false)
-        val since = args.optLong("since_id", 0L).coerceAtLeast(0L)
-        val limit = args.optInt("limit", DEVTOOLS_DEFAULT_LIMIT).coerceIn(1, DEVTOOLS_MAX_LIMIT)
-        val includeResources = args.optBoolean("include_resources", false)
-        val value = evaluateObject(
-            view,
-            BrowserDevtoolsScripts.networkEntries(
-                urlContains = needle,
-                method = method,
-                onlyErrors = onlyErrors,
-                sinceId = since,
-                limit = limit,
-                includeResources = includeResources,
-            ),
-        )
-        return toolResult(mergeValue(baseEnvelope("network", true, "ok"), value))
-    }
-
-    private fun devtoolsNetworkBody(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        val id = args.optLong("id", 0L)
-        if (id <= 0L) {
-            return errorResult("network_body", "INVALID_ARGUMENT", "network_body 需要 network 返回的请求 id")
-        }
-        ensureDevtools(view)
-        val value = evaluateObject(view, BrowserDevtoolsScripts.networkBody(id))
-        return toolResult(mergeValue(baseEnvelope("network_body", true, "ok"), value))
-    }
-
-    private fun devtoolsDom(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val selector = args.optString("selector").trim().takeIf { it.isNotEmpty() }?.take(MAX_SELECTOR_CHARS)
-        val maxChars = args.optInt("max_chars", DOM_DEFAULT_CHARS).coerceIn(DOM_MIN_CHARS, DOM_MAX_CHARS)
-        val value = evaluateObject(view, BrowserDevtoolsScripts.dom(selector, maxChars))
-        return toolResult(mergeValue(baseEnvelope("dom", true, "ok"), value))
-    }
-
-    private fun devtoolsQuery(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val selector = args.optString("selector").trim()
-        if (selector.isEmpty()) {
-            return errorResult("query", "INVALID_ARGUMENT", "query 需要 selector")
-        }
-        val limit = args.optInt("limit", QUERY_DEFAULT_LIMIT).coerceIn(1, QUERY_MAX_LIMIT)
-        val value = evaluateObject(view, BrowserDevtoolsScripts.query(selector.take(MAX_SELECTOR_CHARS), limit))
-        return toolResult(mergeValue(baseEnvelope("query", true, "ok"), value))
-    }
-
-    private fun devtoolsAct(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val selector = args.optString("selector").trim()
-        if (selector.isEmpty()) {
-            return errorResult("act", "INVALID_ARGUMENT", "act 需要 selector")
-        }
-        val operation = args.optString("operation").trim().lowercase(Locale.ROOT)
-        if (operation !in ACT_OPERATIONS) {
-            return errorResult(
-                "act",
-                "INVALID_ARGUMENT",
-                "operation 必须是 click、type、select、submit 或 focus",
-            )
-        }
-        val text = args.optString("text").take(EVAL_MAX_CHARS)
-        val value = evaluateObject(
-            view,
-            BrowserDevtoolsScripts.act(
-                selector = selector.take(MAX_SELECTOR_CHARS),
-                operation = operation,
-                text = text,
-                submit = args.optBoolean("submit", false),
-            ),
-        )
-        return toolResult(mergeValue(baseEnvelope("act", true, "ok"), value))
-    }
-
-    /**
-     * 真实触摸兜底：脚本层 click 被站点判为非人工操作时，改由宿主向 WebView 注入
-     * DOWN/MOVE/UP，产生与手指触摸同路径的事件。坐标取自元素中心的视口位置。
-     */
-    private fun devtoolsTouch(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val selector = args.optString("selector").trim()
-        if (selector.isEmpty()) {
-            return errorResult("touch", "INVALID_ARGUMENT", "touch 需要 selector")
-        }
-        val baseline = stampBaseline()
-        val value = evaluateObject(view, BrowserDevtoolsScripts.touchPoint(selector.take(MAX_SELECTOR_CHARS)))
-        val point = BrowserTouchGeometry.toViewPixels(
-            cssX = value.optDouble("css_x", Double.NaN),
-            cssY = value.optDouble("css_y", Double.NaN),
-            devicePixelRatio = value.optDouble("device_pixel_ratio", Double.NaN),
-            viewWidth = view.width,
-            viewHeight = view.height,
-        ) ?: return errorResult(
-            action = "touch",
-            code = "OUT_OF_VIEWPORT",
-            message = "元素中心换算后不在页面视口内；先滚动页面，再确认元素尺寸后调用。",
-        )
-        if (!dispatchTapOnMain(view, point.x, point.y)) {
-            return errorResult(
-                action = "touch",
-                code = "TOUCH_NOT_HANDLED",
-                message = "页面没有接收这次触摸；元素可能被遮挡、在弹层下或不是可交互区域。",
-            )
-        }
-        waitForPostAction()
-        return toolResult(
-            mergeValue(baseEnvelope("touch", true, "ok"), value)
-                .put("view_x", point.x.toDouble())
-                .put("view_y", point.y.toDouble())
-                .put("dispatched", true)
-                .put("side_effect", "possible")
-                .withPageChange(baseline, readStampAfterAction(view))
-        )
-    }
-
-    private fun dispatchTapOnMain(view: WebView, x: Float, y: Float): Boolean {
-        val future = CompletableFuture<Boolean>()
-        val epoch = activeOperationEpoch
-        val downTime = SystemClock.uptimeMillis()
-        val stillValid = {
-            !closed && webView === view && !interrupted.get() && activeOperationEpoch == epoch
-        }
-        fun event(at: Long, action: Int): MotionEvent =
-            MotionEvent.obtain(downTime, at, action, x, y, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-            }
-        mainHandler.post {
-            if (!stillValid()) {
-                future.complete(false)
-                return@post
-            }
-            val down = event(downTime, MotionEvent.ACTION_DOWN)
-            val downHandled = runCatching { view.dispatchTouchEvent(down) }.getOrDefault(false)
-            down.recycle()
-            mainHandler.postDelayed({
-                if (!stillValid()) return@postDelayed
-                val move = event(downTime + 40L, MotionEvent.ACTION_MOVE)
-                runCatching { view.dispatchTouchEvent(move) }
-                move.recycle()
-            }, 40L)
-            mainHandler.postDelayed({
-                if (!stillValid()) {
-                    future.complete(false)
-                    return@postDelayed
-                }
-                val up = event(downTime + 90L, MotionEvent.ACTION_UP)
-                val upHandled = runCatching { view.dispatchTouchEvent(up) }.getOrDefault(false)
-                up.recycle()
-                future.complete(downHandled || upHandled)
-            }, 90L)
-        }
-        return try {
-            future.get(TOUCH_DISPATCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
-            future.cancel(true)
-            false
-        }
-    }
-
-    private fun devtoolsRequest(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val method = args.optString("method", "GET").trim().uppercase(Locale.ROOT)
-        if (method !in HTTP_METHODS) {
-            return errorResult("request", "INVALID_ARGUMENT", "method 无效")
-        }
-        val url = args.optString("url").trim()
-        if (url.isEmpty()) {
-            return errorResult("request", "INVALID_ARGUMENT", "request 需要 url")
-        }
-        val body = args.optString("body").take(REQUEST_MAX_BODY_CHARS)
-        val contentType = args.optString("content_type").trim().take(REQUEST_MAX_CONTENT_TYPE_CHARS)
-        val credentials = args.optString("credentials", "same-origin").trim().lowercase(Locale.ROOT)
-            .takeIf { it in REQUEST_CREDENTIALS } ?: "same-origin"
-        BrowserDevtoolsPolicy.requestReason(method, url, body, contentType)?.let { reason ->
-            return errorResult("request", "FORBIDDEN", reason)
-        }
-        val token = UUID.randomUUID().toString()
-        var box = evaluateObject(
-            view,
-            BrowserDevtoolsScripts.requestStart(method, url, body, contentType, credentials, token),
-        )
-        val deadline = System.currentTimeMillis() + REQUEST_WAIT_MS
-        while (!box.optBoolean("done", false) && System.currentTimeMillis() < deadline) {
-            throwIfInterrupted()
-            Thread.sleep(80L)
-            box = evaluateObject(view, BrowserDevtoolsScripts.requestPoll(token))
-        }
-        if (!box.optBoolean("done", false)) {
-            throw BrowserFailure(
-                code = "REQUEST_TIMEOUT",
-                message = "页面请求在 ${REQUEST_WAIT_MS / 1_000} 秒内没有完成。",
-                hint = "先用 network 看这条请求是否还在进行；不要原样重放写操作，确认它没有落地再试。",
-            )
-        }
-        if (!box.optBoolean("ok", false)) {
-            val error = box.optString("error")
-            if (error.startsWith("FORBIDDEN:")) {
-                return errorResult("request", "FORBIDDEN", error.removePrefix("FORBIDDEN:").trim())
-            }
-            throw BrowserFailure(
-                code = "REQUEST_FAILED",
-                message = "页面请求失败：" + error.ifBlank { "没有响应" },
-                hint = "检查 URL、方法与请求体；需要登录态时确认请求留在同源，跨域只能 credentials=omit。",
-            )
-        }
-        val envelope = baseEnvelope("request", true, "ok")
-            .put("method", method)
-            .put("status", box.optInt("status", 0))
-            .put("type", box.optString("type"))
-            .put("body", box.optString("body"))
-            .put("truncated", box.optBoolean("truncated", false))
-        return toolResult(envelope)
-    }
-
-    /**
-     * 执行页面脚本：同步结果当场返回；异步结果在 `__etaDevtoolsEvalBox` 里等最多
-     * [EVAL_WAIT_MS]。超时只说"还在跑"，不替页面把表达式再执行一遍。
-     */
-    private fun devtoolsEval(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        val expression = args.optString("expression").trim()
-        if (expression.isEmpty()) {
-            return errorResult("eval", "INVALID_ARGUMENT", "eval 需要 expression")
-        }
-        if (expression.length > EVAL_MAX_CHARS) {
-            return errorResult(
-                action = "eval",
-                code = "INVALID_ARGUMENT",
-                message = "expression 最多 ${EVAL_MAX_CHARS} 字；把长脚本拆成几步，或先写进页面再调用。",
-            )
-        }
-        BrowserDevtoolsPolicy.expressionReason(expression)?.let { reason ->
-            return errorResult("eval", "FORBIDDEN", reason)
-        }
-        val awaitPromise = args.optBoolean("await_promise", true)
-        val token = UUID.randomUUID().toString()
-        var box = evaluateObject(view, BrowserDevtoolsScripts.evalStart(expression, awaitPromise, token))
-        val deadline = System.currentTimeMillis() + EVAL_WAIT_MS
-        while (!box.optBoolean("done", false) && System.currentTimeMillis() < deadline) {
-            throwIfInterrupted()
-            Thread.sleep(80L)
-            box = evaluateObject(view, BrowserDevtoolsScripts.evalPoll(token))
-        }
-        if (!box.optBoolean("done", false)) {
-            throw BrowserFailure(
-                code = "SCRIPT_TIMEOUT",
-                message = "页面里的表达式在 ${EVAL_WAIT_MS / 1_000} 秒内没有完成，可能还在等一个不会结束的 Promise。",
-                hint = "不要把同一条表达式原样重放；先确认它在页面里能结束，或传 await_promise=false 只看同步返回值。",
-            )
-        }
-        if (!box.optBoolean("ok", false)) {
-            val detail = box.optString("error").take(400)
-            if (detail.startsWith("FORBIDDEN:")) {
-                return errorResult("eval", "FORBIDDEN", detail.removePrefix("FORBIDDEN:").trim())
-            }
-            throw BrowserFailure(
-                code = "SCRIPT_FAILED",
-                message = "页面脚本执行出错：" + detail.ifBlank { "未知错误" },
-                hint = "检查语法和页面里是否真的存在这些名字；action=console 通常有同一条报错。",
-            )
-        }
-        val envelope = baseEnvelope("eval", true, "ok")
-            .put("type", box.optString("type"))
-            .put("truncated", box.optBoolean("truncated", false))
-            .put("await_promise", awaitPromise)
-            .put("value", box.opt("value") ?: JSONObject.NULL)
-        return toolResult(envelope)
-    }
-
-    /**
-     * 媒体嗅探：把网络记录、资源计时、`video/audio` 节点与 Blob 合成一张表。
-     *
-     * 回给模型的 URL 一律脱敏；真正下载时用这里给出的 media_id 让宿主自己解析地址，
-     * 带签名的临时地址因此不会进模型上下文。HLS 标成可合并下载，DASH 与单个分片只标出。
-     */
-    private fun devtoolsMedia(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val limit = args.optInt("limit", 0).let {
-            if (it <= 0) BrowserDevtoolsScripts.MEDIA_DEFAULT_LIMIT
-            else it.coerceAtMost(BrowserDevtoolsScripts.MEDIA_MAX_LIMIT)
-        }
-        val value = evaluateObject(view, BrowserDevtoolsScripts.mediaEntries(limit))
-        return toolResult(mergeValue(baseEnvelope("media", true, "ok"), value))
-    }
-
-    /**
-     * 把 [devtoolsMedia] 找到的东西落盘。
-     *
-     * `media_id` 优先：真实地址由宿主从页面里取，签名的查询串不会落在回包里。
-     * `blob:` 交给分片桥（同步，数据在页面里）；HLS 与 DASH 交给后台合并任务，立刻回执任务号；
-     * http(s) 交系统下载器，落在公共 `Download/Eta`。单个分片不单独合并，直接说清楚。
-     */
-    private fun devtoolsDownload(args: JSONObject): BrowserToolResult {
-        val view = requirePage()
-        ensureDevtools(view)
-        val mediaId = args.optLong("media_id", 0L)
-        val directUrl = args.optString("url").trim()
-        if (mediaId <= 0L && directUrl.isEmpty()) {
-            return errorResult("download", "INVALID_ARGUMENT", "download 需要 media_id，或直接给 url")
-        }
-        val resolved = if (mediaId > 0L) {
-            val box = evaluateObject(view, BrowserDevtoolsScripts.mediaResolve(mediaId))
-            if (!box.optBoolean("ok", false)) {
-                return errorResult(
-                    action = "download",
-                    code = box.optString("code").ifBlank { "MEDIA_NOT_FOUND" },
-                    message = box.optString("error").ifBlank { "这个媒体 id 已失效；先重新 media" },
-                )
-            }
-            box
-        } else {
-            JSONObject()
-        }
-        val url = resolved.optString("url").ifBlank { directUrl }
-        val mimeType = resolved.optString("type").takeIf { it.isNotBlank() }
-        val requestedName = args.optString("filename").trim().take(120)
-            .ifBlank { resolved.optString("name") }
-            .ifBlank { BrowserDownloadNames.fromUrl(url) ?: "" }
-            .ifBlank { "download" }
-        val displayName = BrowserDownloadNames.withExtension(requestedName, mimeType)
-
-        if (url.startsWith("blob:", ignoreCase = true)) {
-            val exportToken = UUID.randomUUID().toString()
-            val started = evaluateObject(
-                view,
-                BrowserDevtoolsScripts.blobExportStart(
-                    exportToken = exportToken,
-                    bridgeToken = blobBridgeToken,
-                    target = url,
-                    fileName = displayName,
-                    mimeType = mimeType.orEmpty(),
-                    chunkBytes = BrowserBlobBridge.DEFAULT_CHUNK_BYTES,
-                ),
-            )
-            if (!started.optBoolean("started", false)) {
-                return errorResult(
-                    action = "download",
-                    code = "DOWNLOAD_FAILED",
-                    message = started.optString("error").ifBlank { "Blob 下载没有开始" },
-                )
-            }
-            val box = pollBlobExport(exportToken, BLOB_WAIT_MS) { body ->
-                evaluateObject(view, body)
-            }
-            if (!box.optBoolean("ok", false)) {
-                return errorResult(
-                    action = "download",
-                    code = "DOWNLOAD_FAILED",
-                    message = box.optString("error").ifBlank { "Blob 没有保存成功" },
-                )
-            }
-            val saved = box.optJSONObject("value") ?: JSONObject()
-            val envelope = baseEnvelope("download", true, "saved")
-                .put("via", "blob")
-                .put("name", saved.optString("name").ifBlank { displayName })
-                .put("path", saved.optString("relative_path").ifBlank { saved.optString("file") })
-                .put("bytes", saved.optLong("bytes", 0L))
-            mimeType?.let { envelope.put("mime", it) }
-            return toolResult(envelope)
-        }
-
-        // HLS 交给宿主合并：播放列表与分片都由宿主请求，页面自己的 CORS 限制不到这里。
-        val kind = resolved.optString("kind")
-        if (kind == "hls" || looksLikeHlsManifest(url)) {
-            return devtoolsHlsDownload(url, displayName)
-        }
-        if (kind == "dash" || looksLikeDashManifest(url)) {
-            return devtoolsDashDownload(url, displayName)
-        }
-        // 直接给清单地址时同样按分片流处理：下回来一个播不了的清单没有意义。
-        if (resolved.optBoolean("segmented", false)) {
-            return errorResult(
-                action = "download",
-                code = "MEDIA_SEGMENTED",
-                message = "这是媒体分片本身，单独下载通常不能直接播放。",
-                hint = "需要整段视频时先在 media 里找 HLS 或 DASH 清单，再按清单下载。",
-            )
-        }
-        BrowserDevtoolsPolicy.downloadReason(url)?.let { reason ->
-            return errorResult("download", "FORBIDDEN", reason)
-        }
-        val outcome = enqueueHttpDownload(
-            rawUrl = url,
-            fileName = displayName,
-            mimeType = mimeType,
-            userAgent = pageUserAgent(),
-            visibleNotification = pageIsOnScreen(),
-        )
-        if (!outcome.ok) {
-            return errorResult("download", outcome.code, outcome.message)
-        }
-        val envelope = baseEnvelope("download", true, "queued")
-            .put("via", "system")
-            .put("name", outcome.name)
-            .put("path", outcome.relativePath)
-            .put("download_id", outcome.id)
-        mimeType?.let { envelope.put("mime", it) }
-        return toolResult(envelope)
-    }
-
-    private fun looksLikeHlsManifest(url: String): Boolean {
-        val path = runCatching { Uri.parse(url).path }.getOrNull().orEmpty()
-        return path.endsWith(".m3u8", ignoreCase = true)
-    }
-
-    private fun looksLikeDashManifest(url: String): Boolean {
-        val path = runCatching { Uri.parse(url).path }.getOrNull().orEmpty()
-        return path.endsWith(".mpd", ignoreCase = true)
-    }
-
-    /**
-     * HLS 合并下载：交给后台任务，立刻回执任务号。
-     *
-     * 下载线程自己取播放列表与分片（UA、Cookie、Referer 跟着页面），不占浏览器操作锁；
-     * 模型用 `download_status` 查进度，`download_cancel` 或通知栏「停止」结束。
-     */
-    private fun devtoolsHlsDownload(url: String, fileName: String): BrowserToolResult {
-        BrowserDevtoolsPolicy.downloadReason(url)?.let { reason ->
-            return errorResult("download", "FORBIDDEN", reason)
-        }
-        val base = appContext
-            ?: return errorResult("download", "BROWSER_NOT_INITIALIZED", "浏览器尚未初始化")
-        val task = BrowserDownloadTasks.startHls(
-            context = base,
-            manifestUrl = url,
-            fileName = fileName,
-            userAgent = pageUserAgent(),
-            referer = currentUrl,
-        )
-        return toolResult(
-            baseEnvelope("download", true, "accepted")
-                .put("via", "hls")
-                .put("name", fileName)
-                .put("download_id", task.id)
-                .put("hint", "已在后台合并下载；用 download_status 查看进度，download_cancel 或通知栏「停止」可结束。"),
-        )
-    }
-
-    /**
-     * DASH 合并下载：与 HLS 一样交给后台任务，立刻回执任务号。
-     *
-     * DRM 加密的流在后台解析清单时会被明确拒绝，错误码与原因通过 download_status 返回。
-     */
-    private fun devtoolsDashDownload(url: String, fileName: String): BrowserToolResult {
-        BrowserDevtoolsPolicy.downloadReason(url)?.let { reason ->
-            return errorResult("download", "FORBIDDEN", reason)
-        }
-        val base = appContext
-            ?: return errorResult("download", "BROWSER_NOT_INITIALIZED", "浏览器尚未初始化")
-        val task = BrowserDownloadTasks.startDash(
-            context = base,
-            manifestUrl = url,
-            fileName = fileName,
-            userAgent = pageUserAgent(),
-            referer = currentUrl,
-        )
-        return toolResult(
-            baseEnvelope("download", true, "accepted")
-                .put("via", "dash")
-                .put("name", fileName)
-                .put("download_id", task.id)
-                .put("hint", "已在后台合并下载；用 download_status 查看进度，download_cancel 或通知栏「停止」可结束。"),
-        )
-    }
-
-    private fun devtoolsDownloadStatus(args: JSONObject): BrowserToolResult {
-        val requested = args.optString("download_id").trim()
-        val all = BrowserDownloadTasks.snapshots()
-        val selected = if (requested.isEmpty()) {
-            all.take(DOWNLOAD_STATUS_LIMIT)
-        } else {
-            all.filter { it.id == requested || it.id.endsWith(requested) }
-        }
-        if (requested.isNotEmpty() && selected.isEmpty()) {
-            return errorResult("download_status", "DOWNLOAD_NOT_FOUND", "没有这个下载任务；先看一次不带 download_id 的列表")
-        }
-        val tasks = JSONArray()
-        selected.forEach { snapshot ->
-            tasks.put(
-                JSONObject()
-                    .put("download_id", snapshot.id)
-                    .put("kind", snapshot.kind)
-                    .put("state", snapshot.state)
-                    .put("name", snapshot.name)
-                    .put("bytes", snapshot.bytes)
-                    .put("segments", snapshot.segments)
-                    .put("total_segments", snapshot.totalSegments)
-                    .put("live", snapshot.live)
-                    .put("path", snapshot.path)
-                    .put("extra_name", snapshot.extraName)
-                    .put("extra_path", snapshot.extraPath)
-                    .put("warning", snapshot.warning)
-                    .put("error_code", snapshot.code)
-                    .put("error", snapshot.message),
-            )
-        }
-        val envelope = baseEnvelope("download_status", true, "ok")
-            .put("returned", selected.size)
-            .put("tasks", tasks)
-        if (all.size > selected.size) envelope.put("more", true)
-        return toolResult(envelope)
-    }
-
-    private fun devtoolsDownloadCancel(args: JSONObject): BrowserToolResult {
-        val requested = args.optString("download_id").trim()
-        if (requested.isEmpty()) {
-            return errorResult("download_cancel", "INVALID_ARGUMENT", "download_cancel 需要 download_id")
-        }
-        val task = BrowserDownloadTasks.find(requested)
-            ?: return errorResult("download_cancel", "DOWNLOAD_NOT_FOUND", "没有这个下载任务")
-        if (task.state != BrowserDownloadTask.STATE_RUNNING) {
-            return toolResult(
-                baseEnvelope("download_cancel", true, "already_finished")
-                    .put("download_id", task.id)
-                    .put("state", task.state),
-            )
-        }
-        task.cancel()
-        return toolResult(
-            baseEnvelope("download_cancel", true, "cancelling")
-                .put("download_id", task.id)
-                .put("hint", "已请求停止；已经下载的部分会保留，用 download_status 看终态。"),
-        )
-    }
-
-    /**
-     * Blob 导出结果由页面写进 `__etaDevtools.blobExports`，这里只轮询。
-     * 页面跳转会让结果连同令牌一起消失，这种情况单独报"丢了"，不让人误以为文件下载失败。
-     */
-    private fun pollBlobExport(
-        exportToken: String,
-        timeoutMs: Long,
-        evaluate: (String) -> JSONObject,
-    ): JSONObject {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (true) {
-            throwIfInterrupted()
-            val box = evaluate(BrowserDevtoolsScripts.blobExportPoll(exportToken))
-            if (box.optBoolean("done", false)) return box
-            if (box.optString("error") == "EXPORT_NOT_FOUND") {
-                throw BrowserFailure("DOWNLOAD_LOST", "页面已经跳转，Blob 导出结果丢失")
-            }
-            if (System.currentTimeMillis() >= deadline) {
-                throw BrowserFailure(
-                    code = "DOWNLOAD_TIMEOUT",
-                    message = "Blob 下载在 ${timeoutMs / 1_000} 秒内没有完成，页面里的对象可能太大或连接已断。",
-                )
-            }
-            Thread.sleep(120L)
-        }
-    }
-
-    /**
-     * 页面钩子幂等：主线程调用只排队，不等待页面结果；查询脚本随后排在它后面执行。
-     * 页面已经在加载中时才补装，之前已经发出的请求自然看不到，见工具说明里的边界。
-     */
-    private fun ensureDevtools(view: WebView) {
-        callOnMain { runCatching { view.evaluateJavascript(devtoolsHookScript(), null) } }
-    }
-
-    private fun devtoolsHookScript(): String = BrowserDevtoolsScripts.install()
-
-    /**
-     * 钩子要在页面自己的脚本之前就位，否则解析期同步发出的 fetch/XHR 一条都记不到。
-     *
-     * document-start 脚本在 WebView 内建支持时生效；不支持的 WebView 仍由 onPageStarted /
-     * onPageFinished / 每次调试动作前的幂等注入兜底。注册只做一次，脚本本身也是幂等的。
-     */
-    private fun installDocumentStartHook(view: WebView) {
-        runCatching {
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-            WebViewCompat.addDocumentStartJavaScript(
-                view,
-                devtoolsHookScript(),
-                setOf("*"),
-            )
-        }
     }
 
     private fun historyNavigation(action: String, backwards: Boolean): BrowserToolResult {
@@ -1580,6 +1752,8 @@ internal class AgentBrowserSession(
         callOnMain {
             requireActiveOperation(epoch)
             if (navigationGeneration.get() != generation) return@callOnMain
+            dismissPendingDialogOnMain()
+            frameBridge.onMainNavigationStarted()
             currentLoading = true
             currentPageVisible = false
             currentProgress = 0
@@ -1597,6 +1771,8 @@ internal class AgentBrowserSession(
         callOnMain {
             requireActiveOperation(epoch)
             if (navigationGeneration.get() != generation) return@callOnMain
+            dismissPendingDialogOnMain()
+            frameBridge.onMainNavigationStarted()
             currentLoading = true
             currentPageVisible = false
             currentProgress = 0
@@ -1605,6 +1781,59 @@ internal class AgentBrowserSession(
         }
         waitForPostAction()
         return toolResult(baseEnvelope("reload", true, "ok"))
+    }
+
+    private fun waitForCondition(args: JSONObject): BrowserToolResult {
+        val view = requirePage()
+        val selector = validatedSelector(args, required = false)
+        val text = args.optString("text").trim().takeIf(String::isNotBlank)
+        val role = args.optString("role").trim().takeIf(String::isNotBlank)
+        val name = args.optString("name").trim().takeIf(String::isNotBlank)
+        val urlContains = args.optString("url_contains").trim().takeIf(String::isNotBlank)
+        if (selector == null && text == null && role == null && name == null && urlContains == null) {
+            throw BrowserFailure("INVALID_ARGUMENT", "wait_for 需要 selector、text、role/name 或 url_contains 之一")
+        }
+        val state = args.optString("state", "visible").trim().lowercase(Locale.ROOT)
+            .takeIf { it in setOf("visible", "hidden", "enabled", "present", "absent") }
+            ?: throw BrowserFailure("INVALID_ARGUMENT", "state 仅支持 visible、hidden、enabled、present 或 absent")
+        val timeout = args.optLong("timeout_ms", 6_000L).coerceIn(500L, 30_000L)
+        val stableMs = args.optLong("stable_ms", 0L).coerceIn(0L, 3_000L)
+        val deadline = System.currentTimeMillis() + timeout
+        var matchedSince: Long? = null
+        var lastDetail = JSONObject()
+
+        while (System.currentTimeMillis() < deadline) {
+            throwIfInterrupted()
+            val matched = if (urlContains != null) {
+                val hasUrl = currentUrl.contains(urlContains, ignoreCase = true)
+                val expectAbsent = state == "absent" || state == "hidden"
+                if (expectAbsent) !hasUrl else hasUrl
+            } else {
+                lastDetail = evaluateRawObject(
+                    view,
+                    BrowserSnapshotScript.inspectWaitCondition(selector, text, role, name, state),
+                )
+                lastDetail.optBoolean("matched", false)
+            }
+            if (matched) {
+                val now = System.currentTimeMillis()
+                if (matchedSince == null) matchedSince = now
+                if (now - matchedSince >= stableMs) {
+                    val envelope = mergeValue(baseEnvelope("wait_for", true, "ok"), lastDetail)
+                        .put("matched", true)
+                    return toolResult(envelope)
+                }
+            } else {
+                matchedSince = null
+            }
+            Thread.sleep(200L)
+        }
+        return toolResult(
+            mergeValue(baseEnvelope("wait_for", false, "timeout"), lastDetail)
+                .put("matched", false)
+                .put("code", "WAIT_TIMEOUT")
+                .put("message", "等待的网页条件未在时限内达成"),
+        )
     }
 
     private fun waitForSelector(args: JSONObject): BrowserToolResult {
@@ -1621,9 +1850,8 @@ internal class AgentBrowserSession(
             probe = evaluateObject(view, BrowserDomScripts.selectorState(selector, state))
             if (probe.optBoolean("found")) {
                 return toolResult(
-                    mergeValue(baseEnvelope("wait_for_selector", true, "ok"), probe)
-                        .put("selector", selector.take(240))
-                        .put("waited_ms", (System.currentTimeMillis() - started).coerceAtLeast(0L))
+                    mergeValue(baseEnvelope("wait_for_selector", true, "ok"), state)
+                        .put("selector", selector.take(240)),
                 )
             }
             Thread.sleep(250L)
@@ -1631,32 +1859,122 @@ internal class AgentBrowserSession(
         return toolResult(
             mergeValue(baseEnvelope("wait_for_selector", false, "not_found"), probe)
                 .put("code", "ELEMENT_NOT_FOUND")
-                .put("selector", selector.take(240))
-                .put("state", state)
-                .put("waited_ms", (System.currentTimeMillis() - started).coerceAtLeast(0L))
-                .put("message", "等到超时，页面上没有满足「$state」的这条选择器")
-                .put(
-                    "next_step",
-                    "超时不等于失败：页面可能还没加载完或换了结构。" +
-                        "先 get_readable/find_elements 看清现在有什么，再决定是重等一次还是换目标。",
-                )
+                .put("message", "等待的网页元素未出现"),
         )
     }
 
-    private fun targetFrom(args: JSONObject): BrowserTarget {
-        val handle = refHandleFrom(args)
-        val selector = handle?.selector ?: validatedSelector(args, required = false)
+    private fun handleDialog(args: JSONObject): BrowserToolResult {
+        val handle = pendingDialogHandle
+            ?: throw BrowserFailure("NO_PENDING_DIALOG", "当前没有待处理的网页弹窗")
+        val accept = args.optBoolean("accept", true)
+        val promptText = if (args.has("text") && !args.isNull("text")) args.optString("text") else null
+        val kind = handle.state.kind
+        callOnMain {
+            if (pendingDialogHandle === handle) {
+                pendingDialogHandle = null
+                handle.settle(accept = accept, promptText = promptText)
+                publishSnapshotOnMain()
+            }
+        }
+        waitForPostAction()
+        return toolResult(
+            baseEnvelope("handle_dialog", ok = true, status = "ok")
+                .put("dialog_kind", kind)
+                .put("accepted", accept),
+        )
+    }
+
+    private fun setViewportMode(args: JSONObject): BrowserToolResult {
+        val rawMode = args.optString("mode").trim()
+        val nextMode = BrowserViewportMode.fromWire(rawMode)
+            ?: throw BrowserFailure("INVALID_ARGUMENT", "mode 仅支持 mobile 或 desktop")
+        val view = ensureWebView()
+        val changed = viewportMode != nextMode
+        val hadPage = currentUrl.isNotBlank()
+        val beforeUrl = currentUrl
+        val actionStartMs = SystemClock.uptimeMillis()
+        viewportMode = nextMode
+        callOnMain {
+            BrowserWebViewController.applyViewportAndUserAgent(view, nextMode)
+            val metrics = (appContext ?: view.context).resources.displayMetrics
+            if (liveSurfaceHost.isActive) {
+                val canvasW = livePreviewCanvasWidthPx.takeIf { it > 0 } ?: metrics.widthPixels
+                val canvasH = livePreviewCanvasHeightPx.takeIf { it > 0 } ?: (canvasW / 2)
+                val spec = BrowserWebViewController.liveViewportSpec(
+                    mode = nextMode,
+                    canvasWidthPx = canvasW,
+                    canvasHeightPx = canvasH,
+                    fallbackDensityDpi = metrics.densityDpi,
+                    clipToViewport = livePreviewClipToViewport,
+                )
+                logicalViewportWidth = spec.widthPx
+                logicalViewportHeight = spec.heightPx
+                liveSurfaceHost.resizeOnMain(spec.widthPx, spec.heightPx, spec.densityDpi)
+            } else {
+                val (w, h) = BrowserWebViewController.logicalViewportPx(nextMode, metrics)
+                logicalViewportWidth = w
+                logicalViewportHeight = h
+                if (attachedContainer == null) {
+                    forceLayoutOffscreenOnMain(view, w, h)
+                }
+            }
+            if (changed && hadPage) {
+                dismissPendingDialogOnMain()
+                frameBridge.onMainNavigationStarted()
+                lastSnapshotId = null
+                lastSnapshotElements = emptyList()
+                pendingMainNavigationAtMs = actionStartMs
+                currentLoading = true
+                currentPageVisible = false
+                currentProgress = 0
+                publishSnapshotOnMain()
+                view.reload()
+            } else {
+                if (nextMode == BrowserViewportMode.DESKTOP && hadPage) {
+                    view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null)
+                }
+                publishSnapshotOnMain()
+            }
+        }
+        if (changed && hadPage) {
+            waitForPostAction(beforeUrl = beforeUrl, actionStartMs = actionStartMs, expectNavigation = true)
+            if (nextMode == BrowserViewportMode.DESKTOP) {
+                callOnMain {
+                    view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null)
+                }
+                Thread.sleep(80L)
+            }
+        }
+        val envelope = baseEnvelope("set_viewport_mode", ok = true, status = "ok")
+            .put("viewport_mode", nextMode.wireName)
+            .put("has_page", currentUrl.isNotBlank())
+            .put("reloaded", changed && hadPage)
+        if (!hadPage) {
+            envelope.put("note", "已切换为 ${nextMode.wireName} 视口模式；当前无已打开页面，请调用 navigate 打开网页")
+        }
+        return toolResult(envelope)
+    }
+
+    private fun targetFrom(args: JSONObject, allowCoordinates: Boolean = true): BrowserTarget {
+        val ref = args.optString("ref").trim().takeIf(String::isNotBlank)
+        val snapshotId = args.optString("snapshot_id").trim().takeIf(String::isNotBlank)
+        val selector = validatedSelector(args, required = false)
         val hasX = args.has("coordinate_x") && !args.isNull("coordinate_x")
         val hasY = args.has("coordinate_y") && !args.isNull("coordinate_y")
         if (hasX != hasY) {
             throw BrowserFailure("INVALID_ARGUMENT", "coordinate_x 与 coordinate_y 必须同时提供")
         }
-        if (handle == null && selector == null && !hasX) {
-            throw BrowserFailure("INVALID_ARGUMENT", "需要 ref、selector 或 coordinate_x/coordinate_y")
+        if (ref == null && selector == null && (!allowCoordinates || !hasX)) {
+            throw BrowserFailure(
+                "INVALID_ARGUMENT",
+                if (allowCoordinates) "需要 ref、selector 或 coordinate_x/coordinate_y" else "需要 ref 或 selector",
+            )
         }
         val x = if (hasX && handle == null) coordinateFrom(args, "coordinate_x") else null
         val y = if (hasY && handle == null) coordinateFrom(args, "coordinate_y") else null
         return BrowserTarget(
+            ref = ref,
+            snapshotId = snapshotId,
             selector = selector,
             x = x,
             y = y,
@@ -1802,6 +2120,13 @@ internal class AgentBrowserSession(
         return selector
     }
 
+    private fun parseSubFrameRef(ref: String?): Pair<String, String>? {
+        if (ref == null || ':' !in ref) return null
+        val frameId = ref.substringBefore(':').trim()
+        val localRef = ref.substringAfter(':').trim()
+        return if (frameId.isNotBlank() && localRef.isNotBlank()) frameId to localRef else null
+    }
+
     private fun requirePage(): WebView {
         val view = ensureWebView()
         if (!snapshots.value.available || currentUrl.isBlank()) {
@@ -1811,18 +2136,199 @@ internal class AgentBrowserSession(
         return view
     }
 
-    private fun waitForPostAction() {
-        Thread.sleep(250L)
+    private fun waitForPostAction(
+        beforeUrl: String = currentUrl,
+        actionStartMs: Long = SystemClock.uptimeMillis(),
+        expectNavigation: Boolean = false,
+    ) {
+        Thread.sleep(240L)
+        // 点击链接或提交表单触发外站跳转时，WebView 的 onPageStarted 需等 DNS/TLS/响应头返回后才到达；
+        // 在检测到预期导航或 shouldOverrideUrlLoading 已触发主帧跳转时，短暂等待跳转启动后再等加载收尾。
+        if (expectNavigation &&
+            !snapshots.value.isLoading &&
+            pendingMainNavigationAtMs < actionStartMs &&
+            currentUrl == beforeUrl &&
+            pendingDialogHandle == null
+        ) {
+            val navStartDeadline = System.currentTimeMillis() + 700L
+            while (System.currentTimeMillis() < navStartDeadline) {
+                throwIfInterrupted()
+                if (snapshots.value.isLoading ||
+                    pendingMainNavigationAtMs >= actionStartMs ||
+                    currentUrl != beforeUrl ||
+                    pendingDialogHandle != null
+                ) {
+                    break
+                }
+                Thread.sleep(50L)
+            }
+        }
+        if (pendingMainNavigationAtMs >= actionStartMs &&
+            !snapshots.value.isLoading &&
+            pendingDialogHandle == null
+        ) {
+            val commitDeadline = System.currentTimeMillis() + 2_000L
+            while (pendingMainNavigationAtMs >= actionStartMs &&
+                !snapshots.value.isLoading &&
+                System.currentTimeMillis() < commitDeadline
+            ) {
+                throwIfInterrupted()
+                if (pendingDialogHandle != null || currentUrl != beforeUrl) break
+                Thread.sleep(50L)
+            }
+        }
         val deadline = System.currentTimeMillis() + POST_ACTION_TIMEOUT_MS
         while (snapshots.value.isLoading && System.currentTimeMillis() < deadline) {
             throwIfInterrupted()
-            Thread.sleep(100L)
+            if (pendingDialogHandle != null) return
+            Thread.sleep(80L)
         }
         if (snapshots.value.isLoading) {
             navigationGeneration.incrementAndGet()
+            pendingMainNavigationAtMs = 0L
             mainHandler.post { runCatching { webView?.stopLoading() } }
             throw BrowserFailure("ACTION_TIMEOUT", "网页操作后的页面加载超时", "timeout")
         }
+        if (currentUrl != beforeUrl && currentTitle.isBlank() && pendingDialogHandle == null) {
+            Thread.sleep(80L)
+        }
+    }
+
+    private fun appendPostActionDelta(
+        view: WebView,
+        envelope: JSONObject,
+        beforeUrl: String,
+        beforeTitle: String,
+    ) {
+        if (pendingDialogHandle != null) {
+            envelope.put("page_changed", true)
+            return
+        }
+        val delta = runCatching {
+            evaluateRawObject(view, BrowserSnapshotScript.observePostActionDelta())
+        }.getOrNull()
+        val liveUrl = delta?.optString("url").orEmpty().takeIf(String::isNotBlank)
+        val liveTitle = delta?.optString("title").orEmpty().takeIf(String::isNotBlank)
+        val afterUrl = liveUrl ?: currentUrl
+        val afterTitle = liveTitle ?: currentTitle
+        if (liveUrl != null && liveUrl != currentUrl) {
+            envelope.put("url", liveUrl)
+            envelope.put("display_url", liveUrl)
+            envelope.put("host", hostOf(liveUrl))
+        }
+        if (liveTitle != null && liveTitle != currentTitle) {
+            envelope.put("title", safeTitle(liveTitle))
+        }
+        envelope.put("page_changed", afterUrl != beforeUrl || afterTitle != beforeTitle)
+        if (delta != null) {
+            delta.optJSONArray("notices")?.takeIf { it.length() > 0 }?.let { notices ->
+                envelope.put("page_notices", notices)
+            }
+            delta.optString("active_tag").takeIf(String::isNotBlank)?.let { tag ->
+                envelope.put("active_element", tag)
+            }
+        }
+    }
+
+    private fun appendPendingNotices(envelope: JSONObject) {
+        pendingDialogHandle?.state?.let { dialog ->
+            envelope.put(
+                "pending_dialog",
+                JSONObject()
+                    .put("id", dialog.id)
+                    .put("kind", dialog.kind)
+                    .put("message", dialog.message)
+                    .apply { dialog.defaultValue?.let { put("default_value", it) } },
+            )
+        }
+        blockedExternalSchemeNotice?.let { notice ->
+            envelope.put("blocked_external_scheme", notice)
+            blockedExternalSchemeNotice = null
+        }
+    }
+
+    private fun emitVisualEffect(effect: BrowserLiveVisualEffect) {
+        lastVisualEffect = effect
+        runOnMain { publishSnapshotOnMain() }
+    }
+
+    private fun updateActiveLabel(label: String) {
+        activeActionLabel = label
+        runOnMain { publishSnapshotOnMain() }
+    }
+
+    private fun recordReceipt(
+        action: String,
+        label: String,
+        point: BrowserNormalizedPoint?,
+        rect: BrowserNormalizedRect?,
+        sensitive: Boolean,
+    ) {
+        val view = webView ?: return
+        val thumb = if (sensitive) {
+            null
+        } else {
+            runCatching {
+                val bmp = captureViewportBitmap(view, preview = true)
+                try {
+                    BrowserScreenshotRenderer.buildReceiptThumbnail(bmp, point)
+                } finally {
+                    bmp.recycle()
+                }
+            }.getOrNull()
+        }
+        val item = BrowserActionReceipt(
+            id = "rcpt-${receiptSequence.incrementAndGet()}",
+            action = action,
+            label = label.take(48),
+            host = currentHost,
+            timestampMs = System.currentTimeMillis(),
+            thumbnail = thumb,
+            focusPoint = point,
+            focusRect = rect,
+            sensitiveSkipped = sensitive,
+        )
+        val current = mutableReceipts.value
+        mutableReceipts.value = (current + item).takeLast(MAX_RECEIPTS)
+    }
+
+    private fun parseNormalizedRect(rect: JSONObject?, vw: Float, vh: Float): BrowserNormalizedRect? {
+        if (rect == null) return null
+        val w = rect.optDouble("width", 0.0).toFloat()
+        val h = rect.optDouble("height", 0.0).toFloat()
+        if (w <= 0f || h <= 0f) return null
+        return BrowserNormalizedRect(
+            x = (rect.optDouble("x", 0.0).toFloat() / vw).coerceIn(0f, 1f),
+            y = (rect.optDouble("y", 0.0).toFloat() / vh).coerceIn(0f, 1f),
+            width = (w / vw).coerceIn(0f, 1f),
+            height = (h / vh).coerceIn(0f, 1f),
+        )
+    }
+
+    private fun defaultActionLabel(action: String, args: JSONObject): String = when (action) {
+        "navigate" -> {
+            val host = hostOf(args.optString("url"))
+            if (host.isNotBlank()) "打开 $host" else "打开网页"
+        }
+        "snapshot" -> "扫描页面元素"
+        "get_readable" -> "提取正文"
+        "get_text" -> "读取文本"
+        "find_elements" -> "查找元素"
+        "click" -> "点击网页"
+        "fill", "type" -> "输入内容"
+        "select_option" -> "选择下拉项"
+        "set_checked" -> "切换勾选项"
+        "press_key" -> "按键 ${args.optString("key")}".trim()
+        "scroll" -> if (args.optString("direction", "down") == "up") "向上滚动" else "向下滚动"
+        "swipe" -> "滑动页面"
+        "screenshot" -> if (args.optBoolean("annotate", false)) "标注截图" else "截取画面"
+        "wait_for", "wait_for_selector" -> "等待页面就绪"
+        "handle_dialog" -> "处理网页弹窗"
+        "set_viewport_mode" -> if (args.optString("mode") == "desktop") "切换桌面视图" else "切换移动视图"
+        "go_back" -> "后退"
+        "go_forward" -> "前进"
+        "reload" -> "刷新页面"
+        else -> "浏览网页"
     }
 
     private fun throwIfInterrupted() {
@@ -1845,20 +2351,12 @@ internal class AgentBrowserSession(
                 val base = appContext ?: error("browser context unavailable")
                 val wrapper = MutableContextWrapper(attachedContainer?.context ?: base)
                 val view = WebView(wrapper).apply {
-                    setBackgroundColor(Color.WHITE)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    // 代理浏览只该看网络页面：网页不能借 WebView 读本机私有目录或 content://。
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.javaScriptCanOpenWindowsAutomatically = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    // 兼容模式仍拦主动混合内容，只放行历史站点里的被动图片，避免整页打不开。
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    settings.safeBrowsingEnabled = true
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = true
-                    settings.displayZoomControls = false
+                    BrowserWebViewController.configureBaseSettings(
+                        view = this,
+                        viewportMode = viewportMode,
+                        audioMuted = audioMuted,
+                        isolatedProfileName = isolatedProfileName,
+                    )
                     webViewClient = BrowserClient()
                     webChromeClient = BrowserChrome()
                     val bridge = BrowserBlobBridge(base, blobBridgeToken)
@@ -1870,8 +2368,7 @@ internal class AgentBrowserSession(
                         startDownload(url, userAgent, contentDisposition, mimeType)
                     }
                 }
-                CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+                frameBridge.attachOnMain(view)
                 contextWrapper = wrapper
                 webView = view
                 layoutOffscreenOnMain(view)
@@ -1893,7 +2390,7 @@ internal class AgentBrowserSession(
                 ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                )
+                ),
             )
         }
     }
@@ -1901,8 +2398,13 @@ internal class AgentBrowserSession(
     private fun layoutOffscreenOnMain(view: WebView) {
         if (view.width > 0 && view.height > 0) return
         val metrics = (appContext ?: return).resources.displayMetrics
-        val width = metrics.widthPixels.coerceIn(720, OFFSCREEN_VIEWPORT_MAX_WIDTH)
-        val height = metrics.heightPixels.coerceIn(1_280, OFFSCREEN_VIEWPORT_MAX_HEIGHT)
+        val (width, height) = BrowserWebViewController.logicalViewportPx(viewportMode, metrics)
+        forceLayoutOffscreenOnMain(view, width, height)
+    }
+
+    private fun forceLayoutOffscreenOnMain(view: WebView, width: Int, height: Int) {
+        logicalViewportWidth = width
+        logicalViewportHeight = height
         view.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
@@ -1910,10 +2412,17 @@ internal class AgentBrowserSession(
         view.layout(0, 0, width, height)
     }
 
+    private fun dismissPendingDialogOnMain() {
+        val handle = pendingDialogHandle ?: return
+        pendingDialogHandle = null
+        handle.settle(accept = false, promptText = null)
+    }
+
     private fun destroyWebViewOnMain() {
-        blobBridge?.closeAll()
-        blobBridge = null
+        dismissPendingDialogOnMain()
         val view = webView ?: return
+        liveSurfaceHost.detachOnMain(view)
+        frameBridge.detach()
         (view.parent as? ViewGroup)?.removeView(view)
         runCatching { view.stopLoading() }
         runCatching { view.clearHistory() }
@@ -1936,6 +2445,16 @@ internal class AgentBrowserSession(
         committedMainFrameUrl = ""
         lastAgentRunId = null
         lastAgentToolCallId = null
+        activeActionName = null
+        activeActionLabel = null
+        lastSnapshotId = null
+        lastSnapshotElements = emptyList()
+        lastVisualEffect = null
+        blockedExternalSchemeNotice = null
+        pendingMainNavigationAtMs = 0L
+        idlePaused = false
+        mutableLiveFrames.value = null
+        mutableReceipts.value = emptyList()
         navigationGeneration.incrementAndGet()
         synchronized(refHandles) { refHandles.clear() }
         refSequence = 0L
@@ -1947,7 +2466,10 @@ internal class AgentBrowserSession(
         publishSnapshotOnMain()
     }
 
-    private fun evaluateObject(view: WebView, body: String): JSONObject {
+    private fun evaluateObject(view: WebView, body: String): JSONObject =
+        evaluateRawObject(view, BrowserDomScripts.wrap(body))
+
+    private fun evaluateRawObject(view: WebView, fullScript: String): JSONObject {
         throwIfInterrupted()
         val epoch = activeOperationEpoch
         val future = CompletableFuture<String>()
@@ -1956,7 +2478,7 @@ internal class AgentBrowserSession(
                 future.completeExceptionally(BrowserFailure("CANCELLED", "操作已取消", "cancelled"))
             } else {
                 runCatching {
-                    view.evaluateJavascript(BrowserDomScripts.wrap(body)) { raw ->
+                    view.evaluateJavascript(fullScript) { raw ->
                         if (!isDataClearing() && !interrupted.get() && activeOperationEpoch == epoch) {
                             future.complete(raw ?: "null")
                         } else {
@@ -2027,7 +2549,29 @@ internal class AgentBrowserSession(
         }
         val envelope = runCatching { JSONObject(decoded) }
             .getOrElse { throw BrowserFailure("SCRIPT_FAILED", "网页结果格式无效") }
-        if (!envelope.optBoolean("ok", false)) throw scriptFailure(envelope.optString("error"))
+        if (!envelope.optBoolean("ok", false)) {
+            val code = envelope.optString("code").ifBlank { envelope.optString("error") }
+            val explicitMessage = envelope.optString("message").takeIf(String::isNotBlank)
+            val message = explicitMessage ?: when {
+                code.contains("TARGET_NOT_FOUND") ||
+                    code.contains("TARGET_NOT_VISIBLE") ||
+                    code.contains("TARGET_OCCLUDED") -> "目标网页元素不可见或被其他内容遮挡"
+                code.contains("TARGET_DISABLED") -> "目标网页元素当前不可操作"
+                code.contains("TARGET_NOT_EDITABLE") -> "目标网页元素不可输入"
+                code.contains("STALE_SNAPSHOT") || code.contains("STALE_ELEMENT") -> "网页元素快照已过期，请先重新 snapshot"
+                code.contains("not a valid selector", ignoreCase = true) -> "CSS selector 无效"
+                else -> "网页元素操作失败"
+            }
+            val failureCode = when {
+                code in setOf(
+                    "STALE_SNAPSHOT", "STALE_ELEMENT", "TARGET_OCCLUDED",
+                    "TARGET_NOT_FOUND", "TARGET_DISABLED", "TARGET_NOT_EDITABLE",
+                    "UNSUPPORTED_ELEMENT", "SELECTION_REVERTED", "STATE_UNCHANGED",
+                ) -> code
+                else -> "SCRIPT_FAILED"
+            }
+            throw BrowserFailure(failureCode, message)
+        }
         val value = envelope.opt("value")
         if (value == null || value === JSONObject.NULL) return JSONObject()
         if (value is JSONObject) return value
@@ -2230,14 +2774,14 @@ internal class AgentBrowserSession(
     ): BrowserToolResult {
         val envelope = baseEnvelope(action, ok = false, status = status)
             .put("code", code)
-            .put("message", message)
-        if (hint.isNotBlank()) envelope.put("next_step", hint)
-        return toolResult(envelope)
-    }
+            .put("message", message),
+    )
 
     private fun publishSnapshotOnMain() {
         val view = webView
         val pageAvailable = view != null && currentUrl.isNotBlank()
+        val dialog = pendingDialogHandle?.state
+        val agentRunning = activeAgentRunId != null && !userControlActive
         mutableSnapshots.value = BrowserSessionSnapshot(
             available = pageAvailable,
             url = if (pageAvailable) currentUrl else "",
@@ -2257,6 +2801,18 @@ internal class AgentBrowserSession(
             agentActionName = activeActionName,
             lastAgentRunId = lastAgentRunId,
             lastAgentToolCallId = lastAgentToolCallId,
+            isAgentActive = agentRunning,
+            activeAction = activeActionName,
+            activeActionLabel = activeActionLabel,
+            viewportMode = viewportMode,
+            viewportWidth = logicalViewportWidth,
+            viewportHeight = logicalViewportHeight,
+            pendingDialog = dialog,
+            needsUserAttention = dialog != null,
+            attentionMessage = dialog?.message?.take(120),
+            audioMuted = audioMuted,
+            lastVisualEffect = lastVisualEffect,
+            frameSequence = frameSequence.get(),
         )
     }
 
@@ -2464,6 +3020,7 @@ internal class AgentBrowserSession(
 
     private fun setNavigationErrorOnMain(code: String, message: String) {
         navigationGeneration.incrementAndGet()
+        pendingMainNavigationAtMs = 0L
         currentLoading = false
         currentPageVisible = committedMainFrameUrl.isNotBlank()
         currentError = message
@@ -2500,34 +3057,25 @@ internal class AgentBrowserSession(
     }
 
     private inner class BrowserClient : WebViewClient() {
-        /**
-         * 网页里的点击去哪儿由这里裁决：能在 WebView 里走的照常走，走不了的交出去。
-         *
-         * 交出去这一步只在页面真的挂在屏幕上时发生——用户自己点的链接该到系统应用去；
-         * 而代理离屏浏览时，一个 `weixin:` 或 `intent:` 不该在用户的桌面上弹出别人的 App。
-         */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url
-            if (staysInView(url)) return false
-            val scheme = url?.scheme?.lowercase(Locale.ROOT)
-            if (scheme == "data" || scheme == "blob" || scheme == "filesystem") return true
-            if (!request.isForMainFrame) return true
-            return if (pageIsOnScreen()) handOffToSystem(url) else {
-                setNavigationErrorOnMain("EXTERNAL_LINK_BLOCKED", "这个链接要打开外部应用，代理浏览时已拦下")
-                true
+            if (webView !== view) return false
+            val targetUrl = request.url?.toString().orEmpty()
+            if (BrowserWebViewController.isExternalAppScheme(targetUrl)) {
+                val scheme = BrowserWebViewController.externalSchemeLabel(targetUrl)
+                blockedExternalSchemeNotice = "已阻止网页自动跳转到外部应用（$scheme://）"
+                return true
             }
-        }
-
-        /** 证书有问题就停手。内置浏览器没有替用户批准自签证书的路径，用户也看不到"继续访问"。 */
-        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-            runCatching { handler.cancel() }
-            setNavigationErrorOnMain("SSL_ERROR", "网页证书有问题，已停止打开")
+            if (request.isForMainFrame && targetUrl.isNotBlank()) {
+                pendingMainNavigationAtMs = SystemClock.uptimeMillis()
+            }
+            return false
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (webView !== view) return
-            // 旧页面留下的弹窗、选择器和全屏视图在新页面里没有归属：先替用户答掉。
-            clearPagePromptsOnMain()
+            frameBridge.onMainNavigationStarted()
+            lastSnapshotId = null
+            lastSnapshotElements = emptyList()
             currentUrl = url.orEmpty()
             currentHost = hostOf(currentUrl)
             currentTitle = view.title.orEmpty()
@@ -2546,6 +3094,10 @@ internal class AgentBrowserSession(
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (webView !== view) return
+            pendingMainNavigationAtMs = 0L
+            if (viewportMode == BrowserViewportMode.DESKTOP) {
+                runCatching { view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null) }.getOrNull()
+            }
             currentUrl = url.orEmpty()
             currentHost = hostOf(currentUrl)
             committedMainFrameUrl = currentUrl
@@ -2561,6 +3113,9 @@ internal class AgentBrowserSession(
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
             if (webView !== view) return
+            if (viewportMode == BrowserViewportMode.DESKTOP) {
+                runCatching { view.evaluateJavascript(BrowserWebViewController.DESKTOP_VIEWPORT_META_SCRIPT, null) }.getOrNull()
+            }
             committedMainFrameUrl = url.orEmpty()
             currentPageVisible = true
             publishSnapshotOnMain()
@@ -2633,41 +3188,23 @@ internal class AgentBrowserSession(
             publishSnapshotOnMain()
         }
 
-        /**
-         * 脚本异常与控制台报错只留错误级别：页面跑不起来时，这是正文里唯一没有的解释。
-         * 人类调试面板另存一份全量：用户要看的正是所有级别的输出。
-         */
-        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-            if (!closed) {
-                val level = when (message.messageLevel()) {
-                    ConsoleMessage.MessageLevel.ERROR -> "error"
-                    ConsoleMessage.MessageLevel.WARNING -> "warning"
-                    ConsoleMessage.MessageLevel.DEBUG -> "debug"
-                    ConsoleMessage.MessageLevel.TIP -> "tip"
-                    else -> "log"
-                }
-                appendConsole(
-                    level = level,
-                    message = message.message().orEmpty(),
-                    source = message.sourceId().orEmpty(),
-                    line = message.lineNumber(),
-                )
-                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                    pageDiagnostics.recordConsoleError(
-                        message = message.message().orEmpty(),
-                        source = message.sourceId().orEmpty(),
-                        line = message.lineNumber(),
-                    )
-                }
+        override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+            if (webView !== view) {
+                result.cancel()
+                return true
             }
-            return false
+            enqueuePendingDialog("alert", url, message, null, result, null)
+            return true
         }
 
-        override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean =
-            askUser(view, BrowserJsDialogKind.Alert, url, message, null, result)
-
-        override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean =
-            askUser(view, BrowserJsDialogKind.Confirm, url, message, null, result)
+        override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
+            if (webView !== view) {
+                result.cancel()
+                return true
+            }
+            enqueuePendingDialog("confirm", url, message, null, result, null)
+            return true
+        }
 
         override fun onJsPrompt(
             view: WebView,
@@ -2675,82 +3212,86 @@ internal class AgentBrowserSession(
             message: String?,
             defaultValue: String?,
             result: JsPromptResult,
-        ): Boolean = askUser(view, BrowserJsDialogKind.Prompt, url, message, defaultValue, result)
-
-        /**
-         * 网页要用户上传文件。选择器是系统界面，只能出现在用户眼前，所以离屏时直接拒掉。
-         */
-        override fun onShowFileChooser(
-            view: WebView,
-            callback: ValueCallback<Array<Uri>>?,
-            params: FileChooserParams?,
         ): Boolean {
-            val receiver = callback ?: return false
-            if (webView !== view || !pageIsOnScreen()) {
-                runCatching { receiver.onReceiveValue(null) }
-                return false
+            if (webView !== view) {
+                result.cancel()
+                return true
             }
-            pendingFileCallback?.let { runCatching { it.onReceiveValue(null) } }
-            pendingFileCallback = receiver
-            mutableFilePicker.value = BrowserFilePicker(
-                host = hostOf(view.url.orEmpty()),
-                acceptTypes = params?.acceptTypes?.filter { it.isNotBlank() }.orEmpty(),
-                multiple = params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE,
-            )
+            enqueuePendingDialog("prompt", url, message, defaultValue, null, result)
             return true
         }
 
-        /** 网页请求全屏——视频播放器几乎都走这里，不接住就只有"点了全屏没反应"。 */
-        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-            if (webView !== view || !pageIsOnScreen()) {
-                runCatching { callback.onCustomViewHidden() }
-                return
-            }
-            pendingFullscreenCallback?.let { runCatching { it.onCustomViewHidden() } }
-            pendingFullscreenCallback = callback
-            mutableFullscreen.value = view
-        }
-
-        override fun onHideCustomView() {
-            pendingFullscreenCallback = null
-            mutableFullscreen.value = null
-        }
-
         /**
-         * 网页弹窗只在页面挂到屏幕上时才交给用户回答；否则替页面答"取消"。
-         *
-         * 少了这个判断，代理离屏浏览时用户的主屏会凭空弹出别人网站的对话框。
-         * 返回 true 是告诉 WebView"这件事我接了"，页面会一直等 [respondToJsDialog]。
+         * 承接网页 target="_blank" 或 window.open() 弹窗链接，避免点击新开页链接后毫无反应。
          */
-        private fun askUser(
+        override fun onCreateWindow(
             view: WebView,
-            kind: BrowserJsDialogKind,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message?,
+        ): Boolean {
+            if (webView !== view || resultMsg == null) return false
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+            val relay = WebView(view.context)
+            relay.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(popup: WebView, request: WebResourceRequest): Boolean {
+                    val url = request.url?.toString().orEmpty()
+                    if (url.isNotBlank() && !BrowserWebViewController.isExternalAppScheme(url)) {
+                        view.loadUrl(url)
+                    }
+                    popup.destroy()
+                    return true
+                }
+            }
+            transport.webView = relay
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        private fun enqueuePendingDialog(
+            kind: String,
             url: String?,
             message: String?,
             defaultValue: String?,
-            result: JsResult,
-        ): Boolean {
-            if (webView !== view) {
-                runCatching { result.cancel() }
-                return false
-            }
-            if (!pageIsOnScreen()) {
-                runCatching { result.cancel() }
-                return false
-            }
-            pendingJsResult?.let { runCatching { it.cancel() } }
-            pendingJsResult = result
-            mutableJsDialog.value = BrowserJsDialog(
+            jsResult: JsResult?,
+            promptResult: JsPromptResult?,
+        ) {
+            dismissPendingDialogOnMain()
+            val state = BrowserPendingDialogState(
+                id = "dlg-${dialogSequence.incrementAndGet()}",
                 kind = kind,
-                host = hostOf(url.orEmpty()),
-                message = message.orEmpty().boundedAt(MAX_PROMPT_MESSAGE_CHARS),
-                defaultValue = defaultValue.orEmpty(),
+                message = message.orEmpty().trim().take(240),
+                defaultValue = defaultValue?.take(120),
+                origin = hostOf(url.orEmpty()),
             )
-            return true
+            pendingDialogHandle = PendingJsDialogHandle(state, jsResult, promptResult)
+            publishSnapshotOnMain()
+        }
+    }
+
+    private class PendingJsDialogHandle(
+        val state: BrowserPendingDialogState,
+        private val jsResult: JsResult?,
+        private val promptResult: JsPromptResult?,
+    ) {
+        private val settled = AtomicBoolean(false)
+
+        fun settle(accept: Boolean, promptText: String?) {
+            if (!settled.compareAndSet(false, true)) return
+            runCatching {
+                if (promptResult != null) {
+                    if (accept) promptResult.confirm(promptText ?: state.defaultValue.orEmpty())
+                    else promptResult.cancel()
+                } else if (jsResult != null) {
+                    if (accept) jsResult.confirm() else jsResult.cancel()
+                }
+            }
         }
     }
 
     private data class BrowserTarget(
+        val ref: String?,
+        val snapshotId: String?,
         val selector: String?,
         val x: Int?,
         val y: Int?,
@@ -2850,65 +3391,44 @@ internal class AgentBrowserSession(
         private val HTTP_METHODS = setOf("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
         private const val DEFAULT_TEXT_CHARS = 8_000
         private const val MAX_TEXT_CHARS = 12_000
-        /** 页面加载预算：给的是整页可交互的时间，移动网络上重页面常超过 25 秒。 */
-        private const val NAVIGATION_TIMEOUT_MS = 60_000L
+        private const val NAVIGATION_TIMEOUT_MS = 25_000L
+        private const val JAVASCRIPT_TIMEOUT_MS = 8_000L
+        private const val POST_ACTION_TIMEOUT_MS = 10_000L
+        private const val CURSOR_LEAD_IN_MS = 135L
+        private const val PREVIEW_MAX_WIDTH = 720
+        private const val PREVIEW_MAX_HEIGHT = 1_280
+        private const val PREVIEW_QUALITY = 68
+        private const val MAX_RECEIPTS = 16
 
-        /** 单条页面脚本的执行预算；同一常数也用作主线程回调的等待上限。 */
-        private const val JAVASCRIPT_TIMEOUT_MS = 20_000L
+        private val FRAME_REFRESH_ACTIONS = setOf(
+            "navigate", "click", "fill", "type", "select_option", "set_checked",
+            "press_key", "scroll", "swipe", "go_back", "go_forward", "reload",
+            "handle_dialog", "set_viewport_mode",
+        )
 
-        /** 点击/输入之后等页面自己加载完的预算，通常对应一次整页导航。 */
-        private const val POST_ACTION_TIMEOUT_MS = 20_000L
-        private const val USER_ACTION_LOCK_WAIT_MS = 12_000L
-        private const val OFFSCREEN_VIEWPORT_MAX_WIDTH = 1_280
-        private const val OFFSCREEN_VIEWPORT_MAX_HEIGHT = 2_400
-        private const val PREVIEW_MAX_WIDTH = 480
-        private const val PREVIEW_MAX_HEIGHT = 900
-        private const val PREVIEW_QUALITY = 60
-
-        /** 网页弹窗文字进对话框前的长度上限：页面可以塞进几 KB，界面不该被它撑破。 */
-        private const val MAX_PROMPT_MESSAGE_CHARS = 600
-
-        /** 一次 find_elements 发一批句柄；攒到顶就丢最早一半，旧句柄随之按失效处理。 */
-        private const val MAX_REF_HANDLES = 160
-
-        /** 元素列表分页的偏移上限：按选择器命中数封顶，给一个够不着的墙就够了。 */
-        private const val MAX_ELEMENT_OFFSET = 20_000
-        private val WAIT_STATES = setOf("visible", "attached", "enabled")
-        private const val DOWNLOAD_STATUS_LIMIT = 10
         private val SUPPORTED_ACTIONS = setOf(
             "navigate",
+            "snapshot",
             "get_readable",
             "get_text",
             "find_elements",
             "click",
+            "fill",
             "type",
+            "select_option",
+            "set_checked",
+            "press_key",
             "scroll",
+            "swipe",
             "screenshot",
             "get_page_info",
             "go_back",
             "go_forward",
             "reload",
+            "wait_for",
             "wait_for_selector",
-            "console",
-            "network",
-            "network_body",
-            "dom",
-            "query",
-            "act",
-            "touch",
-            "request",
-            "eval",
-            "media",
-            "download",
-            "download_status",
-            "download_cancel",
-        )
-
-        /** 只属于 `browser_devtools` 的动作：`browser_use` 不接受这几个名字。 */
-        private val DEVTOOLS_ACTIONS = setOf(
-            "console", "network", "network_body", "dom", "query", "act", "touch", "request", "eval",
-            "media", "download", "download_status", "download_cancel",
+            "handle_dialog",
+            "set_viewport_mode",
         )
     }
-
 }

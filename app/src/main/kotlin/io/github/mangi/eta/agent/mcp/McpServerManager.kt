@@ -14,20 +14,14 @@ internal object McpServerManager {
     fun discover(
         server: McpServerSetting,
         bearerToken: String?,
-        environment: Map<String, String> = emptyMap(),
-        customHeaders: Map<String, String> = emptyMap(),
-        urlKeyValue: String? = null,
-        followRedirects: Boolean = true,
-        controller: AgentRunController? = null,
-    ): McpServerSetting {
-        val resolvedUrlKey = urlKeyValue ?: if (
-            !server.isStdio &&
-            server.authorizationType == McpAuthorizationType.URL_KEY &&
-            server.id.isNotBlank()
-        ) {
-            McpServerRepository.urlKey(server.id)
-        } else {
-            null
+        onUnauthorizedRefresh: ((rejectedToken: String) -> String?)? = null,
+    ): McpServerSetting = McpHttpClient(server, bearerToken, onUnauthorizedRefresh).use { client ->
+        val discovery = client.discoverTools()
+        discovery.truncation?.let { reason ->
+            AndroidAgentLogger.warn(
+                "MCP tool discovery truncated: serverId=${server.id}, " +
+                    "imported=${discovery.tools.size}, reason=${reason.wireValue}",
+            )
         }
         val client = McpClientFactory.open(
             server = server,
@@ -78,32 +72,14 @@ internal object McpServerManager {
         val server = requireNotNull(McpServerRepository.serverById(serverId)) {
             AppStrings.get(R.string.mcp_err_server_not_found, "MCP 服务器不存在")
         }
-        val refreshed = try {
-            discover(
-                server,
-                McpServerRepository.connectToken(server),
-                McpServerRepository.environment(serverId),
-                if (server.isStdio) emptyMap() else McpServerRepository.headers(serverId),
-            )
-        } catch (failure: Throwable) {
-            runCatching {
-                McpServerRepository.recordSyncFailure(serverId, syncFailureSummary(failure))
-            }
-            throw failure
-        }
-        // 同步可能跑几十秒：这期间用户可能改过工具开关或别的字段，
-        // 用最新一行重新算启用集合，不拿开始同步时的快照盖掉。
-        val latest = McpServerRepository.serverById(serverId) ?: server
-        val merged = refreshed.copy(
-            enabledToolNames = enabledToolNamesAfterDiscovery(
-                previousEnabled = latest.enabledToolNames,
-                previousAvailable = latest.tools.mapTo(mutableSetOf()) { it.name },
-                firstDiscovery = latest.tools.isEmpty(),
-                available = refreshed.tools.mapTo(mutableSetOf()) { it.name },
-            ),
+        val accessToken = McpOAuthManager.resolveAccessToken(server)
+        val refreshed = discover(
+            server = server,
+            bearerToken = accessToken,
+            onUnauthorizedRefresh = { rejected -> McpOAuthManager.refreshOnUnauthorized(server, rejected) },
         )
-        McpServerRepository.updateDiscovery(merged)
-        return merged
+        McpServerRepository.update(refreshed)
+        return refreshed
     }
 
     /**

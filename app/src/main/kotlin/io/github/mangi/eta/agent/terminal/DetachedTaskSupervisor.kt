@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import org.json.JSONArray
+import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.ProotCommandBuilder
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
@@ -98,8 +99,7 @@ internal class DetachedTaskSupervisor(
         commandTask: Boolean = false,
         description: String = "",
         timeoutMs: Long = 0,
-        terminalProfileId: String? = null,
-        terminalProfileBinding: TerminalProfileBinding? = null,
+        conversationId: String? = null,
     ): DaemonStartResult {
         val resolvedProfile = terminalProfileBinding?.let { binding ->
             ResolvedTerminalProfile(binding, binding.terminalEnvironmentOrNull() ?: return DaemonStartResult.Failed(
@@ -143,22 +143,8 @@ internal class DetachedTaskSupervisor(
         }
         val id = (if (commandTask) "job_" else "dm_") + UUID.randomUUID().toString().take(8)
         val token = UUID.randomUUID().toString().replace("-", "")
-        if (resolvedProfile != null && !terminalProfileIsActive(
-                terminalProfileId,
-                environment,
-                supportsConsole = false,
-                expectedOwnerId = resolvedProfile.ownerId,
-                expectedGeneration = resolvedProfile.binding.profileGeneration,
-            )
-        ) {
-            return DaemonStartResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
-        }
-        if (commandTask) return startCommand(
-            id, command, cwd, identity, environment, description, timeoutMs, terminalProfileId, selectedRootfs, resolvedProfile,
-        )
-        if (identity == ExecutionIdentity.USER) return startUserDaemon(
-            id, token, command, cwd, environment, terminalProfileId, selectedRootfs, resolvedProfile,
-        )
+        if (commandTask) return startCommand(id, command, cwd, identity, environment, description, timeoutMs, conversationId)
+        if (identity == "user") return startUserDaemon(id, token, command, cwd, environment, description)
         val wireDir = wireDaemonDir(environment)
         val wirePidFile = "$wireDir/$id.pid"
         val wireLogFile = "$wireDir/$id.log"
@@ -409,19 +395,10 @@ internal class DetachedTaskSupervisor(
         @Volatile var stopReason: String? = null
     }
 
-    private fun startCommand(
-        id: String,
-        command: String,
-        cwd: String,
-        identity: ExecutionIdentity,
-        environment: TerminalEnvironment,
-        description: String,
-        timeoutMs: Long,
-        terminalProfileId: String?,
-        rootfsPath: String?,
-        resolvedProfile: ResolvedTerminalProfile?,
-    ): DaemonStartResult {
-        val workspace = if (identity == ExecutionIdentity.USER) TerminalRuntime.userWorkspacePath else TerminalRuntime.ROOT_WORKSPACE_PATH
+    private fun startCommand(id: String, command: String, cwd: String, identity: String,
+        environment: TerminalEnvironment, description: String, timeoutMs: Long,
+        conversationId: String? = null): DaemonStartResult {
+        val workspace = if (identity == "user") TerminalRuntime.userWorkspacePath else TerminalRuntime.ROOT_WORKSPACE_PATH
         val wireDir = when {
             environment.isLinux -> LINUX_DAEMON_DIR
             identity == ExecutionIdentity.USER && daemonDir == DEFAULT_DAEMON_DIR -> "$workspace/daemon"
@@ -461,11 +438,9 @@ internal class DetachedTaskSupervisor(
             return DaemonStartResult.Failed("PROCESS_START_FAILED", "后台命令未完成进程归属确认")
         }
         val task = DetachedTask(id, ownership.pid, ownership.token, command, cwd, identity, environment,
-            logPath, System.currentTimeMillis(), LinuxEnvironmentPaths.backendOf(rootfsPath), workspace,
+            logPath, System.currentTimeMillis(), LinuxEnvironmentPaths.backendOf(rootfsPath(environment)), workspace,
             commandTask = true, description = description, timeoutMs = timeoutMs, isolatedGroup = ownership.isolatedGroup,
-            terminalProfileId = terminalProfileId,
-            terminalProfileOwnerId = resolvedProfile?.ownerId,
-            terminalProfileGeneration = resolvedProfile?.binding?.profileGeneration)
+            conversationId = conversationId?.takeIf { it.isNotBlank() })
         if (!synchronized(RECORDS_LOCK) { saveTasksLocked(loadTasksLocked() + task) }) {
             oneShotSupervisor.terminateAndReap(process)
             oneShotSupervisor.unregisterProcess(process)
@@ -674,7 +649,15 @@ internal class DetachedTaskSupervisor(
         val tasks = synchronized(RECORDS_LOCK) { loadTasksLocked() }
         val task = tasks.firstOrNull { it.id == id } ?: return false
         if (task.commandTask && task.completedAt == null) return stopCommand(id)
-        if (task.identity == ExecutionIdentity.ROOT && !rootAvailable()) return false
+        if (task.completedAt != null) {
+            removeTaskFiles(listOf(task))
+            synchronized(RECORDS_LOCK) {
+                saveTasksLocked(loadTasksLocked().filterNot { it.id == id })
+            }
+            if (task.identity == "user") releaseUserLease("daemon:$id")
+            return true
+        }
+        if (task.identity == "root" && !rootAvailable()) return false
         if (!stopTaskProcess(task)) return false
         synchronized(RECORDS_LOCK) {
             saveTasksLocked(loadTasksLocked().filterNot { it.id == id })
@@ -686,6 +669,18 @@ internal class DetachedTaskSupervisor(
         releaseProfileTaskLease(id)
         if (task.identity == ExecutionIdentity.USER) releaseUserLease("daemon:$id")
         return true
+    }
+
+    /** 批量清理全部已结束任务记录与日志文件，不影响仍在运行的任务。 */
+    fun clearFinished(): Int {
+        val finished = list().filter { !it.running }.map { it.task }
+        if (finished.isEmpty()) return 0
+        removeTaskFiles(finished)
+        val finishedIds = finished.mapTo(mutableSetOf()) { it.id }
+        synchronized(RECORDS_LOCK) {
+            saveTasksLocked(loadTasksLocked().filterNot { it.id in finishedIds })
+        }
+        return finished.size
     }
 
     private fun stopTaskProcess(task: DetachedTask, removeFiles: Boolean = true): Boolean {
@@ -780,9 +775,7 @@ internal class DetachedTaskSupervisor(
         command: String,
         cwd: String,
         environment: TerminalEnvironment,
-        terminalProfileId: String?,
-        rootfsPath: String?,
-        resolvedProfile: ResolvedTerminalProfile?,
+        description: String = "",
     ): DaemonStartResult {
         val workspace = if (environment.isLinux || daemonDir == DEFAULT_DAEMON_DIR) TerminalRuntime.userWorkspacePath else File(daemonDir).parent!!
         val hostDir = if (environment.isLinux || daemonDir == DEFAULT_DAEMON_DIR) File(workspace, "daemon") else File(daemonDir)
@@ -879,37 +872,14 @@ internal class DetachedTaskSupervisor(
                 token = token,
                 command = command,
                 cwd = cwd,
-                identity = ExecutionIdentity.USER,
+                identity = "user",
                 environment = environment,
                 logPath = if (environment.isLinux) "$LINUX_DAEMON_DIR/$id.log" else logFile.absolutePath,
                 startedAt = System.currentTimeMillis(),
                 backend = if (environment.isLinux) LinuxExecutionBackend.PROOT else LinuxExecutionBackend.CHROOT,
                 hostWorkspace = workspace,
-                terminalProfileId = terminalProfileId,
-                terminalProfileOwnerId = resolvedProfile?.ownerId,
-                terminalProfileGeneration = resolvedProfile?.binding?.profileGeneration,
+                description = description,
             )
-            if (resolvedProfile != null && !isProfileTaskActive(task)) {
-                if (stopTaskProcess(task)) {
-                    process.destroyForcibly()
-                    releaseUserLease(lease)
-                    return@synchronized DaemonStartResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
-                }
-                USER_WAITERS.add(id)
-                val recorded = synchronized(RECORDS_LOCK) { saveTasksLocked(loadTasksLocked() + task) }
-                thread(name = "eta-daemon-wait", isDaemon = true) {
-                    try { process.waitFor() } finally {
-                        USER_WAITERS.remove(id)
-                        releaseUserLease(lease)
-                    }
-                }
-                val message = if (recorded) {
-                    "所选终端环境已不可用，后台任务无法自动停止，请使用 task_id=$id 手动停止"
-                } else {
-                    "所选终端环境已不可用，后台任务无法自动停止且任务记录保存失败"
-                }
-                return@synchronized DaemonStartResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", message)
-            }
             USER_WAITERS.add(id)
             if (!synchronized(RECORDS_LOCK) { saveTasksLocked(loadTasksLocked() + task) }) {
                 USER_WAITERS.remove(id)
@@ -1005,18 +975,9 @@ internal class DetachedTaskSupervisor(
         if (environment.isLinux && rootfs == null) {
             return OneShotShellResult(-1, ByteArray(0), "Linux rootfs 未配置".toByteArray())
         }
-        val request = ExecutionShellRequest(
-            environmentId = terminalProfileBinding?.executionEnvironment?.id ?: environment.wireName,
-            identity = identity.wireName,
-            command = script,
-            rootfsPath = rootfs,
-            sharedMounts = linuxSharedMountsProvider().map { ExecutionSharedMount(it.name, it.sourcePath) },
-            interactivePty = false,
-            termType = "dumb",
-        )
-        val launch: (String) -> Process = { payload ->
-            val builder = if (identity == ExecutionIdentity.ROOT) {
-                ProcessBuilder(RootAccess.suBinary, "-c", payload)
+        val process = runCatching {
+            val builder = if (identity == "root") {
+                RootAccess.processBuilder(payload)
             } else {
                 ProcessBuilder("sh", "-c", payload)
             }
@@ -1074,11 +1035,20 @@ internal class DetachedTaskSupervisor(
             .sortedBy { it.task.startedAt }
             .take(excess)
         if (victims.isEmpty()) return
-        victims.groupBy { it.task.identity }.forEach { (identity, group) ->
+        removeTaskFiles(victims.map { it.task })
+        val victimIds = victims.mapTo(mutableSetOf()) { it.task.id }
+        synchronized(RECORDS_LOCK) {
+            saveTasksLocked(loadTasksLocked().filterNot { it.id in victimIds })
+        }
+    }
+
+    private fun removeTaskFiles(tasks: List<DetachedTask>) {
+        tasks.groupBy { it.identity }.forEach { (identity, group) ->
+            if (identity == "root" && !rootAvailable()) return@forEach
             val removeScript = group.joinToString("\n") {
-                "rm -f ${shellQuote(hostDaemonPath(it.task, it.task.logPath))} " +
-                    shellQuote(hostDaemonPath(it.task, it.task.logPath.removeSuffix(".log") + ".pid")) + " " +
-                    shellQuote(hostDaemonPath(it.task, it.task.logPath.removeSuffix(".log") + ".exit"))
+                "rm -f ${shellQuote(hostDaemonPath(it, it.logPath))} " +
+                    shellQuote(hostDaemonPath(it, it.logPath.removeSuffix(".log") + ".pid")) + " " +
+                    shellQuote(hostDaemonPath(it, it.logPath.removeSuffix(".log") + ".exit"))
             }
             runOneShotShell(
                 processSupervisor = oneShotSupervisor,
@@ -1087,11 +1057,6 @@ internal class DetachedTaskSupervisor(
                 timeoutSeconds = 10,
             )
         }
-        val victimIds = victims.mapTo(mutableSetOf()) { it.task.id }
-        val recordsRemoved = synchronized(RECORDS_LOCK) {
-            saveTasksLocked(loadTasksLocked().filterNot { it.id in victimIds })
-        }
-        if (recordsRemoved) victimIds.forEach(::releaseProfileTaskLease)
     }
 
     private fun loadTasksLocked(): MutableList<DetachedTask> {

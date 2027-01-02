@@ -78,6 +78,39 @@ internal class AgentModelFailure(
             ).joinToString("|"),
             RegexOption.IGNORE_CASE,
         )
+        private val nonOverflowPattern = Regex(
+            "rate.?limit|too many requests|throttling|service.?unavailable|overloaded",
+            RegexOption.IGNORE_CASE,
+        )
+        private val overflowCodes = setOf(
+            "context_length_exceeded",
+            "context_window_exceeded",
+            "model_context_window_exceeded",
+            "prompt_too_long",
+            "input_too_long",
+            "request_too_large",
+        )
+        private val overflowMessagePattern = Regex(
+            listOf(
+                "maximum context length",
+                "prompt (?:is )?too long",
+                "prompt exceeds max length",
+                "input is too long",
+                "exceeds the context window",
+                "context window exceeded",
+                "context window exceeds",
+                "model_context_window_exceeded",
+                "exceeded model token limit",
+                "token limit exceeded",
+                "too many tokens",
+                "request payload size exceeds",
+                "decoded body exceeds \\d+ bytes",
+                "range of input length should be",
+                "(?:input|total|prompt) token(?: count)?.*exceed",
+                "exceeds the maximum.*input tokens",
+            ).joinToString("|"),
+            RegexOption.IGNORE_CASE,
+        )
 
         private val invalidApiKeyReasons = setOf("API_KEY_INVALID", "API_KEY_EXPIRED")
 
@@ -96,11 +129,11 @@ internal class AgentModelFailure(
                 null
             }
             authenticationFailure(error)?.let { return it }
-            val classification = ProviderHttpErrorClassifier.classify(error, body)
-            val diagnostic = providerDiagnostic(status, classification)
-            if (classification.code == ProviderHttpErrorClassifier.CONTEXT_OVERFLOW) {
-                return AgentModelFailure("CONTEXT_OVERFLOW", false, classification.summary, diagnostic = diagnostic)
-            }
+            if (isContextOverflow(error, status)) return AgentModelFailure(
+                "CONTEXT_OVERFLOW",
+                false,
+                AppStrings.get(R.string.model_err_context_overflow, "模型上下文超过容量限制。"),
+            )
             val permanent = isPermanent(error, body)
             // 旧调用方（未请求参数诊断）保持原有文案；只有显式要求诊断或分类可执行时才带标签。
             val labeled = classification.labels
@@ -245,22 +278,15 @@ internal class AgentModelFailure(
             else -> null
         }
 
-        private fun isContextOverflow(error: JSONObject?): Boolean =
-            ProviderHttpErrorClassifier.isContextOverflow(error)
-
-        /**
-         * 400/422 的原始形状必须能在现场被看到：过去只记 type 与状态码，无法判断是超限、
-         * 思考参数还是工具历史被拒。这里只生成字符串，由 Runtime 写 logcat / 诊断文件；
-         * 模型层不做 Android 日志调用，保证纯 JVM 单测可以直接构造失败对象。
-         */
-        private fun providerDiagnostic(
-            status: Int,
-            classification: ProviderHttpErrorClassifier.Classification,
-        ): String? {
-            if (status != 400 && status != 422) return null
-            return "provider_http_error status=$status classify=${classification.code} " +
-                "labels=${classification.labels.ifBlank { "-" }} " +
-                "msg_chars=${classification.messageChars} msg=${classification.diagnosticText}"
+        private fun isContextOverflow(error: JSONObject?, status: Int? = null): Boolean {
+            if (status == 413) return true
+            if (error == null) return false
+            val code = error.optString("code").trim().lowercase()
+            val type = error.optString("type").trim().lowercase()
+            if (code in overflowCodes || type in overflowCodes) return true
+            val message = error.optString("message")
+            if (message.isBlank() || nonOverflowPattern.containsMatchIn(message)) return false
+            return overflowMessagePattern.containsMatchIn(message)
         }
 
         private fun authenticationFailure(error: JSONObject?): AgentModelFailure? {

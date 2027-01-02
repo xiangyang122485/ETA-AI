@@ -231,7 +231,7 @@ class ProviderRepositoryTest {
         assertTrue(providers.getValue(BuiltinProviders.ANTHROPIC_ID) is AnthropicProviderSetting)
         assertEquals(
             listOf(
-                "gpt-6.1-sol", "gpt-6-luna", "gpt-6-astra",
+                "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra",
             ),
             providers.getValue(BuiltinProviders.OPENAI_ID).models.map { it.modelId },
         )
@@ -255,19 +255,23 @@ class ProviderRepositoryTest {
                 ?.selectableEfforts,
         )
         assertEquals(
-            listOf("claude-fable-5-1", "claude-opus-5-5", "claude-fable-5", "claude-opus-4-8", "claude-sonnet-5"),
+            listOf("claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"),
             providers.getValue(BuiltinProviders.ANTHROPIC_ID).models.map { it.modelId },
         )
         assertEquals(
-            listOf(
-                "kimi-k3",
-                "kimi-k2.7-code",
-                "kimi-k2.7-code-highspeed",
-                "kimi-k2.6",
-            ),
+            listOf("kimi-k3.1-pro", "kimi-k3.2-flash"),
             providers.getValue(BuiltinProviders.KIMI_ID).models.map { it.modelId },
         )
-        assertTrue(providers.getValue(BuiltinProviders.BAILIAN_ID).models.any { it.modelId == "kimi-k3" })
+        assertEquals(
+            listOf("qwen4-max", "deepseek-v4.1-flash-1214"),
+            providers.getValue(BuiltinProviders.BAILIAN_ID).models.map { it.modelId },
+        )
+        assertEquals(
+            listOf("doubao-seed-2-2-turbo-261215", "deepseek-v4-1-flash-261214"),
+            providers.getValue(BuiltinProviders.VOLCENGINE_ID).models.map { it.modelId },
+        )
+        assertTrue(providers.getValue(BuiltinProviders.XAI_ID).models.isEmpty())
+        assertEquals(listOf("step-5-preview"), providers.getValue(BuiltinProviders.STEPFUN_ID).models.map { it.modelId })
     }
 
     @Test
@@ -355,15 +359,16 @@ class ProviderRepositoryTest {
     fun windowUpgradeFillsExistingPresetsAndReachesPickerAndRuntimeWithoutAddingModels() = runBlocking {
         ProviderRepository.ensureBuiltInsMerged()
         val provider = ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)!!
-        val sol = provider.models.first { it.modelId == "gpt-6.1-sol" }.copy(contextWindow = null, contextWindowOverride = null)
-        val custom = provider.models.first { it.modelId == "gpt-6-luna" }.copy(contextWindowOverride = 64_000)
-        ProviderRepository.replaceModels(provider.id, listOf(sol, custom))
+        val astra = provider.models.first { it.modelId == "gpt-6.3-astra" }.copy(contextWindow = null, contextWindowOverride = null)
+        val sol = provider.models.first { it.modelId == "gpt-6.2-sol" }.copy(contextWindow = null, contextWindowOverride = null)
+        val custom = provider.models.first { it.modelId == "gpt-6.1-terra" }.copy(contextWindowOverride = 64_000)
+        ProviderRepository.replaceModels(provider.id, listOf(astra, sol, custom))
         SettingsDataStore.setSelection(provider.id, sol.id)
-        SettingsDataStore.setOfficialModelCatalogRevision(2)
+        SettingsDataStore.setOfficialModelCatalogRevision(8)
         ProviderRepository.ensureBuiltInsMerged()
         val restored = ProviderRepository.providerById(provider.id)!!
-        assertEquals(listOf(sol.id, custom.id), restored.models.map { it.id })
-        assertEquals(1_050_000, restored.models.first().effectiveContextWindow)
+        assertEquals(listOf(astra.id, sol.id, custom.id), restored.models.map { it.id })
+        assertEquals(1_050_000, restored.models.first { it.id == sol.id }.effectiveContextWindow)
         assertEquals(custom, restored.models.last())
         assertEquals(1_050_000, RuntimeConfigRepository.currentRuntimeConfig()!!.contextWindow)
         val picker = AgentModelPickerProjector.project(ProviderRepository.allProviders(), provider.id, sol.id)
@@ -375,14 +380,14 @@ class ProviderRepositoryTest {
 
     @Test
     fun windowUpgradeUsesRemoteMetadataAndDoesNotInventCodexLimitsOrModifyManualModels() = runBlocking {
-        val remote = Model(id = "remote-window", modelId = "gpt-6.1-sol", displayName = "远端", source = ModelSource.REMOTE,
+        val remote = Model(id = "remote-window", modelId = "gpt-6.2-sol", displayName = "远端", source = ModelSource.REMOTE,
             contextWindow = 272_000)
-        val unknown = Model(id = "unknown-window", modelId = "gpt-6-astra", displayName = "未标注", source = ModelSource.REMOTE)
-        val manual = Model(id = "manual-window", modelId = "gpt-6-luna", displayName = "手动")
+        val unknown = Model(id = "unknown-window", modelId = "gpt-6.3-astra", displayName = "未标注", source = ModelSource.REMOTE)
+        val manual = Model(id = "manual-window", modelId = "gpt-6.1-terra", displayName = "手动")
         val provider = OpenAiCompatibleProviderSetting(id = "codex-window", name = "Codex", baseUrl = "https://chatgpt.com/backend-api/codex",
             authMode = ProviderAuthModes.OPENAI_CHATGPT, models = listOf(remote, unknown, manual))
         ProviderRepository.addProvider(provider)
-        SettingsDataStore.setOfficialModelCatalogRevision(2)
+        SettingsDataStore.setOfficialModelCatalogRevision(8)
         ProviderRepository.ensureBuiltInsMerged()
         val restored = ProviderRepository.providerById(provider.id)!!.models
         assertEquals(remote.copy(contextWindowOverride = 272_000), restored[0])
@@ -415,19 +420,22 @@ class ProviderRepositoryTest {
     fun unsynchronizedConnectionReceivesOnlyTheNewPresetAndRetiredPresetsAreRemoved() = runBlocking {
         ProviderRepository.ensureBuiltInsMerged()
         val provider = ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)!!
-        val luna = provider.models.first { it.modelId == "gpt-6-luna" }.copy(isEnabled = false)
-        val obsolete = Model(id = "old-sol", modelId = "gpt-6-sol", displayName = "旧 Sol", source = ModelSource.CATALOG)
+        val terra = provider.models.first { it.modelId == "gpt-6.1-terra" }.copy(isEnabled = false)
+        val obsolete = Model(id = "old-sol", modelId = "gpt-6.1-sol", displayName = "旧 Sol", source = ModelSource.CATALOG)
         val manual = Model(id = "manual-sol", modelId = "custom-model", displayName = "自定义")
-        ProviderRepository.replaceModels(provider.id, listOf(luna, obsolete, manual))
-        SettingsDataStore.setOfficialModelCatalogRevision(1)
+        ProviderRepository.replaceModels(provider.id, listOf(terra, obsolete, manual))
+        SettingsDataStore.setOfficialModelCatalogRevision(8)
         ProviderRepository.ensureBuiltInsMerged()
         val models = ProviderRepository.providerById(provider.id)!!.models
-        assertEquals(luna, models.first { it.id == luna.id })
+        assertEquals(terra, models.first { it.id == terra.id })
         assertEquals(manual, models.first { it.id == manual.id })
-        assertEquals(setOf("gpt-6-luna", "gpt-6.1-sol", "custom-model"), models.mapTo(mutableSetOf()) { it.modelId })
-        ModelRepository.deleteModel(provider.id, models.first { it.modelId == "gpt-6.1-sol" }.id)
+        assertEquals(
+            setOf("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "custom-model"),
+            models.mapTo(mutableSetOf()) { it.modelId },
+        )
+        ModelRepository.deleteModel(provider.id, models.first { it.modelId == "gpt-6.2-sol" }.id)
         ProviderRepository.ensureBuiltInsMerged()
-        assertTrue(ProviderRepository.providerById(provider.id)!!.models.none { it.modelId == "gpt-6.1-sol" })
+        assertTrue(ProviderRepository.providerById(provider.id)!!.models.none { it.modelId == "gpt-6.2-sol" })
     }
 
     @Test
@@ -481,6 +489,74 @@ class ProviderRepositoryTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun reorderProvidersPersistsOrderWithoutDeletingModels() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        val initial = ProviderRepository.allProviders()
+        val targetOrder = listOf(
+            BuiltinProviders.HUNYUAN_ID,
+            BuiltinProviders.ZHIPU_ID,
+            BuiltinProviders.VOLCENGINE_ID,
+        ) + initial.map(ProviderSetting::id).filterNot {
+            it in setOf(BuiltinProviders.HUNYUAN_ID, BuiltinProviders.ZHIPU_ID, BuiltinProviders.VOLCENGINE_ID)
+        }
+        val expectedModelCounts = initial.associate { it.id to it.models.size }
+
+        ProviderRepository.reorderProviders(targetOrder)
+
+        val reordered = ProviderRepository.allProviders()
+        assertEquals(targetOrder, reordered.map(ProviderSetting::id))
+        assertEquals(expectedModelCounts, reordered.associate { it.id to it.models.size })
+        assertTrue(expectedModelCounts.getValue(BuiltinProviders.VOLCENGINE_ID) > 0)
+        assertTrue(expectedModelCounts.getValue(BuiltinProviders.ZHIPU_ID) > 0)
+        assertTrue(expectedModelCounts.getValue(BuiltinProviders.HUNYUAN_ID) > 0)
+    }
+
+    @Test
+    fun ensureBuiltInsMergedClearsLegacyDefaultSystemPromptsWhileKeepingCustomPrompts() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        val openAi = (ProviderRepository.providerById(BuiltinProviders.OPENAI_ID) as OpenAiCompatibleProviderSetting)
+            .copy(systemPrompt = BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS[0])
+        val zhipu = (ProviderRepository.providerById(BuiltinProviders.ZHIPU_ID) as OpenAiCompatibleProviderSetting)
+            .copy(systemPrompt = "  ${BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS[1]}  ")
+        val deepSeek = (ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID) as AnthropicProviderSetting)
+            .copy(systemPrompt = "思考过程请使用中文")
+
+        ProviderRepository.updateProvider(openAi)
+        ProviderRepository.updateProvider(zhipu)
+        ProviderRepository.updateProvider(deepSeek)
+
+        ProviderRepository.ensureBuiltInsMerged()
+
+        assertEquals("", ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)?.systemPrompt)
+        assertEquals("", ProviderRepository.providerById(BuiltinProviders.ZHIPU_ID)?.systemPrompt)
+        assertEquals("思考过程请使用中文", ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID)?.systemPrompt)
+    }
+
+    @Test
+    fun ensureBuiltInsMergedRemovesRetiredDeepSeekV4ProCatalogPresetAndRepairsSelection() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        val deepSeek = requireNotNull(ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID))
+        val legacyPro = Model(
+            id = "builtin-deepseek-v4-pro",
+            modelId = "deepseek-v4-pro",
+            displayName = "DeepSeek V4 Pro",
+            isBuiltIn = true,
+            sortOrder = 0,
+            source = ModelSource.CATALOG,
+        )
+        val flash = deepSeek.models.single { it.modelId == "deepseek-flash" }.copy(sortOrder = 1)
+        ProviderRepository.replaceModels(deepSeek.id, listOf(legacyPro, flash))
+        SettingsDataStore.setSelection(deepSeek.id, legacyPro.id)
+        SettingsDataStore.setOfficialModelCatalogRevision(7)
+
+        ProviderRepository.ensureBuiltInsMerged()
+
+        val updated = requireNotNull(ProviderRepository.providerById(deepSeek.id))
+        assertEquals(listOf("deepseek-flash"), updated.models.map(Model::modelId))
+        assertEquals(flash.id, SettingsDataStore.settings().selectedModelId)
     }
 }
 

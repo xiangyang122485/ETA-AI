@@ -233,13 +233,13 @@ internal fun ContextUsageStatsPopoverPopup(
     anchorContent: (@Composable () -> Unit)? = null,
 ) {
     val stats = usage.sessionStats
-    val cacheHit = if (stats.promptTokens > 0 && stats.cachedTokens > 0) {
+    val cacheHit = if (stats.promptTokens > 0L && stats.cachedTokens > 0L) {
         formatCacheHitPercent(stats.cachedTokens, stats.promptTokens)
     } else {
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0) {
+    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0L) {
         "${formatTokensPerSecond(stats.decodeTokens.toDouble() / (stats.decodeMs.toDouble() / 1_000.0))} tok/s"
     } else {
         null
@@ -291,13 +291,104 @@ internal fun ContextUsageStatsPopoverPopup(
                         label = stringResource(R.string.stats_cache_miss),
                         value = "${formatExactTokenCount(stats.uncachedInputTokens)} tok",
                     )
-                    if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0) {
+                } else {
+                    Text(
+                        text = detailText,
+                        style = MiuixTheme.textStyles.footnote1.copy(
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        ),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                if (stats.hasTokenUsage) {
+                    if (stats.promptTokens > 0L || stats.outputTokens > 0L) {
+                        if (cacheHit != null) {
+                            StatsDetailRow(label = stringResource(R.string.stats_cache_hit), value = "$cacheHit%")
+                        }
                         StatsDetailRow(
-                            label = stringResource(R.string.stats_cache_write),
-                            value = "${formatExactTokenCount(stats.cacheWriteTokens)} tok",
+                            label = stringResource(R.string.stats_cache_miss),
+                            value = "${formatExactTokenCount(stats.uncachedInputTokens)} tok",
+                        )
+                        if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0L) {
+                            StatsDetailRow(
+                                label = stringResource(R.string.stats_cache_write),
+                                value = "${formatExactTokenCount(stats.cacheWriteTokens)} tok",
+                            )
+                        }
+                        if (stats.cachedTokens > 0L) {
+                            StatsDetailRow(
+                                label = stringResource(R.string.stats_cache_read),
+                                value = "${formatExactTokenCount(stats.cachedTokens)} tok",
+                            )
+                        }
+                        StatsOutputRow(
+                            outputTokens = stats.outputTokens,
+                            reasoningTokens = stats.reasoningTokens,
                         )
                     }
-                    if (stats.cachedTokens > 0) {
+                    if (stats.compactionCount > 0) {
+                        val lastIn = stats.lastCompactionPromptTokens ?: stats.compactionPromptTokens
+                        val lastCached = stats.lastCompactionCachedTokens ?: stats.compactionCachedTokens
+                        val lastHit = formatCacheHitPercent(lastCached, lastIn)
+                        val label = when {
+                            stats.compactionCount == 1 && stats.lastCompactionArchiveId.isNotBlank() ->
+                                stringResource(R.string.stats_last_compaction_id, stats.lastCompactionArchiveId)
+                            stats.compactionCount == 1 -> stringResource(R.string.stats_last_compaction)
+                            else -> pluralStringResource(
+                                R.plurals.stats_compaction_requests,
+                                stats.compactionCount,
+                                stats.compactionCount,
+                            )
+                        }
+                        val lastHitLabel = lastHit?.let { stringResource(R.string.stats_hit_percent, it) }
+                        val detailValue = buildString {
+                            append("${formatExactTokenCount(lastIn)} tok")
+                            lastHitLabel?.let { append(" · "); append(it) }
+                        }
+                        StatsDetailRow(label = label, value = detailValue)
+                        if (stats.compactionCount > 1) {
+                            StatsDetailRow(
+                                label = stringResource(R.string.stats_compaction_total),
+                                value = "${formatExactTokenCount(stats.compactionPromptTokens + stats.compactionOutputTokens)} tok",
+                            )
+                        }
+                        stats.lastCompactionPaybackTurns?.let { paybackTurns ->
+                            val paybackValue = if (stats.lastCompactionPaidBack) {
+                                pluralStringResource(
+                                    R.plurals.stats_payback_done,
+                                    stats.lastCompactionTurnsAfter,
+                                    stats.lastCompactionTurnsAfter,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.stats_payback_needed,
+                                    paybackTurns,
+                                    stats.lastCompactionTurnsAfter,
+                                )
+                            }
+                            StatsDetailRow(label = stringResource(R.string.stats_compaction_payback), value = paybackValue)
+                        }
+                    }
+                    if (stats.subagentCount > 0) {
+                        val subLabel = if (stats.subagentCount == 1) {
+                            stringResource(R.string.stats_subagent_single)
+                        } else {
+                            pluralStringResource(
+                                R.plurals.stats_subagent_count,
+                                stats.subagentCount,
+                                stats.subagentCount,
+                            )
+                        }
+                        val subHit = formatCacheHitPercent(stats.subagentCachedTokens, stats.subagentPromptTokens)
+                        val subHitLabel = subHit?.let { stringResource(R.string.stats_hit_percent, it) }
+                        val subValue = buildString {
+                            append("${formatExactTokenCount(stats.subagentPromptTokens)} tok")
+                            subHitLabel?.let { append(" · "); append(it) }
+                        }
+                        StatsDetailRow(label = subLabel, value = subValue)
+                    }
+                    if (stats.ttlOrPrefixMissTokens > 5_000L) {
                         StatsDetailRow(
                             label = stringResource(R.string.stats_cache_read),
                             value = "${formatExactTokenCount(stats.cachedTokens)} tok",
@@ -610,7 +701,7 @@ private fun StatsOutputRow(
             color = labelColor,
         )
         Spacer(Modifier.width(16.dp))
-        val reasoningSuffix = if (reasoningTokens > 0) {
+        val reasoningSuffix = if (reasoningTokens > 0L) {
             stringResource(R.string.stats_output_reasoning_suffix, formatExactTokenCount(reasoningTokens))
         } else {
             null
@@ -736,3 +827,6 @@ internal fun formatCacheHitPercent(cachedTokens: Long, promptTokens: Long): Stri
     val oneDecimal = (ratio * 10.0).toInt() / 10.0
     return if (oneDecimal < 100.0) "%.1f".format(Locale.US, oneDecimal) else "99.9"
 }
+
+internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String? =
+    formatCacheHitPercent(cachedTokens.toLong(), promptTokens.toLong())

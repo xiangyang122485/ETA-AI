@@ -1,8 +1,14 @@
 package io.github.mangi.eta.agent.model.provider
 
+import io.github.mangi.eta.agent.model.AgentAssistantBlock
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.ProviderReplayOrigin
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import kotlin.math.ceil
 import kotlin.math.max
@@ -132,11 +138,14 @@ internal object ProtocolCompat {
     private const val CONTEXT_SAFETY_RATIO = 0.15
     private const val MIN_OUTPUT_WITH_RATIO_MARGIN = 32_768
     private const val MIN_CLAMPED_MAX_TOKENS = 1_024
+    private const val ESTIMATED_IMAGE_TOKENS = 1_600
+    private const val ASCII_CHAR_WEIGHT = 1L
+    private const val NON_ASCII_CHAR_WEIGHT = 3L
+    private const val TOKEN_WEIGHT_DIVISOR = 4L
     const val OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16
 
-    private val GEMINI_LEVEL_MODEL_REGEX = Regex(
-        """gemini-3(?:\.\d+)?-(?:pro|flash)|gemini(?:-live)?-([4-9]|\d{2,})|gemma-?4""",
-    )
+    // 仅旧代 Gemini 1.x / 2.x（如 2.5）使用 thinkingBudget，新一代及未来新命名模型默认使用离散 thinkingLevel。
+    private val GEMINI_BUDGET_MODEL_REGEX = Regex("""gemini-(?:1(?:\.\d+)?|2(?:\.\d+)?)\b""")
 
     private val DEEPSEEK_CHAT_EFFORT_MAP = mapOf(
         ReasoningEffort.LOW to ReasoningEffort.LOW,
@@ -194,7 +203,13 @@ internal object ProtocolCompat {
             config.effectiveReasoningEffort != ReasoningEffort.OFF
         val rawDefaultMaxTokens = knownOutput?.coerceAtMost(ANTHROPIC_LARGE_MAX_TOKENS) ?: if (
             hasActiveReasoning ||
-            normalizedModel in setOf("claude-fable-5-1", "claude-opus-5-5") ||
+            normalizedModel in setOf(
+                "claude-fable-5-1",
+                "claude-fable-5-2",
+                "claude-opus-5-5",
+                "claude-opus-5-6",
+                "claude-sonnet-5-6",
+            ) ||
             normalizedModel.startsWith("claude-mythos")
         ) {
             ANTHROPIC_ADAPTIVE_DEFAULT_MAX_TOKENS
@@ -248,51 +263,73 @@ internal object ProtocolCompat {
         return minOf(requestedMaxTokens, max(floor, room))
     }
 
-    private const val ESTIMATED_IMAGE_TOKENS = 1_600
-
     /**
-     * 统计序列化请求负载的文本字符数，跳过内联图片 Base64（data:image/... 或裸 base64 长串），
-     * 按每张图固定视觉预算折算，避免多张截图把 max_tokens 误压到下限。
+     * 基于结构化消息与工具定义估算输入 Token 占用。
+     *
+     * 直接统计文本与工具 Schema，跳过图片的 Data URL / Base64 载荷并按固定视觉预算计费，
+     * 避免把多张截图的 Base64 长度误算成数十万 Token 导致输出上限被错误压到下限，
+     * 同时免去每轮把整包消息 JSON 序列化为字符串的内存开销。
      */
-    fun estimateInputBudgetChars(value: Any?): Int {
-        var textChars = 0L
+    fun estimateInputTokens(
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition> = emptyList(),
+        extraText: String = "",
+    ): Int {
+        var textWeight = textTokenWeight(extraText)
         var imageCount = 0
-        fun walk(v: Any?) {
-            when (v) {
-                null, org.json.JSONObject.NULL -> Unit
-                is org.json.JSONObject -> {
-                    val keys = v.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
-                        val child = v.opt(key)
-                        if (child is String && isInlineImageString(child)) {
-                            imageCount++
-                        } else {
-                            walk(child)
+        for (message in messages) {
+            when (message) {
+                is AgentMessage.System -> textWeight += textTokenWeight(message.content)
+                is AgentMessage.User -> {
+                    for (part in message.parts) {
+                        when (part) {
+                            is AgentUserContentPart.Text -> textWeight += textTokenWeight(part.text)
+                            is AgentUserContentPart.Image -> if (part.reference.isNotBlank()) imageCount++
                         }
                     }
                 }
-                is org.json.JSONArray -> {
-                    for (i in 0 until v.length()) walk(v.opt(i))
+                is AgentMessage.Assistant -> {
+                    for (block in message.blocks) {
+                        when (block) {
+                            is AgentAssistantBlock.Text -> textWeight += textTokenWeight(block.text)
+                            is AgentAssistantBlock.Thinking -> {
+                                if (!block.redacted) textWeight += textTokenWeight(block.thinking)
+                            }
+                            is AgentAssistantBlock.ToolCall -> {
+                                textWeight += textTokenWeight(block.name)
+                                textWeight += textTokenWeight(block.argumentsJson)
+                            }
+                        }
+                    }
                 }
-                is String -> textChars += v.length
-                else -> textChars += v.toString().length
+                is AgentMessage.ToolResult -> {
+                    textWeight += textTokenWeight(message.toolName)
+                    textWeight += textTokenWeight(message.content)
+                    imageCount += message.images.count { it.reference.isNotBlank() }
+                }
             }
         }
-        walk(value)
-        return (textChars + imageCount.toLong() * ESTIMATED_IMAGE_TOKENS * 4L)
-            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        for (tool in tools) {
+            textWeight += textTokenWeight(tool.name)
+            textWeight += textTokenWeight(tool.description)
+            textWeight += textTokenWeight(tool.parametersJson)
+        }
+        val textTokens = (textWeight + TOKEN_WEIGHT_DIVISOR - 1L) / TOKEN_WEIGHT_DIVISOR
+        val total = textTokens + imageCount.toLong() * ESTIMATED_IMAGE_TOKENS
+        return total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
-    private fun isInlineImageString(value: String): Boolean {
-        val trimmed = value.trimStart()
-        return (trimmed.length > 128 && trimmed.startsWith("data:image/", ignoreCase = true)) ||
-            (trimmed.length > 4096 && trimmed.startsWith("/9j/")) ||
-            (trimmed.length > 4096 && trimmed.startsWith("iVBORw0KGgo"))
+    private fun textTokenWeight(text: String): Long {
+        if (text.isEmpty()) return 0L
+        var weight = 0L
+        for (index in 0 until text.length) {
+            weight += if (text[index].code <= 0x7F) ASCII_CHAR_WEIGHT else NON_ASCII_CHAR_WEIGHT
+        }
+        return weight
     }
 
     /**
-     * 按上下文窗口与估算输入字符长度裁切可选的最大输出上限。
+     * 按上下文窗口与估算输入 Token 裁切可选的最大输出上限。
      *
      * 仅在模型存在有效输出上限时返回结果；若目录误标为不小于上下文窗口则先做半窗保护，
      * 再按当前请求占用动态收缩，避免长对话触发超窗 400。
@@ -300,7 +337,7 @@ internal object ProtocolCompat {
     fun resolveMaxOutputTokens(
         requestedMaxTokens: Int?,
         contextWindow: Int?,
-        estimatedInputChars: Int,
+        estimatedInputTokens: Int,
         minFloor: Int = 1,
     ): Int? {
         val raw = requestedMaxTokens?.takeIf { it > 0 } ?: return null
@@ -310,11 +347,10 @@ internal object ProtocolCompat {
         } else {
             raw
         }
-        val estimatedInputTokens = (estimatedInputChars / 4).coerceAtLeast(0)
         return clampMaxTokensToContext(
             requestedMaxTokens = capped,
             contextWindow = window,
-            estimatedInputTokens = estimatedInputTokens,
+            estimatedInputTokens = estimatedInputTokens.coerceAtLeast(0),
         ).coerceAtLeast(minFloor)
     }
 
@@ -350,7 +386,7 @@ internal object ProtocolCompat {
                     label = "百炼 Qwen",
                     format = OpenAiChatThinkingFormat.QWEN_BUDGET,
                 )
-                model.startsWith("qwen3.8-") -> DialectSpec(
+                model.startsWith("qwen3.8-") || model.startsWith("qwen4-") -> DialectSpec(
                     label = "百炼 Qwen",
                     format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
                     clearBudgetField = true,
@@ -396,6 +432,10 @@ internal object ProtocolCompat {
                 effortMap = emptyMap(),
             )
             ProviderSourceTypes.MOONSHOT -> when {
+                model.startsWith("kimi-k3.2") -> DialectSpec(
+                    label = "Kimi K3",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                )
                 model.startsWith("kimi-k3") -> DialectSpec(
                     label = "Kimi K3",
                     format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
@@ -422,10 +462,21 @@ internal object ProtocolCompat {
                 format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
                 effortMap = emptyMap(),
             )
-            ProviderSourceTypes.MINIMAX -> DialectSpec(
-                label = "MiniMax",
-                format = OpenAiChatThinkingFormat.UNSUPPORTED,
-            )
+            ProviderSourceTypes.MINIMAX -> when {
+                model.startsWith("minimax-m4") || model.startsWith("minimax-m3.1") -> DialectSpec(
+                    label = "MiniMax",
+                    format = OpenAiChatThinkingFormat.OPENAI_EFFORT,
+                )
+                "deepseek" in model -> DialectSpec(
+                    label = "MiniMax",
+                    format = OpenAiChatThinkingFormat.THINKING_TOGGLE,
+                    effortMap = emptyMap(),
+                )
+                else -> DialectSpec(
+                    label = "MiniMax",
+                    format = OpenAiChatThinkingFormat.UNSUPPORTED,
+                )
+            }
             ProviderSourceTypes.OPENROUTER -> DialectSpec(
                 label = "OpenRouter",
                 format = OpenAiChatThinkingFormat.OPENROUTER_OBJECT,
@@ -529,16 +580,13 @@ internal object ProtocolCompat {
 
     fun geminiGenerateContent(config: AgentModelClient.ModelConfig): GeminiGenerateContentProtocolCompat {
         val resolvedSource = sourceType(config)
-        val normalizedModel = config.model.trim().lowercase()
-            .removePrefix("publishers/google/models/")
-            .removePrefix("models/")
-        val usesLevel = normalizedModel == "gemini-flash-latest" ||
-            normalizedModel == "gemini-flash-lite-latest" ||
-            GEMINI_LEVEL_MODEL_REGEX.containsMatchIn(normalizedModel)
+        val normalizedModel = GeminiModelCapabilities.normalize(config.model)
+        val usesBudget = config.reasoningCapabilities?.supportsBudget == true ||
+            GEMINI_BUDGET_MODEL_REGEX.containsMatchIn(normalizedModel)
         return GeminiGenerateContentProtocolCompat(
             sourceType = resolvedSource,
             supportsTemperature = config.supportsTemperature != false,
-            usesDiscreteThinkingLevel = usesLevel,
+            usesDiscreteThinkingLevel = !usesBudget,
         )
     }
 
@@ -574,20 +622,23 @@ internal object ProtocolCompat {
             model.startsWith("gpt-5") || model.startsWith("gpt-6") || model.startsWith("o")
         ProviderSourceTypes.ANTHROPIC -> model.startsWith("claude-")
         ProviderSourceTypes.BAILIAN ->
-            model.startsWith("qwen3.7-") ||
+            model.startsWith("qwen4-") ||
+                model.startsWith("qwen3.7-") ||
                 model.startsWith("qwen3.8-") ||
                 model.startsWith("kimi-") ||
                 "deepseek" in model
         ProviderSourceTypes.DEEPSEEK -> true
-        ProviderSourceTypes.VOLCENGINE -> model.startsWith("doubao-seed-")
+        ProviderSourceTypes.VOLCENGINE -> model.startsWith("doubao-seed-") || "deepseek" in model
         ProviderSourceTypes.ZHIPU ->
             model.startsWith("glm-5") ||
                 model.startsWith("glm-4.7") ||
                 model.startsWith("glm-4.6") ||
                 model.startsWith("glm-4.5")
-        ProviderSourceTypes.HUNYUAN -> model == "hy4" || model.startsWith("hy4-")
+        ProviderSourceTypes.HUNYUAN -> model == "hy4" || model.startsWith("hy4-") || "deepseek" in model
         ProviderSourceTypes.MOONSHOT -> model.startsWith("kimi-")
         ProviderSourceTypes.MIMO -> model.startsWith("mimo-v2.5") || model.startsWith("mimo-v2.6")
+        ProviderSourceTypes.MINIMAX ->
+            model.startsWith("minimax-m4") || model.startsWith("minimax-m3.1") || "deepseek" in model
         ProviderSourceTypes.STEPFUN ->
             model == "step-5-preview" ||
                 model == "step-3.7-flash" ||

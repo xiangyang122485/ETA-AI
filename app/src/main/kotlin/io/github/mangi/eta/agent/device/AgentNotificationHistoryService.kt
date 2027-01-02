@@ -5,10 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
-import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunner
-import io.github.mangi.eta.core.AndroidAgentLogger
-import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
@@ -17,14 +14,13 @@ class AgentNotificationHistoryService : NotificationListenerService() {
     private val repository by lazy { NotificationHistoryRepository(this) }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        val (title, text) = record(sbn)
-        dispatchNotificationEvent(sbn.packageName, title, text)
+        record(sbn, notifyPulse = true)
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         connectedService = this
-        activeNotifications?.forEach(::record)
+        activeNotifications?.forEach { record(it, notifyPulse = false) }
     }
 
     override fun onListenerDisconnected() {
@@ -37,7 +33,7 @@ class AgentNotificationHistoryService : NotificationListenerService() {
         super.onDestroy()
     }
 
-    private fun record(sbn: StatusBarNotification): Pair<String?, String?> {
+    private fun record(sbn: StatusBarNotification, notifyPulse: Boolean = false) {
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
@@ -49,27 +45,14 @@ class AgentNotificationHistoryService : NotificationListenerService() {
             subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
             postedAt = sbn.postTime,
         )
-        return title to text
-    }
-
-    /** 通知触发的定时任务；跳过本包，避免结果通知再触发下一轮。 */
-    private fun dispatchNotificationEvent(packageName: String, title: String?, text: String?) {
-        if (packageName == this.packageName) return
-        val appContext = applicationContext ?: return
-        thread(name = "eta-notification-event") {
-            runCatching {
-                runBlocking {
-                    ScheduledTaskRunner.onEventFired(
-                        context = appContext,
-                        eventKey = ScheduledTaskEvents.NOTIFICATION_POSTED,
-                        packageName = packageName,
-                        title = title,
-                        text = text,
-                    )
-                }
-            }.onFailure {
-                AndroidAgentLogger.warn("Notification event dispatch failed: type=${it.safeLogType()}")
-            }
+        if (notifyPulse) {
+            val isOngoing = sbn.isOngoing ||
+                (sbn.notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+            MindPulseCoordinator.notifyIncomingNotificationTail(
+                context = applicationContext,
+                packageName = sbn.packageName,
+                isOngoing = isOngoing,
+            )
         }
     }
 

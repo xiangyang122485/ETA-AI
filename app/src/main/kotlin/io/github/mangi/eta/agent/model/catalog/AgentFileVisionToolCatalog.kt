@@ -11,26 +11,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.model.AgentIdentitySchema
 
-/** 文件路径到模型视觉输入的通用能力，不依赖任何个人数据 Provider。 */
+/** 文件路径与模型视觉输入/聊天图片展示的通用能力，不依赖任何个人数据 Provider。 */
 internal object AgentFileVisionToolCatalog {
     fun appendTo(tools: JSONArray) {
         tools.put(
             AgentToolSchema.function(
                 name = "read_image",
-                description = "Read one image from a path the user names or from a system gallery URI and provide it to the model as visual input. Call at most once per turn; to view more images, wait for the current image to come back, observe it, then read the next one in a later turn.",
-                parameters = JSONObject()
-                    .put("type", "object")
-                    .put(
-                        "properties",
-                        JSONObject().put(
-                            "path",
-                            JSONObject()
-                                .put("type", "string")
-                                .put("maxLength", 1_024)
-                                .put("description", "Any absolute image path, file URI or gallery content URI. Local paths are read by the privileged execution identity (adb)."),
-                        ),
-                    )
-                    .put("required", JSONArray(listOf("path"))),
+                description = "Load one image from a file path or content URI as model vision input only (does not show a card in chat; use show_image for that). Call at most once per turn; wait to inspect before reading another.",
+                parameters = pathParameters(),
+            ),
+        )
+        tools.put(
+            AgentToolSchema.function(
+                name = "show_image",
+                description = "Display a local image (path, file URI, or gallery content URI) as an image card in chat without feeding image bytes back into model context (use read_image to inspect it yourself).",
+                parameters = pathParameters(),
             ),
         )
         tools.put(
@@ -387,34 +382,17 @@ internal object AgentFileVisionToolCatalog {
         )
     }
 
-    // 图片三键只在这一处定义：blocks 里 type=image 的条目与 slides[].image 用的是同一套字段与同一套上限，
-    // 两处各写一份就会出现「说明里的上限和报错的上限不是同一个数」。
-    private fun imagePathSchema(): JSONObject =
-        JSONObject()
-            .put("type", "string")
-            .put("maxLength", 4_096)
-            .put(
-                "description",
-                "Absolute filesystem path of the image; content and doc URIs are not accepted. Read through the same file channel and access boundary as path. " +
-                    "Allowed formats are ${ImageFormat.ALLOWED_LABELS}; a format not recognized from the byte header returns WRITE_IMAGE_FORMAT_UNSUPPORTED, naming the family it recognized.",
-            )
-
-    private fun imageWidthSchema(): JSONObject =
-        JSONObject()
-            .put("type", "integer")
-            .put("minimum", DocumentImagePlan.MIN_WIDTH_MM)
-            .put(
-                "description",
-                "Display width in millimetres; height follows the aspect ratio. Omitted, the natural size is computed from pixels at 96 DPI; " +
-                    "a width wider than the body width is narrowed. images_placed gives the width_mm/height_mm actually used.",
-            )
-
-    private fun imageAltSchema(): JSONObject =
-        JSONObject()
-            .put("type", "string")
-            .put("maxLength", DocumentImagePlan.MAX_ALT_CHARS)
-            .put(
-                "description",
-                "Alternative text. docx and pptx write it into the image description property; pdf has nowhere to store it. It counts toward the body character total.",
-            )
+    private fun pathParameters(): JSONObject = JSONObject()
+        .put("type", "object")
+        .put(
+            "properties",
+            JSONObject().put(
+                "path",
+                JSONObject()
+                    .put("type", "string")
+                    .put("maxLength", 1_024)
+                    .put("description", "Absolute image path, file URI, or gallery content URI"),
+            ),
+        )
+        .put("required", JSONArray(listOf("path")))
 }

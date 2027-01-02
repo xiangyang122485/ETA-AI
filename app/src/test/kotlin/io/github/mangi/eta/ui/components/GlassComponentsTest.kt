@@ -3,6 +3,7 @@ package io.github.mangi.eta.ui.components
 import android.app.Application
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -65,9 +66,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
+import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.glass.Refresh
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
@@ -116,7 +119,7 @@ class GlassComponentsTest {
     }
 
     @Test
-    fun glassSpinnerPreference_displaysSummaryRespectsDisabledOptionAndUpdatesSelection() {
+    fun glassDropdownPreference_displaysSummaryRespectsDisabledOptionAndUpdatesSelection() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         val frameClock = BroadcastFrameClock()
@@ -132,15 +135,34 @@ class GlassComponentsTest {
                     provideGlassHost = true,
                 ) {
                     Column {
-                        GlassSpinnerPreference(
+                        GlassDropdownPreference(
                             title = "运行方式",
-                            items = listOf(
-                                DropdownItem(text = "PRoot", summary = "无需 Root", enabled = true),
-                                DropdownItem(text = "Chroot", summary = "需要 Root", enabled = false),
-                                DropdownItem(text = "Direct", summary = "原生终端", enabled = true),
+                            backdrop = currentGlassOverlayBackdrop(),
+                            entry = DropdownEntry(
+                                listOf(
+                                    DropdownItem(
+                                        text = "PRoot",
+                                        summary = "无需 Root",
+                                        enabled = true,
+                                        selected = selectedIndex == 0,
+                                        onClick = { selectedIndex = 0 },
+                                    ),
+                                    DropdownItem(
+                                        text = "Chroot",
+                                        summary = "需要 Root",
+                                        enabled = false,
+                                        selected = selectedIndex == 1,
+                                        onClick = { selectedIndex = 1 },
+                                    ),
+                                    DropdownItem(
+                                        text = "Direct",
+                                        summary = "原生终端",
+                                        enabled = true,
+                                        selected = selectedIndex == 2,
+                                        onClick = { selectedIndex = 2 },
+                                    ),
+                                ),
                             ),
-                            selectedIndex = selectedIndex,
-                            onSelectedIndexChange = { selectedIndex = it },
                         )
                     }
                 }
@@ -174,7 +196,7 @@ class GlassComponentsTest {
     }
 
     @Test
-    fun glassSpinnerPreference_worksInStandaloneScaffoldPopupLayoutFallback() {
+    fun glassDropdownPreference_worksInStandaloneScaffoldPopupHost() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         val frameClock = BroadcastFrameClock()
@@ -187,14 +209,25 @@ class GlassComponentsTest {
             mount(activity, scope, recomposer) {
                 AgentAppTheme(appearance = AppearanceSettings()) {
                     Scaffold {
-                        GlassSpinnerPreference(
+                        GlassDropdownPreference(
                             title = "音色",
-                            items = listOf(
-                                DropdownItem(text = "Cherry", summary = "清澈女声"),
-                                DropdownItem(text = "Ethan", summary = "沉稳男声"),
+                            backdrop = currentGlassOverlayBackdrop(),
+                            entry = DropdownEntry(
+                                listOf(
+                                    DropdownItem(
+                                        text = "Cherry",
+                                        summary = "清澈女声",
+                                        selected = selectedIndex == 0,
+                                        onClick = { selectedIndex = 0 },
+                                    ),
+                                    DropdownItem(
+                                        text = "Ethan",
+                                        summary = "沉稳男声",
+                                        selected = selectedIndex == 1,
+                                        onClick = { selectedIndex = 1 },
+                                    ),
+                                ),
                             ),
-                            selectedIndex = selectedIndex,
-                            onSelectedIndexChange = { selectedIndex = it },
                         )
                     }
                 }
@@ -447,11 +480,19 @@ class GlassComponentsTest {
         val recomposer = Recomposer(scope.coroutineContext)
         val state = TextFieldState("example", TextRange(1, 4))
         var visible by mutableStateOf(false)
+        var capturedEditorInfo: EditorInfo? = null
 
         try {
             mount(activity, scope, recomposer) {
                 AgentAppTheme(appearance = AppearanceSettings()) {
-                    SecureTextField(state = state, label = "密钥", visible = visible)
+                    InterceptPlatformTextInput(interceptor = { request, _ ->
+                        val info = EditorInfo()
+                        request.createInputConnection(info)
+                        capturedEditorInfo = info
+                        awaitCancellation()
+                    }) {
+                        SecureTextField(state = state, label = "密钥", visible = visible)
+                    }
                 }
             }
             for (reveal in listOf(false, true, false)) {
@@ -465,6 +506,17 @@ class GlassComponentsTest {
                 assertEquals("example", state.text.toString())
                 assertEquals(TextRange(1, 4), state.selection)
             }
+            val field = collectSemanticsNodes(activity.window.decorView).single {
+                it.config.contains(SemanticsProperties.Password)
+            }
+            controller.windowFocusChanged(true)
+            assertEquals(true, field.config[SemanticsActions.RequestFocus].action!!.invoke())
+            pumpFrames(activity, frameClock)
+            val editorInfo = requireNotNull(capturedEditorInfo)
+            assertEquals(InputType.TYPE_CLASS_TEXT, editorInfo.inputType and InputType.TYPE_MASK_CLASS)
+            assertEquals(0, editorInfo.inputType and InputType.TYPE_MASK_VARIATION)
+            assertEquals(0, editorInfo.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+            assertTrue((editorInfo.imeOptions and EditorInfo.IME_FLAG_FORCE_ASCII) != 0)
         } finally {
             recomposer.cancel()
             scope.cancel()

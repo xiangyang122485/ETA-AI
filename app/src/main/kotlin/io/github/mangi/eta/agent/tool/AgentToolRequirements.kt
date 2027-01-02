@@ -56,6 +56,7 @@ internal object AgentToolRequirements {
             "cloud_drive_account", "cloud_drive_list", "cloud_drive_download_url",
             "cloud_drive_offline_add", "cloud_drive_offline_list",
             "character_memory_get", "character_memory_write",
+            "mind_read", "mind_update", "mind_write_brief", "mind_forget",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
             // 工具自省读的是本轮已经发布的目录；固化流程读写的是工作区 functions/gui 下的文件。
@@ -78,10 +79,8 @@ internal object AgentToolRequirements {
         register(
             RootRequirement.PARTIAL,
             "app_functions", "press_key", "network_info", "get_setting", "recent_notifications",
-            "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "termux_run", "linux_environment", "read_file",
-            "write_file", "list_directory", "read_image", "read_media_frames", "read_document", "write_document", "edit_document", "edit_file", "stat_file", "glob_files", "grep_files",
-            // 注入需要 adb 读写源包、安装克隆包与启动进程，但不需要 root。
-            "frida", "frida_instrument",
+            "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "read_file",
+            "write_file", "list_directory", "read_image", "show_image", "edit_file", "stat_file", "glob_files", "grep_files",
         )
         register(
             RootRequirement.REQUIRED,
@@ -274,18 +273,8 @@ internal object AgentToolRequirements {
     private fun projectUnprivileged(function: JSONObject) {
         val properties = function.getJSONObject("parameters").optJSONObject("properties")
         when (function.getString("name")) {
-            "read_image" -> properties?.getJSONObject("path")?.put("description",
-                "Absolute image path the app may read, a file URI, or an authorized content URI.")
-            "read_media_frames" -> properties?.getJSONObject("path")?.put("description",
-                "Absolute media file path the app may read, a file URI, or an authorized content URI.")
-            "read_document" -> properties?.getJSONObject("path")?.put("description",
-                "Absolute document path the app may read, a file URI, or an authorized content URI.")
-            "write_document" -> properties?.getJSONObject("path")?.put("description",
-                "Absolute filesystem path the app may write, or a path relative to cwd. " +
-                    "With identity=user the default workspace is Eta's private directory; public storage needs all-files access granted.")
-            "edit_document" -> properties?.getJSONObject("path")?.put("description",
-                "Absolute path of an existing .docx, .pptx or .xlsx the app may read and write, or a path relative to cwd; " +
-                    "this call never creates a file. With identity=user the default workspace is Eta's private directory; public storage needs all-files access granted.")
+            "read_image", "show_image" -> properties?.getJSONObject("path")?.put("description",
+                "当前应用有权读取的绝对图片路径、file URI 或已授权的 content URI。")
             "press_key" -> properties?.getJSONObject("button")?.let { button ->
                 val values = button.getJSONArray("enum")
                 button.put("enum", JSONArray().also { allowed ->

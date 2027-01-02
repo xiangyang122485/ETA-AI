@@ -1,35 +1,20 @@
 package io.github.mangi.eta.ui.components.chat
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.core.content.FileProvider
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -91,24 +76,22 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,14 +120,8 @@ import io.github.mangi.eta.plugin.ComposerMenuContribution
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -159,10 +136,19 @@ import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Image
+import top.yukonga.miuix.kmp.icon.symbol.Camera
+import top.yukonga.miuix.kmp.icon.symbol.Link
+import top.yukonga.miuix.kmp.icon.symbol.Widget
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -176,6 +162,28 @@ import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import java.io.File
+import java.util.UUID
+
+private const val CAMERA_CAPTURE_DIR = "camera_captures"
+private const val CAMERA_CAPTURE_PREFIX = "capture-"
+private const val CAMERA_CAPTURE_STALE_MS = 60L * 60L * 1000L
+
+private fun prepareCameraCaptureFile(context: Context): File? {
+    val dir = File(context.cacheDir, CAMERA_CAPTURE_DIR)
+    if (!dir.isDirectory && !dir.mkdirs()) return null
+    val cutoff = System.currentTimeMillis() - CAMERA_CAPTURE_STALE_MS
+    dir.listFiles()?.forEach { candidate ->
+        if (candidate.isFile && candidate.name.startsWith(CAMERA_CAPTURE_PREFIX) && candidate.lastModified() < cutoff) {
+            candidate.delete()
+        }
+    }
+    val file = File(dir, "$CAMERA_CAPTURE_PREFIX${UUID.randomUUID()}.jpg")
+    return if (runCatching { file.createNewFile() }.getOrDefault(false)) file else null
+}
+
+private fun cameraCaptureUri(context: Context, file: File) =
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
 internal val ChatInputPopupMargin = 8.dp
 internal val ChatInputActionSize = 40.dp
@@ -255,60 +263,7 @@ internal fun rememberInputBarPopupLayout(
     }
 }
 
-private enum class PlusMenuPage {
-    Main,
-    AgentModes,
-    SkillsPlugins,
-}
-
-private data class AgentControlUi(
-    val id: String,
-    val title: String,
-    val description: String,
-    val checked: Boolean,
-)
-
-private data class SkillPanelItem(
-    val id: String,
-    val name: String,
-    val description: String,
-    val source: String,
-    val enabled: Boolean,
-    val pluginProvided: Boolean,
-)
-
-private data class AppExtractItem(
-    val label: String,
-    val packageName: String,
-    val versionName: String,
-    val sizeBytes: Long,
-    val icon: ImageBitmap?,
-    val isSystemApp: Boolean = false,
-)
-
-private data class AppExtractCatalog(
-    val userApps: List<AppExtractItem>,
-    val systemApps: List<AppExtractItem>,
-)
-
-private const val GET_INSTALLED_APPS_PERMISSION = "com.android.permission.GET_INSTALLED_APPS"
-
-private fun installedAppsRuntimePermissionEnabled(context: Context): Boolean {
-    // vivo / OPPO / 荣耀等按 T/TAF 108-2022 使用该 Settings 开关。
-    val runtimeToggle = runCatching {
-        Settings.Secure.getInt(context.contentResolver, "oem_installed_apps_runtime_permission_enable", 0) > 0
-    }.getOrDefault(false)
-    if (runtimeToggle) return true
-    // MIUI / HyperOS 不写这个开关，以自身权限提供方包名判断是否支持动态申请。
-    val permissionInfo = runCatching {
-        context.packageManager.getPermissionInfo(GET_INSTALLED_APPS_PERMISSION, 0)
-    }.getOrNull()
-    return permissionInfo?.packageName == "com.lbe.security.miui"
-}
-
-private fun hasInstalledAppsPermission(context: Context): Boolean =
-    context.checkSelfPermission(GET_INSTALLED_APPS_PERMISSION) == PackageManager.PERMISSION_GRANTED
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentAttachmentPickerButton(
     glassBackdrop: Backdrop?,
@@ -318,17 +273,12 @@ internal fun AgentAttachmentPickerButton(
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
     onAttachFilePath: (String) -> Unit,
-    onInviteRole: (() -> Unit)? = null,
-    agentPreset: AgentPresetProfile = AgentPresetCatalog.find(null),
-    onSelectAgentPreset: (String) -> Unit = {},
-    enabledAgentControlIds: Set<String> = emptySet(),
-    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
-    selectedComposerReferenceIds: Set<String> = emptySet(),
-    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
-    onInsertText: (String) -> Unit = {},
+    onTriggerReference: (() -> Unit)? = null,
+    onTriggerCommand: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var showPopup by remember { mutableStateOf(false) }
     var showAppSheet by remember { mutableStateOf(false) }
     var extractingApp by remember { mutableStateOf(false) }
@@ -338,12 +288,24 @@ internal fun AgentAttachmentPickerButton(
     var buttonBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
     val popupAnchor = rememberGlassPopupAnchor()
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-
-    // 只允许点外部/聊天区收起；面板内选择与切换不关闭，支持连续操作。
-    val closePopup = { showPopup = false }
-    val backToMain = { menuPage = PlusMenuPage.Main }
-
+    var pendingCameraPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val cameraUnavailableMessage = stringResource(R.string.attachment_camera_unavailable)
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val path = pendingCameraPhotoPath
+        pendingCameraPhotoPath = null
+        if (path != null) {
+            val file = File(path)
+            if (success && file.isFile && file.length() > 0L) {
+                runCatching { cameraCaptureUri(context, file) }
+                    .onSuccess { uri -> onAttachImage(uri.toString()) }
+                    .onFailure { file.delete() }
+            } else {
+                file.delete()
+            }
+        }
+    }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
@@ -367,22 +329,41 @@ internal fun AgentAttachmentPickerButton(
     ) { uri ->
         if (uri != null) onAttachFolder(uri.toString())
     }
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
-    ) { success ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
-        if (success && uri != null) onAttachImage(uri.toString())
-    }
-    val launchCameraCapture: () -> Unit = {
-        val uri = createCameraCaptureUri(context)
-        if (uri == null) {
-            Toast.makeText(context, context.getString(R.string.attachment_camera_unavailable), Toast.LENGTH_SHORT).show()
-        } else {
-            pendingCameraUri = uri
-            runCatching { cameraLauncher.launch(uri) }.onFailure {
-                pendingCameraUri = null
-                Toast.makeText(context, context.getString(R.string.attachment_camera_unavailable), Toast.LENGTH_SHORT).show()
+
+    val options = listOf(
+        stringResource(R.string.attachment_camera),
+        stringResource(R.string.attachment_image),
+        stringResource(R.string.attachment_file),
+        stringResource(R.string.attachment_folder),
+        stringResource(R.string.attachment_enter_path),
+    )
+    val onSelectOption: (Int) -> Unit = { index ->
+        when (index) {
+            0 -> {
+                val photoFile = prepareCameraCaptureFile(context)
+                val photoUri = photoFile?.let { file ->
+                    runCatching { cameraCaptureUri(context, file) }.getOrNull()
+                }
+                if (photoFile == null || photoUri == null) {
+                    photoFile?.delete()
+                    Toast.makeText(context, cameraUnavailableMessage, Toast.LENGTH_SHORT).show()
+                } else {
+                    pendingCameraPhotoPath = photoFile.absolutePath
+                    runCatching { cameraLauncher.launch(photoUri) }.onFailure {
+                        pendingCameraPhotoPath = null
+                        photoFile.delete()
+                        Toast.makeText(context, cameraUnavailableMessage, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            1 -> photoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+            2 -> filePicker.launch(arrayOf("*/*"))
+            3 -> folderPicker.launch(null)
+            4 -> {
+                pathInputState.clearText()
+                showPathDialog = true
             }
         }
     }
@@ -428,21 +409,37 @@ internal fun AgentAttachmentPickerButton(
         anchorBottomPx = buttonBottomPx,
         measuredHeightPx = measuredPopupHeightPx,
     )
+    val buttonInteractionSource = remember { MutableInteractionSource() }
     Box(modifier = modifier) {
-        IconButton(
-            onClick = {
-                menuPage = PlusMenuPage.Main
-                showPopup = true
-            },
-            minWidth = 34.dp,
-            minHeight = 34.dp,
+        Box(
             modifier = Modifier
-                .glassPopupAnchor(anchor = popupAnchor, cornerRadius = 17.dp)
+                .size(34.dp)
+                .glassPopupAnchor(
+                    anchor = popupAnchor,
+                    cornerRadius = 17.dp,
+                )
                 .onGloballyPositioned {
                     val bounds = it.boundsInWindow()
                     buttonTopPx = bounds.top
                     buttonBottomPx = bounds.bottom
-                },
+                }
+                .clip(CircleShape)
+                .glassPress(buttonInteractionSource)
+                .combinedClickable(
+                    interactionSource = buttonInteractionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { showPopup = true },
+                    onLongClick = if (onTriggerCommand != null) {
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTriggerCommand()
+                        }
+                    } else {
+                        null
+                    },
+                ),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = MiuixIcons.Glass.Add,
@@ -454,6 +451,15 @@ internal fun AgentAttachmentPickerButton(
             )
         }
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
+        val optionIcons = listOf(
+            rememberSymbolVector(MiuixIcons.Symbol.Camera),
+            rememberSymbolVector(MiuixIcons.Symbol.Image),
+            rememberSymbolVector(MiuixIcons.Symbol.File),
+            rememberSymbolVector(MiuixIcons.Symbol.Folder),
+            rememberSymbolVector(MiuixIcons.Symbol.Edit),
+        )
+        val referenceIcon = rememberSymbolVector(MiuixIcons.Symbol.Link)
+        val commandIcon = rememberSymbolVector(MiuixIcons.Symbol.Widget)
         TopLayer {
             GlassTransformPopup(
                 show = showPopup,
@@ -1507,6 +1513,38 @@ private fun AppExtractSheetContent(
                         onClick = { selectedApp?.let(onConfirmApp) },
                     )
                 }
+                if (onTriggerReference != null || onTriggerCommand != null) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(
+                            horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
+                            vertical = GlassPopupDefaults.DividerPaddingVertical,
+                        ),
+                        thickness = GlassPopupDefaults.DividerThickness,
+                        color = MiuixTheme.colorScheme.dividerLine,
+                    )
+                    if (onTriggerReference != null) {
+                        GlassPopupItem(
+                            text = "引用上下文 (@)",
+                            icon = referenceIcon,
+                            onClick = {
+                                showPopup = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTriggerReference()
+                            },
+                        )
+                    }
+                    if (onTriggerCommand != null) {
+                        GlassPopupItem(
+                            text = "快捷命令 (/)",
+                            icon = commandIcon,
+                            onClick = {
+                                showPopup = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTriggerCommand()
+                            },
+                        )
+                    }
+                }
             }
             TopLayer {
                 GlassTransformPopup(
@@ -1939,7 +1977,7 @@ internal fun PendingFileReferenceStrip(
                     .height(42.dp)
                     .widthIn(max = 250.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surfaceContainerHigh,
+                        color = MiuixTheme.colorScheme.surfaceContainer,
                         cornerRadius = 12.dp,
                     )
                     .squircleBorder(
@@ -1978,7 +2016,7 @@ internal fun PendingFileReferenceStrip(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                         contentDescription = stringResource(R.string.ui_remove_file_reference_04bbfc),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -2013,6 +2051,10 @@ internal fun Modifier.attachmentItemEntrance(): Modifier = composed {
     }
 }
 
+/**
+ * 已发送文件附件与图片附件保持同一排布语言：独立于文字气泡上方右对齐，
+ * 避免在宽文字气泡左上角形成卡片套娃与大片留白。
+ */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SentComposerReferenceFlow(
@@ -2064,28 +2106,49 @@ internal fun SentComposerReferenceFlow(
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SentFileReferenceFlow(
     references: List<AgentFileReference>,
+    assistantOverlay: Boolean = false,
+    overlaySurfaceColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+    highlightBorder: Boolean = false,
+    highlightColor: Color = MiuixTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
 ) {
+    val cornerRadius = if (assistantOverlay) 10.dp else 14.dp
+    val surfaceColor = if (assistantOverlay) {
+        overlaySurfaceColor
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
+    val textColor = if (assistantOverlay) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MiuixTheme.colorScheme.onSurfaceContainer
+    }
     FlowRow(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         references.forEach { reference ->
             Row(
                 modifier = Modifier
-                    .height(38.dp)
-                    .widthIn(max = 280.dp)
+                    .height(if (assistantOverlay) 34.dp else 38.dp)
+                    .widthIn(max = if (assistantOverlay) 248.dp else 280.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surface,
-                        cornerRadius = 12.dp,
+                        color = surfaceColor,
+                        cornerRadius = cornerRadius,
                     )
-                    .squircleBorder(
-                        width = 0.5.dp,
-                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        cornerRadius = 12.dp,
+                    .then(
+                        if (highlightBorder) {
+                            Modifier.squircleBorder(
+                                width = 1.dp,
+                                color = highlightColor,
+                                cornerRadius = cornerRadius,
+                            )
+                        } else {
+                            Modifier
+                        },
                     )
-                    .padding(horizontal = 11.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -2103,7 +2166,7 @@ internal fun SentFileReferenceFlow(
                     text = reference.displayName +
                         if (reference.kind == AgentFileReferenceKind.Directory) "/" else "",
                     style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

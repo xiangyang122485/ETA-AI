@@ -22,15 +22,17 @@ import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
-import io.github.mangi.eta.data.model.ProviderSourceTypes
-import io.github.mangi.eta.data.provider.ProviderSourceRegistry
-import io.github.mangi.eta.ui.components.GlassSpinnerPreference
+import io.github.mangi.eta.data.provider.allowedProtocols
 import io.github.mangi.eta.ui.components.SecureTextField
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -94,14 +96,14 @@ internal fun ProviderConnectionFields(
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (provider is GeminiProviderSetting) {
-        GlassSpinnerPreference(
-            title = geminiPlatformTitle,
-            items = listOf(
-                DropdownItem(text = "Google AI Studio"),
-                DropdownItem(text = "Google Cloud Vertex AI"),
-            ),
-            selectedIndex = if (isGeminiVertex) 1 else 0,
+    if (!oauth) {
+        GlassDropdownPreference(
+            title = stringResource(R.string.provider_i18n_api_protocol),
+            items = remember(protocolOptions) {
+                protocolOptions.map { it.displayName }
+            },
+            selectedIndex = selectedProtocolIndex,
+            backdrop = currentGlassOverlayBackdrop(),
             enabled = enabled,
             summary = geminiPlatformSummary,
             onSelectedIndexChange = { index ->
@@ -114,10 +116,11 @@ internal fun ProviderConnectionFields(
         )
     }
     if (accountMode != null) {
-        GlassSpinnerPreference(
+        GlassDropdownPreference(
             title = authMethodTitle,
-            items = listOf(DropdownItem(text = "API Key"), DropdownItem(text = accountLoginLabel)),
+            items = listOf("API Key", accountLoginLabel),
             selectedIndex = if (oauth) 1 else 0,
+            backdrop = currentGlassOverlayBackdrop(),
             enabled = enabled,
             onSelectedIndexChange = { index ->
                 onDraftChange(draft.withAuthMode(if (index == 0) ProviderAuthModes.API_KEY else accountMode, provider))

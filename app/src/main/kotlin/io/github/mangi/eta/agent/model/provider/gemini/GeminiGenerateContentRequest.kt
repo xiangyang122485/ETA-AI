@@ -91,13 +91,14 @@ internal object GeminiGenerateContentRequest {
             generation.remove("temperature")
         }
         if (!generation.has("maxOutputTokens") && !generation.has("max_output_tokens")) {
-            val estimatedChars = system.length +
-                ProtocolCompat.estimateInputBudgetChars(body.optJSONArray("contents")) +
-                declarations.toString().length
+            val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+                messages = normalized,
+                tools = tools,
+            )
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,
                 contextWindow = config.knownContextWindow,
-                estimatedInputChars = estimatedChars,
+                estimatedInputTokens = estimatedInputTokens,
             )?.let { maxOut ->
                 generation.put("maxOutputTokens", maxOut)
             }

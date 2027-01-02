@@ -1,18 +1,19 @@
 package io.github.mangi.eta.agent.device
 
-import java.io.File
+import io.github.mangi.eta.core.AgentLogger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RootAccessPolicyTest {
-    @Test fun rootSignalCoversVisibleSuRootManagerAndPreviousGrant() {
-        assertTrue(hasRootSignal(suPresent = true, managerPresent = false, wasGranted = false))
-        assertTrue(hasRootSignal(suPresent = false, managerPresent = true, wasGranted = false))
-        assertTrue(hasRootSignal(suPresent = false, managerPresent = false, wasGranted = true))
-        // 看不到 su、也没装管理器、更没授过权：普通无根设备，不该执行 su。
-        assertFalse(hasRootSignal(suPresent = false, managerPresent = false, wasGranted = false))
+    @Test fun suCommandRequestsMountMasterBeforeCommandFlag() {
+        assertEquals(listOf("su", "-mm", "-c", "id -u"), RootAccess.command("id -u"))
+    }
+
+    @Test fun firstDetectionRequestsAndExistingAuthorizationIsRechecked() {
+        assertTrue(shouldRequestRoot(explicit = false, attempted = false, wasGranted = false))
+        assertTrue(shouldRequestRoot(explicit = false, attempted = true, wasGranted = true))
     }
 
     @Test fun rootManagerPackagesCoverMainstreamManagers() {
@@ -28,7 +29,7 @@ class RootAccessPolicyTest {
         assertTrue(RootAccessState(RootAccessStatus.GRANTED, suPresent = true).isGranted)
     }
 
-    @Test fun transientFailurePreservesPreviousAuthorizationWhileExplicitDenialClearsIt() {
+    @Test fun transientOrPostGrantFailurePreservesPreviousAuthorizationWhileExplicitDenialClearsIt() {
         val unavailable = BoundedRootCommandExecutor.Result.failed("ROOT_UNAVAILABLE")
         val timedOut = BoundedRootCommandExecutor.Result(
             exitCode = -2,
@@ -36,6 +37,14 @@ class RootAccessPolicyTest {
             stderr = "",
             timedOut = true,
             truncated = false,
+        )
+        val postGrantCommandFailure = BoundedRootCommandExecutor.Result(
+            exitCode = 1,
+            stdout = "",
+            stderr = "sh: environment failure",
+            timedOut = false,
+            truncated = false,
+            rootGranted = true,
         )
         val denied = BoundedRootCommandExecutor.Result(
             exitCode = 1,
@@ -50,12 +59,60 @@ class RootAccessPolicyTest {
             stderr = "",
             timedOut = false,
             truncated = false,
+            rootGranted = true,
         )
 
         assertEquals(RootAccessStatus.UNAVAILABLE to true, classifyRootProbeOutcome(wasGranted = true, unavailable))
         assertEquals(RootAccessStatus.TIMED_OUT to true, classifyRootProbeOutcome(wasGranted = true, timedOut))
+        assertEquals(RootAccessStatus.UNAVAILABLE to true, classifyRootProbeOutcome(wasGranted = true, postGrantCommandFailure))
+        assertEquals(RootAccessStatus.UNAVAILABLE to false, classifyRootProbeOutcome(wasGranted = false, postGrantCommandFailure))
         assertEquals(RootAccessStatus.DENIED to false, classifyRootProbeOutcome(wasGranted = true, denied))
         assertEquals(RootAccessStatus.GRANTED to true, classifyRootProbeOutcome(wasGranted = false, granted))
+    }
+
+    @Test fun executorSeparatesPostGrantFailureFromSuDenial() {
+        var deniedCount = 0
+        BoundedRootCommandExecutor(
+            logger = NoopAgentLogger,
+            rootAvailable = { true },
+            onRootDenied = { deniedCount++ },
+            processStarter = { script ->
+                val hostScript = script
+                    .replace("[ \"\$(id -u)\" = 0 ]", "true")
+                    .replace("/system/bin/sh", "/bin/sh")
+                ProcessBuilder("/bin/sh", "-c", hostScript).redirectErrorStream(false).start()
+            },
+        ).use { executor ->
+            val failedAfterGrant = executor.execute("echo 'subcommand error' >&2; exit 1")
+            assertEquals(1, failedAfterGrant.exitCode)
+            assertTrue(failedAfterGrant.rootGranted)
+            assertEquals("subcommand error\n", failedAfterGrant.stderr)
+            assertEquals(0, deniedCount)
+            assertEquals(
+                RootAccessStatus.UNAVAILABLE to true,
+                classifyRootProbeOutcome(wasGranted = true, failedAfterGrant),
+            )
+        }
+
+        BoundedRootCommandExecutor(
+            logger = NoopAgentLogger,
+            rootAvailable = { true },
+            onRootDenied = { deniedCount++ },
+            processStarter = {
+                ProcessBuilder("/bin/sh", "-c", "echo 'Permission denied' >&2; exit 13")
+                    .redirectErrorStream(false)
+                    .start()
+            },
+        ).use { executor ->
+            val deniedResult = executor.execute("id -u")
+            assertEquals("ROOT_REQUIRED", deniedResult.errorCode)
+            assertFalse(deniedResult.rootGranted)
+            assertEquals(1, deniedCount)
+            assertEquals(
+                RootAccessStatus.DENIED to false,
+                classifyRootProbeOutcome(wasGranted = true, deniedResult),
+            )
+        }
     }
 
     @Test fun autoRetryRunsOnlyForPreviouslyGrantedNonDeniedStatesAfterCooldown() {
@@ -68,33 +125,10 @@ class RootAccessPolicyTest {
         assertFalse(shouldAutoRetryOnUse(RootAccessStatus.UNAVAILABLE, wasGranted = false, elapsedSinceLastRetryMs = 10_000L))
     }
 
-    @Test fun foregroundProbeOnlyWhenThereIsARootSignal() {
-        assertTrue(shouldProbeOnForeground(RootAccessStatus.UNAVAILABLE, rootSignal = true, wasGranted = false, elapsedSinceLastProbeMs = 10_000L))
-        assertTrue(shouldProbeOnForeground(RootAccessStatus.NOT_GRANTED, rootSignal = true, wasGranted = false, elapsedSinceLastProbeMs = 10_000L))
-        assertTrue(shouldProbeOnForeground(RootAccessStatus.TIMED_OUT, rootSignal = false, wasGranted = false, elapsedSinceLastProbeMs = 10_000L))
-        assertTrue(shouldProbeOnForeground(RootAccessStatus.UNAVAILABLE, rootSignal = false, wasGranted = true, elapsedSinceLastProbeMs = 10_000L))
-        // 拒绝态也要复探：授权可能是在 KernelSU/APatch 管理器里后补的。
-        assertTrue(shouldProbeOnForeground(RootAccessStatus.DENIED, rootSignal = true, wasGranted = false, elapsedSinceLastProbeMs = 30_000L, cooldownMs = 30_000L))
-        assertFalse(shouldProbeOnForeground(RootAccessStatus.DENIED, rootSignal = true, wasGranted = false, elapsedSinceLastProbeMs = 29_999L, cooldownMs = 30_000L))
-        assertFalse(shouldProbeOnForeground(RootAccessStatus.GRANTED, rootSignal = true, wasGranted = true, elapsedSinceLastProbeMs = 10_000L))
-        assertFalse(shouldProbeOnForeground(RootAccessStatus.UNAVAILABLE, rootSignal = false, wasGranted = false, elapsedSinceLastProbeMs = 10_000L))
-        assertFalse(shouldProbeOnForeground(RootAccessStatus.UNAVAILABLE, rootSignal = true, wasGranted = false, elapsedSinceLastProbeMs = 9_999L))
-    }
-
-    @Test fun suResolutionPrefersKnownAbsolutePathsThenFallsBackToPath() {
-        assertEquals(
-            "/data/adb/ksu/bin/su",
-            resolveSuBinary({ it == "/data/adb/ksu/bin/su" }, listOf("/system/bin")),
-        )
-        assertEquals(
-            "/system/bin/su",
-            resolveSuBinary({ it == "/system/bin/su" }, emptyList()),
-        )
-        val pathSu = File("/opt/bin", "su").path
-        assertEquals(
-            pathSu,
-            resolveSuBinary({ it == pathSu }, listOf("/opt/bin", "/system/bin")),
-        )
-        assertEquals(null, resolveSuBinary({ false }, listOf("/system/bin", "/system/xbin")))
+    private object NoopAgentLogger : AgentLogger {
+        override fun debug(message: () -> String) = Unit
+        override fun info(message: String) = Unit
+        override fun warn(message: String) = Unit
+        override fun error(message: String, throwable: Throwable?) = Unit
     }
 }

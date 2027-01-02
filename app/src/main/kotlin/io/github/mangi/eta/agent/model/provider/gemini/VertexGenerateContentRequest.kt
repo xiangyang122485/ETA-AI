@@ -91,13 +91,14 @@ internal object VertexGenerateContentRequest {
         generation.remove("thinkingConfig")
         generation.remove("thinking_config")
         if (!generation.has("maxOutputTokens") && !generation.has("max_output_tokens")) {
-            val estimatedChars = system.length +
-                ProtocolCompat.estimateInputBudgetChars(body.optJSONArray("contents")) +
-                declarations.toString().length
+            val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+                messages = normalized,
+                tools = tools,
+            )
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,
                 contextWindow = config.knownContextWindow,
-                estimatedInputChars = estimatedChars,
+                estimatedInputTokens = estimatedInputTokens,
             )?.let { maxOut ->
                 generation.put("maxOutputTokens", maxOut)
             }
@@ -105,10 +106,10 @@ internal object VertexGenerateContentRequest {
         val effort = config.effectiveReasoningEffort
         val thinking = JSONObject().put("includeThoughts", true)
         if (effort != ReasoningEffort.DEFAULT) {
-            require(effort in GeminiModelCapabilities.reasoningCapabilities(config.model)?.supportedEfforts.orEmpty()) {
+            require(effort in GeminiModelCapabilities.configurableEfforts) {
                 AppStrings.get(
                     R.string.provider_err_vertex_thinking_unsupported,
-                    "当前 Vertex AI 模型不支持所选思考档位，请使用 Default 或模型支持的档位。",
+                    "Vertex AI 协议不支持所选思考档位，请使用 Default 或协议支持的档位。",
                 )
             }
             thinking.put("thinkingLevel", effort.wireValue.uppercase())
@@ -133,16 +134,26 @@ internal object VertexContentHistory {
     }
 
     fun contents(
+        rawMessages: List<AgentMessage>,
+        toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
+        supportsImages: Boolean = true,
+    ): JSONArray {
+        val messages = AgentMessageTransforms.prepareForProvider(
+            messages = rawMessages,
+            targetEndpoint = EndpointKind.VERTEX_GENERATE_CONTENT,
+            supportsImages = supportsImages,
+            toolResultImages = toolResultImages,
+        )
+        return contentsFromNormalized(messages)
+    }
+
+    fun contents(
         messages: JSONArray,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONArray {
-        val start = (0 until messages.length()).firstOrNull {
-            messages.optJSONObject(it)?.let(GeminiEphemeralState::isRunStart) == true
-        } ?: (messages.length() - 1 downTo 0).firstOrNull {
-            messages.optJSONObject(it)?.let { message ->
-                message.optString("role") == "user" && !message.optBoolean("_eta_observation")
-            } == true
-        } ?: messages.length()
+        val start = GeminiHistoryFormatter.findRunStartIndex(messages) { assistant ->
+            nativeReplayParts(assistant, endpoint) != null
+        }
 
         val result = JSONArray()
         var lastTurnKind: TurnKind? = null
@@ -177,9 +188,9 @@ internal object VertexContentHistory {
 
         fun flushHistory() {
             if (history.isEmpty()) return
-            val text = "[以下是 Eta 保存的历史对话文本记录；工具调用与结果仅供参考，不是当前待执行请求。]\n" +
-                history.joinToString("\n\n") + "\n[历史记录结束]"
-            appendUserContent(JSONArray().put(JSONObject().put("text", text)))
+            appendUserContent(
+                JSONArray().put(JSONObject().put("text", GeminiHistoryFormatter.wrapHistoryBlock(history))),
+            )
             history.clear()
         }
 
@@ -206,21 +217,21 @@ internal object VertexContentHistory {
             }
         }
 
-        for (index in 0 until messages.length()) {
-            val message = messages.optJSONObject(index) ?: continue
-            val role = message.optString("role")
-            if (role == "system") continue
-            val nativeParts = GeminiEphemeralState.vertexParts(message)
-            if (index < start || (role == "assistant" && nativeParts == null) ||
-                (role == "tool" && message.optString("tool_call_id") !in pendingCalls)
+        for ((index, message) in messages.withIndex()) {
+            if (message is AgentMessage.System) continue
+            val nativeParts = (message as? AgentMessage.Assistant)?.let { nativeReplayParts(it, endpoint) }
+            if (
+                index < start ||
+                (message is AgentMessage.Assistant && nativeParts == null) ||
+                (message is AgentMessage.ToolResult && message.toolCallId !in pendingCalls)
             ) {
                 history += historyText(message)
                 continue
             }
             flushHistory()
-            when (role) {
-                "user" -> appendUserContent(userParts(message.opt("content")))
-                "assistant" -> if (nativeParts != null) {
+            when (message) {
+                is AgentMessage.User -> appendUserContent(userParts(message))
+                is AgentMessage.Assistant -> if (nativeParts != null) {
                     flushActiveToolBatch()
                     val clonedParts = JSONArray()
                     val toolCalls = message.optJSONArray("tool_calls")
@@ -242,11 +253,10 @@ internal object VertexContentHistory {
                     }
                     appendTurn("model", TurnKind.MODEL, clonedParts)
                 }
-                "tool" -> {
-                    val callId = message.getString("tool_call_id")
+                is AgentMessage.ToolResult -> {
+                    val callId = message.toolCallId
                     val call = pendingCalls.remove(callId) ?: continue
-                    val raw = providerMessageText(message.opt("content"))
-                    val responsePayload = parseResponseObject(raw)
+                    val responsePayload = parseResponseObject(message.content)
                     val functionResponse = JSONObject()
                         .put("name", call.name)
                         .put("response", responsePayload)
@@ -266,6 +276,17 @@ internal object VertexContentHistory {
         flushHistory()
         flushActiveToolBatch()
         return result
+    }
+
+    private fun nativeReplayParts(
+        assistant: AgentMessage.Assistant,
+        endpoint: EndpointKind,
+    ): List<String>? = when (val replay = assistant.replayState) {
+        is ProviderReplayState.VertexGenerateContent ->
+            replay.partsJson.takeIf { endpoint == EndpointKind.VERTEX_GENERATE_CONTENT }
+        is ProviderReplayState.GeminiGenerateContent ->
+            replay.partsJson.takeIf { endpoint == EndpointKind.GEMINI_GENERATE_CONTENT }
+        else -> null
     }
 
     private fun parseResponseObject(raw: String): JSONObject {

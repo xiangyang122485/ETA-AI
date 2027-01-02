@@ -360,8 +360,9 @@ internal class SpeechPlaybackController(
                         streamed = true
                     } catch (error: Exception) {
                         if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
-                        if (streamed) throw error
-                        AndroidAgentLogger.warn("Eta speech stream unavailable, using segments: code=${error.speechFailure().code}")
+                        val failureCode = error.speechFailure().code
+                        if (streamed || failureCode in NON_FALLBACK_STREAM_ERRORS) throw error
+                        AndroidAgentLogger.warn("Eta speech stream unavailable, using segments: code=$failureCode")
                         ahead.release()
                     }
                 }
@@ -552,7 +553,12 @@ private class SpeechAudioQueue {
 }
 
 private const val PREFETCH_CHUNKS = 2
-private const val MAX_QUEUED_AUDIO_BYTES = 64L * 1024L * 1024L
+private val NON_FALLBACK_STREAM_ERRORS = setOf(
+    SpeechErrorCode.AUTHENTICATION,
+    SpeechErrorCode.CONFIGURATION,
+    SpeechErrorCode.CREDENTIALS,
+    SpeechErrorCode.RATE_LIMITED,
+)
 
 internal interface SpeechAudioOutput : Closeable {
     fun write(bytes: ByteArray)

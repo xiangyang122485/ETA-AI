@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
+import io.github.mangi.eta.agent.model.AgentContextReference
+import io.github.mangi.eta.agent.model.AgentExplicitSkillInvocation
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
@@ -50,9 +52,19 @@ internal data class AgentChatUiState(
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */
     val messageStartIndex: Int = 0,
     val hasEarlierMessages: Boolean = false,
+    /** 当前窗口之前（sort_index < messageStartIndex）已持久化消息的全量统计前缀。 */
+    val earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
+    /** 活跃 run 当前段尚未落盘到消息气泡的在途累计统计。 */
+    val liveTurnUsage: LiveTurnUsageUi? = null,
     val conversationCharacterId: String? = null,
     val conversationCharacterName: String? = null,
     val conversationCharacterAvatarPath: String? = null,
+    val proactiveLead: ProactiveConversationLeadUi? = null,
+    val quietDeskDispatches: List<ProactiveDispatchUi> = emptyList(),
+    val focusOverview: QuietDeskFocusOverviewUi = QuietDeskFocusOverviewUi(),
+    val proactiveCallbacks: ProactiveHomeCallbacks = ProactiveHomeCallbacks.Empty,
+    val composerState: ComposerUiState = ComposerUiState(),
+    val composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
 ) {
     val canCompactContext: Boolean get() = !isStreaming && messageEdit == null && history.any {
         !it.contextSummary && (it.role == "assistant" || it.role == "tool")
@@ -109,6 +121,29 @@ enum class SystemNoticeCode(val wireValue: String) {
     }
 }
 
+/** 上下文压缩的持久化终态；与运行期 [SystemNoticeMessageUi.running] 正交。 */
+enum class CompactionOutcome(val wireValue: String) {
+    Succeeded("succeeded"),
+    Failed("failed");
+
+    companion object {
+        fun fromWireValue(value: String?): CompactionOutcome? = entries.firstOrNull {
+            it.wireValue == value
+        }
+    }
+}
+
+/** 模型请求重试的结构化状态；配合 [SystemNoticeMessageUi.running] 区分重试中、已恢复与未恢复。 */
+@Immutable
+data class ModelRetryInfoUi(
+    val attempt: Int,
+    val maxAttempts: Int,
+    val delayMs: Int,
+    val reasonCode: String = "",
+    val scheduledAtEpochMs: Long = 0L,
+    val recovered: Boolean = false,
+)
+
 /** Eta 自己生成的消息只保存稳定状态码，展示时再按当前语言解析。 */
 @Immutable
 data class SystemNoticeMessageUi(
@@ -121,6 +156,10 @@ data class SystemNoticeMessageUi(
     val usage: TokenUsageUi? = null,
     val archiveId: String = "",
     val tokensBefore: Int? = null,
+    val summaryText: String? = null,
+    val coveredUserTurns: Int? = null,
+    val compactionOutcome: CompactionOutcome? = null,
+    val retryInfo: ModelRetryInfoUi? = null,
 ) : AgentChatMessageUi
 
 @Immutable
@@ -169,7 +208,11 @@ data class ThinkingMessageUi(
     val isStreaming: Boolean,
     val elapsedSeconds: Int? = null,
     val collapsed: Boolean = false,
-) : AgentChatMessageUi
+) : AgentChatMessageUi {
+    /** 仅在流式进行中或存在非空白内容时视为可见思考，统一过滤空壳历史记录。 */
+    val isVisible: Boolean
+        get() = isStreaming || content.isNotBlank()
+}
 
 /**
  * 首页的 Run trace 入口卡片：展示 Agent 当前可调用的能力分组。
@@ -244,6 +287,8 @@ internal data class QueuedMessageUi(
     val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
     val composerReferences: List<ComposerReferenceUi> = emptyList(),
     val immediateInterrupt: Boolean = false,
+    val explicitSkills: List<AgentExplicitSkillInvocation> = emptyList(),
+    val contextReferences: List<AgentContextReference> = emptyList(),
 )
 
 @Immutable
@@ -255,6 +300,7 @@ data class MessageEditUiState(
     val previousComposerReferences: List<ComposerReferenceUi> = emptyList(),
     val hasLaterTurns: Boolean,
     val preserveFollowingMessages: Boolean = false,
+    val previousInlineTokens: List<ComposerInlineToken> = emptyList(),
 )
 
 /** 角色对话在界面上的身份投影；普通对话返回 null。 */

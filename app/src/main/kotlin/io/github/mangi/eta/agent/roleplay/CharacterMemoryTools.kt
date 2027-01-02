@@ -69,7 +69,9 @@ internal class CharacterMemoryTools(
                         }
                 }
                 WRITE -> {
-                    val revision = args.getString("revision")
+                    val revision = args.optString("revision").trim().ifBlank {
+                        CharacterMemoryRepository.snapshot(context, characterId).revision
+                    }
                     val mutation = when (args.getString("mode")) {
                         "replace_range" -> AgentMemoryMutation.ReplaceRange(
                             revision, args.getInt("start_line"), args.getInt("end_line"), args.getString("content"),

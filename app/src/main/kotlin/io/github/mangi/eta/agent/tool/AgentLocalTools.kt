@@ -7,8 +7,6 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.Display
 import io.github.mangi.eta.EtaApp
-import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
-import io.github.mangi.eta.agent.accessibility.AgentDisplayTarget
 import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.browser.AgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserToolSession
@@ -45,18 +43,14 @@ import io.github.mangi.eta.agent.model.AgentGuiFunctionToolCatalog
 import io.github.mangi.eta.agent.model.AgentGuiModeToolCatalog
 import io.github.mangi.eta.agent.model.AgentMainScreenReturnToolCatalog
 import io.github.mangi.eta.agent.media.ModelImageBudget
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.AgentHttpClient
-import io.github.mangi.eta.agent.context.PersonalSearchTools
-import io.github.mangi.eta.agent.phone.ClipboardReadOperations
-import io.github.mangi.eta.agent.web.AgentWebTools
-import io.github.mangi.eta.agent.web.WebHttpTransport
+import io.github.mangi.eta.agent.mind.MindToolsExecutor
 import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.AgentSensitiveToolPolicy
 import io.github.mangi.eta.agent.mcp.McpRunSnapshot
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.AgentCloudDriveToolCatalog
 import io.github.mangi.eta.agent.overlay.AgentHapticFeedback
@@ -161,6 +155,7 @@ internal class AgentLocalTools(
     private val deviceSensitiveActionToolsEnabled: () -> Boolean = {
         Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS)
     },
+    private val supportsImageInput: () -> Boolean = { true },
     private val memoryToolsEnabled: () -> Boolean = {
         runBlocking { AgentMemoryRepository.isEnabled() }
     },
@@ -208,8 +203,10 @@ internal class AgentLocalTools(
     },
     private val guiControl: GuiControlCoordinator.RunControl? = null,
     private val imageBudgetProvider: () -> ModelImageBudget = { ModelImageBudget.DEFAULT },
-    browserSession: BrowserToolSession? = null,
-    private val beforeToolDispatch: (AgentModelClient.ToolCall) -> AgentModelClient.ToolResult? = { null },
+    browserSession: AgentBrowserSession? = null,
+    browserSessionProvider: (() -> AgentBrowserSession)? = null,
+    terminalExecutionContextOverride: TerminalExecutionContext? = null,
+    conversationId: String? = null,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -248,30 +245,18 @@ internal class AgentLocalTools(
         val hostSession = browserSession ?: AgentBrowserSession()
         BrowserSessionAccess.acquire(hostSession, browserRunId)
     }
-    private val deviceController =
-        ShellDeviceController(
-            logger,
-            screenshotExcludedPackages,
-            ShellDeviceBackends.provider(logger),
-            context,
-        )
-    private val rootCommandExecutor = BoundedRootCommandExecutor(
-        logger,
+    private val deviceController = RootShellDeviceController(
+        logger = logger,
+        screenshotExcludedPackages = screenshotExcludedPackages,
         rootAvailable = rootAvailable,
-        channel = AdbPrivilegedCommandChannel,
+        supportsImageInput = supportsImageInput,
     )
+    private val rootCommandExecutor = BoundedRootCommandExecutor(logger, rootAvailable = rootAvailable)
     private val appFunctionsTool = AppFunctionsTool(
         context = context,
         root = rootCommandExecutor,
-        rootAvailable = { privilegedAvailable() || rootAvailable() },
+        rootAvailable = rootAvailable,
     )
-    /**
-     * 内部固定特权脚本能不能跑。
-     *
-     * 这些闸门以前只认 su，于是本机开着 adb 也被判成"需要 Root 权限"——工具连试都没试就回绝，
-     * 模型照着这句话就去劝用户授权 Root。执行器本身已经是通道优先（adb 先、su 退路），闸门必须同一口径。
-     */
-    private val privilegedChannelAvailable: () -> Boolean = { privilegedAvailable() || rootAvailable() }
     private val structuredDeviceTools = AgentStructuredDeviceTools(
         context = context,
         logger = logger,
@@ -324,6 +309,7 @@ internal class AgentLocalTools(
             rootAvailable = rootAvailable,
         ),
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
+        conversationId = conversationId,
     )
     private val executionBackendDispatcherLease = EtaKernel.registerExecutionBackendDispatcher(
         object : io.github.mangi.eta.plugin.EtapExecutionBackendHostDispatcher {
@@ -342,6 +328,11 @@ internal class AgentLocalTools(
                 cancellation: io.github.mangi.eta.plugin.EtapExecutionBackendCancellation,
             ) = terminalController.executeHostBackend(ownerId, generation, declaration, request, cancellation)
         },
+    )
+    private val mindTools = MindToolsExecutor(
+        context = context,
+        memoryToolsEnabled = memoryToolsEnabled,
+        writable = memoryWritable,
     )
 
     /**
@@ -413,8 +404,7 @@ internal class AgentLocalTools(
         structuredDeviceTools.close()
         webTools.close()
         terminalController.interruptAll()
-        executionBackendDispatcherLease.close()
-        fridaSessions.close()
+        deviceController.close()
         appFunctionsTool.close()
         rootCommandExecutor.close()
         guiControl?.close()
@@ -583,16 +573,23 @@ internal class AgentLocalTools(
                 )
                 "search_apps" -> textResult(searchApps(args))
                 "launch_app" -> {
-                    publishedObservation.set(PublishedObservation())
-                    afterLaunch(noteLaunchAction("launch_app", launchApp(args)), guiGeneration)
+                    guiTools.clearObservation()
+                    guiTools.afterTransition(
+                        raw = appLaunchTools.launchApp(args),
+                        generation = guiGeneration,
+                        requireWindowObserved = true,
+                    )
                 }
                 "present_to_user" -> {
                     publishedObservation.set(PublishedObservation())
                     textResult(presentToUser(args))
                 }
                 "open_uri" -> {
-                    publishedObservation.set(PublishedObservation())
-                    afterLaunch(noteLaunchAction("open_uri", openUri(args)), guiGeneration)
+                    guiTools.clearObservation()
+                    guiTools.afterTransition(
+                        raw = appLaunchTools.openUri(args),
+                        generation = guiGeneration,
+                    )
                 }
                 AppFunctionsTool.TOOL_NAME -> {
                     val action = args.optString("action").trim().lowercase(Locale.ROOT)
@@ -620,95 +617,56 @@ internal class AgentLocalTools(
                     guiControl?.release()
                     textResult(JSONObject().put("ok", true).put("tool", "release_gui").toString())
                 }
-                "tap" -> tapWithFallback(tapPoint(args), guiGeneration)
-                "tap_area" -> tapWithFallback(tapAreaPoint(args), guiGeneration)
-                "tap_element" -> afterAction(tapElement(args), generation = guiGeneration)
-                "long_press" -> afterAction(longPress(args), generation = guiGeneration)
-                "long_press_element" -> afterAction(longPressElement(args), generation = guiGeneration)
-                "swipe" -> afterAction(swipe(args), generation = guiGeneration)
-                "scroll" -> afterAction(deviceController.scroll(args.optString("direction"), args.optString("amount"), currentActiveDisplayId()), generation = guiGeneration)
-                "scroll_find" -> scrollFind(args, guiGeneration)
-                "set_wheel" -> setWheel(args, guiGeneration)
-                "scroll_element" -> afterAction(scrollElement(args), generation = guiGeneration)
-                "type_text" -> afterAction(typeText(args), textWrite = true, generation = guiGeneration)
+                "tap" -> guiTools.afterAction(guiTools.tap(args), guiGeneration)
+                "tap_area" -> guiTools.afterAction(guiTools.tapArea(args), guiGeneration)
+                "tap_element" -> guiTools.afterAction(guiTools.tapElement(args), guiGeneration)
+                "long_press" -> guiTools.afterAction(guiTools.longPress(args), guiGeneration)
+                "long_press_element" -> guiTools.afterAction(guiTools.longPressElement(args), guiGeneration)
+                "swipe" -> guiTools.afterAction(guiTools.swipe(args), guiGeneration)
+                "scroll" -> guiTools.afterAction(guiTools.scroll(args), guiGeneration)
+                "scroll_element" -> guiTools.afterAction(guiTools.scrollElement(args), guiGeneration)
+                "type_text" -> guiTools.afterAction(guiTools.typeText(args), guiGeneration)
                 // 旧会话或旧入口仍可能请求这些工具名；保留执行路径，但不再出现在模型目录里。
-                "input_text" -> afterAction(inputText(args), textWrite = true, generation = guiGeneration)
-                "replace_text" -> afterAction(replaceText(args), textWrite = true, generation = guiGeneration)
-                "clear_text" -> afterAction(clearText(args), textWrite = true, generation = guiGeneration)
-                "set_clipboard" -> textResult(setClipboard(args))
-                "get_clipboard" -> textResult(getClipboard(args))
-                "paste_text" -> afterAction(pasteText(args), textWrite = true, generation = guiGeneration)
-                "press_key" -> afterAction(deviceController.pressKey(args.optString("button"), currentActiveDisplayId()), generation = guiGeneration)
-                "wait" -> textResult(deviceController.waitMs(args.optInt("duration_ms", 1_000)))
-                "wait_for_text" -> textResult(waitForText(args))
-                "wait_for_package" -> textResult(waitForPackage(args))
-                // 批量执行器：每一步内部仍走本函数的完整闸门，见 doSteps。
-                "do_steps" -> textResult(doSteps(args, guiGeneration))
-                "open_system_panel" -> {
-                    publishedObservation.set(PublishedObservation())
-                    activeDisplayId = Display.DEFAULT_DISPLAY
-                    textResult(deviceController.openSystemPanel(args.optString("panel")))
-                }
-                "capability_status" -> textResult(AgentCapabilityStatus.snapshot(context).toString())
-                in AgentHomeToolCatalog.names -> textResult(
-                    runCatching { BuiltinHomeMcp.call(effectiveName, args) }
-                        .getOrElse { error ->
-                            BuiltinHomeMcp.failure(
-                                "HOME_TOOL_FAILED",
-                                error.message ?: error.javaClass.simpleName,
-                            )
-                        }
-                        .toString(),
-                )
+                "input_text" -> guiTools.afterAction(guiTools.inputText(args), guiGeneration)
+                "replace_text" -> guiTools.afterAction(guiTools.replaceText(args), guiGeneration)
+                "clear_text" -> guiTools.afterAction(guiTools.clearText(args), guiGeneration)
+                "set_clipboard" -> textResult(guiTools.setClipboard(args))
+                "get_clipboard" -> textResult(guiTools.getClipboard())
+                "paste_text" -> guiTools.afterAction(guiTools.pasteText(args), guiGeneration)
+                "press_key" -> guiTools.afterAction(guiTools.pressKey(args), guiGeneration)
+                "wait" -> guiTools.afterAction(guiTools.waitMs(args), guiGeneration)
+                "wait_for_text" -> guiTools.afterAction(guiTools.waitForText(args), guiGeneration)
+                "wait_for_package" -> guiTools.afterAction(guiTools.waitForPackage(args), guiGeneration)
+                "open_system_panel" -> textResult(guiTools.openSystemPanel(args))
                 in DEVICE_TOOL_NAMES ->
                     structuredDeviceTools.execute(effectiveName, args)
                         ?: textResult(errorResult("UNKNOWN_TOOL", "未知设备工具"))
                 "read_image" -> fileVisionTool { imageTools.readImage(args) }
-                "read_media_frames" -> fileVisionTool { mediaFrameTools.readFrames(args) }
-                "read_document" -> fileVisionTool { documentTools.readDocument(args) }
-                "write_document" -> fileVisionTool { documentTools.writeDocument(args) }
-                "edit_document" -> fileVisionTool { documentTools.editDocument(args) }
-                "termux_run" -> textResult(termuxRun(args))
-                in AgentTerminalToolCatalog.names -> textResult(terminalTool {
-                    // 目录里没有 check_root；旧会话还在请求时如实报当前最高的特权身份。
-                    if (effectiveName == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) privilegedIdentityStatus()
-                    else {
-                        // 命令照原样跑，跑完只看屏侧事实：这条命令有没有把代理屏或屏上的应用弄没。
-                        val watch = AgentShellDisplayWatch.snapshot(context)
-                        AgentShellDisplayWatch.note(
-                            context,
-                            terminalController.executeTool(effectiveName, args),
-                            watch,
-                        )
-                    }
-                })
-                "linux_environment" -> textResult(terminalTool { LinuxEnvironmentTool(context).execute(args).toString() })
-                "frida", "frida_instrument" -> textResult(terminalTool { fridaTool(effectiveName, args) })
+                "show_image" -> fileVisionTool { imageTools.showImage(args) }
+                in AgentTerminalToolCatalog.names -> textResult(
+                    terminalTool {
+                        if (effectiveName == "terminal" && args.optString("action").equals("check_root", ignoreCase = true)) {
+                            checkRoot()
+                        } else {
+                            terminalController.executeTool(effectiveName, args)
+                        }
+                    },
+                )
                 in AgentFileToolCatalog.names -> terminalToolResult { terminalController.fileToolResult(effectiveName, args) }
                 "memory_get" -> textResult(memoryGet(args))
                 "memory_write" -> textResult(memoryWrite(args))
-                "memory_recall" -> textResult(MemoryArchiveRepository.tools().recall(args))
-                "memory_remember" -> textResult(MemoryArchiveRepository.tools().remember(args))
-                "memory_forget" -> textResult(MemoryArchiveRepository.tools().forget(args))
-                "knowledge_search" -> textResult(knowledgeTools().search(args))
-                "knowledge_list" -> textResult(knowledgeTools().list(args))
-                "knowledge_ingest" -> textResult(knowledgeTools().ingest(args))
-                "knowledge_delete" -> textResult(knowledgeTools().delete(args))
-                in AgentCloudDriveToolCatalog.names -> textResult(cloudDriveTools().execute(effectiveName, args))
-                "skills_list" -> textResult(skillsList(args))
-                "read_tool_sources" -> textResult(readToolSources(args))
-                "gui_function_save" -> textResult(saveGuiFunction(args))
-                "gui_function_manage" -> textResult(manageGuiFunctions(args))
-                "skills_read" -> textResult(skillsRead(args))
-                "skills_read_resource" -> textResult(skillsReadResource(args))
-                "skills_list_curated" -> textResult(skillsListCurated())
-                "skills_inspect_github" -> textResult(skillsInspectGitHub(args))
-                "skills_install_from_github" -> textResult(skillsInstallFromGitHub(args))
-                "evolution_status" -> textResult(evolutionTools.status(args))
-                "evolution_delete" -> textResult(evolutionTools.delete(args))
-                "task_plan" -> textResult(TaskPlanTool(planLedger).execute(args))
-                "connector_recommend" -> textResult(
-                    io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationTool(context, connectorConversationId).execute(args)
+                in AgentMindToolCatalog.names -> textResult(mindTools.execute(effectiveName, args))
+                "skills_list" -> textResult(skillTools.list(args))
+                "skills_read" -> textResult(skillTools.read(args))
+                "skills_read_resource" -> textResult(skillTools.readResource(args))
+                "skills_list_curated" -> textResult(skillTools.listCurated())
+                "skills_inspect_github" -> textResult(skillTools.inspectGitHub(args))
+                "skills_install_from_github" -> textResult(skillTools.installFromGitHub(args))
+                else -> textResult(
+                    errorResult(
+                        code = "UNKNOWN_TOOL",
+                        message = "未知工具：${toolCall.name}",
+                    ),
                 )
                 else -> if (effectiveName.startsWith(GuiFunctionStore.MACRO_TOOL_PREFIX)) {
                     textResult(runGuiMacro(effectiveName, args, guiGeneration))
@@ -956,8 +914,7 @@ internal class AgentLocalTools(
     }
 
     private fun memoryToolPermissionError(toolName: String): AgentModelClient.ToolResult? {
-        // 档案层的记与忘改的是同一份现实档案，角色会话只能读：写进去的剧情会污染现实记忆。
-        if (toolName in MEMORY_WRITE_TOOL_NAMES && !memoryWritable) {
+        if ((toolName == "memory_write" || toolName in AgentMindToolCatalog.writeNames) && !memoryWritable) {
             return AgentModelClient.ToolResult(
                 content = errorResult("REAL_MEMORY_READ_ONLY", "角色会话的现实记忆只读；剧情请使用角色记忆工具"),
                 sensitive = true,
@@ -1076,7 +1033,7 @@ internal class AgentLocalTools(
     }
 
     private fun memoryWrite(args: JSONObject): String = try {
-        val revision = args.getString("revision")
+        val revision = args.optString("revision").trim().ifBlank { AgentMemoryRepository.snapshot().revision }
         val mutation = when (args.getString("mode")) {
             "replace_range" -> AgentMemoryMutation.ReplaceRange(
                 revision = revision,
@@ -5345,28 +5302,7 @@ internal class AgentLocalTools(
         val DEVICE_TOOL_NAMES =
             DEVICE_DIRECT_TOOL_NAMES + DEVICE_SENSITIVE_READ_TOOL_NAMES +
                 DEVICE_SENSITIVE_ACTION_TOOL_NAMES
-        val MEMORY_TOOL_NAMES = setOf(
-            "memory_get",
-            "memory_write",
-            "memory_recall",
-            "memory_remember",
-            "memory_forget",
-        )
-
-        /** 会改到现实记忆的三条：精选层的一条与档案层的两条走同一道只读闸门。 */
-        val MEMORY_WRITE_TOOL_NAMES = setOf("memory_write", "memory_remember", "memory_forget")
-
-        val KNOWLEDGE_TOOL_NAMES = setOf(
-            "knowledge_search",
-            "knowledge_list",
-            "knowledge_ingest",
-            "knowledge_delete",
-        )
-
-        val CLOUD_DRIVE_TOOL_NAMES = AgentCloudDriveToolCatalog.names
-
-        /** 会改到知识库的两条：角色会话走同一道只读闸门。 */
-        val KNOWLEDGE_WRITE_TOOL_NAMES = setOf("knowledge_ingest", "knowledge_delete")
+        val MEMORY_TOOL_NAMES = setOf("memory_get", "memory_write") + AgentMindToolCatalog.names
     }
 }
 

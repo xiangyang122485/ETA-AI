@@ -23,9 +23,7 @@ internal data class DetachedTask(
     val endReason: String? = null,
     val completionNotified: Boolean = false,
     val isolatedGroup: Boolean? = null,
-    val terminalProfileId: String? = null,
-    val terminalProfileOwnerId: String? = null,
-    val terminalProfileGeneration: Long? = null,
+    val conversationId: String? = null,
 )
 
 internal data class DetachedTaskStatus(
@@ -142,80 +140,34 @@ internal fun DetachedTask.toRecordJson(): JSONObject = JSONObject()
     .put("end_reason", endReason ?: JSONObject.NULL)
     .put("completion_notified", completionNotified)
     .put("isolated_group", isolatedGroup ?: JSONObject.NULL)
-    .put("terminal_profile_id", terminalProfileId ?: JSONObject.NULL)
-    .put("terminal_profile_owner_id", terminalProfileOwnerId ?: JSONObject.NULL)
-    .put("terminal_profile_generation", terminalProfileGeneration ?: JSONObject.NULL)
+    .put("conversation_id", conversationId ?: JSONObject.NULL)
 
-private fun JSONObject.terminalEnvironment(): TerminalEnvironment {
-    if (!has("environment")) return TerminalEnvironment.ANDROID
-    val environmentId = optString("environment")
-    return TerminalEnvironment.entries.firstOrNull { it.wireName == environmentId }
-        ?: throw IllegalArgumentException("Unsupported terminal environment: $environmentId")
-}
-
-internal fun JSONObject.toDetachedTask(): DetachedTask {
-    val terminalProfileId = optString("terminal_profile_id")
-        .takeIf { it.isNotBlank() && it != "null" }
-    val legacyEnvironment = terminalEnvironment()
-    val resolvedProfile = terminalProfileId?.let(::resolveTerminalProfile)
-    if (resolvedProfile != null && resolvedProfile.environment != legacyEnvironment) {
-        throw IllegalArgumentException("Terminal profile does not match its legacy environment")
-    }
-    val environment = legacyEnvironment
-    return DetachedTask(
-        id = getString("id"),
-        pid = getLong("pid"),
-        token = getString("token"),
-        command = getString("command"),
-        cwd = getString("cwd"),
-        identity = ExecutionIdentity.require(getString("identity")),
-        environment = environment,
-        logPath = getString("log_path"),
-        startedAt = getLong("started_at"),
-        backend = if (!has("backend")) LinuxExecutionBackend.CHROOT else
-            LinuxExecutionBackend.entries.firstOrNull { it.wireName == optString("backend") }
-                ?: throw IllegalArgumentException("Unsupported terminal backend: ${optString("backend")}"),
-        hostWorkspace = optString("host_workspace").takeIf { it.isNotBlank() && it != "null" },
-        commandTask = optBoolean("command_task", false),
-        description = optString("description"),
-        timeoutMs = optLong("timeout_ms", 0),
-        completedAt = if (isNull("completed_at")) null else getLong("completed_at"),
-        exitCode = if (isNull("exit_code")) null else getInt("exit_code"),
-        endReason = if (isNull("end_reason")) null else getString("end_reason"),
-        completionNotified = optBoolean("completion_notified", false),
-        isolatedGroup = if (isNull("isolated_group")) null else getBoolean("isolated_group"),
-        terminalProfileId = terminalProfileId,
-        terminalProfileOwnerId = optString("terminal_profile_owner_id").takeIf { it.isNotBlank() && it != "null" },
-        terminalProfileGeneration = if (isNull("terminal_profile_generation")) null else getLong("terminal_profile_generation"),
-    )
-}
-
-internal fun DetachedTask.matchesTerminalProfile(
-    profile: ResolvedTerminalProfile,
-    supportsConsole: Boolean = false,
-): Boolean {
-    if (terminalProfileId != profile.profileId || environment != profile.environment) return false
-    if (terminalProfileOwnerId == null || terminalProfileOwnerId != profile.ownerId) return false
-    if (terminalProfileGeneration == null || terminalProfileGeneration != profile.binding.profileGeneration) return false
-    if (supportsConsole && !profile.profile.supportsConsole) return false
-    if (!supportsConsole && !profile.profile.supportsBlockTerminal) return false
-    val profileBackend = profile.binding.rootfsBackendOrNull() ?: return true
-    return backend == profileBackend
-}
-
-internal fun DetachedTask.terminalProfileActive(supportsConsole: Boolean = false): Boolean {
-    if (environment.isLinux && when (backend) {
-            LinuxExecutionBackend.CHROOT -> identity != ExecutionIdentity.ROOT
-            LinuxExecutionBackend.PROOT -> identity != ExecutionIdentity.USER
-        }
-    ) return false
-    if (terminalProfileId == null) return true
-    if (terminalProfileOwnerId == null || terminalProfileGeneration == null) return false
-    val profile = resolveTerminalProfile(terminalProfileId) ?: return false
-    if (profile.ownerId != terminalProfileOwnerId) return false
-    if (profile.binding.profileGeneration != terminalProfileGeneration) return false
-    return matchesTerminalProfile(profile, supportsConsole)
-}
+internal fun JSONObject.toDetachedTask(): DetachedTask = DetachedTask(
+    id = getString("id"),
+    pid = getLong("pid"),
+    token = getString("token"),
+    command = getString("command"),
+    cwd = getString("cwd"),
+    identity = getString("identity"),
+    environment = when (optString("environment")) {
+        TerminalEnvironment.ALPINE.wireName -> TerminalEnvironment.ALPINE
+        TerminalEnvironment.DEBIAN.wireName -> TerminalEnvironment.DEBIAN
+        else -> TerminalEnvironment.ANDROID
+    },
+    logPath = getString("log_path"),
+    startedAt = getLong("started_at"),
+    backend = LinuxExecutionBackend.entries.firstOrNull { it.wireName == optString("backend") } ?: LinuxExecutionBackend.CHROOT,
+    hostWorkspace = optString("host_workspace").takeIf { it.isNotBlank() && it != "null" },
+    commandTask = optBoolean("command_task", false),
+    description = optString("description"),
+    timeoutMs = optLong("timeout_ms", 0),
+    completedAt = if (isNull("completed_at")) null else getLong("completed_at"),
+    exitCode = if (isNull("exit_code")) null else getInt("exit_code"),
+    endReason = if (isNull("end_reason")) null else getString("end_reason"),
+    completionNotified = optBoolean("completion_notified", false),
+    isolatedGroup = if (isNull("isolated_group")) null else getBoolean("isolated_group"),
+    conversationId = optString("conversation_id").takeIf { it.isNotBlank() && it != "null" },
+)
 
 internal val DetachedTask.commandStatus: String get() = when {
     completedAt == null -> "running"

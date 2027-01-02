@@ -25,6 +25,11 @@ import io.github.mangi.eta.ui.model.PermissionStatusUi
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Error
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -105,14 +110,14 @@ private fun PermissionStatusIcon(status: PermissionStatusUi) {
             tint = tint,
         )
         PermissionStatusUi.Warning -> Icon(
-            imageVector = Icons.Rounded.Warning,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Error),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,
         )
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> Icon(
-            imageVector = Icons.Rounded.Close,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,

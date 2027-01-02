@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -96,6 +97,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -103,6 +105,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -129,10 +132,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.ui.components.SpeechDictationButton
 import io.github.mangi.eta.ui.components.SpeechInputFeedback
+import io.github.mangi.eta.ui.components.chat.composer.ComposerGhostArgumentHint
+import io.github.mangi.eta.ui.components.chat.composer.ComposerTextFieldSyncEffect
+import io.github.mangi.eta.ui.components.chat.composer.composerHardwareKeyHandler
+import io.github.mangi.eta.ui.components.chat.composer.drawComposerInlineTokenPills
+import io.github.mangi.eta.ui.components.chat.composer.rememberComposerInputTransformation
+import io.github.mangi.eta.ui.components.chat.composer.rememberComposerOutputTransformation
 import io.github.mangi.eta.ui.components.rememberSpeechInput
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import io.github.mangi.eta.ui.model.ComposerCallbacks
+import io.github.mangi.eta.ui.model.ComposerTriggerKind
+import io.github.mangi.eta.ui.model.ComposerUiState
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
@@ -147,7 +156,9 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Close
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Send
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassMaterials
@@ -329,10 +340,45 @@ internal data class AgentChatInputBarAppearance(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentChatInputBar(
-    state: AgentChatInputBarState,
-    controls: AgentChatInputBarControls,
-    actions: AgentChatInputBarActions,
-    appearance: AgentChatInputBarAppearance,
+    conversationKey: String? = null,
+    input: String,
+    isCompacting: Boolean,
+    contextUsage: AgentContextUsageUi,
+    showContextUsage: Boolean,
+    hasMessages: Boolean = showContextUsage,
+    isStreaming: Boolean,
+    reasoningEffort: ReasoningEffort,
+    availableReasoningEfforts: List<ReasoningEffort>,
+    pendingImages: List<PendingImageUi>,
+    pendingFileReferences: List<PendingFileReferenceUi>,
+    queuedMessages: List<QueuedMessageUi> = emptyList(),
+    inputSyncVersion: Int = 0,
+    focusInputOnSync: Boolean = true,
+    isEditingMessage: Boolean,
+    editHasLaterTurns: Boolean,
+    preserveFollowingMessages: Boolean,
+    onReasoningEffortChange: (ReasoningEffort) -> Unit,
+    onCompactContext: () -> Unit,
+    canCompactContext: Boolean,
+    onSubmit: (String) -> Unit,
+    onInterruptAndSubmit: (String) -> Unit = onSubmit,
+    onSteerQueuedMessage: (String) -> Unit = {},
+    onRecallQueuedMessage: (String, String) -> Unit = { _, _ -> },
+    onRemoveQueuedMessage: (String) -> Unit = {},
+    onStop: () -> Unit,
+    onAttachImage: (String) -> Unit,
+    onRemoveImage: (String) -> Unit,
+    onAttachFiles: (List<String>) -> Unit,
+    onAttachFolder: (String) -> Unit,
+    onAttachFilePath: (String) -> Unit,
+    onRemoveFileReference: (String) -> Unit,
+    onCancelMessageEdit: () -> Unit,
+    composerState: ComposerUiState = ComposerUiState(),
+    composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
+    onInputBarHeightChanged: ((Int) -> Unit)? = null,
+    glassBackdrop: Backdrop? = null,
+    placeholderOverride: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     val input = state.input
     val isCompacting = state.isCompacting
@@ -459,6 +505,16 @@ internal fun AgentChatInputBar(
     LaunchedEffect(isHoldingSpeech) {
         if (!isHoldingSpeech) holdCancelling = false
     }
+    var syncedConversationKey by remember { mutableStateOf(conversationKey) }
+    LaunchedEffect(conversationKey) {
+        if (conversationKey != syncedConversationKey) {
+            syncedConversationKey = conversationKey
+            dictation.cancel()
+            if (textFieldState.text.toString() != input) {
+                textFieldState.setTextAndPlaceCursorAtEnd(input)
+            }
+        }
+    }
     LaunchedEffect(isEditingMessage, recognitionEnabled) { dictation.cancel() }
     // 语音输入在场时让出输入框上方的状态胶囊；结束再恢复。
     LaunchedEffect(recognitionEnabled, dictationState.active) {
@@ -533,9 +589,18 @@ internal fun AgentChatInputBar(
         syncedVersion = inputSyncVersion
     }
 
+    ComposerTextFieldSyncEffect(
+        textFieldState = textFieldState,
+        composerState = composerState,
+        callbacks = composerCallbacks,
+    )
+
     Column(
         modifier = modifier
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .onSizeChanged { size ->
+                onInputBarHeightChanged?.invoke(size.height)
+            },
     ) {
         var contextMenuExpanded by remember { mutableStateOf(false) }
         var workflowMenuExpanded by remember { mutableStateOf(false) }
@@ -841,17 +906,47 @@ internal fun AgentChatInputBar(
                                 character != null -> stringResource(R.string.chat_character_input_hint, character.characterName)
                                 isStreaming -> stringResource(R.string.chat_eta_working)
                                 !placeholderOverride.isNullOrBlank() -> placeholderOverride
+                                hasMessages -> stringResource(R.string.chat_input_reply_hint)
                                 else -> stringResource(R.string.chat_input_hint)
                             },
                             style = inputTextStyle,
                             color = hintColor,
                         )
                     }
+                    val textScrollState = rememberScrollState()
+                    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                    val composerInputTransformation = rememberComposerInputTransformation(
+                        textFieldState = textFieldState,
+                        tokens = composerState.inlineTokens,
+                        armedTokenId = composerState.armedTokenId,
+                        onSyncInlineTokens = composerCallbacks.onSyncInlineTokens,
+                    )
+                    val composerOutputTransformation = rememberComposerOutputTransformation(
+                        tokens = composerState.inlineTokens,
+                        armedTokenId = composerState.armedTokenId,
+                    )
                     BasicTextField(
                         state = textFieldState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(focusRequester),
+                            .focusRequester(focusRequester)
+                            .composerHardwareKeyHandler(
+                                isPopupVisible = composerState.isPopupVisible,
+                                isComposing = { textFieldState.composition != null },
+                                callbacks = composerCallbacks,
+                            )
+                            .drawComposerInlineTokenPills(
+                                textLayoutResultProvider = { textLayoutResult },
+                                scrollState = textScrollState,
+                                tokens = composerState.inlineTokens,
+                                armedTokenId = composerState.armedTokenId,
+                                primaryColor = MiuixTheme.colorScheme.primary,
+                                isDark = isDark,
+                            ),
+                        inputTransformation = composerInputTransformation,
+                        outputTransformation = composerOutputTransformation,
+                        scrollState = textScrollState,
+                        onTextLayout = { getResult -> textLayoutResult = getResult() },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                         textStyle = inputTextStyle.copy(color = MiuixTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
@@ -859,6 +954,13 @@ internal fun AgentChatInputBar(
                             minHeightInLines = 1,
                             maxHeightInLines = 6,
                         ),
+                    )
+                    ComposerGhostArgumentHint(
+                        hint = composerState.ghostArgumentHint,
+                        leadingCommandToken = composerState.claimedCommandToken,
+                        textLayoutResult = textLayoutResult,
+                        scrollState = textScrollState,
+                        textStyle = inputTextStyle,
                     )
                 }
 
@@ -880,13 +982,18 @@ internal fun AgentChatInputBar(
                                 minHeight = ChatInputActionSize,
                             ) {
                                 Icon(
-                                    imageVector = MiuixIcons.Glass.Close,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                                     contentDescription = stringResource(R.string.ui_cancel_edit_c698df),
                                     modifier = Modifier.size(ChatInputActionIconSize),
                                     tint = MiuixTheme.colorScheme.onSurface,
                                 )
                             }
                         } else {
+                            val triggerFromShortcut: (ComposerTriggerKind) -> Unit = { kind ->
+                                focusRequester.requestFocus()
+                                keyboard?.show()
+                                composerCallbacks.onTriggerShortcut(kind)
+                            }
                             AgentAttachmentPickerButton(
                                 glassBackdrop = glassBackdrop,
                                 inputContainerTopPx = inputContainerTopPx,
@@ -895,14 +1002,8 @@ internal fun AgentChatInputBar(
                                 onAttachFiles = onAttachFiles,
                                 onAttachFolder = onAttachFolder,
                                 onAttachFilePath = onAttachFilePath,
-                                onInviteRole = onInviteRole,
-                                agentPreset = agentPreset,
-                                onSelectAgentPreset = onSelectAgentPreset,
-                                enabledAgentControlIds = enabledAgentControlIds,
-                                onToggleAgentControl = onToggleAgentControl,
-                                selectedComposerReferenceIds = selectedComposerReferenceIds,
-                                onToggleComposerReference = onToggleComposerReference,
-                                onInsertText = insertTextAtCursor,
+                                onTriggerReference = { triggerFromShortcut(ComposerTriggerKind.AT) },
+                                onTriggerCommand = { triggerFromShortcut(ComposerTriggerKind.SLASH) },
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))
@@ -964,7 +1065,10 @@ internal fun AgentChatInputBar(
                         val submitCurrentDraft: (Boolean) -> Unit = { interrupt ->
                             if (canSend) {
                                 dictation.cancel()
-                                val submittedText = draftText
+                                if (composerState.isPopupVisible) {
+                                    composerCallbacks.onDismissPopup()
+                                }
+                                val submittedText = textFieldState.text.toString()
                                 textFieldState.clearText()
                                 if (interrupt) {
                                     onInterruptAndSubmit(submittedText)
@@ -992,7 +1096,7 @@ internal fun AgentChatInputBar(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Stop,
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                                         contentDescription = stringResource(R.string.chat_stop),
                                         modifier = Modifier.size(StopIconSize),
                                         tint = MiuixTheme.colorScheme.onSurface,
@@ -1056,11 +1160,13 @@ internal fun AgentChatInputBar(
                                     label = "send_stop_icon",
                                 ) { stopIcon ->
                                     Icon(
-                                        imageVector = if (stopIcon) {
-                                            Icons.Rounded.Stop
-                                        } else {
-                                            Icons.Rounded.ArrowUpward
-                                        },
+                                        painter = rememberSymbolPainter(
+                                            if (stopIcon) {
+                                                MiuixIcons.Symbol.Close
+                                            } else {
+                                                MiuixIcons.Symbol.Send
+                                            },
+                                        ),
                                         contentDescription = when {
                                             stopIcon -> stringResource(R.string.chat_stop)
                                             isEditingMessage && preserveFollowingMessages -> stringResource(R.string.chat_save_message)
@@ -2141,7 +2247,7 @@ private fun PendingImageStrip(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
                             contentDescription = stringResource(R.string.ui_remove_image_089db3),
                             modifier = Modifier.size(11.dp),
                             tint = Color.White,

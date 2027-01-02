@@ -10,7 +10,7 @@ internal object AgentGestureToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "tap",
-                    description = "Tap a coordinate. Prefer tap_element when a node exists; to locate from a screenshot use coordinate_space=normalized (0–999), and use screen for coordinates taken from ui_nodes.",
+                    description = "Tap coordinates (prefer tap_element when a UI node is available).",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -18,15 +18,15 @@ internal object AgentGestureToolCatalog {
                             JSONObject()
                                 .put("x", JSONObject().put("type", "integer"))
                                 .put("y", JSONObject().put("type", "integer"))
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x").put("y").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x").put("y").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "tap_area",
-                    description = "Tap the center of a rectangle. Prefer this for large buttons, large list items and visible text areas; same coordinate space as tap, and coordinate_space is required.",
+                    description = "Tap the center of a rectangular area; ideal for large buttons, list rows, and visible text blocks.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -36,40 +36,30 @@ internal object AgentGestureToolCatalog {
                                 .put("y1", JSONObject().put("type", "integer"))
                                 .put("x2", JSONObject().put("type", "integer"))
                                 .put("y2", JSONObject().put("type", "integer"))
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "tap_element",
-                    description = "Tap a UI node in the given observation snapshot. index and observation_id must come from the same latest observe_screen; if the observation has expired, observe again first. The runtime confirms the Eta accessibility service is connected before executing.",
+                    description = "Tap a UI node from the same recent observe_screen snapshot; re-observe if stale.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
                             "properties",
                             JSONObject()
-                                .put(
-                                    "index",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "UI node index returned by the same observe_screen.")
-                                )
-                                .put(
-                                    "observation_id",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "observation_id from the same latest observe_screen as index.")
-                                )
+                                .put("index", JSONObject().put("type", "integer").put("description", "UI node index"))
+                                .put("observation_id", JSONObject().put("type", "string").put("description", "observation_id from the same observation")),
                         )
-                        .put("required", JSONArray().put("index").put("observation_id"))
-                )
+                        .put("required", JSONArray().put("index").put("observation_id")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "long_press",
-                    description = "Long-press a coordinate. Prefer long_press_element when a node exists; same coordinate space as tap, and coordinate_space is required.",
+                    description = "Long-press coordinates (prefer long_press_element when a UI node is available).",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -81,48 +71,38 @@ internal object AgentGestureToolCatalog {
                                     "duration_ms",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "Long-press duration, 300 to 3000, default 800")
+                                        .put("description", "Press duration in ms, 300–3000 (default 800)"),
                                 )
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x").put("y").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x").put("y").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "long_press_element",
-                    description = "Long-press a UI node in the given observation snapshot. index and observation_id must come from the same latest observe_screen; if the observation has expired, observe again first. The runtime confirms the Eta accessibility service is connected before executing.",
+                    description = "Long-press a UI node from the same recent observe_screen snapshot; re-observe if stale.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
                             "properties",
                             JSONObject()
-                                .put(
-                                    "index",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "UI node index returned by the same observe_screen.")
-                                )
-                                .put(
-                                    "observation_id",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "observation_id from the same latest observe_screen as index.")
-                                )
+                                .put("index", JSONObject().put("type", "integer").put("description", "UI node index"))
+                                .put("observation_id", JSONObject().put("type", "string").put("description", "observation_id from the same observation"))
                                 .put(
                                     "duration_ms",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "Long-press duration, 300 to 3000, default 800")
-                                )
+                                        .put("description", "Press duration in ms, 300–3000 (default 800)"),
+                                ),
                         )
-                        .put("required", JSONArray().put("index").put("observation_id"))
-                )
+                        .put("required", JSONArray().put("index").put("observation_id")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "swipe",
-                    description = "Drag from one coordinate to another (finger direction), for precise gestures such as sliders, carousels and maps. Use scroll to browse lists. Same coordinate space as tap, and coordinate_space is required.",
+                    description = "Drag from start to end coordinates (finger direction) for sliders, carousels, or maps; use scroll for lists.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -136,21 +116,17 @@ internal object AgentGestureToolCatalog {
                                     "duration_ms",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "Swipe duration, 100 to 2000, default 500")
+                                        .put("description", "Swipe duration in ms, 100–2000 (default 500)"),
                                 )
-                                .put("coordinate_space", AgentToolSchema.coordinateSpace())
+                                .put("coordinate_space", AgentToolSchema.coordinateSpace()),
                         )
-                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space"))
-                )
+                        .put("required", JSONArray().put("x1").put("y1").put("x2").put("y2").put("coordinate_space")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "scroll",
-                    description = "Scroll the screen's main list. direction names the content to reveal: up reveals content above; down reveals content below. " +
-                        "The finger moves oppositely (up=swipe down, down=swipe up; left/right likewise). " +
-                        "If you mean 'swipe up' as a finger gesture, use direction=down. " +
-                        "moved=false with at_boundary=true means the end is reached — change direction or stop; " +
-                        "when the page has several lists use scroll_element to pick the target.",
+                    description = "Scroll the main list by content direction (down reveals content below, up reveals content above, left/right likewise). moved=false with at_boundary=true means the end is reached; use scroll_element when multiple lists exist.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -160,22 +136,18 @@ internal object AgentGestureToolCatalog {
                                     "direction",
                                     JSONObject()
                                         .put("type", "string")
-                                        .put("enum", JSONArray().put("up").put("down").put("left").put("right"))
-                                        .put(
-                                            "description",
-                                            "Content side to reveal: up reveals content above; down reveals content below. The finger swipes oppositely.",
-                                        )
+                                        .put("enum", JSONArray().put("up").put("down").put("left").put("right")),
                                 )
                                 .put(
                                     "amount",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("enum", JSONArray().put("page").put("small"))
-                                        .put("description", "page scrolls about one screen (default); small reveals only a little new content, for nudging a target item into view."),
-                                )
+                                        .put("description", "page (default, ~1 screen) or small (nudge item into view)."),
+                                ),
                         )
-                        .put("required", JSONArray().put("direction"))
-                )
+                        .put("required", JSONArray().put("direction")),
+                ),
             )
             .put(
                 AgentToolSchema.function(
@@ -253,41 +225,31 @@ internal object AgentGestureToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "scroll_element",
-                    description = "Scroll the UI node in the given observation snapshot. direction names the content side: up reveals content above; down reveals content below; the finger swipes oppositely. index and observation_id must come from the same latest observe_screen; if it expired, observe again first. The runtime checks that Eta accessibility is connected.",
+                    description = "Scroll a scrollable UI node by content direction (down reveals content below, up reveals content above) from the same recent observe_screen snapshot; re-observe if stale.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
                             "properties",
                             JSONObject()
-                                .put(
-                                    "index",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("description", "index of the scrollable UI node returned by the same observe_screen.")
-                                )
-                                .put(
-                                    "observation_id",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "observation_id from the same latest observe_screen as index.")
-                                )
+                                .put("index", JSONObject().put("type", "integer").put("description", "Scrollable UI node index"))
+                                .put("observation_id", JSONObject().put("type", "string").put("description", "observation_id from the same observation"))
                                 .put(
                                     "direction",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("enum", JSONArray().put("up").put("down").put("left").put("right"))
-                                        .put("description", "Content side to reveal, not finger direction: up = finger swipes down (see content above), down = finger swipes up (see content below).")
+                                        .put("description", "Content direction: down reveals below, up reveals above."),
                                 )
                                 .put(
                                     "amount",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("enum", JSONArray().put("page").put("small"))
-                                        .put("description", "page scrolls about one screen (default); small reveals only a little new content, for nudging a target item into view."),
-                                )
+                                        .put("description", "page (default, ~1 screen) or small (nudge item into view)."),
+                                ),
                         )
-                        .put("required", JSONArray().put("index").put("observation_id").put("direction"))
-                )
+                        .put("required", JSONArray().put("index").put("observation_id").put("direction")),
+                ),
             )
     }
 }

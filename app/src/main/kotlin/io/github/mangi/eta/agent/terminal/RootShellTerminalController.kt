@@ -38,16 +38,26 @@ internal class RootShellTerminalController(
     },
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     executionContext: TerminalExecutionContext? = null,
-    private val executionBackend: (String, EtapExecutionBackendRequest, String?, Long?) -> EtapExecutionBackendResult =
-        { backendId, request, ownerId, generation ->
-            EtaKernel.executeExecutionBackend(backendId, request, ownerId, generation)
-        },
+    private val conversationId: String? = null,
 ) : AutoCloseable {
-    private companion object {
-        const val USER_STORAGE = "/storage/emulated/0"
-        const val MAX_TIMEOUT_SECONDS = 1800
-        const val MAX_OUTPUT_CHARS = 16_000
-        const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
+    companion object {
+        private const val USER_STORAGE = "/storage/emulated/0"
+        private const val MAX_TIMEOUT_SECONDS = 600
+        private const val DEFAULT_EXEC_TIMEOUT_MS = 120_000
+        private const val DEFAULT_BACKGROUND_TIMEOUT_MS = 600_000L
+        private const val MAX_OUTPUT_CHARS = 50_000
+        private const val MAX_OUTPUT_LINES = 2_000
+        private const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
+
+        internal fun androidCommandNotFoundHint(
+            environment: TerminalEnvironment,
+            exitCode: Int,
+            linuxReady: Boolean,
+        ): String? = if (environment == TerminalEnvironment.ANDROID && exitCode == 127 && linuxReady) {
+            "当前在 Android Shell 中未找到该命令；完整 Linux 环境已就绪，开发、脚本或数据处理请显式传 environment=\"linux\"。"
+        } else {
+            null
+        }
 
         /** 一次文件操作的时间预算；文档生成走同一道闸，但按自己的工序放宽。 */
         const val FILE_TOOL_BUDGET_SECONDS = 60
@@ -132,19 +142,23 @@ internal class RootShellTerminalController(
             environment = args.optString("environment"),
             terminalProfileId = args.optString("terminal_profile_id").takeIf { it.isNotBlank() },
         )
-        "exec" -> execInTerminal(
-            command = args.requiredText("command"),
-            cwd = args.optString("cwd").ifBlank { null },
-            timeoutMs = args.optInt("timeout_ms", 30_000),
-            identity = args.optString("identity"),
-            environment = args.optString("environment"),
-            mergeStderr = args.optBoolean("merge_stderr", false),
-            sessionId = args.optString("session_id").ifBlank { null },
-            terminalProfileId = args.optString("terminal_profile_id").takeIf { it.isNotBlank() },
-            backendId = args.optString("backend_id").takeIf { it.isNotBlank() },
-            backendOwnerId = args.optString("backend_owner_id").takeIf { it.isNotBlank() },
-            backendGeneration = null,
-        )
+        "exec" -> if (args.optBoolean("background", false)) {
+            if (args.optString("session_id").isNotBlank()) {
+                errorJson("INVALID_ARGUMENT", "background=true runs in a fresh shell and cannot be combined with session_id")
+            } else {
+                startBackgroundJob(args)
+            }
+        } else {
+            execInTerminal(
+                command = args.requiredText("command"),
+                cwd = args.optString("cwd").ifBlank { null },
+                timeoutMs = args.optInt("timeout_ms", DEFAULT_EXEC_TIMEOUT_MS),
+                identity = args.optString("identity"),
+                environment = args.optString("environment", "android"),
+                mergeStderr = args.optBoolean("merge_stderr", false),
+                sessionId = args.optString("session_id").ifBlank { null },
+            )
+        }
         "close" -> closeTerminal(args.optString("session_id"))
         "read_output" -> TerminalOutputPager.readJson(
             outputId = args.optString("output_id"),
@@ -160,44 +174,38 @@ internal class RootShellTerminalController(
     private fun terminalJob(args: JSONObject): String {
         val jobs = backgroundJobs ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台命令宿主不可用")
         return when (args.optString("action").lowercase()) {
-            "start" -> {
-                if (processSupervisor.isClosing) return errorJson("TERMINAL_CLOSED", "当前运行已结束，不能再启动任务")
-                val launcher = detachedSupervisor ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台进程宿主不可用")
-                val requestedIdentity = args.optString("identity").takeIf { it.isNotBlank() }?.let {
-                    try {
-                        ExecutionIdentity.require(it)
-                    } catch (failure: IllegalArgumentException) {
-                        return errorJson("INVALID_ARGUMENT", failure.message ?: "identity 无效")
-                    }
-                }
-                if (requestedIdentity == ExecutionIdentity.ADB) {
-                    return errorJson("ADB_JOB_UNSUPPORTED", "adb 身份暂不支持 terminal_job，请改用 terminal action=exec 并指定 identity=adb")
-                }
-                requireTerminalProfile(
-                    args.optString("terminal_profile_id"),
-                    args.optString("environment"),
-                )?.let { return it }
-                val selection = try {
-                    terminalProfileSelection(args.optString("terminal_profile_id"), args.optString("environment"))
-                } catch (failure: IllegalArgumentException) {
-                    return errorJson("TERMINAL_PROFILE_UNAVAILABLE", failure.message ?: "所选终端环境已不可用")
-                }
-                val environment = selection.environment
-                val identity = requestedIdentity ?: identityForTerminal(args.optString("identity"), environment, selection.profileId)
-                environmentPreflight(identity, environment, rootfsPathFor(environment, selection.profileId))?.let { return it }
-                val cwd = normalizeCwd(args.optString("cwd").ifBlank { null }, environment, identity)
-                val command = args.requiredText("command")
-                if (command.isBlank()) return errorJson("INVALID_ARGUMENT", "command 不能为空")
-                jobs.start(launcher, command, cwd, identity, environment,
-                    args.optString("description", "后台命令"), args.optLong("timeout_ms", 600_000),
-                    selection.profileId, selection.profile?.binding)
-            }
+            "start" -> startBackgroundJob(args)
             "list" -> jobs.list(args.optBoolean("active_only", true))
-            "read" -> jobs.read(args.requiredText("job_id"), args.optInt("max_bytes", 16_000), offsetBytesArg(args))
+            "read" -> jobs.read(args.requiredText("job_id"), args.optInt("max_bytes", BackgroundTerminalJobs.DEFAULT_LOG_READ_BYTES))
             "wait" -> jobs.waitFor(args.requiredText("job_id"), args.optLong("wait_ms", 30_000)) { processSupervisor.isClosing }
             "stop" -> jobs.stop(args.requiredText("job_id"))
             else -> errorJson("UNSUPPORTED_TERMINAL_ACTION", "terminal_job action 仅支持 start/list/read/wait/stop")
         }
+    }
+
+    private fun startBackgroundJob(args: JSONObject): String {
+        val jobs = backgroundJobs ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台命令宿主不可用")
+        if (processSupervisor.isClosing) return errorJson("TERMINAL_CLOSED", "当前运行已结束，不能再启动任务")
+        val launcher = detachedSupervisor ?: return errorJson("BACKGROUND_UNAVAILABLE", "后台进程宿主不可用")
+        val environment = normalizeEnvironment(args.optString("environment", "android"))
+        val identity = normalizeIdentity(args.optString("identity").ifBlank { defaultIdentity(environment) })
+        environmentPreflight(identity, environment)?.let { return it }
+        val cwd = normalizeCwd(args.optString("cwd").ifBlank { null }, environment, identity)
+        val command = args.requiredText("command")
+        if (command.isBlank()) return errorJson("INVALID_ARGUMENT", "command 不能为空")
+        val description = args.optString("description").trim().ifBlank {
+            command.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80) ?: "后台命令"
+        }
+        return jobs.start(
+            launcher = launcher,
+            command = command,
+            cwd = cwd,
+            identity = identity,
+            environment = environment,
+            description = description,
+            timeoutMs = args.optLong("timeout_ms", DEFAULT_BACKGROUND_TIMEOUT_MS),
+            conversationId = conversationId,
+        )
     }
 
     private fun terminalDaemon(args: JSONObject): String = when (args.optString("action").lowercase()) {
@@ -874,32 +882,31 @@ internal class RootShellTerminalController(
         } else {
             observation.text
         }
-        return TerminalOutputPager.attach(
-            JSONObject()
-                .put("ok", result.exitCode == 0)
-                .put("tool", "terminal")
-                .put("action", "exec")
-                .put("identity", identity.wireName)
-                .put("environment", environment.wireName)
-                .put("terminal_profile_id", terminalProfileId)
-                .put("cwd", safeCwd)
-                .put("runtime", observation.runtime ?: JSONObject.NULL)
-                .apply { if (observation.incompleteProbe) put("runtime_note", TerminalExecutionProbe.INCOMPLETE_NOTE) }
-                .put("status", when { processSupervisor.isClosing -> "cancelled"; result.exitCode == -2 -> "timed_out"; result.exitCode == 0 -> "exited"; else -> "failed" })
-                .put("exit_code", result.exitCode)
-                .put("timed_out", result.exitCode == -2),
-            streams = if (mergeStderr) {
-                mapOf("stdout" to rawStdout)
-            } else {
-                mapOf("stdout" to observation.text, "stderr" to result.stderr)
-            },
-            pageChars = MAX_OUTPUT_CHARS,
-            // 抓取阶段被字节上限削掉的那一段确实没了，分页读不回来——这个区分不许丢。
-            capped = buildSet {
-                if (result.outputTruncated) add("stdout")
-                if (result.stderrTruncated) add(if (mergeStderr) "stdout" else "stderr")
-            },
-        ).toString()
+        val stdout = rawStdout.truncateForJson(alreadyTruncated = result.outputTruncated || (mergeStderr && result.stderrTruncated))
+        val stderr = if (mergeStderr) "" else result.stderr.truncateForJson(alreadyTruncated = result.stderrTruncated)
+        val stdoutTruncated = result.outputTruncated || stdout != rawStdout || (mergeStderr && result.stderrTruncated)
+        val stderrTruncated = !mergeStderr && (result.stderrTruncated || stderr != result.stderr)
+        return JSONObject()
+            .put("ok", result.exitCode == 0)
+            .put("tool", "terminal")
+            .put("action", "exec")
+            .put("identity", normalizedIdentity)
+            .put("environment", environment.wireName)
+            .put("cwd", safeCwd)
+            .put("runtime", observation.runtime ?: JSONObject.NULL)
+            .put("status", when { processSupervisor.isClosing -> "cancelled"; result.exitCode == -2 -> "timed_out"; result.exitCode == 0 -> "exited"; else -> "failed" })
+            .put("exit_code", result.exitCode)
+            .put("timed_out", result.exitCode == -2)
+            .put("stdout", stdout)
+            .put("stderr", stderr)
+            .put("stdout_truncated", stdoutTruncated)
+            .put("stderr_truncated", stderrTruncated)
+            .put("output_truncated", stdoutTruncated || stderrTruncated)
+            .also { json ->
+                androidCommandNotFoundHint(environment, result.exitCode, executionContext.linuxReady)
+                    ?.let { json.put("hint", it) }
+            }
+            .toString()
     }
 
     internal fun executeHostBackend(
@@ -1425,6 +1432,15 @@ internal class RootShellTerminalController(
         )
     }
 
+    private fun decodeTailSafe(raw: ByteArray, truncated: Boolean): String {
+        if (!truncated || raw.isEmpty()) return raw.decodeToString()
+        var start = 0
+        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) {
+            start++
+        }
+        return raw.decodeToString(startIndex = start)
+    }
+
     private fun runProcess(
         identity: ExecutionIdentity,
         command: String,
@@ -1437,31 +1453,43 @@ internal class RootShellTerminalController(
         maxOutputBytes: Int = Int.MAX_VALUE,
         keepTail: Boolean = false,
     ): OneShotShellResult =
-        executors.executor(identity).run(
-            CommandRequest(
-                command = command,
-                timeoutSeconds = timeoutSeconds,
-                stdin = stdin,
-                environment = environment,
-                linuxRootfsPath = rootfsPath,
-                linuxSharedMounts = sharedMountsFor(environment),
-                maxOutputBytes = maxOutputBytes,
-                keepTail = keepTail,
-                terminalProfileId = terminalProfileId,
-                terminalProfileBinding = terminalProfileBinding,
-            ),
+        runOneShotShell(
+            processSupervisor = processSupervisor,
+            identity = identity,
+            command = command,
+            timeoutSeconds = timeoutSeconds,
+            stdin = stdin,
+            environment = environment,
+            linuxRootfsPath = rootfsPathFor(environment),
+            linuxSharedMounts = sharedMountsFor(environment),
+            maxOutputBytes = maxOutputBytes,
+            keepTail = keepTail,
         )
 
-    private fun decodeTailSafe(raw: ByteArray, truncated: Boolean): String {
-        if (!truncated || raw.isEmpty()) return raw.decodeToString()
-        var start = 0
-        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) start++
-        return raw.decodeToString(startIndex = start)
+    /** 终端输出保留尾部（最近 2000 行 / 50000 字），保证编译与测试报错始终可见。 */
+    private fun String.truncateForJson(alreadyTruncated: Boolean = false): String {
+        var tail = this
+        var cut = alreadyTruncated
+        val lines = tail.split('\n')
+        if (lines.size > MAX_OUTPUT_LINES) {
+            tail = lines.takeLast(MAX_OUTPUT_LINES).joinToString("\n")
+            cut = true
+        }
+        if (tail.length > MAX_OUTPUT_CHARS) {
+            var start = tail.length - MAX_OUTPUT_CHARS
+            if (start in 1 until tail.length && tail[start].isLowSurrogate() && tail[start - 1].isHighSurrogate()) {
+                start++
+            }
+            val nextNewline = tail.indexOf('\n', start)
+            tail = if (nextNewline in start until (start + 200).coerceAtMost(tail.length)) {
+                tail.substring(nextNewline + 1)
+            } else {
+                tail.substring(start)
+            }
+            cut = true
+        }
+        return if (!cut) this else "...[earlier output truncated]\n$tail"
     }
-
-    /** 没传偏移就照旧读文件结尾，传了才按绝对偏移走——加分页不许改掉原来的默认行为。 */
-    private fun offsetBytesArg(args: JSONObject): Int? =
-        if (args.has("offset_bytes")) args.optInt("offset_bytes").coerceAtLeast(0) else null
 
     private fun errorJson(code: String, message: String): String =
         JSONObject()

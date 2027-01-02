@@ -32,6 +32,11 @@ import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.overlay.AgentOverlayClearance
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
+import io.github.mangi.eta.agent.overlay.OverlayAnchor
+import io.github.mangi.eta.agent.overlay.OverlayCardMetrics
+import io.github.mangi.eta.agent.overlay.OverlayDockEdge
+import io.github.mangi.eta.agent.overlay.OverlayViewport
+import io.github.mangi.eta.agent.overlay.ui.AgentGestureOverlayLayer
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayCapsule
 import io.github.mangi.eta.agent.overlay.ui.AgentOverlayGlow
 import io.github.mangi.eta.agent.overlay.ui.AgentResultCard
@@ -168,6 +173,45 @@ internal class AgentRuntimeOverlayHost(
                     state = state.value,
                     corners = screenCornerRadii(),
                     virtualDisplay = virtualDisplayState.value,
+                )
+                AgentGestureOverlayLayer()
+                AgentOverlayCapsule(
+                    state = state.value,
+                    spatialState = spatialState,
+                    expanded = capsuleExpanded.value,
+                    yielded = capsuleYielded.value,
+                    onToggleExpanded = ::toggleCapsule,
+                    onCollapse = ::collapseCapsule,
+                    onTuckToEdge = ::tuckExpandedStageToEdge,
+                    onRestoreTopCapsule = ::restoreExpandedStageToTopCapsule,
+                    onCollapsedSettled = ::onCapsuleCollapsedSettled,
+                    onPause = {
+                        VirtualDisplayController.setUserControlling(false)
+                        onPause(controlRunId)
+                    },
+                    onResume = {
+                        VirtualDisplayController.setUserControlling(false)
+                        onResume()
+                    },
+                    onStop = { onStop(controlRunId) },
+                    onSupplementModeChange = ::setCapsuleInputMode,
+                    onSupplement = { onSupplement(controlRunId, it) },
+                    virtualDisplay = virtualDisplayState.value,
+                    onTakeOverVirtualDisplay = {
+                        VirtualDisplayController.setUserControlling(true)
+                        onPause(controlRunId)
+                    },
+                    onResumeVirtualDisplay = {
+                        VirtualDisplayController.setUserControlling(false)
+                        onResume()
+                    },
+                    onFullscreenVirtualDisplay = ::requestFullscreenVirtualDisplay,
+                    onTapVirtualCanvas = { nx, ny, longPress ->
+                        VirtualDisplayController.dispatchUserTapOnCanvas(nx, ny, longPress)
+                    },
+                    onSwipeVirtualCanvas = { sx, sy, ex, ey, durationMs ->
+                        VirtualDisplayController.dispatchUserSwipeOnCanvas(sx, sy, ex, ey, durationMs)
+                    },
                 )
             }
             val glowLp = glowLayoutParams()

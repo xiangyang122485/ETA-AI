@@ -53,9 +53,11 @@ import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.app.PredictiveBackController
 import io.github.mangi.eta.ui.app.installStartupSplash
 import io.github.mangi.eta.ui.screens.mcp.McpHostTouchGuard
+import io.github.mangi.eta.ui.screens.onboarding.resolveInitialOnboardingRequired
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var launchRequests by mutableStateOf(MainActivityLaunchRequests())
@@ -84,6 +86,11 @@ class MainActivity : ComponentActivity() {
         launchRequests = MainActivityLaunchRequests.restore(savedInstanceState, intent)
         lifecycleScope.launch {
             val initialAppearance = AppearanceSettingsRepository.settings()
+            val initialShowOnboarding = if (launchRequests.hasDirectTarget) {
+                false
+            } else {
+                withContext(Dispatchers.IO) { resolveInitialOnboardingRequired() }
+            }
             appliedPredictiveBackEnabled = initialAppearance.predictiveBackEnabled
             setContent {
                 val appearance by AppearanceSettingsRepository.settingsFlow()
@@ -130,6 +137,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Box(Modifier.fillMaxSize()) {
                     AgentAppRoot(
+                        initialShowOnboarding = initialShowOnboarding,
                         assistantConversationKey = launchRequests.assistantConversationKey,
                         requestedConversationId = launchRequests.conversationId,
                         onRequestedConversationOpened = {

@@ -241,28 +241,20 @@ internal class PersonalContextQueryService(
     private fun failure(code: String, message: String = errorMessage(code)): JSONObject = JSONObject()
         .put("ok", false).put("tool", "personal_context").put("code", code).put("message", message)
 
-    /**
-     * 失败原因要说清缺的是哪一层。
-     *
-     * 本机默认的特权通道是 adb（su 的分支保留但入口已关），所以"没通道"绝不能再写成 Root 授权——
-     * 那会被读成整机没有特权能力，然后把一次本可以重试的查询整个放弃掉。
-     */
-    private fun errorMessage(code: String): String = when {
-        code.startsWith("ADB_") -> "个人上下文索引依赖的 adb 特权通道没能完成本次查询（$code）；请确认无线调试仍然连着后重试"
-        else -> when (code) {
-            "ROOT_REQUIRED", "ROOT_UNAVAILABLE" -> "个人上下文索引需要可用的特权执行身份（本机为 adb），当前没有可用通道"
-            "ROOT_EXECUTOR_CLOSED" -> "个人上下文查询已取消"
-            "DMP_ACCESS_DENIED" -> "系统未允许访问此个人上下文来源，请检查系统数据授权及应用隐藏或加密状态"
-            "DMP_NO_CURSOR" -> "系统未返回查询结果集（可能被系统调用方白名单拒绝或来源暂不可用），未将其当成空结果"
-            "DMP_RESOURCE_UNAVAILABLE" -> "当前系统未提供或未准备好此个人上下文来源"
-            "DMP_QUERY_TIMEOUT" -> "个人上下文查询超时，请缩小查询范围后重试"
-            "PERSONAL_CONTEXT_NOT_FOUND" -> "索引中未找到此记录；记录可能已移除或索引已变化"
-            "PERSONAL_CONTEXT_SCHEMA_UNSUPPORTED", "DMP_COLUMN_MISSING" -> "此系统版本的数据字段暂不兼容，未移除必要的保护条件"
-            "PERSONAL_CONTEXT_FIELD_UNAVAILABLE" -> "此系统版本缺少本次筛选、排序或汇总所需的字段"
-            "PERSONAL_CONTEXT_OUTPUT_LIMIT", "DMP_OUTPUT_LIMIT" -> "个人上下文结果超过读取预算，请缩小查询范围"
-            "DMP_BINARY_TEXT", "DMP_INVALID_UTF8", "DMP_OUTPUT_INVALID" -> "系统返回的数据格式无法完整读取，未将其当成空结果"
-            else -> "个人上下文数据源查询失败，未将其当成没有数据"
-        }
+    private fun errorMessage(code: String): String = when (code) {
+        "ROOT_REQUIRED", "ROOT_UNAVAILABLE" -> "个人上下文索引需要可用的 Root 授权"
+        "ROOT_EXECUTOR_CLOSED" -> "个人上下文查询已取消"
+        "DMP_ACCESS_DENIED" -> "系统未允许访问此个人上下文来源，请检查系统数据授权及应用隐藏或加密状态"
+        "DMP_NO_CURSOR" -> "系统未返回查询结果集（可能被系统调用方白名单拒绝或来源暂不可用），未将其当成空结果"
+        "DMP_DATABASE_ENCRYPTED" -> "系统索引数据库已加密，当前只读快照模式无法读取，未将其当成空结果"
+        "DMP_RESOURCE_UNAVAILABLE" -> "当前系统未提供或未准备好此个人上下文来源"
+        "DMP_QUERY_TIMEOUT" -> "个人上下文查询超时，请缩小查询范围后重试"
+        "PERSONAL_CONTEXT_NOT_FOUND" -> "索引中未找到此记录；记录可能已移除或索引已变化"
+        "PERSONAL_CONTEXT_SCHEMA_UNSUPPORTED", "DMP_COLUMN_MISSING" -> "此系统版本的数据字段暂不兼容，未移除必要的保护条件"
+        "PERSONAL_CONTEXT_FIELD_UNAVAILABLE" -> "此系统版本缺少本次筛选、排序或汇总所需的字段"
+        "PERSONAL_CONTEXT_OUTPUT_LIMIT", "DMP_OUTPUT_LIMIT" -> "个人上下文结果超过读取预算，请缩小查询范围"
+        "DMP_BINARY_TEXT", "DMP_INVALID_UTF8", "DMP_OUTPUT_INVALID" -> "系统返回的数据格式无法完整读取，未将其当成空结果"
+        else -> "个人上下文数据源查询失败，未将其当成没有数据"
     }
 
     private class QueryFailure(val code: String) : RuntimeException(code)

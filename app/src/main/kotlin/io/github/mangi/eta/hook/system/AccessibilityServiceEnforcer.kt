@@ -819,7 +819,7 @@ internal class AccessibilityServiceEnforcer(
     }
 
     private companion object {
-        val APP_PACKAGE = BuildConfig.APPLICATION_ID
+        const val APP_PACKAGE = BuildConfig.APPLICATION_ID
         const val SERVICE_CLASS =
             "io.github.mangi.eta.agent.accessibility.AgentAccessibilityService"
         const val DISABLED = 0

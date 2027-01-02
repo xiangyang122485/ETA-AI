@@ -208,8 +208,6 @@ private fun toolRequirementText(id: String, capabilities: AgentToolCapabilities)
             else -> null
         }
     }
-    // 说明卡的原因码来自同一张归属表：卡片上写的"要什么"必须和模型目录裁掉它的理由是同一句，
-    // 不能再按 RootRequirement 那个旧标签说话——本机最高的执行身份是 adb，它跟 su 没关系。
     return when {
         unavailableCode == "ADB_IDENTITY_REQUIRED" || unavailableCode == "SHELL_IDENTITY_REQUIRED" ->
             stringResource(R.string.capability_adb_identity_required)

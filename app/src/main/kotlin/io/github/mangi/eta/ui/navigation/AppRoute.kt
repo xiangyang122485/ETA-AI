@@ -193,10 +193,7 @@ sealed interface AppRoute : NavKey {
     data object LinuxEnvironment : AppRoute
 
     @Serializable
-    data class RuntimeMarket(val profileId: String? = null) : AppRoute
-
-    @Serializable
-    data class RuntimeDetail(val family: String, val profileId: String? = null) : AppRoute
+    data object LocalMagpie : AppRoute
 
     @Serializable
     data object SharedFolders : AppRoute
@@ -243,62 +240,10 @@ sealed interface AppRoute : NavKey {
     data class ModelProviderDetail(val providerId: String) : AppRoute
 
     @Serializable
-    data class ModelProviderNew(val providerType: NewProviderType) : AppRoute
-
-    /** 设备空间：局域网内 Eta Bridge 主机列表、连接与管理。 */
-    @Serializable
-    data object DeviceSpace : AppRoute
-
-    /** 设备空间：系统打印服务（Mopria / 厂商插件 / IPP）。 */
-    @Serializable
-    data object DevicePrintServices : AppRoute
-
-    /** 设备空间：局域网 mDNS 发现（HA / 打印机 / Cast / AirPlay）。 */
-    @Serializable
-    data object DeviceLanDiscovery : AppRoute
-
-    /** 扫码配对：电脑托盘显示二维码，手机扫完等电脑点允许。 */
-    @Serializable
-    data object DevicePairScan : AppRoute
-
-    /** 配对码配对：在同一个配对窗里手输 6 位码，不依赖相机。 */
-    @Serializable
-    data object DevicePairCode : AppRoute
+    data class ModelProviderNew(val providerType: NewProviderType = NewProviderType.Custom) : AppRoute
 
     @Serializable
-    data class DeviceDetail(val deviceId: String) : AppRoute
-
-    /** 标准 SSH 主机控制台：云服务器或任意开着 SSH 的电脑，不需要装 Eta。 */
-    @Serializable
-    data class DeviceSshHost(val hostId: String) : AppRoute
-
-    /** 远程画面：实时投屏与触控注入。 */
-    @Serializable
-    data class DeviceRemoteScreen(val deviceId: String) : AppRoute
-
-    /** 家居平台账号：涂鸦或 Home Assistant 的设备清单与同步。 */
-    @Serializable
-    data class HomePlatformDetail(val accountId: String) : AppRoute
-
-    /** 单台家居设备的控制页：开关、温度、模式、亮度等。 */
-    @Serializable
-    data class HomeDeviceDetail(val deviceId: String) : AppRoute
-
-    /** 连接第三方平台：品牌授权列表。 */
-    @Serializable
-    data object HomePlatformMarket : AppRoute
-
-    /** 某个品牌的定制授权页（涂鸦 / Home Assistant / 经 HA 接入的品牌）。 */
-    @Serializable
-    data class HomePlatformAuth(
-        val brandId: String,
-        /** 局域网发现带来的 HA 地址，进页即预填。 */
-        val initialUrl: String? = null,
-    ) : AppRoute
-
-    /** QQ 机器人：官方开放平台或 OneBot 的凭据、自检与发消息。 */
-    @Serializable
-    data class QqBotSettings(val target: String = "group") : AppRoute
+    data class ModelEditor(val providerId: String, val modelId: String? = null) : AppRoute
 }
 
 @Serializable

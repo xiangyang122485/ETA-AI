@@ -8,7 +8,6 @@ import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
-import io.github.mangi.eta.agent.adb.AdbAccess
 import io.github.mangi.eta.agent.appfunctions.AppFunctionNativeBridge
 import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
@@ -50,39 +49,13 @@ internal data class AgentToolCapabilities(
     val hotspotAvailable: Boolean = true,
     val nfcAvailable: Boolean = true,
     val nightLightAvailable: Boolean = true,
-    val virtualScreenAvailable: Boolean = true,
-    // 健康数据走 App 自己的 Health Connect 授权，既不是 adb 特权也不是 Manifest 一装就有的权限。
-    val healthConnectGranted: Boolean = true,
-    // 便签走它自带的本地 HTTP 服务：只有用户在便签里开了 CLI 开关、又把令牌填进 Eta 才有这条源，
-    // 默认没有——这不是"设备不支持"，是还差一把用户自己生成的凭据。
-    val notesCliConfigured: Boolean = false,
-    // 云盘是用户在云盘页连上官方开放平台之后才有的来源；空集合时五条工具一起撤下。
-    val cloudDrives: Set<String> = emptySet(),
-    // ADB 不在时能靠应用自己的运行时权限完成的工具（联系人/短信/通话/媒体等）。
-    val appReadableTools: Set<String> = emptySet(),
     val appFunctionsSdkSupported: Boolean = true,
     val appFunctionsNativeReady: Boolean = false,
     /** `null` 表示测试/未扫描默认态；空列表表示本机实测无支持 AppFunctions 的应用（模型目录隐藏以保零开销）。 */
     val appFunctionProviders: List<String>? = null,
 ) {
     val appFunctionsAvailable: Boolean
-        get() = appFunctionsSdkSupported && (privilegedAvailable || appFunctionsNativeReady)
-
-    /**
-     * 本机有没有一条特权通道：root 和 adb 都算。
-     *
-     * 优先级由执行器决定（有 root 先走 root，没有才用 adb），这里只回答"有没有"，
-     * 免得根目录设备上的工具被误判成不可用。
-     */
-    val privilegedAvailable: Boolean get() = rootAvailable || adbAvailable
-
-    /** 当前最高的执行身份，随 capability_status 一起给模型看。 */
-    val privilegedIdentity: String
-        get() = when {
-            rootAvailable -> "root"
-            adbAvailable -> "adb"
-            else -> "none"
-        }
+        get() = appFunctionsSdkSupported && (rootAvailable || appFunctionsNativeReady)
 
     fun unavailableCode(name: String): String? {
         AgentConsolidatedTools.find(name)?.let { spec ->
@@ -111,21 +84,12 @@ internal data class AgentToolCapabilities(
         }
         if (name in setOf("get_flashlight", "set_flashlight") && !flashlightAvailable) return "DEVICE_UNSUPPORTED"
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
-        // 搬回主屏这两条（正规名 + 上游的 present_to_user）只在虚拟屏真的开着时才给模型：
-        // 关掉那一档时它们一次都成不了，挂在工具列表里只会诱使模型去调。
-        if (name in AgentMainScreenReturnToolCatalog.names && !virtualScreenAvailable) return "VIRTUAL_SCREEN_OFF"
-        // 健康摘要在本机只有 App 内 Health Connect 这一条路；没授权时不是"设备不支持"，是还差用户点一下。
-        if (name == "get_health_summary" && !healthConnectGranted) return "HEALTH_CONNECT_PERMISSION_REQUIRED"
-        // 便签三条（含 ColorOS 那个别名）共用同一个来源：没令牌就一起撤下，别留一条注定撞墙的给模型。
-        // 但 ColorOS 那侧本来就有自己的 provider 路，不能因为 vivo 缺令牌把它削掉。
-        if (name in setOf("search_notes", "search_coloros_notes", "read_note", "create_note") &&
-            !notesCliConfigured && !colorOs
-        ) {
-            return "NOTES_CLI_ACCESS_REQUIRED"
+        if (name == AppFunctionsTool.TOOL_NAME) {
+            if (!appFunctionsSdkSupported) return "DEVICE_UNSUPPORTED"
+            if (!rootAvailable && !appFunctionsNativeReady) return "ROOT_REQUIRED"
+            if (appFunctionProviders != null && appFunctionProviders.isEmpty()) return "NO_APP_FUNCTION_PROVIDERS"
+            return null
         }
-        // 云盘五条同一条来源：一家都没连上时整组撤下；连了 115 而没连 123 时，
-        // 123 那几次调用由工具自己回"还没连接"，比按 provider 拆工具更能让模型把话说清楚。
-        if (name in AgentCloudDriveToolCatalog.names && cloudDrives.isEmpty()) return "CLOUD_DRIVE_NOT_CONFIGURED"
         val requirement = AgentToolRequirements.find(name) ?: return "UNKNOWN_TOOL"
         // 归属看实测表，不看"必须 root"这个旧标签：见 ToolAccessMap 的三档判据。
         val appReadable = ToolAccessMap.canonicalName(name) in appReadableTools
@@ -174,6 +138,7 @@ internal data class AgentToolCapabilities(
                     tool
                 }
                 narrowSwitchTargetsIfNeeded(projectedTool.getJSONObject("function"), name)
+                narrowContentMatchIfNeeded(projectedTool.getJSONObject("function"), name)
                 enrichAppFunctionsDescriptionIfNeeded(projectedTool.getJSONObject("function"), name)
                 visible.put(projectedTool)
             }
@@ -201,20 +166,30 @@ internal data class AgentToolCapabilities(
         )
     }
 
+    private fun narrowContentMatchIfNeeded(function: JSONObject, name: String) {
+        if (colorOs) return
+        if (name !in setOf("search_media", "search_files", "personal_search")) return
+        val matchProp = function.optJSONObject("parameters")
+            ?.optJSONObject("properties")
+            ?.optJSONObject("match")
+            ?: return
+        matchProp.put("enum", JSONArray().put("name"))
+    }
+
     private fun enrichAppFunctionsDescriptionIfNeeded(function: JSONObject, name: String) {
         val providers = appFunctionProviders
         if (name != AppFunctionsTool.TOOL_NAME || providers.isNullOrEmpty()) return
         val preview = buildString {
             providers.take(MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS).forEachIndexed { index, pkg ->
-                if (index > 0) append("、")
+                if (index > 0) append(", ")
                 append(pkg)
             }
             if (providers.size > MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS) {
-                append(" 等 ").append(providers.size).append(" 个应用")
+                append(" (+").append(providers.size - MAX_DESCRIPTION_APP_FUNCTION_PROVIDERS).append(" more)")
             }
         }
         val base = function.optString("description")
-        function.put("description", "$base 已检测应用：$preview。")
+        function.put("description", "$base Detected apps: $preview.")
     }
 
     companion object {
@@ -262,12 +237,6 @@ internal data class AgentToolCapabilities(
                         }
                     },
                 nightLightAvailable = context.resources.getIdentifier("config_nightDisplayAvailable", "bool", "android").let { it != 0 && context.resources.getBoolean(it) },
-                // 与 agent 实际建屏读同一个键；VirtualScreenCoordinator 的 DataStore 冷启动可能是初始 false，
-                // 会把已经开启的虚拟屏误报成 VIRTUAL_SCREEN_OFF。
-                virtualScreenAvailable = Prefs.isEnabled(Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED),
-                healthConnectGranted = io.github.mangi.eta.agent.device.HealthConnectAccess.granted(context),
-                notesCliConfigured = io.github.mangi.eta.agent.notes.VivoNotesCli.configured(context),
-                cloudDrives = io.github.mangi.eta.data.repository.CloudDriveStore.connected(context),
                 appFunctionsSdkSupported = Build.VERSION.SDK_INT >= 36,
                 appFunctionsNativeReady = AppFunctionNativeBridge.isNativeReady(context),
                 appFunctionProviders = if (Build.VERSION.SDK_INT >= 36) {

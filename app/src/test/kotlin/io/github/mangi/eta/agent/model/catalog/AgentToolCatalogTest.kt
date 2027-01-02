@@ -102,9 +102,9 @@ class AgentToolCatalogTest {
 
             assertEquals("string", properties.getJSONObject("observation_id").getString("type"))
             assertTrue("observation_id must be required for $name", "observation_id" in parameters.requiredNames())
-            assertTrue(function.getString("description").contains("same latest observe_screen"))
+            assertTrue(function.getString("description").contains("same recent"))
             assertTrue(function.getString("description").contains("observe_screen"))
-            assertTrue(function.getString("description").contains("observe again first"))
+            assertTrue(function.getString("description").contains("re-observe"))
         }
     }
 
@@ -121,10 +121,10 @@ class AgentToolCatalogTest {
         assertEquals(60, properties.getJSONObject("max_nodes").getInt("default"))
         assertEquals(1, properties.getJSONObject("max_nodes").getInt("minimum"))
         assertEquals(120, properties.getJSONObject("max_nodes").getInt("maximum"))
-        assertTrue(function.getString("description").contains("By default returns only"))
+        assertTrue(function.getString("description").contains("no screenshot"))
         assertTrue(function.getString("description").contains("include_screenshot=true"))
-        assertTrue(function.getString("description").contains("keep include_ui_tree=true"))
-        assertTrue(function.getString("description").contains("never mixing a new screenshot with old nodes"))
+        assertTrue(function.getString("description").contains("keeping include_ui_tree=true"))
+        assertTrue(function.getString("description").contains("never mix a new screenshot with stale nodes"))
     }
 
     @Test
@@ -306,10 +306,7 @@ class AgentToolCatalogTest {
         )
         val TERMINAL_TOOLS = setOf(
             "read_image",
-            "read_media_frames",
-            "read_document",
-            "write_document",
-            "edit_document",
+            "show_image",
             "terminal",
             "terminal_job",
             "terminal_daemon",

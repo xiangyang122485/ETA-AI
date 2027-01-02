@@ -11,21 +11,22 @@ internal object AgentPersonalSearchToolCatalog {
         PersonalSearchTools.searches
             .filterNot { it.name in AgentConsolidatedTools.legacyToolNames }
             .forEach { spec ->
-            tools.put(
-                function(
-                    spec.name,
-                    spec.description + " Results come from a historical index and may lag; a returned ref reads the full detail.",
-                    searchProperties(),
+                tools.put(
+                    function(
+                        spec.name,
+                        spec.description + " Results come from history index and may lag; read details via returned ref.",
+                        searchProperties(),
+                    ),
                 )
             )
         }
         tools.put(
             function(
                 "read_personal_item",
-                "Read indexed details with a ref returned by a personal-data search; the ref cannot modify the original record.",
-                JSONObject().put("ref", string("ref from a search result", 160)),
+                "Read full indexed details for a ref returned by personal data search; cannot mutate original records.",
+                JSONObject().put("ref", string("Item ref from search results", 160)),
                 "ref",
-            )
+            ),
         )
         val summary =
             searchProperties().also {
@@ -36,17 +37,17 @@ internal object AgentPersonalSearchToolCatalog {
         tools.put(
             function(
                 "summarize_bills",
-                "Aggregate matching bill records exactly, separating income, expense, transfer and unknown kinds; at most 1000 records are fully aggregated, and a range that is too wide fails instead of returning a partial total.",
+                "Accurately sum matching indexed bills across income, expense, transfer, and unknown categories (up to 1000 records; fails instead of returning partial totals if exceeded).",
                 summary,
-            )
+            ),
         )
     }
 
     fun searchProperties(): JSONObject =
         JSONObject()
-            .put("query", string("Optional keywords", 200))
-            .put("start_time", string("Inclusive start time, written as local time like \"${DeviceLocalTime.EXAMPLE}\"; ISO 8601 with an offset is also accepted", 64))
-            .put("end_time", string("Exclusive end time, same format as start_time: local time like \"${DeviceLocalTime.EXAMPLE}\", or ISO 8601 with an offset", 64))
+            .put("query", string("Optional keyword", 200))
+            .put("start_time", string("Inclusive start time (ISO 8601 with offset)", 64))
+            .put("end_time", string("Exclusive end time (ISO 8601 with offset)", 64))
             .put("limit", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", 30))
             .put(
                 "offset",

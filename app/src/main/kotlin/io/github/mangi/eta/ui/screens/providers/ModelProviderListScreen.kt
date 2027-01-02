@@ -19,14 +19,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
+import io.github.mangi.eta.agent.magpie.MagpieRunState
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.typeLabel
@@ -45,6 +55,14 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.ListView
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Sort
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
@@ -56,8 +74,13 @@ internal fun ModelProviderListScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val providers by ProviderRepository.providersFlow().collectAsStateWithLifecycle(initialValue = emptyList())
     val selectedProviderId by RuntimeConfigRepository.selectedProviderIdFlow().collectAsStateWithLifecycle(initialValue = null)
+    val magpieSnapshot by MagpieGatewayHost.snapshot.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var providerToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
     var retainedProviderToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
@@ -65,6 +88,7 @@ internal fun ModelProviderListScreen(
 
     LaunchedEffect(Unit) {
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
+        MagpieGatewayHost.refresh(context)
     }
 
     val displayNames = providers.associate { provider ->
@@ -113,50 +137,117 @@ internal fun ModelProviderListScreen(
             )
         }
 
-        item(key = "create_section") {
-            ProviderSection(title = stringResource(R.string.ui_add_new_provider_74df54)) {
-                ArrowPreference(
-                    title = stringResource(R.string.catalog_i18n_title),
-                    summary = stringResource(R.string.catalog_i18n_entry_summary),
-                    startAction = {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .size(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.TravelExplore,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = MiuixTheme.colorScheme.primary,
-                            )
+    ScaffoldPage(
+        title = stringResource(R.string.ui_model_provider_e8c7f5),
+        onBack = {
+            if (reordering) exitReorder() else onBack()
+        },
+        listState = listState,
+        actions = {
+            if (showReorderButton) {
+                TopBarActionButton(
+                    icon = if (reordering) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Sort,
+                    contentDescription = stringResource(
+                        if (reordering) R.string.provider_i18n_reorder_done else R.string.provider_i18n_reorder,
+                    ),
+                    onClick = { if (reordering) exitReorder() else enterReorder() },
+                )
+            }
+        },
+    ) {
+        item(key = "header_controls", contentType = "header") {
+            AnimatedVisibility(
+                visible = !reordering,
+                enter = expandVertically(reorderMotion(), expandFrom = Alignment.Top) +
+                    fadeIn(reorderFade(delayMillis = ReorderMotionMillis / 3)),
+                exit = shrinkVertically(reorderMotion(), shrinkTowards = Alignment.Top) +
+                    fadeOut(reorderFade()),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    InputField(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onSearch = {},
+                        expanded = false,
+                        onExpandedChange = {},
+                        label = stringResource(R.string.ui_search_provider_74e049),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(top = 8.dp, bottom = 4.dp),
+                    )
+                    ProviderSection(title = stringResource(R.string.ui_add_new_provider_74df54)) {
+                        ArrowPreference(
+                            title = stringResource(R.string.provider_i18n_add_custom),
+                            summary = stringResource(R.string.provider_i18n_add_custom_summary),
+                            startAction = {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .size(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            onClick = { onNavigate(AppRoute.ModelProviderNew(NewProviderType.Custom)) },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.catalog_i18n_title),
+                            summary = stringResource(R.string.catalog_i18n_entry_summary),
+                            startAction = {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .size(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.GlobalVpn),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            onClick = { onNavigate(AppRoute.CommunityCatalog) },
+                        )
+                        val magpieShortcutSummary = when {
+                            magpieSnapshot.runState == MagpieRunState.RUNNING_MANAGED ||
+                                magpieSnapshot.runState == MagpieRunState.RUNNING_EXTERNAL ->
+                                stringResource(R.string.magpie_provider_shortcut_summary_running)
+                            magpieSnapshot.installed ->
+                                stringResource(R.string.magpie_provider_shortcut_summary_stopped)
+                            else ->
+                                stringResource(R.string.magpie_provider_shortcut_summary_idle)
                         }
-                    },
-                    onClick = { onNavigate(AppRoute.CommunityCatalog) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.ui_added_openai_compatible_6bd471),
-                    summary = stringResource(R.string.ui_support_chatgpt_deepseek_kimi_glm_qwen_etc_b31d02),
-                    startAction = {
-                        ProviderBrandIcon(ProviderSourceTypes.OPENAI)
-                    },
-                    onClick = { onNavigate(AppRoute.ModelProviderNew(NewProviderType.OpenAiCompatible)) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.ui_new_anthropic_db6098),
-                    summary = stringResource(R.string.ui_support_anthropic_claude_official_or_compatible_api_de3f80),
-                    startAction = {
-                        ProviderBrandIcon(ProviderSourceTypes.ANTHROPIC)
-                    },
-                    onClick = { onNavigate(AppRoute.ModelProviderNew(NewProviderType.Anthropic)) },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.provider_i18n_add_gemini),
-                    summary = stringResource(R.string.provider_i18n_add_gemini_summary),
-                    startAction = { ProviderBrandIcon(ProviderSourceTypes.GEMINI) },
-                    onClick = { onNavigate(AppRoute.ModelProviderNew(NewProviderType.Gemini)) },
-                )
+                        ArrowPreference(
+                            title = stringResource(R.string.magpie_provider_shortcut_title),
+                            summary = magpieShortcutSummary,
+                            startAction = {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .size(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_magpie),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            onClick = { onNavigate(AppRoute.LocalMagpie) },
+                        )
+                    }
+                }
             }
         }
 
@@ -244,11 +335,66 @@ private fun ProviderListItem(
             .graphicsLayer { alpha = opacity },
         startAction = { ProviderIcon(provider) },
         endActions = {
-            Checkbox(
-                state = ToggleableState(isSelected),
-                onClick = if (provider.isEnabled) onSelect else null,
-                enabled = provider.isEnabled,
-            )
+            AnimatedContent(
+                targetState = reordering,
+                transitionSpec = {
+                    (fadeIn(reorderFade(delayMillis = 60)) + scaleIn(initialScale = 0.92f, animationSpec = reorderMotion()))
+                        .togetherWith(fadeOut(reorderFade()))
+                },
+                label = "provider_row_end_actions",
+            ) { isReorder ->
+                if (isReorder) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onMoveUp, enabled = canMoveUp) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.CollapseList),
+                                contentDescription = stringResource(R.string.provider_i18n_move_up),
+                                modifier = Modifier.size(20.dp),
+                                tint = if (canMoveUp) {
+                                    MiuixTheme.colorScheme.onSurfaceVariantActions
+                                } else {
+                                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                                },
+                            )
+                        }
+                        IconButton(onClick = onMoveDown, enabled = canMoveDown) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                                contentDescription = stringResource(R.string.provider_i18n_move_down),
+                                modifier = Modifier.size(20.dp),
+                                tint = if (canMoveDown) {
+                                    MiuixTheme.colorScheme.onSurfaceVariantActions
+                                } else {
+                                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                                },
+                            )
+                        }
+                        Box(
+                            modifier = dragHandleModifier
+                                .size(40.dp)
+                                .semantics { contentDescription = dragDescription },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.ListView),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        }
+                    }
+                } else {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = if (provider.isEnabled) {
+                            { onSelect() }
+                        } else {
+                            null
+                        },
+                        enabled = provider.isEnabled,
+                    )
+                }
+            }
         },
     ) {
         Row(

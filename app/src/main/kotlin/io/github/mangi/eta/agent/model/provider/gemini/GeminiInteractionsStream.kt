@@ -277,40 +277,23 @@ internal class GeminiInteractionsStream(
                 "thought" -> thoughts += plainText(state.step.getJSONArray("summary"))
             }
         }
-        val result = JSONObject().put("role", "assistant").put("content", texts.joinToString("\n"))
-            .put("finish_reason", reason)
-        if (thoughts.any(String::isNotEmpty)) result.put("reasoning_content", thoughts.joinToString("\n"))
-        if (calls.isNotEmpty()) {
-            result.put("tool_calls", JSONArray().also { target ->
-                calls.forEach { call -> target.put(JSONObject()
-                    .put("id", call.step.getString("id")).put("type", "function")
-                    .put("function", JSONObject().put("name", call.step.getString("name"))
-                        .put("arguments", call.step.getJSONObject("arguments").toString()))) }
-            })
-        }
-        GeminiEphemeralState.attachSteps(result, rawSteps)
-        emitSuggestions(result)
-        assistant = result
-    }
-
-    private fun emitSuggestions(assistant: JSONObject) {
-        val textSteps = steps.values.filter { it.type == "model_output" && plainText(it.step.getJSONArray("content")).isNotBlank() }
-        val budget = SearchSuggestionsBudget()
-        val seen = mutableSetOf<String>()
-        val deferred = JSONArray()
-        fun suggest(afterIndex: Int, html: String) {
-            if (html.isBlank() || !seen.add(html)) return
-            val target = textSteps.firstOrNull { it.index > afterIndex } ?: textSteps.lastOrNull()
-            if (!budget.accept(0, target?.index ?: 0, html)) malformed("GEMINI_SEARCH_SUGGESTIONS_LIMIT")
-            if (target != null) onEvent(ProviderEvent.SearchSuggestions(target.index, html))
-            else deferred.put(html)
-        }
-        for (index in 0 until pendingSuggestions.length()) suggest(-1, pendingSuggestions.getString(index))
-        for (state in steps.values.filter { it.type == "google_search_result" }) {
-            val results = state.step.optJSONArray("result") ?: continue
-            for (index in 0 until results.length()) {
-                val html = results.optJSONObject(index)?.optString("search_suggestions").orEmpty()
-                suggest(state.index, html)
+        val joinedText = texts.joinToString("\n")
+        val joinedThought = thoughts.joinToString("\n").takeIf { thoughts.any(String::isNotEmpty) }.orEmpty()
+        val blocks = buildList {
+            if (joinedThought.isNotBlank()) {
+                add(AgentAssistantBlock.Thinking(thinking = joinedThought))
+            }
+            if (joinedText.isNotEmpty()) {
+                add(AgentAssistantBlock.Text(text = joinedText))
+            }
+            calls.forEach { call ->
+                add(
+                    AgentAssistantBlock.ToolCall(
+                        id = call.step.getString("id"),
+                        name = call.step.getString("name"),
+                        argumentsJson = call.step.getJSONObject("arguments").toString(),
+                    ),
+                )
             }
         }
         GeminiEphemeralState.attachPendingSuggestions(assistant, deferred)

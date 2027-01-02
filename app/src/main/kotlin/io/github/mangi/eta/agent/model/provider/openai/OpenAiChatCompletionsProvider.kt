@@ -1,26 +1,15 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.data.model.OpenAiEndpointMode
-import io.github.mangi.eta.data.model.ProviderSourceTypes
-import io.github.mangi.eta.data.model.ProviderTypes
-import io.github.mangi.eta.data.provider.ProviderSourceRegistry
-import java.util.UUID
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentMessageTransforms
+import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.ChatToolCallHistory
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
-import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.AuthorizedProviderHttp
+import io.github.mangi.eta.agent.model.provider.ProviderHttp
 import io.github.mangi.eta.agent.model.provider.CustomBodyFilter
 import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.OpenAiChatCacheControlFormat
@@ -50,12 +39,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
     override val capabilities: ProviderCapabilities =
         ProviderCapabilities(
             endpoint = EndpointKind.CHAT_COMPLETIONS,
-            streamingText = true,
-            streamingToolCalls = true,
-            imageInput = true,
-            toolResultImages = false,
-            strictTools = false,
-            parallelToolCalls = true
+            toolResultImages = true,
         )
 
     override fun complete(
@@ -83,7 +67,13 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             }
             .build()
 
-        val requestJson = buildRequestJson(config, request.messages, request.effectiveTools, request.purpose).apply {
+        val requestJson = buildRequestJson(
+            config = config,
+            messages = request.messages,
+            tools = request.effectiveTools,
+            purpose = request.purpose,
+            toolResultImages = request.toolResultImages,
+        ).apply {
             if (request.purpose == ProviderRequestPurpose.COMPACTION) {
                 if (optJSONArray("tools")?.length()?.let { it > 0 } == true) {
                     put("tool_choice", "none")
@@ -108,7 +98,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
 
         runController.throwIfCancelled()
         onEvent(ProviderEvent.RequestStarted)
-        return AuthorizedProviderHttp.execute(
+        return ProviderHttp.execute(
             client = AgentHttpClient.modelClient(request.purpose),
             providerId = config.providerId,
             authMode = config.authMode,
@@ -136,16 +126,24 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         messages: JSONArray,
         tools: JSONArray,
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
+        toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject {
         val compat = ProtocolCompat.openAiChat(config)
-        val wireMessages = OpenAiRequestMessages.forChatCompletions(
-            source = messages,
-            compat = compat,
+        val targetOrigin = ProtocolCompat.replayOrigin(EndpointKind.CHAT_COMPLETIONS, config)
+        val normalized = AgentMessageTransforms.prepareForProvider(
+            messages = messages,
+            targetOrigin = targetOrigin,
             supportsImages = config.supportsImageInput,
+            toolResultImages = toolResultImages,
+            chatToolCallIdFormat = compat.toolCallIdFormat,
         )
-        val wireTools = normalizeTools(tools)
+        val wireMessages = OpenAiRequestMessages.forNormalizedChatCompletions(normalized, compat)
+        val wireTools = tools.toOpenAiJsonArray(OpenAiToolSchema::normalize)
         if (compat.cacheControlFormat == OpenAiChatCacheControlFormat.ANTHROPIC) {
-            applyAnthropicCacheControl(wireMessages, wireTools)
+            val skipTrailingCompactionPrompt = purpose == ProviderRequestPurpose.COMPACTION &&
+                (messages.lastOrNull() as? AgentMessage.User)?.origin ==
+                io.github.mangi.eta.agent.model.AgentUserTurnOrigin.COMPACTION_PROMPT
+            applyAnthropicCacheControl(wireMessages, wireTools, skipTrailingCompactionPrompt)
         }
         if (purpose == ProviderRequestPurpose.COMPACTION) {
             return JSONObject().also { request ->
@@ -165,7 +163,7 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 if (compat.supportsStreamUsageOptions) {
                     request.put("stream_options", JSONObject().put("include_usage", true))
                 }
-                applyDefaultMaxTokens(request, config, compat, wireMessages, wireTools)
+                applyDefaultMaxTokens(request, config, compat, normalized, tools)
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 sanitizeTemperature(request, compat)
                 applyFastMode(request, config)
@@ -184,45 +182,29 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 }
                 mergeExtraBody(request, config.extraBodyJson)
                 RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
-                applyDefaultMaxTokens(request, config, compat, wireMessages, wireTools)
+                applyDefaultMaxTokens(request, config, compat, normalized, tools)
                 ProviderReasoning.applyOpenAiCompatibleRequest(request, config)
                 sanitizeTemperature(request, compat)
                 applyFastMode(request, config)
             }
     }
 
-    private fun applyFastMode(request: JSONObject, config: AgentModelClient.ModelConfig) {
-        if (config.fastMode && config.providerType == ProviderTypes.OPENAI_COMPATIBLE) {
-            request.put("service_tier", "fast")
-        }
-    }
-
-    private fun normalizeTools(tools: JSONArray): JSONArray = JSONArray().also { normalized ->
-        for (index in 0 until tools.length()) {
-            val source = tools.optJSONObject(index) ?: continue
-            val copy = JSONObject(source.toString())
-            val function = copy.optJSONObject("function")
-            val parameters = function?.optJSONObject("parameters")
-            if (function != null && parameters != null) {
-                function.put("parameters", OpenAiToolSchema.normalize(parameters))
-            }
-            normalized.put(copy)
-        }
-    }
-
     private fun applyDefaultMaxTokens(
         request: JSONObject,
         config: AgentModelClient.ModelConfig,
         compat: OpenAiChatProtocolCompat,
-        messages: JSONArray,
-        tools: JSONArray,
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition>,
     ) {
         if (request.has("max_tokens") || request.has("max_completion_tokens")) return
-        val estimatedChars = ProtocolCompat.estimateInputBudgetChars(messages) + tools.toString().length
+        val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+            messages = messages,
+            tools = tools,
+        )
         ProtocolCompat.resolveMaxOutputTokens(
             requestedMaxTokens = config.knownMaxOutputTokens,
             contextWindow = config.knownContextWindow,
-            estimatedInputChars = estimatedChars,
+            estimatedInputTokens = estimatedInputTokens,
         )?.let { limit ->
             request.put(compat.maxTokensField.wireKey, limit)
         }
@@ -237,7 +219,11 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         }
     }
 
-    private fun applyAnthropicCacheControl(messages: JSONArray, tools: JSONArray) {
+    private fun applyAnthropicCacheControl(
+        messages: JSONArray,
+        tools: JSONArray,
+        skipTrailingCompactionPrompt: Boolean = false,
+    ) {
         fun ephemeralMarker() = JSONObject().put("type", "ephemeral")
         fun markMessageText(message: JSONObject): Boolean {
             val content = message.opt("content")
@@ -277,7 +263,12 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
         if (tools.length() > 0) {
             tools.optJSONObject(tools.length() - 1)?.put("cache_control", ephemeralMarker())
         }
-        for (i in messages.length() - 1 downTo 0) {
+        val lastSearchIndex = if (skipTrailingCompactionPrompt && messages.length() >= 2) {
+            messages.length() - 2
+        } else {
+            messages.length() - 1
+        }
+        for (i in lastSearchIndex downTo 0) {
             val msg = messages.optJSONObject(i) ?: continue
             val role = msg.optString("role")
             if ((role == "user" || role == "assistant" || role == "tool") && markMessageText(msg)) {

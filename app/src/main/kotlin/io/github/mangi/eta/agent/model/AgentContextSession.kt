@@ -24,7 +24,8 @@ internal class AgentContextSession(
     private val roleplay: Boolean = false,
     private val mainToolsProvider: () -> JSONArray = { JSONArray() },
     private val mainSessionId: String = operationId,
-    private val messageProjector: ((JSONArray) -> JSONArray)? = null,
+    private val toolResultImagesProvider: () -> Map<String, List<AgentModelClient.ModelImage>> = ::emptyMap,
+    private val messageProjector: ((List<AgentMessage>) -> List<AgentMessage>)? = null,
     private val enableCacheReuse: Boolean = false,
     private val compactionSettingsProvider: () -> AgentPluginPolicyAccess.CompactionSettings = {
         AgentPluginPolicyAccess.compaction()
@@ -32,6 +33,9 @@ internal class AgentContextSession(
     private val beforeCompactionCommit: () -> Unit = {},
     private val contextReferences: AgentContextReferenceAccess? = null,
     private val subagentsDigestProvider: (() -> String)? = null,
+    private val onCompacted: () -> Unit = {},
+    private val summaryRetry: io.github.mangi.eta.agent.model.provider.AgentModelRetry =
+        AgentContextSummarizer.defaultRetry(),
 ) {
     private val contextWindow = config.knownContextWindow
     private var inputTokens: Int? = null
@@ -115,17 +119,7 @@ internal class AgentContextSession(
         )
     }
 
-    /**
-     * @param allowFallbackOnForce 强制压缩时也接受确定性检查点。只应给"服务商报超限后的重发"用：
-     * 那一轮压缩的目的就是把上下文压小后重试，摘要模型偶发不可用不该让整轮以超限告终。
-     * 手动压缩仍保持失败即报错的契约。
-     */
-    fun compact(
-        force: Boolean = false,
-        final: Boolean = false,
-        toolsText: String = "",
-        allowFallbackOnForce: Boolean = false,
-    ) {
+    fun compact(force: Boolean = false, final: Boolean = false, retainRecentTail: Boolean = true) {
         val before = inputTokens
         val beforeMessages = messages.length()
         val pendingResponse = SignedToolContext.hasPendingResponse(messages)
@@ -180,8 +174,14 @@ internal class AgentContextSession(
                 runController.throwIfCancelled()
                 if (!final) throw failure
                 committedSnapshot = createSnapshot(messages)
-                onEvent(AgentEvent.ContextCompaction(operationId, "failed", before,
-                    reasonCode = "CONTEXT_CHECKPOINT_FAILED"))
+                onEvent(
+                    AgentEvent.ContextCompaction(
+                        operationId = operationId,
+                        phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                        tokensBefore = before,
+                        reasonCode = "CONTEXT_CHECKPOINT_FAILED",
+                    ),
+                )
             }
             return
         }
@@ -196,15 +196,16 @@ internal class AgentContextSession(
                 roleplay = roleplay,
                 mainTools = mainToolsProvider(),
                 mainSessionId = mainSessionId,
+                mainToolResultImages = toolResultImagesProvider(),
                 messageProjector = messageProjector,
                 enableCacheReuse = enableCacheReuse,
                 compactionSettings = compactionSettings,
                 subagentsDigestProvider = subagentsDigestProvider,
+                summaryRetry = summaryRetry,
             ).compactWithOutcome(
-                messages, systemCount, sensitiveIds(),
-                // 收尾压缩失败要让调用方看见；强制压缩默认同样上抛，只有超限重发那条路显式接受兜底。
-                allowFallback = if (force) allowFallbackOnForce else !final,
-                forced = force,
+                messages,
+                systemCount,
+                retainRecentTail = retainRecentTail,
             )
             val candidate = outcome.messages
             runController.throwIfCancelled()
@@ -229,12 +230,7 @@ internal class AgentContextSession(
                 )
             }
             inputTokens = null
-            AndroidAgentLogger.info(
-                "Context compact done: before_tokens=${before ?: -1}, before_chars=$chars, tools_chars=$toolsChars, " +
-                    "after_chars=${contextChars()}, after_est_tokens=${AgentStaleToolResultProjection.estimateTokens(messages)}, " +
-                    "before_messages=${beforeMessages}, after_messages=${messages.length()}, " +
-                    "summary_in=${outcome.usage?.inputTokens ?: -1}, summary_out=${outcome.usage?.outputTokens ?: -1}",
-            )
+            onCompacted()
             onEvent(
                 AgentEvent.ContextCompaction(
                     operationId = operation,
@@ -246,13 +242,15 @@ internal class AgentContextSession(
             )
         } catch (failure: Exception) {
             runController.throwIfCancelled()
-            val reasonCode = (failure as? AgentModelFailure)?.code ?: "CONTEXT_SUMMARY_FAILED"
-            // 自动压缩失败不该终止整轮：确定性投影仍在兜底，等水位再涨一截再试。
-            if (!force) autoCompactionRetryAtTokens = measuredTokens + AUTO_COMPACTION_RETRY_DELTA_TOKENS
-            AndroidAgentLogger.warn(
-                "Context compact failed: reason=$reasonCode, final=$final, force=$force, " +
-                    "before_tokens=${before ?: -1}, chars=$chars, messages=${messages.length()}, " +
-                    "retry_at=$autoCompactionRetryAtTokens",
+            val modelFailure = failure as? AgentModelFailure
+            onEvent(
+                AgentEvent.ContextCompaction(
+                    operationId = operation,
+                    phase = AgentEvent.ContextCompaction.PHASE_FAILED,
+                    tokensBefore = before,
+                    reasonCode = modelFailure?.code ?: "CONTEXT_SUMMARY_FAILED",
+                    errorDetail = modelFailure?.message.orEmpty(),
+                ),
             )
             onEvent(AgentEvent.ContextCompaction(operation, "failed", before,
                 reasonCode = reasonCode))

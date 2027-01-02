@@ -86,6 +86,7 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
@@ -99,8 +100,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Check
 import top.yukonga.miuix.kmp.icon.glass.Ok
 import top.yukonga.miuix.kmp.material.GlassDefaults
-import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
-import top.yukonga.miuix.kmp.material.GlassMaterials
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.squircle.squircleSurface
@@ -123,6 +122,7 @@ internal fun AgentTopBarChatHeader(
     onModelSelected: (String) -> Unit,
     onOpenCharacter: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: Backdrop? = LocalGlassPageBackdrop.current,
 ) {
     var showPopup by remember { mutableStateOf(false) }
     var showSheet by remember { mutableStateOf(false) }
@@ -145,8 +145,7 @@ internal fun AgentTopBarChatHeader(
     val subtitleColor = ink.copy(alpha = if (isDark) 0.56f else 0.52f)
     val chevronColor = ink.copy(alpha = if (isDark) 0.46f else 0.42f)
     val interactionSource = remember { MutableInteractionSource() }
-    val pageBackdrop = LocalGlassPageBackdrop.current
-    val pickerScope = rememberCoroutineScope()
+    val resolvedBackdrop = backdrop ?: LocalGlassPageBackdrop.current
 
     val triggerModelPicker: () -> Unit = {
         if (canTriggerPicker) {
@@ -284,35 +283,17 @@ internal fun AgentTopBarChatHeader(
             }
 
             else -> {
-                val pillShape = GlassShape(20.dp)
-                val capsuleModifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .glassPress(interactionSource, enabled = enabled)
-                    .glassPanel(
-                        backdrop = pageBackdrop,
-                        shape = pillShape,
-                        style = GlassDefaults.style(isDark),
-                        material = GlassMaterials.puredThinGlass(isDark),
-                        stroke = GlassEdgeStrokes.forTheme(
-                            isDark = isDark,
-                            light = GlassEdgeStrokes.SmallLight,
-                            dark = GlassEdgeStrokes.SmallDark,
-                        ),
-                        shadow = GlassShadows.Float,
-                        shading = false,
-                        fallback = Modifier
-                            .clip(CircleShape)
-                            .background(GlassTopAppBarDefaults.buttonFill()),
-                    )
-                    .padding(start = 13.dp, end = if (enabled) 10.dp else 14.dp, top = 8.dp, bottom = 8.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // 新会话胶囊是自定义可变宽 glassPanel（未经过内部 GlassButtonSurface 注册 anchor.surface），
+                // 必须保持 floating = false 并把完整胶囊放进 anchorContent，让菜单材质与胶囊材质互补交叉淡变，
+                // 避免收起动画末帧从菜单厚玻璃硬切回胶囊薄玻璃产生原地闪烁。
+                Box(
                     modifier = Modifier
                         .glassPopupAnchor(
                             anchor = popupAnchor,
                             cornerRadius = 20.dp,
-                            floating = true,
+                            floating = false,
                         )
+                        .glassPress(interactionSource, enabled = enabled)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,
@@ -320,41 +301,20 @@ internal fun AgentTopBarChatHeader(
                             role = Role.Button,
                             onClick = triggerModelPicker,
                         )
-                        .semantics { contentDescription = switchModelDescription }
-                        .then(capsuleModifier),
+                        .semantics { contentDescription = switchModelDescription },
                 ) {
-                    ModelBrandMark(
-                        modelId = selected?.modelId,
-                        sourceType = selected?.providerSourceType,
-                        size = 15.dp,
+                    NewConversationModelPill(
+                        backdrop = resolvedBackdrop,
+                        selected = selected,
+                        modelName = currentModel,
+                        chevronColor = chevronColor,
+                        showChevron = enabled,
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = currentModel,
-                        style = MiuixTheme.textStyles.body2.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 180.dp),
-                    )
-                    if (enabled) {
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = chevronColor,
-                        )
-                    }
                 }
             }
         }
 
-        val overlayBackdrop = currentGlassOverlayBackdrop() ?: pageBackdrop
+        val overlayBackdrop = currentGlassOverlayBackdrop() ?: resolvedBackdrop
         val select = rememberConfirmedSelection { modelId ->
             showPopup = false
             if (modelId != null) onModelSelected(modelId)
@@ -425,40 +385,13 @@ internal fun AgentTopBarChatHeader(
                             }
                         }
                         else -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .padding(start = 13.dp, end = if (enabled) 10.dp else 14.dp, top = 8.dp, bottom = 8.dp),
-                            ) {
-                                ModelBrandMark(
-                                    modelId = selected?.modelId,
-                                    sourceType = selected?.providerSourceType,
-                                    size = 15.dp,
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = currentModel,
-                                    style = MiuixTheme.textStyles.body2.copy(
-                                        fontSize = 14.sp,
-                                        lineHeight = 18.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 180.dp),
-                                )
-                                if (enabled) {
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = chevronColor,
-                                    )
-                                }
-                            }
+                            NewConversationModelPill(
+                                backdrop = resolvedBackdrop,
+                                selected = selected,
+                                modelName = currentModel,
+                                chevronColor = chevronColor,
+                                showChevron = enabled,
+                            )
                         }
                     }
                 },
@@ -550,6 +483,7 @@ private fun GlassModelPopupItem(
     ) {
         ModelBrandMark(
             modelId = model.modelId,
+            displayName = model.displayName,
             sourceType = model.providerSourceType,
             size = 20.dp,
         )
@@ -590,6 +524,66 @@ private fun GlassModelPopupItem(
 }
 
 @Composable
+private fun NewConversationModelPill(
+    backdrop: Backdrop?,
+    selected: AgentModelOptionUi?,
+    modelName: String,
+    chevronColor: Color,
+    showChevron: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = remember { GlassShape(20.dp) }
+    Row(
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .glassPanel(
+                backdrop = backdrop,
+                shape = pillShape,
+                style = GlassDefaults.Style,
+                material = GlassTopAppBarDefaults.buttonMaterial(),
+                stroke = GlassTopAppBarDefaults.buttonStroke(),
+                shadow = GlassShadows.Float,
+                shading = false,
+                fallback = Modifier
+                    .clip(CircleShape)
+                    .background(GlassTopAppBarDefaults.buttonFill()),
+            )
+            .padding(start = 13.dp, end = if (showChevron) 10.dp else 14.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        ModelBrandMark(
+            modelId = selected?.modelId,
+            displayName = selected?.displayName ?: modelName,
+            sourceType = selected?.providerSourceType,
+            size = 15.dp,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = modelName,
+            style = MiuixTheme.textStyles.body2.copy(
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = MiuixTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 180.dp),
+        )
+        if (showChevron) {
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = chevronColor,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ModelSubtitleRow(
     selected: AgentModelOptionUi?,
     modelName: String,
@@ -603,6 +597,7 @@ private fun ModelSubtitleRow(
     ) {
         ModelBrandMark(
             modelId = selected?.modelId,
+            displayName = selected?.displayName ?: modelName,
             sourceType = selected?.providerSourceType,
             size = 11.dp,
         )
@@ -912,6 +907,7 @@ private fun ModelPickerOptionRow(
     ) {
         ModelBrandMark(
             modelId = modelId,
+            displayName = title,
             sourceType = sourceType,
             size = 20.dp,
         )
@@ -1024,8 +1020,9 @@ internal fun ModelBrandMark(
     modelId: String?,
     sourceType: String?,
     size: Dp,
+    displayName: String? = null,
 ) {
-    val logo = modelOrProviderBrandLogoRes(modelId, sourceType)
+    val logo = modelOrProviderBrandLogoRes(modelId, sourceType, displayName)
     if (logo != null) {
         Image(
             painter = painterResource(logo),

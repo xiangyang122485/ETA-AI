@@ -47,8 +47,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.luminance
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
-import io.github.mangi.eta.agent.model.AgentToolResultView
-import io.github.mangi.eta.agent.model.ToolResultView
+import io.github.mangi.eta.agent.media.ToolImageActivityPayload
+import io.github.mangi.eta.ui.components.browser.BrowserReceiptStrip
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
@@ -161,6 +161,9 @@ internal fun ToolActivityRow(
     }
     val filePayload = remember(message.command) { FileActivityPayload.decode(message.command) }
     val isEncodedFilePayload = remember(message.command) { FileActivityPayload.isEncoded(message.command) }
+    val toolImagePayload = remember(message.command) { ToolImageActivityPayload.decode(message.command) }
+    val isEncodedStructuredPayload = isEncodedFilePayload ||
+        remember(message.command) { ToolImageActivityPayload.isEncoded(message.command) }
     val filePresentation = filePayload?.let { payload ->
         rememberFileActivityRowPresentation(
             payload = payload,
@@ -179,6 +182,8 @@ internal fun ToolActivityRow(
     }
     val title = when {
         filePresentation != null -> filePresentation.title
+        toolImagePayload != null -> toolImagePayload.displaySourceLabel()
+            .ifBlank { message.argumentsSummary.ifBlank { toolDisplayName(message.toolName) } }
         terminalFirstCmd != null -> {
             val baseLabel = toolDisplayName(message.toolName)
             if (message.argumentsSummary.contains("Linux", ignoreCase = true)) {
@@ -208,7 +213,7 @@ internal fun ToolActivityRow(
         filePayload != null -> filePayload.hasExpandableBody ||
             (failed && (!outcome.isNullOrBlank() || resultDetail != null)) ||
             showBrowserShortcut
-        else -> (!message.command.isNullOrBlank() && !isEncodedFilePayload) ||
+        else -> (!message.command.isNullOrBlank() && !isEncodedStructuredPayload) ||
             resultDetail != null ||
             showBrowserShortcut
     }
@@ -458,10 +463,11 @@ private fun ToolActivityDetail(
             .padding(top = 2.dp, bottom = 8.dp, end = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val view = remember(message.command) { AgentToolResultView.decode(message.command) }
-        if (view != null) {
-            ToolResultViewBlock(view = view, context = message.argumentsSummary)
-        } else if (!message.command.isNullOrBlank() && !FileActivityPayload.isEncoded(message.command)) {
+        if (
+            !message.command.isNullOrBlank() &&
+            !FileActivityPayload.isEncoded(message.command) &&
+            !ToolImageActivityPayload.isEncoded(message.command)
+        ) {
             ToolCommandBlock(command = message.command, context = message.argumentsSummary)
         }
         val result = message.resultSummary?.takeIf(String::isNotBlank)
@@ -488,11 +494,17 @@ private fun ToolActivityDetail(
             }
         }
         if (showBrowserShortcut) {
-            browserSnapshot?.takeIf { it.available }?.let { snapshot ->
-                BrowserPagePreview(
-                    snapshot = snapshot,
-                    onTakeOver = onTakeOver,
+            val session = LocalAgentBrowserSession.current
+            val receipts = session?.receipts?.collectAsStateWithLifecycle()?.value.orEmpty()
+            if (receipts.isNotEmpty()) {
+                BrowserReceiptStrip(
+                    receipts = receipts,
+                    onOpenBrowser = onOpenBrowser,
                 )
+            } else {
+                browserSnapshot?.takeIf { it.available }?.let { snapshot ->
+                    BrowserPagePreview(snapshot = snapshot)
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -564,14 +576,10 @@ private fun BrowserPagePreview(
     modifier: Modifier = Modifier,
 ) {
     val browser = LocalAgentBrowserSession.current ?: return
-    var preview by remember(snapshot.url) { mutableStateOf<ImageBitmap?>(null) }
+    val liveFrame by browser.liveFrames.collectAsStateWithLifecycle()
     LaunchedEffect(browser, snapshot.url, snapshot.isLoading) {
-        while (true) {
-            val image = withContext(Dispatchers.IO) {
-                browser.capturePreview()?.let { decodeDataUrlBitmap(it.dataUrl) }
-            }
-            if (image != null) preview = image
-            delay(if (snapshot.isLoading) 1_200L else 4_000L)
+        if (liveFrame == null) {
+            withContext(Dispatchers.IO) { browser.refreshLiveFrame() }
         }
     }
 
@@ -602,13 +610,16 @@ private fun BrowserPagePreview(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val image = preview
+        val image = liveFrame?.bitmap
         if (image != null) {
             Image(
                 bitmap = image,
                 contentDescription = stringResource(R.string.tool_browser_preview),
-                modifier = Modifier.fillMaxWidth(),
-                contentScale = ContentScale.FillWidth,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(148.dp),
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
             )
         } else {
             Box(

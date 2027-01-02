@@ -1,6 +1,8 @@
 package io.github.mangi.eta.hook.system
 
+import io.github.mangi.eta.config.AssistantControlProtocol
 import io.github.mangi.eta.config.PowerAssistantTarget
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.ModuleConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,10 +31,35 @@ class AssistantBindingTest {
         assertEquals(ModuleConfig.GOOGLE_ASSISTANT_COMPONENT, gemini.componentName)
         assertEquals(ModuleConfig.ETA_PACKAGE, eta.packageName)
         assertEquals(ModuleConfig.ETA_VOICE_INTERACTION_COMPONENT, eta.componentName)
-        // 调试包（io.github.mangi.eta.dev）下类仍在 io.github.mangi.eta.*，短名与全名本就不同，
-        // 这里只钉住"扁平化后仍是同一个组件"，不再假设类名能缩成 .agent.voice.*。
-        assertTrue(isSameComponentName(eta.shortComponentName, eta.componentName))
+        assertEquals(
+            flattenToShortComponentName(ModuleConfig.ETA_VOICE_INTERACTION_COMPONENT),
+            eta.shortComponentName,
+        )
         assertEquals(ModuleConfig.GOOGLE_ASSISTANT_COMPONENT, gemini.shortComponentName)
+        assertEquals(
+            "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            flattenToShortComponentName(
+                "io.github.mangi.eta/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
+        assertEquals(
+            "io.github.mangi.eta.debug/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+            flattenToShortComponentName(
+                "io.github.mangi.eta.debug/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
+        assertTrue(
+            isSameComponentName(
+                "io.github.mangi.eta/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService",
+                "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+            ),
+        )
+        assertTrue(
+            isSameComponentName(
+                eta.componentName,
+                eta.shortComponentName,
+            ),
+        )
         assertFalse(
             isSameComponentName(
                 eta.componentName,
@@ -67,7 +94,7 @@ class AssistantBindingTest {
     }
 
     @Test
-    fun `preference changes configure managed targets and restore OEM`() {
+    fun `selection action requires auto config before configuring managed targets or restoring OEM`() {
         assertEquals(
             AssistantSelectionAction.CONFIGURE_MANAGED,
             assistantSelectionAction(true, PowerAssistantTarget.GEMINI),
@@ -77,12 +104,36 @@ class AssistantBindingTest {
             assistantSelectionAction(true, PowerAssistantTarget.ETA),
         )
         assertEquals(
+            AssistantSelectionAction.RESTORE_OEM,
+            assistantSelectionAction(true, PowerAssistantTarget.OEM),
+        )
+        assertEquals(
             AssistantSelectionAction.NONE,
             assistantSelectionAction(false, PowerAssistantTarget.GEMINI),
         )
         assertEquals(
-            AssistantSelectionAction.RESTORE_OEM,
+            AssistantSelectionAction.NONE,
+            assistantSelectionAction(false, PowerAssistantTarget.ETA),
+        )
+        // 关闭自动设置默认助理时，即便目标为系统默认也不得清空用户手动配置的助理（如 Google）。
+        assertEquals(
+            AssistantSelectionAction.NONE,
             assistantSelectionAction(false, PowerAssistantTarget.OEM),
+        )
+    }
+
+    @Test
+    fun `default assistant preferences do not mutate system default assistant`() {
+        val defaultAutoConfig = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.ASSISTANT_AUTO_CONFIG)
+        val defaultTarget = PowerAssistantTarget.resolve(
+            persistedValue = null,
+            legacyPowerKeyTakeover = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.POWER_KEY_TAKEOVER),
+        )
+        assertFalse(defaultAutoConfig)
+        assertEquals(PowerAssistantTarget.OEM, defaultTarget)
+        assertEquals(
+            AssistantSelectionAction.NONE,
+            assistantSelectionAction(defaultAutoConfig, defaultTarget),
         )
     }
 
@@ -105,8 +156,9 @@ class AssistantBindingTest {
 
     @Test
     fun `assistant setting guard rewrites only xiaoai overwrites while auto config is enabled`() {
+        val etaShortComponent = requireNotNull(assistantBindingFor(PowerAssistantTarget.ETA)).shortComponentName
         assertEquals(
-            requireNotNull(assistantBindingFor(PowerAssistantTarget.ETA)).shortComponentName,
+            etaShortComponent,
             rewriteManagedAssistantSettingIfOverwritten(
                 autoConfigEnabled = true,
                 target = PowerAssistantTarget.ETA,
@@ -143,7 +195,87 @@ class AssistantBindingTest {
                 autoConfigEnabled = true,
                 target = PowerAssistantTarget.ETA,
                 key = ModuleConfig.SECURE_VOICE_INTERACTION_SERVICE,
-                value = "io.github.mangi.eta/.agent.voice.EtaVoiceInteractionService",
+                value = etaShortComponent,
+            ),
+        )
+    }
+
+    @Test
+    fun `assistant control protocol validates sender uid, order, version, and target`() {
+        assertEquals(PowerAssistantTarget.ETA, AssistantControlProtocol.parseTarget("eta"))
+        assertEquals(PowerAssistantTarget.GEMINI, AssistantControlProtocol.parseTarget("gemini"))
+        assertEquals(PowerAssistantTarget.OEM, AssistantControlProtocol.parseTarget("oem"))
+        assertNull(AssistantControlProtocol.parseTarget("unknown"))
+        assertNull(AssistantControlProtocol.parseTarget(null))
+
+        assertTrue(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = "wrong.action",
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = false,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION + 1,
+                senderUid = 10444,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10001,
+                appUid = 10444,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = -1,
+                appUid = -1,
+                target = PowerAssistantTarget.GEMINI,
+            ),
+        )
+        assertFalse(
+            AssistantControlProtocol.isRequestValid(
+                action = AssistantControlProtocol.ACTION_SYNC_SELECTION,
+                ordered = true,
+                protocolVersion = AssistantControlProtocol.VERSION,
+                senderUid = 10444,
+                appUid = 10444,
+                target = null,
             ),
         )
     }

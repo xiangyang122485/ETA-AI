@@ -41,8 +41,10 @@ import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.AgentLoop
 import io.github.mangi.eta.agent.model.SignedToolContext
 import io.github.mangi.eta.agent.model.AgentPromptBuilder
-import io.github.mangi.eta.agent.model.AgentStaleToolResultProjection
+import io.github.mangi.eta.agent.model.AgentSessionContextCache
 import io.github.mangi.eta.agent.model.AgentToolBatchRecovery
+import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.AgentToolLoadout
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
@@ -168,37 +170,11 @@ internal object AgentModelClient {
         assistantScreenContext: String = "",
         extraSystemContext: String = "",
         toolFilter: ((JSONArray) -> JSONArray)? = null,
-        /** 模型调用了目录外的工具名时的补充原因（MCP 工具名给出该服务器本轮真实的工具）。 */
-        unknownToolHint: ((String) -> String?)? = null,
-        /**
-         * 冷工具的执行许可：角色限制、定时任务 GUI 限制、全局开关都收在这里。
-         * 目录只反映"发了什么"，真正能不能执行必须再问一遍这个谓词，否则绕过目录就能用受限工具。
-         */
-        coldToolAllowed: (String) -> Boolean = { true },
-        /** 目录外工具的就地启用：返回 true 表示本轮可直接执行（冷工具省一轮）。 */
-        onUnknownTool: (String) -> Boolean = { name ->
-            val activation = toolActivation
-            val family = activation?.let { ToolCatalogSplit.familyOf(name) }
-            if (activation == null || family == null) {
-                false
-            } else if (!coldToolAllowed(name)) {
-                AndroidAgentLogger.info("Cold tool auto-enable refused by policy: tool=$name")
-                false
-            } else if (activation.isDisabled(name)) {
-                // 用户/角色显式禁用过的工具不自动复活；只能用 tools_enable 明确要求。
-                AndroidAgentLogger.info("Cold tool auto-enable refused while disabled: tool=$name")
-                false
-            } else if (!activation.isEnabled(name)) {
-                activation.enable(listOf(name), listOf(family))
-                AndroidAgentLogger.info("Cold tool auto-enabled in-round: tool=$name, family=$family")
-                true
-            } else {
-                false
-            }
-        },
-        promptPreset: AgentPromptPreset? = null,
-        /** 已启用 MCP 服务器在初始化时给出的用法说明；只在系统提示里出现，不影响工具目录。 */
-        mcpInstructions: List<McpServerUsageNote> = emptyList(),
+        maxRounds: Int? = null,
+        repeatToolBreakerEnabled: Boolean = false,
+        subagentsDigestProvider: (() -> String)? = null,
+        sessionCache: AgentSessionContextCache? = null,
+        onForkHistoryProviderReady: ((() -> List<ConversationMessage>) -> Unit)? = null,
         onContextSnapshot: (AgentContextSnapshot) -> Unit = {},
         onTranscript: (List<ConversationMessage>) -> Unit = {},
         /**
@@ -320,27 +296,62 @@ internal object AgentModelClient {
             onToolCatalog(wrapped.tools)
             return wrapped.tools
         }
-        val tools = toolsFor(initialCapabilities)
-        // 目录大小直接落盘：验收时要能对照"新会话这一轮到底发了多少工具"，不能靠猜。
-        val catalogText = tools.toString()
-        val catalogChars = catalogText.length
-        DiagnosticFileLog.append(
-            "Agent tool catalog: tools=${tools.length()} chars=$catalogChars " +
-                "est_tokens=${AgentStaleToolResultProjection.estimateTextTokens(catalogText)}",
+        val hasInstalledSkills = skillContext.installedSkills.isNotEmpty()
+        fun loadoutFor(capabilities: AgentToolCapabilities): AgentToolLoadout =
+            AgentToolLoadout.build(
+                allTools = toolsFor(capabilities),
+                hasInstalledSkills = hasInstalledSkills,
+            )
+        val initialLoadout = loadoutFor(initialCapabilities)
+        val tools = initialLoadout.directTools
+        val initialVisibleToolNames = if (rewriteReply) emptySet() else initialLoadout.directToolNames
+        val initialReachableToolNames = if (rewriteReply) emptySet() else initialLoadout.allToolNames
+        val initialSystemMessages = AgentPromptBuilder.buildSystemMessages(
+            config = config,
+            skillContext = skillContext,
+            memoryContext = memoryContext,
+            rootAvailable = initialCapabilities.rootAvailable,
+            roleplayContext = roleplayContext,
+            executionContext = executionContext,
+            extraSystemContext = extraSystemContext,
+            deviceProfile = deviceProfile,
+            visibleToolNames = initialVisibleToolNames,
+            allReachableToolNames = initialReachableToolNames,
+            deferredSummary = if (rewriteReply) "" else initialLoadout.renderDeferredSummary(),
         )
-        // 首包延迟要能归因到具体构成：哪一段是系统提示、哪一段是历史、哪一段是工具目录。
-        run {
-            val systemChars = (0 until systemCount).sumOf { index ->
-                messages.optJSONObject(index)?.optString("content")?.length ?: 0
+        val decodedHistory = buildList {
+            history.forEach { item ->
+                runCatching { AgentConversationCodec.toAgentMessage(item) }
+                    .getOrNull()
+                    ?.let(::add)
             }
-            val historyChars = (systemCount until messages.length()).sumOf { index ->
-                messages.optJSONObject(index)?.toString()?.length ?: 0
-            }
-            DiagnosticFileLog.append(
-                "Agent prompt prefix: system_chars=$systemChars history_chars=$historyChars " +
-                    "tools_chars=$catalogChars " +
-                    "est_message_tokens=${AgentStaleToolResultProjection.estimateTokens(messages)} " +
-                    "est_tool_tokens=${AgentStaleToolResultProjection.estimateTextTokens(catalogText)}",
+        }
+        val restoredHistory = if (sessionCache != null && !rewriteReply) {
+            val targetOrigin = ProtocolCompat.replayOrigin(provider.capabilities.endpoint, config)
+            sessionCache.restoreHistory(sessionId, decodedHistory, targetOrigin)
+        } else {
+            AgentSessionContextCache.RestoredHistory(decodedHistory, emptyMap())
+        }
+        val messages = buildList {
+            addAll(initialSystemMessages)
+            addAll(restoredHistory.messages)
+            add(AgentMessage.user(prompt, images))
+        }.toMutableList()
+        if (rewriteReply) {
+            messages[messages.lastIndex] = AgentMessage.userText(
+                "请只改写下面这条角色回复，保持已有事实与实际工具结果，以当前角色设定改善表达。" +
+                    "这不是重新执行任务；不得调用任何工具、重读设备、更新记忆或编造缺失证据。只输出替代正文。\n" +
+                    "<reply_to_rewrite>\n$prompt\n</reply_to_rewrite>",
+            )
+        } else if (!compactOnly) {
+            val initialUser = (messages.last() as AgentMessage.User).copy(
+                messageId = initialUserMessageId,
+                isRunStart = true,
+            )
+            sessionCache?.recordUserMessage(sessionId, initialUser)
+            messages[messages.lastIndex] = AssistantScreenContextProjection.attach(
+                initialUser,
+                assistantScreenContext,
             )
         }
         onEvent(
@@ -352,64 +363,53 @@ internal object AgentModelClient {
             )
         )
         // 工具目录与系统提示都是请求前缀，按轮重算会让一次瞬时状态抖动废掉整段缓存。
-        // 特权身份（adb）真正变化时整体重建；其余能力只增不减：短暂不可用的工具仍保留，执行时自行报告错误码。
-        var promptPrivilegedAvailable = initialCapabilities.privilegedAvailable
-        var publishedTools = tools
-        fun catalogInputs(capabilities: AgentToolCapabilities) = AgentToolCatalogInputs(
-            capabilities = capabilities,
-            knowledgeEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_KNOWLEDGE_TOOLS),
-            cloudDriveEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_CLOUD_DRIVE_TOOLS),
-            disabledTools = Prefs.disabledTools(),
-            dynamicToolNames = toolNames(dynamicTools()),
-            enabledCold = toolActivation?.enabled() ?: emptySet(),
-        )
-        var publishedCatalogInputs = catalogInputs(initialCapabilities)
-        fun toolsForRound(): JSONArray {
+        // Root 授权真正变化时整体重建；其余能力只增不减：直达工具只追加，延迟工具仅刷新扩展表而不动顶层 tools 前缀。
+        var promptRootAvailable = initialCapabilities.rootAvailable
+        var publishedLoadout = initialLoadout
+        fun toolsForRound(): List<AgentToolDefinition> {
             val capabilities = capabilitiesProvider()
-            val inputs = catalogInputs(capabilities)
-            val previous = publishedCatalogInputs
-            // 输入逐项没变时目录逐字节相同：直接复用上一轮的对象树，不必每轮重建 13 万字符的目录。
-            if (inputs == previous) return publishedTools
-            publishedCatalogInputs = inputs
-            // 动态工具（界面流程宏）增删都要重建目录：只追加会让删掉的宏继续留在请求前缀里。
-            val dynamicChanged = previous.dynamicToolNames != inputs.dynamicToolNames
-            // 冷工具启用/禁用要整体重建：追加只能加不能删，且重建后热前缀字节仍然一致。
-            val coldChanged = previous.enabledCold != inputs.enabledCold
-            if (
-                capabilities.privilegedAvailable != promptPrivilegedAvailable ||
-                dynamicChanged ||
-                coldChanged
-            ) {
-                if (capabilities.privilegedAvailable != promptPrivilegedAvailable) {
-                    val systemMessages = AgentPromptBuilder.buildSystemMessages(
-                        config, skillContext, memoryContext, capabilities.privilegedAvailable, roleplayContext, executionContext, evolutionLessons,
-                        evolutionSelfRules, evolutionEnabled, promptPreset?.appendInstructions.orEmpty(), mcpInstructions,
-                        knowledgeEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_KNOWLEDGE_TOOLS),
-                        extraSystemContext = extraSystemContext,
-                        toolGatingEnabled = toolActivation != null,
-                    )
-                    for (index in 0 until systemMessages.length()) {
-                        messages.put(index, systemMessages.getJSONObject(index))
-                    }
-                    promptPrivilegedAvailable = capabilities.privilegedAvailable
-                }
-                publishedTools = toolsFor(capabilities)
-                val rebuiltText = publishedTools.toString()
-                DiagnosticFileLog.append(
-                    "Agent tool catalog rebuilt: " +
-                        "tools=${publishedTools.length()} chars=${rebuiltText.length} " +
-                        "est_tokens=${AgentStaleToolResultProjection.estimateTextTokens(rebuiltText)}",
+            if (capabilities.rootAvailable != promptRootAvailable) {
+                publishedLoadout = loadoutFor(capabilities)
+                val visibleNames = if (rewriteReply) emptySet() else publishedLoadout.directToolNames
+                val reachableNames = if (rewriteReply) emptySet() else publishedLoadout.allToolNames
+                val systemMessages = AgentPromptBuilder.buildSystemMessages(
+                    config,
+                    skillContext,
+                    memoryContext,
+                    capabilities.rootAvailable,
+                    roleplayContext,
+                    executionContext,
+                    extraSystemContext,
+                    deviceProfile = deviceProfile,
+                    visibleToolNames = visibleNames,
+                    allReachableToolNames = reachableNames,
+                    deferredSummary = if (rewriteReply) "" else publishedLoadout.renderDeferredSummary(),
                 )
-                return publishedTools
+                for (index in systemMessages.indices) {
+                    if (index < systemCount) messages[index] = systemMessages[index]
+                }
+                promptRootAvailable = capabilities.rootAvailable
+                return publishedLoadout.directTools
             }
-            val published = toolNames(publishedTools)
-            val added = toolsFor(capabilities).let { fresh ->
-                (0 until fresh.length()).map(fresh::getJSONObject).filter { toolName(it) !in published }
+            publishedLoadout = publishedLoadout.mergeAdditive(
+                latestAllTools = toolsFor(capabilities),
+                hasInstalledSkills = hasInstalledSkills,
+            )
+            return publishedLoadout.directTools
+        }
+        fun executeConcreteTool(call: ToolCall): ToolResult {
+            val unavailable = AgentToolRequirements.find(call.name)?.let {
+                val args = runCatching { JSONObject(call.argumentsJson.ifBlank { "{}" }) }.getOrNull() ?: JSONObject()
+                capabilitiesProvider().unavailableCode(call.name, args)
             }
-            if (added.isNotEmpty()) {
-                publishedTools = JSONArray(publishedTools.toString()).also { merged -> added.forEach(merged::put) }
+            return if (unavailable == null) {
+                toolExecutor.execute(call)
+            } else {
+                ToolResult(
+                    JSONObject().put("ok", false).put("code", unavailable)
+                        .put("message", "该工具当前不可用（$unavailable），本次未执行").toString(),
+                )
             }
-            return publishedTools
         }
         val runPluginBindings = io.github.mangi.eta.plugin.EtaKernel.agentToolBindings().associateBy { it.modelName }
         val pluginSkillReads = mutableMapOf<String, io.github.mangi.eta.agent.skill.SkillIndexEntry>()
@@ -520,10 +520,14 @@ internal object AgentModelClient {
             messages = messages,
             tools = tools,
             provider = provider,
-            // 目录在运行内只增不减，可见不再等于可用：执行前用同一规则复核，
-            // 中途失去的能力返回与目录过滤一致的错误码，而不是让底层接口给出含糊的失败。
+            // 目录在运行内只增不减，可见不再等于可用：执行前用同一规则复核；
+            // 扩展网关 `use_tool` 在检索时直接返回延迟目录，在 call 时将目标工具交回同一能力复核与执行管线。
             toolExecutor = AgentModelClient.ToolExecutor { call ->
-                guardedToolExecutor(call)
+                if (call.name == AgentToolLoadout.GATEWAY_TOOL_NAME) {
+                    publishedLoadout.executeGateway(call, ::executeConcreteTool)
+                } else {
+                    executeConcreteTool(call)
+                }
             },
             runController = runController,
             modelMiddleware = modelMiddleware,
@@ -533,44 +537,12 @@ internal object AgentModelClient {
             roleplayContext = roleplayContext,
             initialSupplementIndex = initialSupplementIndex,
             toolsForRound = ::toolsForRound,
-            stepBudget = if (rewriteReply) 0 else stepBudget,
-            finalCheckNudge = finalCheckNudge,
-            unknownToolHint = { name ->
-                AgentToolGateway.directCallHint(name, gatewayState) ?: unknownToolHint?.invoke(name)
-            },
-            onUnknownTool = onUnknownTool,
-            toolResultSpillRoot = toolResultSpillRoot,
-            toolBatchPreflight = toolBatchPreflight,
-            sanitizeRevokedPluginSkillResults = ::discardRevokedPluginSkillReads,
-            pluginToolIsCurrent = { name ->
-                val cached = runPluginBindings[name]
-                val binding = if (cached != null &&
-                    io.github.mangi.eta.agent.model.AgentPluginPolicyAccess.isCurrentAgentToolBinding(cached)
-                ) {
-                    cached
-                } else {
-                    // 用户可能在运行中重新启用了刚崩溃停用的插件；按当前激活代际重新绑定，
-                    // 不要因为旧绑定代际过期就把新一轮可用工具当成已停用。
-                    io.github.mangi.eta.plugin.EtaKernel.agentToolBindings().firstOrNull { it.modelName == name }
-                }
-                binding != null &&
-                    io.github.mangi.eta.agent.model.AgentPluginPolicyAccess.isCurrentAgentToolBinding(binding)
-            },
-            explicitContextReference = explicitContextReference,
-            contextReferenceAccess = contextReferenceAccess,
-            workflowDecision = if (rewriteReply || compactOnly) null else { payload ->
-                (workflowDecision ?: { json, isCancelled ->
-                    io.github.mangi.eta.plugin.EtaKernel.agentWorkflowDecision(
-                        json,
-                        workflowId = workflowId,
-                        isCancelled = isCancelled,
-                    )
-                })(payload) { runController.isCancelled }
-            },
-            initialWorkflowStateJson = initialWorkflowStateJson,
-            onWorkflowStateChanged = onWorkflowStateChanged,
-            refreshSystemMessages = ::refreshSystemMessages,
+            missingToolHint = { name -> publishedLoadout.directCallHint(name) },
+            maxRounds = maxRounds,
+            repeatToolBreakerEnabled = repeatToolBreakerEnabled,
             subagentsDigestProvider = subagentsDigestProvider,
+            initialToolResultImages = restoredHistory.toolResultImages,
+            sessionCache = if (rewriteReply) null else sessionCache,
         )
         onForkHistoryProviderReady?.invoke(loop::completedHistoryForFork)
         val result = try {

@@ -531,7 +531,7 @@ private fun FileActivitySheetHeader(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
                         contentDescription = null,
                         modifier = Modifier.size(13.dp),
                         tint = if (copied) colors.primary else colors.onSurfaceSecondary,

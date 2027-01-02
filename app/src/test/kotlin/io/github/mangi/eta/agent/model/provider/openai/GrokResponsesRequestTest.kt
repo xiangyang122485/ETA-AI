@@ -214,10 +214,13 @@ class GrokResponsesRequestTest {
     fun responsesSchemaNormalizationAppliesUniformlyWithoutMutatingSharedCatalog() {
         val catalog = fullToolCatalog().apply { put(shorthandUnionTool()) }
         val original = catalog.toString()
-        fun request(mode: String) = OpenAiResponsesProvider.buildHttpRequest(ProviderRequest(
-            config().copy(authMode = mode, openAiEndpointMode = OpenAiEndpointMode.RESPONSES),
-            userMessages(), catalog,
-        )).jsonBody().getJSONArray("tools")
+        fun request(mode: String) = OpenAiResponsesProvider.buildHttpRequest(
+            ProviderRequest(
+                config().copy(authMode = mode, openAiEndpointMode = OpenAiEndpointMode.RESPONSES),
+                userMessages(),
+                AgentToolDefinition.fromJsonArray(catalog),
+            ),
+        ).jsonBody().getJSONArray("tools")
         val modes = listOf(ProviderAuthModes.API_KEY, ProviderAuthModes.OPENAI_CHATGPT, ProviderAuthModes.XAI_GROK)
         val projectedByMode = modes.associateWith(::request)
 

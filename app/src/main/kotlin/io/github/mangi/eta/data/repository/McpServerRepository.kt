@@ -14,6 +14,7 @@ import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.db.toDomain
 import io.github.mangi.eta.data.db.toEntity
 import io.github.mangi.eta.data.model.McpAuthorizationType
+import io.github.mangi.eta.data.model.McpOAuthCredential
 import io.github.mangi.eta.data.model.McpServerSetting
 import java.util.UUID
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -44,43 +45,15 @@ internal object McpServerRepository {
 
     suspend fun add(
         server: McpServerSetting,
-        bearerToken: String,
-        environment: Map<String, String> = emptyMap(),
-        headers: Map<String, String> = emptyMap(),
-        oauth: McpOAuthCredential? = null,
-        urlKey: String = "",
+        bearerToken: String = "",
+        oauthCredential: McpOAuthCredential? = null,
     ): McpServerSetting {
-        require(
-            server.authorizationType != McpAuthorizationType.CUSTOM_HEADERS || headers.isNotEmpty()
-        ) { "自定义请求头不能为空" }
-        require(server.authorizationType != McpAuthorizationType.OAUTH2 || oauth != null) {
-            "浏览器授权连接缺少登录凭据"
-        }
-        require(
-            server.authorizationType != McpAuthorizationType.URL_KEY ||
-                (server.urlKeyParam.isNotBlank() && urlKey.isNotBlank())
-        ) { "URL 参数的名称与密钥都要填" }
-        val existing = servers()
-        val duplicate = existing.firstOrNull { other ->
-            other.name.trim().equals(server.name.trim(), ignoreCase = true) &&
-                when {
-                    other.isStdio && server.isStdio -> other.command.trim() == server.command.trim()
-                    !other.isStdio && !server.isStdio -> endpointKey(other.url) == endpointKey(server.url)
-                    else -> false
-                }
-        }
-        require(duplicate == null) {
-            "「${server.name.trim()}」已经添加过了；要改配置请直接编辑列表里的条目，换账号请先改个名字"
-        }
         val added = server.copy(
             id = server.id.ifBlank { UUID.randomUUID().toString() },
             sortOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1,
         ).withSanitizedUrlKey()
         val secretStore = secrets()
-        writeSecret(secretStore, added, bearerToken, oauth)
-        writeHeaders(secretStore, added, headers)
-        writeUrlKey(secretStore, added, urlKey)
-        writeEnvironment(secretStore, added, environment)
+        updateSecret(secretStore, added, bearerToken, oauthCredential)
         try {
             dao().insert(added.toEntity())
         } catch (failure: Throwable) {
@@ -93,71 +66,20 @@ internal object McpServerRepository {
         return added
     }
 
-    /**
-     * `bearerToken`/`environment`/`headers` 传 null 表示这一项保持原值，传具体值表示改写；
-     * 改写凭据或连接方式（传输、命令、运行环境、地址、协议档、鉴权档、请求头名字）都会作废已缓存的工具目录，
-     * 因为服务器要按新配置重新连一次。
-     */
     suspend fun update(
         server: McpServerSetting,
         bearerToken: String? = null,
-        environment: Map<String, String>? = null,
-        headers: Map<String, String>? = null,
-        oauth: McpOAuthCredential? = null,
-        urlKey: String? = null,
+        oauthCredential: McpOAuthCredential? = null,
     ) {
         val previous = requireNotNull(serverById(server.id)) {
             AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
         }
-        require(
-            server.authorizationType != McpAuthorizationType.CUSTOM_HEADERS ||
-                headers != null || previous.authorizationType == McpAuthorizationType.CUSTOM_HEADERS
-        ) { "自定义请求头不能为空" }
-        require(urlKey == null || server.authorizationType == McpAuthorizationType.URL_KEY) {
-            "只有 URL 参数档可以保存 URL 密钥"
-        }
-        require(
-            urlKey == null ||
-                (server.urlKeyParam.isNotBlank() &&
-                    (urlKey.isNotBlank() || previous.authorizationType == McpAuthorizationType.URL_KEY))
-        ) { "URL 参数的名称与密钥都要填" }
-        require(
-            server.authorizationType != McpAuthorizationType.URL_KEY ||
-                previous.authorizationType == McpAuthorizationType.URL_KEY ||
-                urlKey != null
-        ) { "切换到 URL 参数档时必须提供密钥" }
-        // 凭据只有真要改时才去读安全存储；改连接方式会作废缓存目录，但不动凭据本身。
-        val changesSecret = bearerToken != null ||
-            server.authorizationType != McpAuthorizationType.BEARER
-        // 请求头可以是 Bearer/URL 密钥之外叠加的附加项，任何 HTTP 服务器都可能带着；
-        // 只有传了新值或传输方式切换时才动它，免得切工具这类无关更新把附加头清掉。
-        val writesHeaders = headers != null || server.isStdio != previous.isStdio
-        val changesOAuth = oauth != null || server.authorizationType != McpAuthorizationType.OAUTH2
-        val changesUrlKey = urlKey != null ||
-            server.urlKeyParam != previous.urlKeyParam ||
-            previous.authorizationType == McpAuthorizationType.URL_KEY &&
-            server.authorizationType != McpAuthorizationType.URL_KEY
-        val secretStore =
-            if (changesSecret || writesHeaders || changesOAuth || changesUrlKey) secrets() else null
-        val previousToken = if (changesSecret) secretStore?.bearerToken(server.id) else null
-        val previousHeaders = if (writesHeaders) secretStore?.headers(server.id).orEmpty() else emptyMap()
-        val previousOAuth = if (changesOAuth) secretStore?.oauth(server.id) else null
-        val previousUrlKey = if (changesUrlKey) secretStore?.urlKey(server.id) else null
-        val nextUrlKey = if (urlKey != null) urlKey else previousUrlKey.orEmpty()
-        val changesEnvironment = environment != null || !server.isStdio
-        val previousEnvironment = if (changesEnvironment) secrets().environment(server.id) else emptyMap()
-        val changedConnection = server.transport != previous.transport ||
-            server.command != previous.command ||
-            server.processHost != previous.processHost ||
-            server.url != previous.url ||
-            server.protocolMode != previous.protocolMode ||
-            server.authorizationType != previous.authorizationType ||
-            server.customHeaderNames != previous.customHeaderNames ||
-            server.urlKeyParam != previous.urlKeyParam
-        val updated = if (
-            bearerToken != null || environment != null || headers != null || urlKey != null ||
-            oauth != null || changedConnection
-        ) {
+        val authModeChanged = previous.authorizationType != server.authorizationType
+        val changesSecret = bearerToken != null || oauthCredential != null || authModeChanged
+        val secretStore = if (changesSecret) secrets() else null
+        val previousToken = secretStore?.bearerToken(server.id)
+        val previousOAuth = secretStore?.oauthCredential(server.id)
+        val updated = if (changesSecret) {
             server.copy(lastProtocolVersion = null, toolsExpireAt = null)
         } else {
             server
@@ -174,45 +96,15 @@ internal object McpServerRepository {
             null
         }
         if (changesSecret && secretStore != null) {
-            writeSecret(secretStore, updated, bearerToken.orEmpty(), oauth ?: preservedOAuth)
-        }
-        if (changesOAuth && secretStore != null) {
-            if (oauth != null) secretStore.setOAuth(updated.id, oauth.encoded()) else secretStore.clearOAuth(updated.id)
-        }
-        if (writesHeaders && secretStore != null) {
-            writeHeaders(secretStore, updated, headers.orEmpty())
-        }
-        if (changesUrlKey && secretStore != null) {
-            writeUrlKey(secretStore, updated, nextUrlKey)
-        }
-        if (changesEnvironment) {
-            writeEnvironment(secretStore ?: secrets(), updated, environment.orEmpty())
+            updateSecret(secretStore, updated, bearerToken.orEmpty(), oauthCredential)
         }
         try {
             require(dao().update(updated.withSanitizedUrlKey().toEntity()) == 1) {
                 AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
             }
         } catch (failure: Throwable) {
-            runCatching {
-                if (changesSecret && secretStore != null) {
-                    writeSecret(secretStore, previous, previousToken.orEmpty(), null)
-                }
-                if (changesOAuth && secretStore != null) {
-                    if (previousOAuth != null) {
-                        secretStore.setOAuth(previous.id, previousOAuth)
-                    } else {
-                        secretStore.clearOAuth(previous.id)
-                    }
-                }
-                if (writesHeaders && secretStore != null) {
-                    writeHeaders(secretStore, previous, previousHeaders)
-                }
-                if (changesUrlKey && secretStore != null) {
-                    writeUrlKey(secretStore, previous, previousUrlKey.orEmpty())
-                }
-                if (changesEnvironment) {
-                    writeEnvironment(secretStore ?: secrets(), previous, previousEnvironment)
-                }
+            if (changesSecret && secretStore != null) runCatching {
+                restoreSecrets(secretStore, previous.id, previousToken, previousOAuth)
             }
             throw failure
         }
@@ -281,10 +173,7 @@ internal object McpServerRepository {
         }
         val secretStore = secrets()
         val previousToken = secretStore.bearerToken(serverId)
-        val previousHeaders = secretStore.headers(serverId)
-        val previousEnvironment = secretStore.environment(serverId)
-        val previousOAuth = secretStore.oauth(serverId)
-        val previousUrlKey = secretStore.urlKey(serverId)
+        val previousOAuth = secretStore.oauthCredential(serverId)
         secretStore.clear(serverId)
         secretStore.clearEnvironment(serverId)
         try {
@@ -292,127 +181,53 @@ internal object McpServerRepository {
                 AppStrings.get(R.string.repo_err_mcp_server_not_found, "MCP 服务器不存在")
             }
         } catch (failure: Throwable) {
-            runCatching {
-                writeSecret(secretStore, previous, previousToken.orEmpty(), null)
-                previousOAuth?.let { secretStore.setOAuth(serverId, it) }
-                writeHeaders(secretStore, previous, previousHeaders)
-                writeUrlKey(secretStore, previous, previousUrlKey.orEmpty())
-                writeEnvironment(secretStore, previous, previousEnvironment)
-            }
+            runCatching { restoreSecrets(secretStore, previous.id, previousToken, previousOAuth) }
             throw failure
         }
     }
 
     fun bearerToken(serverId: String): String? = secrets().bearerToken(serverId)
 
-    fun headers(serverId: String): Map<String, String> = secrets().headers(serverId)
-
-    fun environment(serverId: String): Map<String, String> = secrets().environment(serverId)
-
-    fun urlKey(serverId: String): String? = secrets().urlKey(serverId)
-
-    fun oauthCredential(serverId: String): McpOAuthCredential? =
-        McpOAuthCredential.decode(secrets().oauth(serverId))
+    fun oauthCredential(serverId: String): McpOAuthCredential? = secrets().oauthCredential(serverId)
 
     fun saveOAuthCredential(serverId: String, credential: McpOAuthCredential) {
-        secrets().setOAuth(serverId, credential.encoded())
+        secrets().setOAuthCredential(serverId, credential)
     }
 
-    /** 一次连接前要的令牌：静态 Bearer 直接给，浏览器授权档先补一次可能过期的刷新。 */
-    fun connectToken(server: McpServerSetting): String? = when (server.authorizationType) {
-        McpAuthorizationType.BEARER -> bearerToken(server.id)
-        McpAuthorizationType.OAUTH2 -> freshOAuthToken(server.id)
-        else -> null
+    fun clearOAuthCredential(serverId: String) {
+        secrets().clearOAuthCredential(serverId)
     }
 
-    /**
-     * 工具调用途中的令牌兜底：过期就同步刷新一次并落盘。
-     *
-     * 刷新失败返回 null，让调用方按原错误收尾——这里不能吞掉 401 的真实原因，
-     * 也不能因为刷新失败把整台服务器标成不可用。
-     */
-    private val oauthRefreshLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
-
-    fun freshOAuthToken(serverId: String, rejectedToken: String? = null): String? =
-        synchronized(oauthRefreshLocks.computeIfAbsent(serverId) { Any() }) {
-        val credential = oauthCredential(serverId) ?: return@synchronized null
-        if (rejectedToken != null && credential.accessToken != rejectedToken) return@synchronized credential.accessToken
-        if (rejectedToken == null && credential.isFresh()) return@synchronized credential.accessToken
-        val refreshed = runCatching {
-            // 微软的刷新端点不接受 MCP 标准里的 resource 参数；按登录服务器分流，避免 invalid_scope。
-            if (credential.tokenEndpoint.startsWith("https://login.microsoftonline.com/")) {
-                MicrosoftGraphAuth.refresh(credential)
-            } else {
-                McpOAuth.refresh(credential, AgentRunController())
-            }
-        }.getOrElse { failure ->
-            AndroidAgentLogger.warn(
-                "MCP OAuth refresh failed: server=$serverId, reason=${failure.safeLogType()}"
-            )
-            return@synchronized null
-        }
-        runCatching { saveOAuthCredential(serverId, refreshed) }
-            .onFailure { AndroidAgentLogger.warn("MCP OAuth credential save failed: server=$serverId") }
-        refreshed.accessToken
-    }
-
-    private fun writeSecret(
+    private fun updateSecret(
         secretStore: McpSecretStore,
         server: McpServerSetting,
         bearerToken: String,
-        oauth: McpOAuthCredential?,
+        oauthCredential: McpOAuthCredential?,
     ) {
         when (server.authorizationType) {
             McpAuthorizationType.BEARER -> {
+                secretStore.clearOAuthCredential(server.id)
                 secretStore.setBearerToken(server.id, bearerToken)
-                secretStore.clearOAuth(server.id)
             }
-            McpAuthorizationType.OAUTH2 -> {
-                secretStore.clearToken(server.id)
-                if (oauth != null) secretStore.setOAuth(server.id, oauth.encoded())
+            McpAuthorizationType.OAUTH -> {
+                secretStore.clearBearerToken(server.id)
+                if (oauthCredential != null) {
+                    secretStore.setOAuthCredential(server.id, oauthCredential)
+                }
             }
-            else -> {
-                secretStore.clearToken(server.id)
-                secretStore.clearOAuth(server.id)
-            }
+            else -> secretStore.clear(server.id)
         }
     }
 
-    private fun writeHeaders(
+    private fun restoreSecrets(
         secretStore: McpSecretStore,
-        server: McpServerSetting,
-        headers: Map<String, String>,
+        serverId: String,
+        previousToken: String?,
+        previousOAuth: McpOAuthCredential?,
     ) {
-        // 请求头与主凭证并存：Bearer、URL 密钥、浏览器授权照样可以叠自定义头。
-        if (!server.isStdio) {
-            secretStore.setHeaders(server.id, headers)
-        } else {
-            secretStore.clearHeaders(server.id)
-        }
-    }
-
-    private fun writeEnvironment(
-        secretStore: McpSecretStore,
-        server: McpServerSetting,
-        environment: Map<String, String>,
-    ) {
-        if (server.isStdio) {
-            secretStore.setEnvironment(server.id, environment)
-        } else {
-            secretStore.clearEnvironment(server.id)
-        }
-    }
-
-    private fun writeUrlKey(
-        secretStore: McpSecretStore,
-        server: McpServerSetting,
-        value: String,
-    ) {
-        if (!server.isStdio && server.authorizationType == McpAuthorizationType.URL_KEY) {
-            secretStore.setUrlKey(server.id, value)
-        } else {
-            secretStore.clearUrlKey(server.id)
-        }
+        secretStore.clear(serverId)
+        if (!previousToken.isNullOrBlank()) secretStore.setBearerToken(serverId, previousToken)
+        if (previousOAuth != null) secretStore.setOAuthCredential(serverId, previousOAuth)
     }
 
     private fun dao() = EtaDatabase.get(context()).mcpServerDao()

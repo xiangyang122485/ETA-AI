@@ -49,24 +49,28 @@ class AgentModelClientLoopTest {
                 .filter { it.optString("role") == "system" }.joinToString { it.toString() }
             toolLists += request.tools.toString()
         }
-        val provider = ScriptedProvider(listOf(
-            { request, _ ->
-                record(request)
-                assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("context", "get_current_context", "{}")))
-            },
-            { request, _ ->
-                record(request)
-                assertFalse(request.tools.hasToolSelector("device_control", "action", "setting"))
-                assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("probe", "terminal", """{"command":"id -u"}""")))
-            },
-            { request, _ ->
-                record(request)
-                assertTrue(request.messages.toString().contains("The highest available execution identity on this device is adb"))
-                assertTrue(request.tools.hasToolSelector("device_control", "action", "setting"))
-                assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("privileged-command", "terminal", """{"command":"id -u","identity":"adb"}""")))
-            },
-            { _, _ -> assistant(content = "已确认 adb", finishReason = "stop") },
-        ))
+        val provider = ScriptedProvider(
+            listOf(
+                { request, _ ->
+                    record(request)
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("context", "get_current_context", "{}")))
+                },
+                { request, _ ->
+                    record(request)
+                    assertFalse(request.tools.any { it.name == "note" })
+                    assertFalse(toolEnum(request.tools, "device_control", "action").contains("setting"))
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("probe", "terminal", """{"action":"check_root"}""")))
+                },
+                { request, _ ->
+                    record(request)
+                    assertTrue(request.messages.toString().contains("Root is granted"))
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("root-command", "terminal", """{"command":"id -u","identity":"root"}""")))
+                },
+                { _, _ -> assistant(content = "已验证 Root", finishReason = "stop") },
+            ),
+        )
         AgentModelClient.complete(
             modelConfig().copy(terminalTools = true, deviceSensitiveActionTools = true), "检查执行身份",
             AgentModelClient.ToolExecutor { call ->
@@ -152,8 +156,35 @@ class AgentModelClientLoopTest {
                     val effectiveHosted = providerType == ProviderTypes.OPENAI_COMPATIBLE &&
                         endpoint == OpenAiEndpointMode.RESPONSES && hosted
                     val config = modelConfig().copy(
-                        providerType = providerType, openAiEndpointMode = endpoint,
-                        hostedWebSearchEnabled = hosted, browserTools = browser,
+                        providerType = providerType,
+                        openAiEndpointMode = endpoint,
+                        hostedWebSearchEnabled = hosted,
+                        browserTools = browser,
+                    )
+                    val provider = ScriptedProvider(
+                        listOf { request, _ ->
+                            val names = request.tools.map { it.name }
+                            val systemText = request.messages.filterIsInstance<AgentMessage.System>()
+                                .joinToString("\n") { it.content }
+                            assertEquals(browser && !effectiveHosted, "web_search" in names)
+                            assertEquals(browser, "fetch_url" in names)
+                            assertFalse("browser_use 应通过扩展网关延迟加载，不占顶层 Schema", "browser_use" in names)
+                            assertEquals(browser, systemText.contains("browser_use"))
+                            assertEquals(effectiveHosted, systemText.contains("provider-hosted `web_search`"))
+                            assertEquals(browser && !effectiveHosted, systemText.contains("local `web_search`"))
+                            if (effectiveHosted) {
+                                val outgoing = ResponsesRequestBuilder.build(config, request.messages, request.tools).getJSONArray("tools")
+                                assertEquals(1, (0 until outgoing.length()).count { outgoing.getJSONObject(it).optString("type") == "web_search" })
+                                assertFalse((0 until outgoing.length()).any { outgoing.getJSONObject(it).optString("name") == "web_search" })
+                            }
+                            assistant(content = "完成", finishReason = "stop")
+                        },
+                    )
+                    AgentModelClient.complete(
+                        config,
+                        "查询公开信息",
+                        AgentModelClient.ToolExecutor { error("不应执行本地请求") },
+                        provider = provider,
                     )
                     val provider = ScriptedProvider(listOf({ request, _ ->
                         val names = (0 until request.tools.length()).map {
@@ -198,26 +229,27 @@ class AgentModelClientLoopTest {
         var privileged = true
         var captures = 0
         val executed = mutableListOf<String>()
-        val provider = ScriptedProvider(listOf(
-            { request, _ ->
-                assertTrue(request.tools.hasToolSelector("device_control", "action", "setting"))
-                assertTrue(request.messages.toString().contains("read system-readable files and databases with the adb identity"))
-                assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("first", "get_current_context", "{}")))
-            },
-            { request, _ ->
-                assertFalse(request.tools.hasToolSelector("device_control", "action", "setting"))
-                assertFalse(request.messages.toString().contains("read system-readable files and databases with the adb identity"))
-                assertTrue(request.messages.toString().contains("No privileged execution identity is available this round"))
-                assistant(finishReason = "tool_calls", toolCalls = listOf(
-                    toolCall("stale", "set_setting", "{}"),
-                ))
-            },
-            { request, _ ->
-                // 通道一掉，这条工具就不在本轮公开的目录里了：先按目录拒绝，不必等到执行前的那一次复核。
-                assertTrue(request.messages.toString().contains("TOOL_NOT_AVAILABLE"))
-                assistant(content = "完成", finishReason = "stop")
-            },
-        ))
+        val provider = ScriptedProvider(
+            listOf(
+                { request, _ ->
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
+                    assertTrue(request.messages.toString().contains("app private files and databases"))
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("first", "get_current_context", "{}")))
+                },
+                { request, _ ->
+                    assertFalse(request.tools.any { it.name == "note" })
+                    assertFalse(toolEnum(request.tools, "device_control", "action").contains("setting"))
+                    assertFalse(request.messages.toString().contains("app private files and databases"))
+                    assertTrue(request.messages.toString().contains("identity=user"))
+                    assistant(finishReason = "tool_calls", toolCalls = listOf(toolCall("stale", "note", """{"action":"create","content":"x"}""")))
+                },
+                { request, _ ->
+                    assertTrue(request.messages.toString().contains("TOOL_NOT_AVAILABLE"))
+                    assistant(content = "完成", finishReason = "stop")
+                },
+            ),
+        )
         AgentModelClient.complete(
             config = modelConfig().copy(terminalTools = true, deviceSensitiveActionTools = true),
             prompt = "开始",
@@ -241,28 +273,31 @@ class AgentModelClientLoopTest {
     fun signedAnthropicToolRoundKeepsTheOriginalToolAndSystemDeclarations() {
         var privileged = true
         var captures = 0
-        val firstAssistant = assistant(
-            finishReason = "tool_calls",
-            toolCalls = listOf(toolCall("signed-call", "get_current_context", "{}")),
-        ).also { response ->
-            AnthropicEphemeralState.attachContentBlocks(response, JSONArray()
-                .put(JSONObject().put("type", "thinking").put("thinking", "")
-                    .put("signature", "signed-prefix"))
-                .put(JSONObject().put("type", "tool_use").put("id", "signed-call")
-                    .put("name", "get_current_context").put("input", JSONObject())))
-        }
-        val provider = ScriptedProvider(listOf(
-            { request, _ ->
-                assertTrue(request.tools.hasToolSelector("device_control", "action", "setting"))
-                assertTrue(request.messages.toString().contains("read system-readable files and databases with the adb identity"))
-                firstAssistant
-            },
-            { request, _ ->
-                assertTrue(request.tools.hasToolSelector("device_control", "action", "setting"))
-                assertTrue(request.messages.toString().contains("read system-readable files and databases with the adb identity"))
-                assistant(content = "完成", finishReason = "stop")
-            },
-        ))
+        val firstAssistant = AgentMessage.Assistant(
+            blocks = listOf(
+                AgentAssistantBlock.Thinking(thinking = "", signature = "signed-prefix"),
+                AgentAssistantBlock.ToolCall(id = "signed-call", name = "get_current_context", argumentsJson = "{}"),
+            ),
+            stopReason = AssistantStopReason.TOOL_USE,
+            rawStopReason = "tool_calls",
+            replayState = ProviderReplayState.AnthropicSignedTurn(),
+        )
+        val provider = ScriptedProvider(
+            listOf(
+                { request, _ ->
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
+                    assertTrue(request.messages.toString().contains("app private files and databases"))
+                    firstAssistant
+                },
+                { request, _ ->
+                    assertTrue(request.tools.any { it.name == "note" })
+                    assertTrue(toolEnum(request.tools, "device_control", "action").contains("setting"))
+                    assertTrue(request.messages.toString().contains("app private files and databases"))
+                    assistant(content = "完成", finishReason = "stop")
+                },
+            ),
+        )
 
         AgentModelClient.complete(
             config = modelConfig().copy(terminalTools = true, deviceSensitiveActionTools = true),
@@ -588,12 +623,13 @@ class AgentModelClientLoopTest {
 
         assertFalse(provider.requests[0].toString().contains(screenshot))
         assertTrue(provider.requests[1].toString().contains(screenshot))
-        assertFalse(provider.requests[2].toString().contains(screenshot))
+        // 同一 Run 内保留工具截图，保护 Prompt Cache 前缀稳定并避免跨轮失忆；但绝不写入持久 transcript。
+        assertTrue(provider.requests[2].toString().contains(screenshot))
         assertFalse(result.transcript.any { it.contentJson.contains(screenshot) })
     }
 
     @Test
-    fun newerToolImageReplacesThePreviousTransientObservation() {
+    fun newerToolImageAppendsWithoutEvictingPreviousObservationInRun() {
         val firstImage = "data:image/png;base64,Zmlyc3Q="
         val secondImage = "data:image/png;base64,c2Vjb25k"
         val provider = ScriptedProvider(
@@ -609,7 +645,7 @@ class AgentModelClientLoopTest {
         )
         var observationIndex = 0
 
-        AgentModelClient.complete(
+        val result = AgentModelClient.complete(
             config = modelConfig(),
             prompt = "连续观察",
             toolExecutor = AgentModelClient.ToolExecutor {
@@ -630,8 +666,9 @@ class AgentModelClientLoopTest {
         )
 
         assertTrue(provider.requests[1].toString().contains(firstImage))
-        assertFalse(provider.requests[2].toString().contains(firstImage))
+        assertTrue(provider.requests[2].toString().contains(firstImage))
         assertTrue(provider.requests[2].toString().contains(secondImage))
+        assertFalse(result.transcript.any { it.contentJson.contains(firstImage) || it.contentJson.contains(secondImage) })
     }
 
     @Test
@@ -669,7 +706,11 @@ class AgentModelClientLoopTest {
 
     @Test
     fun remoteToolSchemasAreNotInterpretedByTheLoop() {
-        val call = toolCall("remote", "mcp_test_write", """{"content":"正文","extra":true}""")
+        val call = toolCall(
+            "remote",
+            AgentToolLoadout.GATEWAY_TOOL_NAME,
+            """{"action":"call","name":"mcp_test_write","arguments":{"content":"正文","extra":true}}""",
+        )
         val provider = ScriptedProvider(
             assistant(finishReason = "tool_calls", toolCalls = listOf(call)),
             assistant(content = "完成", finishReason = "stop"),
@@ -684,7 +725,12 @@ class AgentModelClientLoopTest {
                 AgentModelClient.ToolResult("""{"ok":true}""")
             },
         )
-        assertEquals(listOf(AgentModelClient.ToolCall("remote", "mcp_test_write", """{"content":"正文","extra":true}""")), executed)
+        assertEquals(1, executed.size)
+        assertEquals("remote", executed.single().id)
+        assertEquals("mcp_test_write", executed.single().name)
+        val parsedArgs = JSONObject(executed.single().argumentsJson)
+        assertEquals("正文", parsedArgs.getString("content"))
+        assertTrue(parsedArgs.getBoolean("extra"))
     }
 
     @Test
@@ -983,8 +1029,8 @@ class AgentModelClientLoopTest {
         assertEquals(3, requests.size)
         assertEquals(List(3) { "conversation-retry" }, sessions)
         assertEquals(requests[1], requests[2])
-        assertTrue(requests[2].contains("data:image/png"))
-        assertFalse(messages.toString().contains("data:image/png"))
+        assertTrue(requests[2].toString().contains("data:image/png"))
+        assertTrue(messages.toString().contains("data:image/png"))
         assertFalse(messages.toString().contains("半截"))
         assertEquals("先观察观察成功", result.reasoningContent)
         assertEquals(listOf(1, 2, 3), events.filterIsInstance<AgentEvent.RoundStarted>().map { it.round })
@@ -1315,14 +1361,13 @@ class AgentModelClientLoopTest {
 
         val round2 = provider.requests[1]
         val round3 = provider.requests[2]
-        // Round 2 尾部顺序必须为 [tool, _eta_steering, _eta_observation]，瞬态截图留在最末位。
-        assertEquals("tool", round2.getJSONObjectFromEnd(3).getString("role"))
-        assertTrue(round2.getJSONObjectFromEnd(2).optBoolean("_eta_steering"))
-        assertTrue(round2.getJSONObjectFromEnd(1).optBoolean("_eta_observation"))
-        // Round 3 摘除瞬态截图后，到 _eta_steering 为止的整个前缀与 Round 2 逐条完全一致。
-        val stablePrefixLength = round2.length() - 1
-        assertTrue(round3.length() > stablePrefixLength)
-        for (index in 0 until stablePrefixLength) {
+        // Round 2 尾部顺序为 [ToolResult, User(OBSERVATION), User(STEERING)]，截图与插话均按 append-only 追加。
+        assertTrue(round2.fromEnd(3) is AgentMessage.ToolResult)
+        assertEquals(AgentUserTurnOrigin.OBSERVATION, (round2.fromEnd(2) as AgentMessage.User).origin)
+        assertEquals(AgentUserTurnOrigin.STEERING, (round2.fromEnd(1) as AgentMessage.User).origin)
+        // Round 3 完整保留 Round 2 的整个前缀（包含观察截图与 STEERING），确保跨轮 100% 命中 Prompt Cache。
+        assertTrue(round3.size > round2.size)
+        for (index in round2.indices) {
             assertEquals(
                 "第 $index 条消息前缀应保持逐字节稳定以命中缓存",
                 round2.getJSONObject(index).toString(),
@@ -1332,12 +1377,164 @@ class AgentModelClientLoopTest {
     }
 }
 
-private fun JSONArray.hasToolSelector(toolName: String, property: String, selector: String): Boolean {
-    for (index in 0 until length()) {
-        val function = optJSONObject(index)?.optJSONObject("function") ?: continue
-        if (function.optString("name") != toolName) continue
-        val values = function.optJSONObject("parameters")
-            ?.optJSONObject("properties")
+    @Test
+    fun toolResultImagesStayRetainedAcrossRoundsForPromptCacheAndMultiPageRecall() {
+        val shot1 = AgentModelClient.ModelImage(
+            reference = "data:image/jpeg;base64,AA==",
+            mimeType = "image/jpeg",
+            bytes = 2,
+            width = 576,
+            height = 1_280,
+            source = "screen",
+        )
+        val shot2 = AgentModelClient.ModelImage(
+            reference = "data:image/jpeg;base64,BB==",
+            mimeType = "image/jpeg",
+            bytes = 2,
+            width = 576,
+            height = 1_280,
+            source = "screen",
+        )
+        val seenToolImages = mutableListOf<Map<String, List<AgentModelClient.ModelImage>>>()
+        var round = 0
+        val provider = object : AgentProviderClient {
+            override val id: String = "retained-tool-images"
+            override val capabilities: ProviderCapabilities = ProviderCapabilities(
+                endpoint = EndpointKind.GEMINI_GENERATE_CONTENT,
+                toolResultImages = true,
+            )
+
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                seenToolImages += request.toolResultImages
+                round += 1
+                return when (round) {
+                    1 -> ProviderResponse(
+                        assistant(
+                            finishReason = "tool_calls",
+                            toolCalls = listOf(toolCall("obs_1", "observe_screen", """{"include_screenshot":true}""")),
+                        ),
+                    )
+                    2 -> ProviderResponse(
+                        assistant(
+                            finishReason = "tool_calls",
+                            toolCalls = listOf(toolCall("obs_2", "observe_screen", """{"include_screenshot":true}""")),
+                        ),
+                    )
+                    else -> ProviderResponse(assistant(content = "对比完成", finishReason = "stop"))
+                }
+            }
+        }
+
+        val result = AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "对比两页截图",
+            toolExecutor = AgentModelClient.ToolExecutor { call ->
+                when (call.id) {
+                    "obs_1" -> AgentModelClient.ToolResult("""{"ok":true,"observation_id":"o1"}""", images = listOf(shot1))
+                    "obs_2" -> AgentModelClient.ToolResult("""{"ok":true,"observation_id":"o2"}""", images = listOf(shot2))
+                    else -> AgentModelClient.ToolResult("""{"ok":true}""")
+                }
+            },
+            provider = provider,
+        )
+
+        assertEquals("对比完成", result.content)
+        assertEquals(3, seenToolImages.size)
+        assertTrue(seenToolImages[0].isEmpty())
+        assertEquals(mapOf("obs_1" to listOf(shot1)), seenToolImages[1])
+        assertEquals(mapOf("obs_1" to listOf(shot1), "obs_2" to listOf(shot2)), seenToolImages[2])
+    }
+
+    @Test
+    fun toolCompletionEmitsUpdatedUsageAndToolOnlySteeringPreservesAccumulatedMetrics() {
+        val controller = AgentRunController()
+        val events = mutableListOf<AgentEvent>()
+        var round = 0
+        val provider = object : AgentProviderClient {
+            override val id: String = "usage-scripted"
+            override val capabilities: ProviderCapabilities = ProviderCapabilities(
+                endpoint = EndpointKind.CHAT_COMPLETIONS,
+                toolResultImages = false,
+            )
+
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                round += 1
+                return if (round == 1) {
+                    onEvent(
+                        ProviderEvent.Usage(
+                            usage = io.github.mangi.eta.agent.runtime.AgentTokenUsage(
+                                contextTokens = 2_000,
+                                inputTokens = 1_800,
+                                outputTokens = 200,
+                            ),
+                            contextInputTokens = 1_800,
+                        ),
+                    )
+                    ProviderResponse(
+                        assistant(
+                            finishReason = "tool_calls",
+                            toolCalls = listOf(toolCall("call_1", "observe_screen", """{"include_screenshot":false}""")),
+                        ),
+                    )
+                } else {
+                    onEvent(
+                        ProviderEvent.Usage(
+                            usage = io.github.mangi.eta.agent.runtime.AgentTokenUsage(
+                                contextTokens = 3_000,
+                                inputTokens = 2_700,
+                                outputTokens = 300,
+                            ),
+                            contextInputTokens = 2_700,
+                        ),
+                    )
+                    ProviderResponse(assistant(content = "已完成", finishReason = "stop"))
+                }
+            }
+        }
+
+        AgentModelClient.complete(
+            config = modelConfig(),
+            prompt = "先查屏幕",
+            toolExecutor = AgentModelClient.ToolExecutor {
+                Thread.sleep(5L)
+                controller.steer("继续收尾")
+                AgentModelClient.ToolResult(content = """{"ok":true}""")
+            },
+            provider = provider,
+            runController = controller,
+            onEvent = { events += it },
+        )
+
+        val round1Usages = events.filterIsInstance<AgentEvent.UsageReceived>().filter { it.round == 1 }
+        // 第 1 步先在模型返回后发一次，工具结束后再补发一次带 toolMs 的 UsageReceived。
+        assertEquals(2, round1Usages.size)
+        assertTrue((round1Usages.last().usage.toolMs ?: 0L) > 0L)
+
+        // 第 1 步无正文气泡，Steering 不应清零累计；第 2 步累计 2 步、输入 4500、输出 500。
+        val finalUsage = events.filterIsInstance<AgentEvent.UsageReceived>().last().usage
+        assertEquals(2, finalUsage.stepCount)
+        assertEquals(4_500, finalUsage.inputTokens)
+        assertEquals(500, finalUsage.outputTokens)
+        assertEquals(3_000, finalUsage.contextTokens)
+        assertTrue((finalUsage.toolMs ?: 0L) > 0L)
+    }
+
+    private fun toolEnum(
+        tools: List<AgentToolDefinition>,
+        toolName: String,
+        property: String,
+    ): Set<String> {
+        val tool = tools.firstOrNull { it.name == toolName } ?: return emptySet()
+        val array = tool.parametersObject()
+            .optJSONObject("properties")
             ?.optJSONObject(property)
             ?.optJSONArray("enum")
             ?: return false

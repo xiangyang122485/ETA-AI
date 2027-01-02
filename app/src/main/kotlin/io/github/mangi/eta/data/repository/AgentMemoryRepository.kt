@@ -452,15 +452,9 @@ internal object AgentMemoryRepository {
         return store.replaceAll(content)
     }
 
-    /**
-     * 界面保存走这一条：只有磁盘内容仍是用户看到的那一版才写。
-     *
-     * `replaceAll` 无条件覆盖，用户在记忆页编辑期间 Agent 的 `memory_write` 会被这一次保存
-     * 悄悄抹掉，界面上照旧显示"记忆已保存"。冲突返回磁盘现状，由界面决定是否再写。
-     */
-    fun replaceAllIfRevision(content: String, revision: String): AgentMemoryWriteResult {
+    fun replaceAllIfRevision(content: String, expectedRevision: String): AgentMemoryWriteResult {
         ensureInitialized()
-        return store.replaceAllIfRevision(content, revision)
+        return store.replaceAllIfRevision(content, expectedRevision)
     }
 
     fun enabledFlow(): Flow<Boolean> = SettingsDataStore.memoryEnabledFlow()

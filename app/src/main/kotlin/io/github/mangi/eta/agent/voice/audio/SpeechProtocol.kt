@@ -76,11 +76,16 @@ internal fun validateSpeechSettings(
                 speechBaseUrl(settings.qwenTts.endpoint())
             }
             TtsProvider.DOUBAO -> {
+                val isV3 = SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)
                 required(secrets.doubaoTts, R.string.voice_i18n_field_doubao_tts_credentials, "豆包播报凭据")
-                required(resolved.modelId, R.string.voice_i18n_field_doubao_resource_id, "资源 ID")
-                required(settings.doubaoVoice, R.string.voice_i18n_field_voice, "音色")
-                speechBaseUrl(settings.doubaoTts.baseUrl)
-                if (settings.doubaoTts.legacyAuth) {
+                if (isV3) {
+                    required(resolved.modelId, R.string.voice_i18n_field_tts_model, "语音模型")
+                } else {
+                    required(resolved.modelId, R.string.voice_i18n_field_doubao_resource_id, "资源 ID")
+                }
+                required(SpeechModelCatalog.voiceFor(settings, TtsProvider.DOUBAO), R.string.voice_i18n_field_voice, "音色")
+                speechBaseUrl(settings.doubaoTts.resolvedTtsBaseUrl(isV3))
+                if (!isV3 && settings.doubaoTts.legacyAuth) {
                     required(settings.doubaoTts.appId, R.string.voice_i18n_field_doubao_app_id, "豆包 App ID")
                 }
             }
@@ -201,30 +206,30 @@ internal fun validateSpeechSettings(
             if (settings.doubaoAsr.legacyAuth) {
                 required(settings.doubaoAsr.appId, R.string.voice_i18n_field_doubao_app_id, "豆包 App ID")
             }
-        }
-        AsrProvider.QWEN_REALTIME,
-        AsrProvider.QWEN_FLASH,
-        AsrProvider.QWEN_FILE,
-        -> {
-            required(secrets.qwenAsr, R.string.voice_i18n_field_qwen_asr_api_key, "千问识别 API Key")
-            required(resolved.modelId, R.string.voice_i18n_field_asr_model, "识别模型")
-            speechBaseUrl(settings.qwenAsr.endpoint())
-            if (settings.asr == AsrProvider.QWEN_FILE) {
-                required(settings.oss.bucket, R.string.voice_i18n_field_oss_bucket, "OSS Bucket")
-                required(settings.oss.region, R.string.voice_i18n_field_oss_region, "OSS 地域")
-                required(secrets.ossAccessKeyId, R.string.voice_i18n_field_oss_access_key_id, "OSS AccessKey ID")
-                required(
-                    secrets.ossAccessKeySecret,
-                    R.string.voice_i18n_field_oss_access_key_secret,
-                    "OSS AccessKey Secret",
-                )
-                speechOssEndpointUrl(settings.oss.endpoint)
-                if (!Regex("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]").matches(settings.oss.bucket) ||
-                    settings.oss.prefix.split('/').any { it == ".." || it == "." }
-                ) throw SpeechFailure(
-                    SpeechErrorCode.CONFIGURATION,
-                    AppStrings.get(R.string.voice_i18n_config_oss_bucket_prefix_invalid, "请检查 OSS Bucket 和目录前缀"),
-                )
+            AsrProvider.QWEN_REALTIME,
+            AsrProvider.QWEN_FLASH,
+            AsrProvider.QWEN_FILE,
+            -> {
+                required(secrets.qwenAsr, R.string.voice_i18n_field_qwen_asr_api_key, "千问识别 API Key")
+                required(resolved.modelId, R.string.voice_i18n_field_asr_model, "识别模型")
+                speechBaseUrl(settings.qwenAsr.endpoint())
+                if (settings.asr == AsrProvider.QWEN_FILE) {
+                    required(settings.oss.bucket, R.string.voice_i18n_field_oss_bucket, "OSS Bucket")
+                    required(settings.oss.region, R.string.voice_i18n_field_oss_region, "OSS 地域")
+                    required(secrets.ossAccessKeyId, R.string.voice_i18n_field_oss_access_key_id, "OSS AccessKey ID")
+                    required(
+                        secrets.ossAccessKeySecret,
+                        R.string.voice_i18n_field_oss_access_key_secret,
+                        "OSS AccessKey Secret",
+                    )
+                    speechOssEndpointUrl(settings.oss.endpoint)
+                    if (!Regex("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]").matches(settings.oss.bucket) ||
+                        settings.oss.prefix.split('/').any { it == ".." || it == "." }
+                    ) throw SpeechFailure(
+                        SpeechErrorCode.CONFIGURATION,
+                        AppStrings.get(R.string.voice_i18n_config_oss_bucket_prefix_invalid, "请检查 OSS Bucket 和目录前缀"),
+                    )
+                }
             }
         }
     }
@@ -278,7 +283,10 @@ internal fun speechBaseUrl(value: String): String {
         url.query != null || url.fragment != null
     ) throw SpeechFailure(
         SpeechErrorCode.CONFIGURATION,
-        AppStrings.get(R.string.voice_i18n_config_base_url_invalid, "服务地址须为不含认证信息和查询参数的 HTTPS 地址（本机或局域网可使用 HTTP）"),
+        AppStrings.get(
+            R.string.voice_i18n_config_base_url_invalid,
+            "服务地址须为不含认证信息和查询参数的 HTTPS 地址（本机或局域网可使用 HTTP）",
+        ),
     )
     return url.toString().trimEnd('/')
 }
@@ -419,3 +427,5 @@ private fun isLocalOrPrivateIpv6(bytes: ByteArray): Boolean {
     }
     return false
 }
+
+private const val MAX_STYLE_LENGTH = 500

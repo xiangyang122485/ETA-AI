@@ -54,11 +54,20 @@ internal object ResponsesRequestBuilder {
         ProviderReasoning.applyResponsesRequest(request, config)
         SubscriptionResponsesRequest.configure(request, config)
         if (compat.supportsMaxOutputTokens && !request.has("max_output_tokens")) {
-            val estimatedChars = instructions.length + ProtocolCompat.estimateInputBudgetChars(input) + responseTools.toString().length
+            val fallbackInstructions = if (normalized.any { it is AgentMessage.System && it.content.isNotBlank() }) {
+                ""
+            } else {
+                instructions
+            }
+            val estimatedInputTokens = ProtocolCompat.estimateInputTokens(
+                messages = normalized,
+                tools = tools,
+                extraText = fallbackInstructions,
+            )
             ProtocolCompat.resolveMaxOutputTokens(
                 requestedMaxTokens = config.knownMaxOutputTokens,
                 contextWindow = config.knownContextWindow,
-                estimatedInputChars = estimatedChars,
+                estimatedInputTokens = estimatedInputTokens,
                 minFloor = ProtocolCompat.OPENAI_RESPONSES_MIN_OUTPUT_TOKENS,
             )?.let { limit ->
                 request.put("max_output_tokens", limit)
@@ -246,6 +255,25 @@ internal object ResponsesRequestBuilder {
             }
             if (hostedWebSearchEnabled) result.put(JSONObject().put("type", "web_search"))
         }
+    }
+
+    private fun buildTools(
+        tools: List<AgentToolDefinition>,
+        hostedWebSearchEnabled: Boolean,
+    ): JSONArray = JSONArray().also { result ->
+        for (tool in tools) {
+            if (hostedWebSearchEnabled && tool.name == "web_search") continue
+            result.put(
+                JSONObject()
+                    .put("type", "function")
+                    .put("name", tool.name)
+                    .put("description", tool.description)
+                    .put("parameters", OpenAiToolSchema.normalize(tool.parametersObject()))
+                    .put("strict", false),
+            )
+        }
+        if (hostedWebSearchEnabled) result.put(JSONObject().put("type", "web_search"))
+    }
 
     private fun mergeExtraBody(request: JSONObject, extraBodyJson: String) {
         if (extraBodyJson.isBlank()) return

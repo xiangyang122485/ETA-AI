@@ -13,9 +13,7 @@ internal object AgentSkillToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "skills_list",
-                    description = "List installed skills with their id, name, description, and capabilities. Use when the user asks what skills are available or whether a certain type of skill is installed. " +
-                        "When a skill declares requires_apps, missing_apps lists the declared apps not installed on this device and unavailable_reason explains it; such a skill cannot be read until those apps are installed. " +
-                        "Results are one page at a time: when has_more=true, call again with offset=next_offset and the same query instead of reporting the list as complete.",
+                    description = "List installed skills with their IDs, names, descriptions, and capabilities.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -25,34 +23,21 @@ internal object AgentSkillToolCatalog {
                                     "query",
                                     JSONObject()
                                         .put("type", "string")
-                                        .put("description", "Optional keyword to filter by skill id, name, or description.")
+                                        .put("description", "Optional keyword filter across ID, name, and description."),
                                 )
                                 .put(
                                     "limit",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("minimum", 1)
-                                        .put("maximum", 200)
-                                        .put("description", "Max results to return, 1-200, default 50.")
-                                )
-                                .put(
-                                    "offset",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", 0)
-                                        .put("maximum", 10000)
-                                        .put("description", "Number of matches to skip, default 0. When has_more=true, pass next_offset from the previous page.")
-                                )
-                        )
-                )
+                                        .put("description", "Max skills to return (1-200, default 50)."),
+                                ),
+                        ),
+                ),
             )
             .put(
                 AgentToolSchema.function(
                     name = "skills_read",
-                    description = "Read the SKILL.md body of an installed skill by id, name, or path, one page at a time. " +
-                        "If the user message already references a skill id, call skills_read directly with it and do not call skills_list first. " +
-                        "bodyTruncated=true means the rest is still there: call again with offset=bodyNextOffset. " +
-                        "Never report the body as shorter than bodyTotalChars says.",
+                    description = "Read the full SKILL.md body of an installed skill by ID, name, or path when the task matches that skill.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -62,22 +47,14 @@ internal object AgentSkillToolCatalog {
                                     "skillId",
                                     JSONObject()
                                         .put("type", "string")
-                                        .put("description", "The skill's id, name, or SKILL.md path. Pass an id from the user message directly without listing first.")
+                                        .put("description", "Skill ID, name, or SKILL.md path (call skills_list first if unsure)."),
                                 )
                                 .put(
                                     "maxChars",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "Max characters of body to return, 512-64000, default 16000.")
-                                )
-                                .put(
-                                    "offset",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", 0)
-                                        .put("description", "Character offset to start reading from, default 0. " +
-                                            "For continuation use bodyNextOffset from the previous page; a page may start mid-line and says so via startsMidline.")
-                                )
+                                        .put("description", "Max characters to return (512-64000, default 16000)."),
+                                ),
                         )
                         .put("required", JSONArray().put("skillId"))
                 )
@@ -85,11 +62,7 @@ internal object AgentSkillToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "skills_read_resource",
-                    description = "Read a UTF-8 text resource inside an enabled Skill, such as references/guide.md, one page at a time. " +
-                        "The path must be relative to that Skill root; this tool never executes scripts or reads outside the Skill. " +
-                        "truncated=true means more is available: call again with offset=nextOffset. totalChars is the real file length, " +
-                        "so never describe the file as ending where a page stopped. The resource is re-read from disk each call: " +
-                        "if totalChars changes between two pages, those two pages are not one document.",
+                    description = "Read a bounded UTF-8 text resource inside an enabled skill directory (e.g. references/guide.md) without executing scripts or escaping the skill root.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -100,14 +73,14 @@ internal object AgentSkillToolCatalog {
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", 500)
-                                        .put("description", "Installed Skill id, name, or SKILL.md path."),
+                                        .put("description", "Installed skill ID, name, or SKILL.md path."),
                                 )
                                 .put(
                                     "relativePath",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", 1_000)
-                                        .put("description", "Safe path relative to the Skill root, for example references/guide.md."),
+                                        .put("description", "Safe path relative to the skill root, e.g. references/guide.md."),
                                 )
                                 .put(
                                     "maxChars",
@@ -115,15 +88,7 @@ internal object AgentSkillToolCatalog {
                                         .put("type", "integer")
                                         .put("minimum", 512)
                                         .put("maximum", 64_000)
-                                        .put("description", "Maximum characters returned, default 16000."),
-                                )
-                                .put(
-                                    "offset",
-                                    JSONObject()
-                                        .put("type", "integer")
-                                        .put("minimum", 0)
-                                        .put("description", "Character offset to start reading from, default 0. " +
-                                            "For continuation use nextOffset from the previous page; an offset past the end returns an empty page, not an error."),
+                                        .put("description", "Max characters to return (default 16000)."),
                                 ),
                         )
                         .put(
@@ -141,7 +106,7 @@ internal object AgentSkillToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "skills_list_curated",
-                    description = "List installable Skills from the public openai/skills curated catalog. This is read-only. Use the returned commitSha as ref for a subsequent installation so the inspected content cannot change.",
+                    description = "Read-only list of installable skills in the public curated catalog (openai/skills). Pass the returned commitSha as ref when installing.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put("properties", JSONObject()),
@@ -150,7 +115,7 @@ internal object AgentSkillToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "skills_inspect_github",
-                    description = "Inspect a public GitHub repository and list every directory containing SKILL.md. This never installs anything. Use the returned commitSha as ref for installation; if multiple candidates match, ask the user to choose exact paths.",
+                    description = "Read-only inspect a public GitHub repo and list directories containing SKILL.md without installing. Pin installs with the returned commitSha; ask the user if multiple candidates exist.",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -161,21 +126,21 @@ internal object AgentSkillToolCatalog {
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", 500)
-                                        .put("description", "Public owner/repository or https://github.com/... repository/tree/blob URL."),
+                                        .put("description", "Public owner/repo or https://github.com/... URL."),
                                 )
                                 .put(
                                     "ref",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", 200)
-                                        .put("description", "Optional branch, tag, or commit. Omit to use the repository default branch."),
+                                        .put("description", "Optional branch, tag, or commit hash (defaults to default branch)."),
                                 )
                                 .put(
                                     "path",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("maxLength", 1_000)
-                                        .put("description", "Optional repository-relative directory used to narrow discovery."),
+                                        .put("description", "Optional relative directory inside the repo to narrow the search."),
                                 ),
                         )
                         .put("required", JSONArray().put("repository")),
@@ -187,7 +152,7 @@ internal object AgentSkillToolCatalog {
         tools.put(
             AgentToolSchema.function(
                 name = "skills_install_from_github",
-                description = "Install selected Skill directories from a public GitHub repository. Paths must come from skills_inspect_github. If one replaceable user Skill conflicts, retry that exact repository, commitSha, path, and id with replaceExisting=true; built-in Skills can never be overwritten. Installation does not run bundled scripts, and installed Skills become available next turn.",
+                description = "Install selected skill directories from a public GitHub repo (paths must come from skills_inspect_github). On a single replaceable user-skill SKILL_CONFLICT, retry with replaceExisting=true using the exact repository, commitSha, path, and id; built-in skills cannot be overwritten. Does not execute scripts; new skills take effect on the next turn.",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put(
@@ -198,20 +163,20 @@ internal object AgentSkillToolCatalog {
                                 JSONObject()
                                     .put("type", "string")
                                     .put("maxLength", 500)
-                                    .put("description", "Public owner/repository or https://github.com/... repository/tree/blob URL."),
+                                    .put("description", "Public owner/repo or https://github.com/... URL."),
                             )
                             .put(
                                 "ref",
                                 JSONObject()
                                     .put("type", "string")
                                     .put("maxLength", 200)
-                                    .put("description", "Optional branch, tag, or commit. Omit to use the repository default branch."),
+                                    .put("description", "Optional branch, tag, or commit hash (prefer commitSha from inspect)."),
                             )
                             .put(
                                 "paths",
                                 JSONObject()
                                     .put("type", "array")
-                                    .put("description", "One or more exact repository-relative Skill root paths returned by inspection.")
+                                    .put("description", "Exact relative skill directory paths returned by inspect.")
                                     .put(
                                         "items",
                                         JSONObject()
@@ -226,14 +191,14 @@ internal object AgentSkillToolCatalog {
                                 "replaceExisting",
                                 JSONObject()
                                     .put("type", "boolean")
-                                    .put("description", "Set true only when precisely replaying one replaceable SKILL_CONFLICT. paths must contain one item and ref must use the conflict's commitSha."),
+                                    .put("description", "Set true only when replaying a single replaceable SKILL_CONFLICT (one path and the returned commitSha)."),
                             )
                             .put(
                                 "expectedReplacementId",
                                 JSONObject()
                                     .put("type", "string")
                                     .put("maxLength", 500)
-                                    .put("description", "Required when replaceExisting is true. Copy the exact id from the single prior SKILL_CONFLICT result; never infer it."),
+                                    .put("description", "Required when replaceExisting=true: copy the exact id from SKILL_CONFLICT; never guess."),
                             ),
                     )
                     .put("required", JSONArray().put("repository").put("paths")),

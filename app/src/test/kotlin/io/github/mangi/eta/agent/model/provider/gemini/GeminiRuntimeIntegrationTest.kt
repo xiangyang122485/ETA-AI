@@ -1,6 +1,18 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
-import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
+import io.github.mangi.eta.agent.model.AgentContextCompactor
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentToolLoadout
+import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.SignedToolContext
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentModelFailure
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.AssistantStopReason
+import io.github.mangi.eta.agent.model.provider.ProviderEvent
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -118,22 +130,23 @@ class GeminiRuntimeIntegrationTest {
     @Test
     fun searchReplacesLocalToolOnlyForSupportedModelAndPresentation() {
         for (model in listOf("gemini-3.8-flash", "gemini-unknown")) {
-            for (presentation in listOf(false, true)) {
-                val configured = config.copy(model = model, hostedWebSearchEnabled = true,
-                    supportsSearchSuggestions = presentation)
-                val expected = model == "gemini-3.8-flash" && presentation
-                AgentModelClient.complete(configured, "查询", AgentModelClient.ToolExecutor { error("不应执行") },
-                    provider = provider { request, _ ->
-                        val names = (0 until request.tools.length()).map {
-                            request.tools.getJSONObject(it).getJSONObject("function").getString("name")
-                        }
-                        assertEquals(!expected, "web_search" in names)
-                        assertTrue("fetch_url" in names)
-                        assertTrue("browser_use" in names)
-                        assertEquals(expected, request.messages.toString().contains("Web search uses the current provider's hosted google_search"))
-                        JSONObject().put("content", "完成").put("finish_reason", "stop")
-                    })
-            }
+            val configured = config.copy(model = model, hostedWebSearchEnabled = true)
+            val expected = model == "gemini-3.8-flash"
+            AgentModelClient.complete(
+                configured,
+                "查询",
+                AgentModelClient.ToolExecutor { error("不应执行") },
+                provider = provider { request, _ ->
+                    val names = request.tools.map { it.name }
+                    assertEquals(!expected, "web_search" in names)
+                    assertTrue("fetch_url" in names)
+                    assertFalse("browser_use" in names)
+                    assertTrue(AgentToolLoadout.GATEWAY_TOOL_NAME in names)
+                    assertTrue(request.messages.toString().contains("browser_use"))
+                    assertEquals(expected, request.messages.toString().contains("provider-hosted `google_search`"))
+                    AgentMessage.assistant(content = "完成", rawStopReason = "stop")
+                },
+            )
         }
     }
 
