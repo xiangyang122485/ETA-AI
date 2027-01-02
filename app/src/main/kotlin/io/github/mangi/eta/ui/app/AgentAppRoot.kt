@@ -1704,6 +1704,13 @@ fun AgentAppRoot(
                                     onOpenRoleLibrary = { pushRoute(AppRoute.RoleLibrary) },
                                     onInviteRole = { pushRoute(AppRoute.RoleLibrary) },
                                     onToggleComposerReference = agentState::toggleComposerReference,
+                                    connectorSuggestion = agentState.connectorSuggestion,
+                                    onOpenConnectorSuggestion = {
+                                        agentState.acceptConnectorSuggestion()?.let { connectorId ->
+                                            pushRoute(AppRoute.McpConnectorPrompt(connectorId))
+                                        }
+                                    },
+                                    onDismissConnectorSuggestion = { agentState.dismissConnectorSuggestion() },
                                     activeAgentWorkflows = agentState.activeAgentWorkflows,
                                     selectedWorkflowId = agentState.selectedWorkflowId,
                                     onSelectWorkflow = agentState::selectWorkflow,

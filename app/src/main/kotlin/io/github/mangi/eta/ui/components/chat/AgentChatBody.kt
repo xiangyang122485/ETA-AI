@@ -228,6 +228,9 @@ internal fun AgentChatBody(
     onInsertDraftText: (String) -> Unit = {},
     onInviteRole: (() -> Unit)? = null,
     onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
     onDeleteMessage: (String) -> Unit,
     onRegenerateMessage: (String) -> Unit,
     onBranchMessage: (String) -> Unit,
@@ -443,6 +446,9 @@ internal fun AgentChatBody(
                 onInsertDraftText = onInsertDraftText,
                 onInviteRole = onInviteRole,
                 onToggleComposerReference = onToggleComposerReference,
+                connectorSuggestion = connectorSuggestion,
+                onOpenConnectorSuggestion = onOpenConnectorSuggestion,
+                onDismissConnectorSuggestion = onDismissConnectorSuggestion,
                 onDeleteMessage = onDeleteMessage,
                 onRegenerateMessage = onRegenerateMessage,
                 onBranchMessage = onBranchMessage,
@@ -565,6 +571,9 @@ private fun AgentChatScaffold(
     onInsertDraftText: (String) -> Unit = {},
     onInviteRole: (() -> Unit)? = null,
     onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
     onDeleteMessage: (String) -> Unit,
     onRegenerateMessage: (String) -> Unit,
     onBranchMessage: (String) -> Unit,
@@ -668,6 +677,9 @@ private fun AgentChatScaffold(
                         onInsertDraftText = onInsertDraftText,
                         onInviteRole = onInviteRole,
                         onToggleComposerReference = onToggleComposerReference,
+                        connectorSuggestion = connectorSuggestion,
+                        onOpenConnectorSuggestion = onOpenConnectorSuggestion,
+                        onDismissConnectorSuggestion = onDismissConnectorSuggestion,
                         browserSession = browserSession,
                         browserSnapshot = browserSnapshot,
                         isKeyboardVisible = isKeyboardVisible,
@@ -1629,6 +1641,9 @@ internal fun AgentChatBottomBar(
     onInsertDraftText: (String) -> Unit = {},
     onInviteRole: (() -> Unit)? = null,
     onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
+    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
+    onOpenConnectorSuggestion: () -> Unit = {},
+    onDismissConnectorSuggestion: () -> Unit = {},
     browserSession: AgentBrowserSession? = null,
     browserSnapshot: BrowserSessionSnapshot = BrowserSessionSnapshot(),
     isKeyboardVisible: Boolean = false,
@@ -1738,6 +1753,14 @@ internal fun AgentChatBottomBar(
                         onAction = onChatSlotAction,
                         modifier = Modifier.padding(bottom = 6.dp),
                     )
+                    connectorSuggestion?.let { suggestion ->
+                        ConnectorSuggestionBanner(
+                            suggestion = suggestion,
+                            onOpen = onOpenConnectorSuggestion,
+                            onDismiss = onDismissConnectorSuggestion,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
                     DshGoSessionOpenedEffect(ownerId = "dshgo-chat-ui", conversationId = conversationKey)
                     DshGoMicroCaptionRow(
                         ownerId = "dshgo-chat-ui",

@@ -65,6 +65,9 @@ import io.github.mangi.eta.data.mind.PendingActionProposal
 import io.github.mangi.eta.data.mind.ProactiveDispatchStatus
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationInbox
+import io.github.mangi.eta.ui.screens.mcp.ConnectorRecommendationStore
+import io.github.mangi.eta.ui.model.ConnectorSuggestionUi
 import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -141,6 +144,7 @@ internal class AgentAppState(
     private val titleGenerator: ConversationTitleGenerator = ConversationTitleGenerator(),
 ) {
     private val appContext = context.applicationContext
+    private val connectorRecommendationStore = ConnectorRecommendationStore(appContext)
     private val runMessageProjector = AgentRunMessageProjector()
     private val runStore = AgentRunStore(scope) { runId, event -> applyRunEvent(runId, event) }
     private val pendingConversationDeletes = mutableSetOf<String>()
@@ -335,6 +339,9 @@ internal class AgentAppState(
         )
     )
 
+    var connectorSuggestion by mutableStateOf<ConnectorSuggestionUi?>(null)
+        private set
+
     var homeState: AgentChatHomeUiState
         get() = rawHomeState.value.let { current ->
             val callbacks = composerCallbacks
@@ -408,6 +415,7 @@ internal class AgentAppState(
         observeCharacterUpdates()
         observeMindProactiveState()
         observeBackgroundWakeups()
+        observeConnectorRecommendations()
         refreshRuntimeResults()
     }
 
@@ -2228,11 +2236,59 @@ internal class AgentAppState(
     }
 
     fun sendCurrentMessage(submittedText: String? = null) {
+        maybeRecommendConnector(submittedText ?: homeState.input)
         submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = false)
     }
 
     fun interruptAndSendCurrentMessage(submittedText: String? = null) {
+        maybeRecommendConnector(submittedText ?: homeState.input)
         submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = true)
+    }
+
+    /** 用户点了“忽略”：该连接器以后不再推荐。 */
+    fun dismissConnectorSuggestion() {
+        connectorSuggestion?.let { connectorRecommendationStore.dismiss(it.id) }
+        connectorSuggestion = null
+    }
+
+    /** 用户点了“去连接”：返回连接器 id，由界面跳转到连接器表单。 */
+    fun acceptConnectorSuggestion(): String? {
+        val current = connectorSuggestion ?: return null
+        connectorRecommendationStore.accept(current.id)
+        connectorSuggestion = null
+        return current.id
+    }
+
+    /** 模型按能力缺口调用 connector_recommend 后，把推荐卡片落到当前会话；无会话或角色场景不打断。 */
+    private fun observeConnectorRecommendations() {
+        scope.launch(Dispatchers.Main.immediate) {
+            ConnectorRecommendationInbox.events.collect { event ->
+                val current = selectedConversationId
+                if (event.conversationId != null && current != null && event.conversationId != current) return@collect
+                if (homeState.messageEdit != null || homeState.roleplay != null) return@collect
+                connectorSuggestion = event.suggestion
+            }
+        }
+    }
+
+    private fun maybeRecommendConnector(rawText: String) {
+        val prompt = rawText.trim()
+        if (prompt.length < 2 || connectorSuggestion != null || homeState.messageEdit != null || homeState.roleplay != null) {
+            return
+        }
+        scope.launch {
+            val servers = try {
+                io.github.mangi.eta.data.repository.McpServerRepository.enabledServers()
+            } catch (failure: Throwable) {
+                return@launch
+            }
+            val suggestion = connectorRecommendationStore.maybeRecommend(prompt, servers) ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (connectorSuggestion == null && homeState.messageEdit == null && homeState.roleplay == null) {
+                    connectorSuggestion = suggestion
+                }
+            }
+        }
     }
 
     fun steerQueuedMessage(id: String) {
