@@ -1642,6 +1642,20 @@ internal class AgentAppState(
         if (selectedConversationId != null) persistConversations()
     }
 
+    /** 清空当前会话目标并关闭目标模式控制项。 */
+    fun clearGoal() {
+        if (!homeState.isConversationLoaded || homeState.isStreaming) return
+        val goalControlIds = AgentControlCatalog.all().filter { it.goalMode }.mapTo(mutableSetOf()) { it.id }
+        if (homeState.goal.isBlank() && homeState.enabledAgentControlIds.none { it in goalControlIds }) return
+        updateCurrentConversation(
+            homeState.copy(
+                goal = "",
+                enabledAgentControlIds = homeState.enabledAgentControlIds - goalControlIds,
+            ),
+        )
+        if (selectedConversationId != null) persistConversations()
+    }
+
     fun toggleAgentControl(controlId: String, enabled: Boolean) {
         if (!homeState.isConversationLoaded || homeState.isStreaming) return
         val current = homeState.enabledAgentControlIds
@@ -2885,9 +2899,9 @@ internal class AgentAppState(
                         ?: runReasoningEffort
                 }
             }
-            fun presetCapability(prefKey: String, override: Boolean?): Boolean = when {
+            fun presetCapability(roleKey: String, prefKey: String, override: Boolean?): Boolean = when {
                 override == false -> false
-                roleProfile?.allowsCapability(prefKey) == false -> false
+                roleProfile?.allowsCapability(roleKey) == false -> false
                 override == true -> true
                 else -> agentBooleanForUi(prefKey)
             }
@@ -2898,15 +2912,16 @@ internal class AgentAppState(
             val config = baseRuntimeConfig?.copy(
                 teamTools = teamControl && presetProfile.subagentTools != false && !disableSubagent,
                 superAgentMode = superAgentControl,
-                terminalTools = presetCapability(Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
-                browserTools = presetCapability(Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
-                deviceDirectTools = presetCapability(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),
+                terminalTools = presetCapability("terminal", Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
+                browserTools = presetCapability("browser", Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
+                deviceDirectTools = presetCapability("device", Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),
                 deviceSensitiveReadTools =
-                    presetCapability(Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS, presetProfile.deviceSensitiveReadTools),
+                    presetCapability("sensitiveRead", Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS, presetProfile.deviceSensitiveReadTools),
                 deviceSensitiveActionTools =
-                    presetCapability(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS, presetProfile.deviceSensitiveActionTools),
-                subagentTools = presetCapability(Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools) && !disableSubagent,
+                    presetCapability("sensitiveAction", Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS, presetProfile.deviceSensitiveActionTools),
+                subagentTools = presetCapability("subagent", Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools) && !disableSubagent,
                 agentPresetId = presetProfile.id,
+                roleId = state.roleId.orEmpty(),
                 thinkingEnabled = runEffort.enablesReasoning,
                 reasoningEffort = runEffort,
                 assistantName = roleIdentityName ?: Prefs.assistantName(),

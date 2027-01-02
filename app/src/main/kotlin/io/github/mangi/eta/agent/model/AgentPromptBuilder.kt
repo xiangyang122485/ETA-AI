@@ -198,7 +198,8 @@ internal object AgentPromptBuilder {
             )?.let { add(AgentMessage.system(it)) }
         }
 
-        roleplayContext?.personaMessage()?.let(::add)
+        promptOverrides[AgentPromptSegmentIds.ROLEPLAY]?.let { add(AgentMessage.system(it)) }
+            ?: roleplayContext?.personaMessage()?.let(::add)
         promptOverrides[AgentPromptSegmentIds.MEMORY]?.let { add(AgentMessage.system(it)) }
             ?: buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(::add)
         promptOverrides[AgentPromptSegmentIds.SKILLS]?.let { add(AgentMessage.system(it)) }
@@ -233,13 +234,14 @@ internal object AgentPromptBuilder {
             AgentPromptSegmentIds.PERSONA_PREFIX, AgentPromptSegmentIds.ENVIRONMENT,
             AgentPromptSegmentIds.MEMORY, AgentPromptSegmentIds.SKILLS,
             AgentPromptSegmentIds.IDENTITY, AgentPromptSegmentIds.USER_INSTRUCTIONS,
+            AgentPromptSegmentIds.ROLEPLAY,
         )
         listOf(
             AgentPromptSegmentIds.PLATFORM, AgentPromptSegmentIds.PERSONA_SUFFIX,
             AgentPromptSegmentIds.SAFETY, AgentPromptSegmentIds.TOOL_USAGE,
             AgentPromptSegmentIds.SCREEN, AgentPromptSegmentIds.TERMINAL,
             AgentPromptSegmentIds.WEB_SEARCH, AgentPromptSegmentIds.BROWSER,
-            AgentPromptSegmentIds.SUBAGENT, AgentPromptSegmentIds.ROLEPLAY,
+            AgentPromptSegmentIds.SUBAGENT,
             AgentPromptSegmentIds.KNOWLEDGE, AgentPromptSegmentIds.EVOLUTION,
             AgentPromptSegmentIds.RICH_MEDIA, AgentPromptSegmentIds.MCP,
             AgentPromptSegmentIds.EXTRA,
@@ -247,6 +249,20 @@ internal object AgentPromptBuilder {
             if (segment !in handledSegments) {
                 promptOverrides[segment]?.let { add(AgentMessage.system(it)) }
             }
+        }
+        // 插件声明的自定义命名段也按名称顺序注入，避免被静默丢弃。
+        promptOverrides.keys.filter { key ->
+            key !in handledSegments && key !in listOf(
+                AgentPromptSegmentIds.PLATFORM, AgentPromptSegmentIds.PERSONA_SUFFIX,
+                AgentPromptSegmentIds.SAFETY, AgentPromptSegmentIds.TOOL_USAGE,
+                AgentPromptSegmentIds.SCREEN, AgentPromptSegmentIds.TERMINAL,
+                AgentPromptSegmentIds.WEB_SEARCH, AgentPromptSegmentIds.BROWSER,
+                AgentPromptSegmentIds.SUBAGENT, AgentPromptSegmentIds.KNOWLEDGE,
+                AgentPromptSegmentIds.EVOLUTION, AgentPromptSegmentIds.RICH_MEDIA,
+                AgentPromptSegmentIds.MCP, AgentPromptSegmentIds.EXTRA,
+            )
+        }.sorted().forEach { segment ->
+            promptOverrides[segment]?.let { add(AgentMessage.system(it)) }
         }
         if (config.compactInstructions) {
             val compacted: List<AgentMessage.System> = map { message: AgentMessage.System ->

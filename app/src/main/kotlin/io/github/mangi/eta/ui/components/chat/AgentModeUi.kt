@@ -26,8 +26,11 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 internal data class AgentModeUi(
     val selectedPresetId: String = AgentPresetCatalog.DEFAULT_ID,
     val enabledControlIds: Set<String> = emptySet(),
+    val goal: String = "",
     val onSelectPreset: (String) -> Unit = {},
     val onToggleControl: (String, Boolean) -> Unit = { _, _ -> },
+    val onClearGoal: () -> Unit = {},
+    val onOpenRoleLibrary: () -> Unit = {},
 )
 
 internal val LocalAgentModeUi = compositionLocalOf { AgentModeUi() }
@@ -64,6 +67,21 @@ internal fun AgentModesDialog(
                         onClick = { ui.onSelectPreset(preset.id) },
                     )
                 }
+            }
+            ModeSectionLabel("会话")
+            ModeRow(
+                title = "角色库 / 绑定会话角色",
+                summary = "选择内置或自定义角色，收窄本次会话的能力范围并切换角色提示",
+                highlighted = false,
+                onClick = { onDismissRequest(); ui.onOpenRoleLibrary() },
+            )
+            if (ui.goal.isNotBlank()) {
+                ModeRow(
+                    title = "清除当前目标",
+                    summary = ui.goal,
+                    highlighted = true,
+                    onClick = { ui.onClearGoal() },
+                )
             }
             if (controls.isNotEmpty()) {
                 ModeSectionLabel("扩展控制项")

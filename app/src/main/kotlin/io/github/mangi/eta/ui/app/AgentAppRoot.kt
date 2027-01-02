@@ -1697,6 +1697,8 @@ fun AgentAppRoot(
                                     onAction = handleChatAction,
                                     onSelectAgentPreset = agentState::selectAgentPreset,
                                     onToggleAgentControl = agentState::toggleAgentControl,
+                                    onClearGoal = agentState::clearGoal,
+                                    onOpenRoleLibrary = { pushRoute(AppRoute.RoleLibrary) },
                                     isLoadingConversation = agentState.isLoadingConversation,
                                     conversationLoadFailed = agentState.conversationLoadFailed,
                                     historyLoadState = agentState.historyLoadState,

@@ -44,6 +44,7 @@ import io.github.mangi.eta.agent.team.SuperAgentToolCatalog
 import io.github.mangi.eta.agent.team.SuperAgentRepository
 import io.github.mangi.eta.agent.team.TeamBoardRepository
 import io.github.mangi.eta.agent.team.TeamNativeToolBridge
+import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.agent.subagent.SubagentExecutor
 import io.github.mangi.eta.agent.subagent.SubagentSessionStore
@@ -484,7 +485,9 @@ internal class AgentRuntimeRunExecutor(
             pluginBindings.values.forEach { binding ->
                 runTools.put(EtaKernel.agentToolSchema(binding))
             }
-            val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
+            val roleProfile = request.config.roleId.takeIf { it.isNotBlank() }
+                ?.let { runCatching { SubagentProfileCatalog.get(it) }.getOrNull() }
+            val baseToolFilter: ((JSONArray) -> JSONArray)? =
                 when {
                     pulseGate != null -> pulseGate::filterTools
                     scheduledRunContext != null && !scheduledRunContext.capabilities.guiTools -> { sourceTools ->
@@ -499,6 +502,25 @@ internal class AgentRuntimeRunExecutor(
                         }
                     }
                     else -> null
+                }
+            val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
+                if (roleProfile == null && baseToolFilter == null) {
+                    null
+                } else {
+                    { sourceTools ->
+                        val afterBase = baseToolFilter?.invoke(sourceTools) ?: sourceTools
+                        if (roleProfile == null) {
+                            afterBase
+                        } else {
+                            JSONArray().also { filtered ->
+                                for (index in 0 until afterBase.length()) {
+                                    val tool = afterBase.getJSONObject(index)
+                                    val name = tool.optJSONObject("function")?.optString("name").orEmpty()
+                                    if (roleProfile.conversationAllowsTool(name)) filtered.put(tool)
+                                }
+                            }
+                        }
+                    }
                 }
             val deviceProfile = AgentDeviceProfile.current()
             val extraSystemContext = listOfNotNull(

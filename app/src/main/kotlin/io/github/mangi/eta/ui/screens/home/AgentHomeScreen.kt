@@ -38,6 +38,8 @@ internal fun AgentHomeScreen(
     onAction: (AgentHomeAction) -> Unit,
     onSelectAgentPreset: (String) -> Unit = {},
     onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
+    onClearGoal: () -> Unit = {},
+    onOpenRoleLibrary: () -> Unit = {},
     isLoadingConversation: Boolean = false,
     conversationLoadFailed: Boolean = false,
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
@@ -77,8 +79,11 @@ internal fun AgentHomeScreen(
             LocalAgentModeUi provides AgentModeUi(
                 selectedPresetId = state.agentPresetId,
                 enabledControlIds = state.enabledAgentControlIds,
+                goal = state.goal,
                 onSelectPreset = onSelectAgentPreset,
                 onToggleControl = onToggleAgentControl,
+                onClearGoal = onClearGoal,
+                onOpenRoleLibrary = onOpenRoleLibrary,
             ),
         ) {
             AgentChatBody(

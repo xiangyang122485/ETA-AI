@@ -427,6 +427,7 @@ internal object AgentModelClient {
         val assistantName: String = "",
         val userAppellation: String = "",
         val userInstructions: String = "",
+        val roleId: String = "",
         val agentPresetId: String = AgentPresetCatalog.DEFAULT_ID,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
         val openAiEndpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
