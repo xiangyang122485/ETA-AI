@@ -133,8 +133,6 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.Refresh
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorEntry
 import io.github.mangi.eta.ui.screens.mcp.McpCredentialMethod
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorCategory
@@ -149,6 +147,7 @@ import io.github.mangi.eta.ui.screens.mcp.CredentialDraftError
 import io.github.mangi.eta.ui.screens.mcp.buildMcpCredentialDraft
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorCatalogPage
 import io.github.mangi.eta.ui.screens.mcp.McpConnectorTemplates
+import top.yukonga.miuix.kmp.icon.Glass
 
 
 @Composable
@@ -909,7 +908,7 @@ internal fun McpServersScreen(
                         ListEmptyState(
                             title = stringResource(R.string.mcp_empty_title),
                             summary = stringResource(R.string.mcp_empty_summary),
-                            icon = Icons.Rounded.Hub,
+                            icon = MiuixIcons.Symbol.MoreConnections,
                             action = {
                                 TextButton(
                                     text = stringResource(R.string.mcp_catalog_title),
@@ -1797,7 +1796,7 @@ internal fun McpServerDetailScreen(
                         ListEmptyState(
                             title = stringResource(R.string.mcp_no_tools),
                             summary = stringResource(R.string.mcp_refresh_tools_hint),
-                            icon = Icons.Rounded.Refresh,
+                            icon = MiuixIcons.Symbol.Refresh,
                         )
                     }
                 }
@@ -2251,7 +2250,6 @@ GlassDialog(
             DialogActions(
                 modifier = Modifier.padding(top = 16.dp),
                 confirmText = stringResource(R.string.mcp_catalog_oauth_cancel),
-                showCancel = false,
                 onCancel = onCancel,
                 onConfirm = onCancel,
             )
@@ -2307,7 +2305,6 @@ GlassDialog(
             DialogActions(
                 modifier = Modifier.padding(top = 16.dp),
                 confirmText = stringResource(R.string.action_close),
-                showCancel = false,
                 onCancel = onDismiss,
                 onConfirm = onDismiss,
             )

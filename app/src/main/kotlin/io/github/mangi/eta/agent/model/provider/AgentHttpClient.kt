@@ -35,6 +35,13 @@ internal object AgentHttpClient {
     private const val MODEL_KEEP_ALIVE_SECONDS = 45L
     private const val STALE_POOL_RESPONSE_WINDOW_MS = 2_000L
 
+    /** 工具侧长任务通道：远程 MCP 工具调用、插件媒体下载等请求可能运行很久。 */
+    val toolClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .readTimeout(300_000L, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     val modelClient: OkHttpClient by lazy {
         createModelClient(baseClient = client)
     }

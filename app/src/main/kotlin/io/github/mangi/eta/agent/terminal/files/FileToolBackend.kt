@@ -70,7 +70,7 @@ internal interface FileToolBackend {
         append: Boolean,
         expectedRevision: String?,
         expectedSha256: String?,
-        requireAbsent: Boolean,
+        requireAbsent: Boolean = false,
     ): FileToolWriteResult {
         if (requireAbsent) {
             val exists = runCatching { stat(path) }.isSuccess

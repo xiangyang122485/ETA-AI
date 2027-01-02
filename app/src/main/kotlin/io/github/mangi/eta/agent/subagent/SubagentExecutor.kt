@@ -2,19 +2,17 @@ package io.github.mangi.eta.agent.subagent
 
 import android.content.Context
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
-import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelExecutionException
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
-import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
+import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
@@ -23,6 +21,7 @@ import io.github.mangi.eta.agent.tool.ToolExecutionDecision
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SubagentSettings
+import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -37,32 +36,34 @@ import org.json.JSONObject
  * - 按单实例隔离离屏浏览器、屏幕 GUI 租约与终端会话，并将完整上下文冷持久化至 Room。
  */
 internal class SubagentExecutor(
-    private val appContext: Context? = null,
-    private val parentRunId: String = "",
-    private val sessionScopeKey: String,
-    private val conversationId: String? = null,
+    private val conversationKey: String,
     private val parentController: AgentRunController,
-    private val settingsProvider: () -> SubagentSettings = { SubagentSettings() },
     private val configProvider: (forked: Boolean) -> AgentModelClient.ModelConfig,
-    private val providerFactory: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
     private val capabilitiesProvider: () -> AgentToolCapabilities,
+    private val baseToolExecutor: AgentModelClient.ToolExecutor,
+    private val skillContext: SkillContext,
+    private val memoryContext: AgentMemoryContext,
+    private val mcpTools: JSONArray,
+    private val executionContext: TerminalExecutionContext?,
+    private val toolResultSpillRoot: File? = null,
+    private val onProgress: (AgentEvent.SubagentProgress) -> Unit,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val context: Context? = null,
+    private val conversationId: String? = null,
+    private val parentRunId: String = "",
+    private val settingsProvider: () -> SubagentSettings = { SubagentSettings() },
+    private val providerFactory: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
     private val scopedToolsFactory: (
         subagentId: String,
         childController: AgentRunController,
         resourceScope: SubagentResourceScope,
-    ) -> AgentModelClient.ToolExecutor,
-    private val skillContext: SkillContext,
-    private val memoryContext: AgentMemoryContext,
+    ) -> AgentModelClient.ToolExecutor? = { _, _, _ -> null },
     private val roleplayContext: RoleplayRunContext? = null,
     private val extraSystemContext: String = "",
-    private val deviceProfile: AgentDeviceProfile? = null,
-    private val additionalToolsProvider: () -> JSONArray,
+    private val additionalToolsProvider: (() -> JSONArray)? = null,
     private val parentToolFilter: ((JSONArray) -> JSONArray)? = null,
     private val forkHistoryProvider: () -> List<AgentModelClient.ConversationMessage> = ::emptyList,
-    private val executionContext: TerminalExecutionContext?,
-    private val onProgress: (AgentEvent.SubagentProgress) -> Unit,
     private val concurrencyPool: SubagentConcurrencyPool = GLOBAL_CONCURRENCY_POOL,
-    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     fun execute(
         parentRound: Int,
@@ -84,36 +85,73 @@ internal class SubagentExecutor(
         }
 
         val resumeId = args.optString("resume").trim()
+        val agentId = args.optString("agent_id").trim().lowercase()
+        val requestedType = args.optString("subagent_type").trim().lowercase()
+        val intent = args.optString("intent").trim()
+        val targetApp = args.optString("target_app").trim()
+        val requestedBudget = args.optInt("max_steps", 0)
         val requestedName = args.optString("name").trim()
         val requestedFork = args.optBoolean("fork", false)
         val requestedReadonly = args.optBoolean("readonly", false)
-        val isResume = resumeId.isNotEmpty()
+        val isResume = resumeId.isNotEmpty() || agentId.isNotEmpty()
 
+        if (agentId.isNotEmpty() && !AGENT_ID_PATTERN.matches(agentId)) {
+            return errorResult(
+                "INVALID_ARGUMENTS",
+                "agent_id 只能使用小写字母、数字、连字符与下划线（1–48 位）",
+            )
+        }
         if (isResume && requestedFork) {
             return errorResult(
                 "RESUME_WITH_FORK_UNAVAILABLE",
                 "resume 续接已有子智能体时不得同时设置 fork=true；该子智能体已保留自身历史。",
             )
         }
-        if (isResume && requestedName.isNotEmpty() && requestedName != resumeId) {
+        if (isResume && requestedType.isNotEmpty()) {
             return errorResult(
-                "RESUME_WITH_RENAME_UNAVAILABLE",
-                "resume 续接已有子智能体（$resumeId）时不可更改其名称（收到 name=\"$requestedName\"）；请省略 name 或保持一致。",
+                "RESUME_WITH_TYPE_UNAVAILABLE",
+                "续接已有 Subagent（resume 或 agent_id）时不得同时指定 subagent_type；请仅传递标识与 prompt。",
             )
+        }
+
+        var resolvedResumeId = resumeId
+        if (isResume) {
+            if (agentId.isNotEmpty()) {
+                val byAgent = SubagentSessionStore.findSessionIdByAgentId(context, conversationKey, agentId)
+                if (resumeId.isNotEmpty() && byAgent != null && byAgent != resumeId) {
+                    return errorResult(
+                        "AGENT_ID_MISMATCH",
+                        "agent_id=$agentId 已属于另一个 Subagent（$byAgent），与 resume=$resumeId 不一致",
+                    )
+                }
+                if (resumeId.isEmpty()) {
+                    resolvedResumeId = byAgent ?: return errorResult(
+                        "SUBAGENT_NOT_FOUND",
+                        "未找到可续接的 Subagent：agent_id=$agentId（可能已过期或不属于当前会话）",
+                    )
+                }
+            }
+            if (requestedName.isNotEmpty() && requestedName != resolvedResumeId) {
+                return errorResult(
+                    "RESUME_WITH_RENAME_UNAVAILABLE",
+                    "resume 续接已有子智能体（$resolvedResumeId）时不可更改其名称（收到 name=\"$requestedName\"）；请省略 name 或保持一致。",
+                )
+            }
         }
 
         val childController = AgentRunController()
         val controllerBinding = parentController.register(childController::cancel)
 
-        val record: SubagentSessionStore.SessionRecord
+        var record: SubagentSessionStore.SessionRecord
         val activeHandle: SubagentSessionStore.ActiveHandle
+        var profile: SubagentProfile
         try {
             if (isResume) {
                 when (
                     val outcome = SubagentSessionStore.acquireForResume(
-                        context = appContext,
-                        sessionScopeKey = sessionScopeKey,
-                        subagentId = resumeId,
+                        context = context,
+                        sessionScopeKey = conversationKey,
+                        subagentId = resolvedResumeId,
                         parentRunId = parentRunId,
                         parentToolCallId = toolCall.id,
                         controller = childController,
@@ -127,33 +165,69 @@ internal class SubagentExecutor(
                         controllerBinding.close()
                         return errorResult(
                             "SUBAGENT_ALREADY_RUNNING",
-                            "子智能体 $resumeId 当前正在运行中，无法并发重入续接",
+                            "子智能体 $resolvedResumeId 当前正在运行中，无法并发重入续接",
                         )
                     }
                     SubagentSessionStore.AcquireResumeOutcome.NotFound -> {
                         controllerBinding.close()
                         return errorResult(
                             "SUBAGENT_NOT_FOUND",
-                            "未找到可续接的子智能体：$resumeId（不存在或不属于当前会话）",
+                            "未找到可续接的子智能体：$resolvedResumeId（不存在或不属于当前会话）",
                         )
                     }
                 }
+                if (agentId.isNotEmpty()) {
+                    val existingAgent = record.agentId
+                    if (!existingAgent.isNullOrBlank() && existingAgent != agentId) {
+                        SubagentSessionStore.releaseActive(conversationKey, record.subagentId)
+                        controllerBinding.close()
+                        return errorResult(
+                            "AGENT_ID_MISMATCH",
+                            "Subagent ${record.subagentId} 已绑定 agent_id=$existingAgent，不能再绑定 $agentId",
+                        )
+                    }
+                    if (!SubagentSessionStore.bindSessionAgentId(conversationKey, record.subagentId, agentId, context)) {
+                        SubagentSessionStore.releaseActive(conversationKey, record.subagentId)
+                        controllerBinding.close()
+                        return errorResult(
+                            "AGENT_ID_MISMATCH",
+                            "agent_id=$agentId 已属于另一个 Subagent，不能绑定到 ${record.subagentId}",
+                        )
+                    }
+                    record = record.copy(agentId = agentId)
+                }
+                profile = SubagentProfile.resolve(
+                    name = record.profileName,
+                    catalog = SubagentProfileCatalog.listAll(),
+                )
             } else {
+                val catalog = SubagentProfileCatalog.listAll()
+                val customRole = args.optString("role").trim()
+                val customTools = args.optJSONArray("tools").toStringList()
+                val resolvedProfile = SubagentProfile.resolve(
+                    name = requestedType,
+                    catalog = catalog,
+                    customRole = customRole,
+                    customTools = customTools,
+                )
+                profile = resolvedProfile
                 val seedHistory = if (requestedFork) forkHistoryProvider() else emptyList()
                 when (
                     val created = SubagentSessionStore.createNew(
-                        context = appContext,
-                        sessionScopeKey = sessionScopeKey,
+                        context = context,
+                        sessionScopeKey = conversationKey,
                         conversationId = conversationId,
                         parentRunId = parentRunId,
                         parentToolCallId = toolCall.id,
-                        requestedName = requestedName,
+                        requestedName = requestedName.ifEmpty { null },
                         description = description,
                         prompt = rawPrompt,
                         readonly = requestedReadonly,
                         forked = requestedFork,
                         initialHistory = seedHistory,
                         controller = childController,
+                        profileName = resolvedProfile.name,
+                        agentId = agentId.ifEmpty { null },
                     )
                 ) {
                     is SubagentSessionStore.CreateOutcome.Created -> {
@@ -176,6 +250,13 @@ internal class SubagentExecutor(
                         }
                         return errorResult("DUPLICATE_SUBAGENT_NAME", hint)
                     }
+                    is SubagentSessionStore.CreateOutcome.DuplicateAgentId -> {
+                        controllerBinding.close()
+                        return errorResult(
+                            "AGENT_ID_IN_USE",
+                            "agent_id=${created.agentId} 已属于本会话的另一个 Subagent（${created.existingSubagentId}），请换一个标识；若要续接请直接传 resume 或仅传 agent_id。",
+                        )
+                    }
                 }
             }
         } catch (throwable: Throwable) {
@@ -191,21 +272,74 @@ internal class SubagentExecutor(
             record.readonly
         }
         val effectiveForked = record.forked
-        val modeLabel = SubagentActivitySnapshot.modeLabel(
-            readonly = effectiveReadonly,
-            forked = effectiveForked,
-        )
+        // 本地档案名（explore/coder/gui/自定义角色）继续作为 subagent_type 对 UI 与续接保持兼容。
+        val modeLabel = profile.name
+        val boundAgentId = record.agentId.orEmpty()
 
         val settings = runCatching { settingsProvider() }.getOrDefault(SubagentSettings())
         val resolvedConfig = runCatching {
             configProvider(effectiveForked)
         }.getOrElse { throwable ->
-            SubagentSessionStore.releaseActive(sessionScopeKey, subagentId)
+            val message = throwable.message ?: "无法加载子智能体模型配置"
+            SubagentSessionStore.settle(
+                context = context,
+                record = record.copy(readonly = effectiveReadonly),
+                parentToolCallId = toolCall.id,
+                description = description,
+                prompt = rawPrompt,
+                modelId = "",
+                modelDisplayName = "",
+                status = SubagentActivitySnapshot.STATUS_FAILED,
+                stopReason = SubagentActivitySnapshot.STOP_PROVIDER_ERROR,
+                updatedHistory = null,
+                fullSteps = emptyList(),
+                outputText = "",
+                errorText = message,
+                usage = null,
+                totalToolSteps = 0,
+                hasSensitiveReads = false,
+            )
+            SubagentSessionStore.releaseActive(conversationKey, subagentId)
             controllerBinding.close()
-            return errorResult("SUBAGENT_CONFIG_ERROR", throwable.message ?: "无法加载子智能体模型配置")
+            return errorResult("SUBAGENT_CONFIG_ERROR", message)
         }
 
         val modelLabel = resolvedConfig.modelDisplayName.ifBlank { resolvedConfig.model }
+        val stepBudget = when {
+            requestedBudget > 0 -> requestedBudget.coerceIn(1, MAX_STEP_BUDGET)
+            profile.guiAccess -> SubagentProfile.DEFAULT_GUI_STEP_BUDGET
+            else -> 0
+        }
+        val actionLog = SubagentActionLog()
+        var budgetExhausted = false
+        var guiLeaseHeld = false
+        if (profile.guiAccess) {
+            if (!SubagentGuiLease.acquire()) {
+                val message = "已有另一个 GUI Subagent 正在操作屏幕；屏幕操作必须串行，等它结束后再派发，或改派非 GUI 任务。"
+                SubagentSessionStore.settle(
+                    context = context,
+                    record = record.copy(readonly = effectiveReadonly),
+                    parentToolCallId = toolCall.id,
+                    description = description,
+                    prompt = rawPrompt,
+                    modelId = resolvedConfig.model,
+                    modelDisplayName = modelLabel,
+                    status = SubagentActivitySnapshot.STATUS_FAILED,
+                    stopReason = SubagentActivitySnapshot.STOP_PROVIDER_ERROR,
+                    updatedHistory = null,
+                    fullSteps = emptyList(),
+                    outputText = "",
+                    errorText = message,
+                    usage = null,
+                    totalToolSteps = 0,
+                    hasSensitiveReads = false,
+                )
+                SubagentSessionStore.releaseActive(conversationKey, subagentId)
+                controllerBinding.close()
+                return errorResult("GUI_SUBAGENT_BUSY", message)
+            }
+            guiLeaseHeld = true
+        }
         val tracker = StepTracker(
             subagentId = subagentId,
             modeLabel = modeLabel,
@@ -217,7 +351,7 @@ internal class SubagentExecutor(
             forked = effectiveForked,
             parentRunId = parentRunId,
             parentToolCallId = toolCall.id,
-            sessionScopeKey = sessionScopeKey,
+            sessionScopeKey = conversationKey,
         )
 
         var lastEmitNanos = 0L
@@ -248,8 +382,8 @@ internal class SubagentExecutor(
         publishSnapshot(force = true)
 
         val resourceScope = SubagentResourceScope(
-            parentBrowserKey = sessionScopeKey,
-            parentRunId = parentRunId.ifBlank { sessionScopeKey },
+            parentBrowserKey = conversationKey,
+            parentRunId = parentRunId.ifBlank { conversationKey },
             subagentId = subagentId,
             isCancelled = { childController.isCancelled || parentController.isCancelled },
         )
@@ -284,31 +418,87 @@ internal class SubagentExecutor(
                 )
             }
 
-            val scopedDelegate = scopedToolsFactory(subagentId, childController, resourceScope)
+            val subagentConfig = resolvedConfig.copy(
+                systemPrompt = buildString {
+                    if (effectiveForked) {
+                        append(resolvedConfig.systemPrompt)
+                        append("\n\n")
+                    }
+                    append(profile.buildSystemPrompt())
+                    if (intent.isNotEmpty()) {
+                        append("\n\n本次意图与成功条件：").append(intent.take(MAX_INTENT_CHARS))
+                    }
+                    if (targetApp.isNotEmpty()) {
+                        append("\n\n目标应用：").append(targetApp.take(MAX_TARGET_APP_CHARS))
+                        append("。界面操作都应在这个应用内完成；需要系统对话框或其他应用时，操作完回到它。")
+                    }
+                },
+                subagentTools = false,
+                supportsSearchSuggestions = false,
+            )
+            val combinedToolFilter: (JSONArray) -> JSONArray = { sourceTools ->
+                val profileFiltered = profile.filterTools(sourceTools)
+                parentToolFilter?.invoke(profileFiltered) ?: profileFiltered
+            }
+
+            val scopedDelegate = scopedToolsFactory(subagentId, childController, resourceScope) ?: baseToolExecutor
             val guardedToolExecutor = AgentModelClient.ToolExecutor { subCall ->
                 childController.throwIfCancelled()
-                when (
-                    val decision = SubagentToolGuard.evaluate(
-                        toolName = subCall.name,
-                        argumentsJson = subCall.argumentsJson,
-                        readonly = effectiveReadonly,
-                    )
-                ) {
-                    ToolExecutionDecision.Allow ->
-                        resourceScope.executeWithResourceGuards(subCall, scopedDelegate)
-                    is ToolExecutionDecision.Reject ->
+                when {
+                    // 本轮工具调用在进入执行器前已经计入步数，所以超出预算是从 max_steps+1 开始拦。
+                    stepBudget > 0 && tracker.toolCount() > stepBudget -> {
+                        budgetExhausted = true
                         AgentModelClient.ToolResult(
                             content = JSONObject()
                                 .put("ok", false)
-                                .put("code", decision.code)
-                                .put("message", decision.message)
+                                .put("code", "STEP_BUDGET_EXCEEDED")
+                                .put("steps", tracker.toolCount())
+                                .put("max_steps", stepBudget)
+                                .put(
+                                    "message",
+                                    "已达本次步数上限（max_steps=$stepBudget），工具不再执行。" +
+                                        "请立即用最终回复总结：已完成的操作、当前所在界面、未完成的事项。",
+                                )
                                 .toString(),
                         )
+                    }
+
+                    !profile.isToolAllowed(subCall.name) -> AgentModelClient.ToolResult(
+                        content = JSONObject()
+                            .put("ok", false)
+                            .put("code", "SUBAGENT_TOOL_FORBIDDEN")
+                            .put(
+                                "message",
+                                "当前 Subagent (${profile.name}) 不允许调用工具 ${subCall.name}",
+                            )
+                            .toString(),
+                    )
+
+                    else -> when (
+                        val decision = SubagentToolGuard.evaluate(
+                            toolName = subCall.name,
+                            argumentsJson = subCall.argumentsJson,
+                            readonly = effectiveReadonly,
+                        )
+                    ) {
+                        ToolExecutionDecision.Allow ->
+                            resourceScope.executeWithResourceGuards(subCall, scopedDelegate).also { result ->
+                                actionLog.record(subCall.name, result.content)
+                            }
+                        is ToolExecutionDecision.Reject ->
+                            AgentModelClient.ToolResult(
+                                content = JSONObject()
+                                    .put("ok", false)
+                                    .put("code", decision.code)
+                                    .put("message", decision.message)
+                                    .toString(),
+                            )
+                    }
                 }
             }
 
             val response = AgentModelClient.complete(
-                config = resolvedConfig,
+                config = subagentConfig,
                 prompt = effectiveUserPrompt,
                 toolExecutor = guardedToolExecutor,
                 history = record.history,
@@ -317,16 +507,14 @@ internal class SubagentExecutor(
                 skillContext = skillContext,
                 memoryContext = memoryContext,
                 roleplayContext = if (effectiveForked) roleplayContext else null,
-                additionalTools = additionalToolsProvider(),
+                additionalTools = profile.filterTools(additionalToolsProvider?.invoke() ?: mcpTools),
                 executionContext = executionContext,
                 capabilitiesProvider = capabilitiesProvider,
-                sessionId = if (effectiveForked) sessionScopeKey else "$sessionScopeKey-$subagentId",
+                sessionId = if (effectiveForked) conversationKey else "$conversationKey-$subagentId",
                 operationId = "${toolCall.id}-$subagentId",
                 extraSystemContext = extraSystemContext,
-                deviceProfile = deviceProfile,
-                toolFilter = parentToolFilter,
-                maxRounds = settings.effectiveMaxSteps,
-                repeatToolBreakerEnabled = true,
+                toolFilter = combinedToolFilter,
+                toolResultSpillRoot = toolResultSpillRoot,
                 onEvent = { childEvent ->
                     val force = tracker.onChildEvent(childEvent)
                     publishSnapshot(force = force)
@@ -336,11 +524,15 @@ internal class SubagentExecutor(
             val updatedHistory = record.history +
                 AgentModelClient.buildUserHistoryMessage(effectiveUserPrompt, emptyList()) +
                 response.transcript
-            val stopReason = response.stopReason.ifBlank { SubagentActivitySnapshot.STOP_COMPLETED }
+            val stopReason = if (budgetExhausted) {
+                SubagentActivitySnapshot.STOP_MAX_STEPS
+            } else {
+                SubagentActivitySnapshot.STOP_COMPLETED
+            }
             tracker.markCompleted(response.content, stopReason)
             SubagentSessionStore.settle(
-                context = appContext,
-                record = record.copy(readonly = effectiveReadonly),
+                context = context,
+                record = record.copy(readonly = effectiveReadonly, agentId = boundAgentId.ifEmpty { null }),
                 parentToolCallId = toolCall.id,
                 description = description,
                 prompt = rawPrompt,
@@ -354,26 +546,28 @@ internal class SubagentExecutor(
                 errorText = null,
                 usage = tracker.currentUsage(),
                 totalToolSteps = tracker.toolCount(),
-                hasSensitiveReads = response.hasSensitiveReads,
+                hasSensitiveReads = false,
             )
             val terminalSnapshot = publishSnapshot(force = true)
 
             val backgroundJobs = resourceScope.startedTerminalJobIds()
+            val resultJson = buildCompletedResultJson(
+                subagentId = subagentId,
+                modeLabel = modeLabel,
+                resumed = isResume,
+                readonly = effectiveReadonly,
+                forked = effectiveForked,
+                description = description,
+                modelLabel = modelLabel,
+                stopReason = stopReason,
+                toolCalls = tracker.toolCount(),
+                summary = response.content,
+                startedJobs = backgroundJobs,
+            ).also {
+                putContract(it, boundAgentId, intent, targetApp, tracker, stepBudget, budgetExhausted, actionLog)
+            }.toString()
             AgentModelClient.ToolResult(
-                content = buildCompletedResultJson(
-                    subagentId = subagentId,
-                    modeLabel = modeLabel,
-                    resumed = isResume,
-                    readonly = effectiveReadonly,
-                    forked = effectiveForked,
-                    description = description,
-                    modelLabel = modelLabel,
-                    stopReason = stopReason,
-                    toolCalls = tracker.toolCount(),
-                    summary = response.content,
-                    sources = response.sources,
-                    startedJobs = backgroundJobs,
-                ),
+                content = resultJson,
                 command = terminalSnapshot,
             )
         } catch (throwable: Throwable) {
@@ -410,8 +604,8 @@ internal class SubagentExecutor(
             }
 
             SubagentSessionStore.settle(
-                context = appContext,
-                record = record.copy(readonly = effectiveReadonly),
+                context = context,
+                record = record.copy(readonly = effectiveReadonly, agentId = boundAgentId.ifEmpty { null }),
                 parentToolCallId = toolCall.id,
                 description = description,
                 prompt = rawPrompt,
@@ -437,22 +631,25 @@ internal class SubagentExecutor(
                 throw AgentRunCancelledException()
             }
 
+            val resultJson = buildFailedResultJson(
+                subagentId = subagentId,
+                modeLabel = modeLabel,
+                resumed = isResume,
+                readonly = effectiveReadonly,
+                forked = effectiveForked,
+                description = description,
+                modelLabel = modelLabel,
+                cancelled = cancelled,
+                userStoppedSingle = userStoppedSingle,
+                stopReason = stopReason,
+                errorMessage = errorMessage,
+                partialOutput = partialText,
+                toolCalls = tracker.toolCount(),
+            ).also {
+                putContract(it, boundAgentId, intent, targetApp, tracker, stepBudget, budgetExhausted, actionLog)
+            }.toString()
             AgentModelClient.ToolResult(
-                content = buildFailedResultJson(
-                    subagentId = subagentId,
-                    modeLabel = modeLabel,
-                    resumed = isResume,
-                    readonly = effectiveReadonly,
-                    forked = effectiveForked,
-                    description = description,
-                    modelLabel = modelLabel,
-                    cancelled = cancelled,
-                    userStoppedSingle = userStoppedSingle,
-                    stopReason = stopReason,
-                    errorMessage = errorMessage,
-                    partialOutput = partialText,
-                    toolCalls = tracker.toolCount(),
-                ),
+                content = resultJson,
                 command = terminalSnapshot,
             )
         } finally {
@@ -460,8 +657,29 @@ internal class SubagentExecutor(
             closeQuietly("resource_cancel_binding") { resourceCancelBinding.close() }
             closeQuietly("resource_scope") { resourceScope.close() }
             closeQuietly("controller_binding") { controllerBinding.close() }
-            SubagentSessionStore.releaseActive(sessionScopeKey, subagentId)
+            if (guiLeaseHeld) runCatching { SubagentGuiLease.release() }
+            SubagentSessionStore.releaseActive(conversationKey, subagentId)
         }
+    }
+
+    private fun putContract(
+        target: JSONObject,
+        agentId: String,
+        intent: String,
+        targetApp: String,
+        tracker: StepTracker,
+        stepBudget: Int,
+        budgetExhausted: Boolean,
+        actionLog: SubagentActionLog,
+    ): JSONObject {
+        if (agentId.isNotEmpty()) target.put("agent_id", agentId)
+        if (intent.isNotEmpty()) target.put("intent", intent.take(MAX_INTENT_CHARS))
+        if (targetApp.isNotEmpty()) target.put("target_app", targetApp)
+        target.put("steps", tracker.toolCount())
+        if (stepBudget > 0) target.put("max_steps", stepBudget)
+        if (budgetExhausted) target.put("budget_exhausted", true)
+        actionLog.putInto(target)
+        return target
     }
 
     private inline fun closeQuietly(tag: String, block: () -> Unit) {
@@ -481,9 +699,8 @@ internal class SubagentExecutor(
         stopReason: String,
         toolCalls: Int,
         summary: String,
-        sources: List<CitationSource>,
         startedJobs: List<String>,
-    ): String = JSONObject()
+    ): JSONObject = JSONObject()
         .put("ok", true)
         .put("subagent_id", subagentId)
         .put("subagent_type", modeLabel)
@@ -497,17 +714,6 @@ internal class SubagentExecutor(
         .put("tool_calls", toolCalls)
         .put("summary", summary)
         .apply {
-            if (sources.isNotEmpty()) {
-                val sourcesArray = JSONArray()
-                sources.forEach { src ->
-                    sourcesArray.put(
-                        JSONObject()
-                            .put("url", src.url)
-                            .put("title", src.title),
-                    )
-                }
-                put("sources", sourcesArray)
-            }
             if (startedJobs.isNotEmpty()) {
                 put("started_background_jobs", JSONArray(startedJobs))
             }
@@ -524,10 +730,9 @@ internal class SubagentExecutor(
             }
             put(
                 "resume_hint",
-                "如需在此子智能体已有上下文基础上继续追问或推进，可调用 subagent(resume=\"$subagentId\", description=\"...\", prompt=\"...\")。",
+                "如需在此子智能体已有上下文基础上继续追问或深挖，可调用 subagent(resume=\"$subagentId\", description=\"...\", prompt=\"...\")。",
             )
         }
-        .toString()
 
     private fun buildFailedResultJson(
         subagentId: String,
@@ -543,7 +748,7 @@ internal class SubagentExecutor(
         errorMessage: String,
         partialOutput: String,
         toolCalls: Int,
-    ): String = JSONObject()
+    ): JSONObject = JSONObject()
         .put("ok", false)
         .put(
             "code",
@@ -599,7 +804,6 @@ internal class SubagentExecutor(
                 }
             }
         }
-        .toString()
 
     private fun classifyFailureStopReason(
         throwable: Throwable,
@@ -616,6 +820,141 @@ internal class SubagentExecutor(
             "MODEL_CONTENT_FILTER" -> SubagentActivitySnapshot.STOP_CONTENT_FILTER
             else -> SubagentActivitySnapshot.STOP_PROVIDER_ERROR
         }
+    }
+
+    fun executeProfileManagement(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
+        parentController.throwIfCancelled()
+        val args = runCatching { JSONObject(toolCall.argumentsJson) }.getOrNull()
+            ?: return errorResult("INVALID_ARGUMENTS", "subagent_profile 参数必须是合法的 JSON 对象")
+        return when (val action = args.optString("action").trim().lowercase()) {
+            "list" -> {
+                val query = args.optString("query").trim().lowercase()
+                val group = args.optString("group").trim()
+                val limit = args.optInt("limit", DEFAULT_LIST_LIMIT).coerceIn(1, MAX_LIST_LIMIT)
+                val offset = args.optInt("offset", 0).coerceAtLeast(0)
+                val matched = SubagentProfileCatalog.listAll()
+                    .filter { profile ->
+                        (group.isEmpty() || profile.group == group) &&
+                            (query.isEmpty() || profile.matchesQuery(query))
+                    }
+                val page = matched.drop(offset).take(limit)
+                val items = JSONArray().also { array ->
+                    page.forEach { profile ->
+                        array.put(
+                            JSONObject()
+                                .put("name", profile.name)
+                                .put("builtin", profile.builtin)
+                                .put("description", profile.summary)
+                                .put("when_to_use", profile.whenToUse)
+                                .put("tools", JSONArray(profile.toolHighlights))
+                                .apply {
+                                    profile.group?.let { put("group", it) }
+                                    profile.roleName?.let { put("role_name", it) }
+                                },
+                        )
+                    }
+                }
+                AgentModelClient.ToolResult(
+                    content = JSONObject()
+                        .put("ok", true)
+                        .put("action", "list")
+                        .put("agents_dir", SubagentProfileCatalog.defaultAgentsDir().absolutePath)
+                        .put("total", matched.size)
+                        .put("returned", page.size)
+                        .put("offset", offset)
+                        .put("profiles", items)
+                        .toString(),
+                )
+            }
+
+            "get" -> {
+                val name = args.optString("name").trim().lowercase()
+                if (name.isEmpty()) return errorResult("INVALID_ARGUMENTS", "get 需要提供 name")
+                val profile = SubagentProfileCatalog.get(name)
+                    ?: return errorResult("SUBAGENT_NOT_FOUND", "未找到 Subagent Profile：$name")
+                AgentModelClient.ToolResult(
+                    content = JSONObject()
+                        .put("ok", true)
+                        .put("action", "get")
+                        .put("name", profile.name)
+                        .put("builtin", profile.builtin)
+                        .put("description", profile.summary)
+                        .put("when_to_use", profile.whenToUse)
+                        .put("tools", JSONArray(profile.toolHighlights))
+                        .put("disallowed_tools", JSONArray(profile.disallowedTools.toList()))
+                        .put("prompt", profile.roleInstruction)
+                        .apply {
+                            profile.group?.let { put("group", it) }
+                            profile.roleName?.let { put("role_name", it) }
+                            profile.filePath?.let { put("file_path", it) }
+                        }
+                        .toString(),
+                )
+            }
+
+            "save" -> {
+                val name = args.optString("name").trim().lowercase()
+                val description = args.optString("description").trim()
+                val whenToUse = args.optString("when_to_use").trim()
+                val prompt = args.optString("prompt").trim()
+                val tools = args.optJSONArray("tools").toStringList()
+                val disallowedTools = args.optJSONArray("disallowed_tools").toStringList()
+                runCatching {
+                    SubagentProfileCatalog.saveCustomProfile(
+                        name = name,
+                        description = description,
+                        whenToUse = whenToUse,
+                        tools = tools,
+                        disallowedTools = disallowedTools,
+                        prompt = prompt,
+                    )
+                }.fold(
+                    onSuccess = { saved ->
+                        AgentModelClient.ToolResult(
+                            content = JSONObject()
+                                .put("ok", true)
+                                .put("action", "save")
+                                .put("name", saved.name)
+                                .put("description", saved.summary)
+                                .put("tools", JSONArray(saved.toolHighlights))
+                                .put("file_path", saved.filePath.orEmpty())
+                                .put("message", "已保存自定义 Subagent \"${saved.name}\"，现在可直接通过 subagent(subagent_type=\"${saved.name}\", ...) 调用。")
+                                .toString(),
+                        )
+                    },
+                    onFailure = { error ->
+                        errorResult("SUBAGENT_SAVE_FAILED", error.message ?: "保存自定义 Subagent 失败")
+                    },
+                )
+            }
+
+            "delete" -> {
+                val name = args.optString("name").trim().lowercase()
+                if (name.isEmpty()) return errorResult("INVALID_ARGUMENTS", "delete 需要提供 name")
+                if (name in SubagentProfile.BUILTIN_NAMES) {
+                    return errorResult("BUILTIN_SUBAGENT_IMMUTABLE", "内置 Subagent ($name) 不可删除")
+                }
+                val deleted = SubagentProfileCatalog.deleteCustomProfile(name)
+                if (!deleted) {
+                    return errorResult("SUBAGENT_NOT_FOUND", "未找到可删除的自定义 Subagent：$name")
+                }
+                AgentModelClient.ToolResult(
+                    content = JSONObject()
+                        .put("ok", true)
+                        .put("action", "delete")
+                        .put("name", name)
+                        .toString(),
+                )
+            }
+
+            else -> errorResult("INVALID_ARGUMENTS", "未知的 action：$action（可选：list, get, save, delete）")
+        }
+    }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return (0 until length())
+            .mapNotNull { optString(it)?.trim()?.takeIf(String::isNotEmpty) }
     }
 
     private fun errorResult(code: String, message: String): AgentModelClient.ToolResult =
@@ -1073,5 +1412,11 @@ internal class SubagentExecutor(
         private const val MAX_PERSISTED_OUTPUT_CHARS = 64_000
         private const val MAX_WIRE_STEPS = 48
         private const val MAX_PERSISTED_STEPS = 256
+        private const val MAX_STEP_BUDGET = 120
+        private const val DEFAULT_LIST_LIMIT = 20
+        private const val MAX_LIST_LIMIT = 50
+        private const val MAX_INTENT_CHARS = 2_000
+        private const val MAX_TARGET_APP_CHARS = 200
+        private val AGENT_ID_PATTERN = Regex("^[a-z0-9_-]{1,48}$")
     }
 }

@@ -1,8 +1,5 @@
 package io.github.mangi.eta.agent.terminal.linux
 
-internal const val INSTALLER_EXIT_NOT_STARTED = -1
-internal const val INSTALLER_EXIT_TIMEOUT = -2
-
 import android.content.Context
 import android.os.Build
 import io.github.mangi.eta.R
@@ -18,6 +15,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import kotlin.coroutines.coroutineContext
+
+internal const val INSTALLER_EXIT_NOT_STARTED = -1
+internal const val INSTALLER_EXIT_TIMEOUT = -2
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor

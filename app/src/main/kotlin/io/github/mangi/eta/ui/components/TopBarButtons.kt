@@ -19,8 +19,10 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ChevronBackward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.Glass
 
 /**
  * 二级页面统一 OS4 玻璃返回按钮，保持图标、语义、RTL 方向与点击区域一致。
@@ -66,6 +68,31 @@ internal fun TopBarActionButton(
     ) {
         Icon(
             imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(28.dp),
+            tint = resolvedTint,
+        )
+    }
+}
+
+@Composable
+internal fun TopBarActionButton(
+    icon: VariableSymbol,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    backdrop: Backdrop? = null,
+    tint: Color = MiuixTheme.colorScheme.onSurface,
+) {
+    val resolvedTint = if (enabled) tint else MiuixTheme.colorScheme.disabledOnSecondaryVariant
+    GlassIconButton(
+        onClick = { if (enabled) onClick() },
+        backdrop = backdrop,
+        modifier = modifier.then(if (!enabled) Modifier.semantics { disabled() } else Modifier),
+    ) {
+        Icon(
+            painter = rememberSymbolPainter(icon),
             contentDescription = contentDescription,
             modifier = Modifier.size(28.dp),
             tint = resolvedTint,

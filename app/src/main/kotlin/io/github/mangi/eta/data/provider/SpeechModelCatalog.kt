@@ -481,6 +481,7 @@ internal object SpeechModelCatalog {
                 val id = settings.openaiAsr.model.trim()
                 ResolvedAsrModel(settings.asr, presets.firstOrNull { it.id == id }, id, null, capabilities)
             }
+            else -> ResolvedAsrModel(settings.asr, presets.firstOrNull(), presets.firstOrNull()?.id.orEmpty(), null, capabilities)
         }
     }
 
@@ -628,6 +629,18 @@ internal object SpeechModelCatalog {
                     ),
                 )
             }
+            else -> ResolvedTtsModel(
+                provider = settings.tts,
+                preset = presets.firstOrNull(),
+                modelId = presets.firstOrNull()?.id.orEmpty(),
+                streamModelId = null,
+                subModelId = null,
+                voiceGroup = "",
+                capabilities = TtsCapabilities(
+                    supportsModelSelection = presets.isNotEmpty(),
+                    supportsSessionStream = false,
+                ),
+            )
         }
     }
 
@@ -650,6 +663,7 @@ internal object SpeechModelCatalog {
             AsrProvider.MIMO -> settings.copy(mimoAsr = settings.mimoAsr.copy(model = trimmed))
             AsrProvider.DEEPSEEK -> settings
             AsrProvider.OPENAI_COMPATIBLE -> settings.copy(openaiAsr = settings.openaiAsr.copy(model = trimmed))
+            else -> settings
         }
     }
 
@@ -692,6 +706,7 @@ internal object SpeechModelCatalog {
             TtsProvider.MINIMAX -> settings.copy(minimaxTts = settings.minimaxTts.copy(model = trimmed))
             TtsProvider.MIMO -> settings.copy(mimoTts = settings.mimoTts.copy(model = trimmed))
             TtsProvider.OPENAI_COMPATIBLE -> settings.copy(openaiTts = settings.openaiTts.copy(model = trimmed))
+            else -> settings
         }
         val after = resolveTts(updated)
         if (before.voiceGroup == after.voiceGroup) return updated
@@ -716,6 +731,7 @@ internal object SpeechModelCatalog {
         TtsProvider.MIMO -> settings.mimoTts.voice
         TtsProvider.DEEPSEEK -> settings.deepseekTts.voice
         TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.voice
+        else -> ""
     }
 
     fun withVoice(settings: SpeechSettings, provider: TtsProvider, voice: String): SpeechSettings = when (provider) {
@@ -727,6 +743,7 @@ internal object SpeechModelCatalog {
         TtsProvider.MIMO -> settings.copy(mimoTts = settings.mimoTts.copy(voice = voice))
         TtsProvider.DEEPSEEK -> settings.copy(deepseekTts = settings.deepseekTts.copy(voice = voice))
         TtsProvider.OPENAI_COMPATIBLE -> settings.copy(openaiTts = settings.openaiTts.copy(voice = voice))
+        else -> settings
     }
 
     private fun inferDoubaoVoiceGroup(resourceId: String): String = when {

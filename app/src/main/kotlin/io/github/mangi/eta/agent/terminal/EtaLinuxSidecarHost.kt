@@ -189,7 +189,7 @@ internal object EtaLinuxSidecarHost {
         val started = supervisor.start(
             command = command,
             cwd = GUEST_CWD,
-            identity = identity,
+            identity = identity.wireName,
             environment = distribution.terminalEnvironment,
             commandTask = false,
             description = "Eta Node 侧车",

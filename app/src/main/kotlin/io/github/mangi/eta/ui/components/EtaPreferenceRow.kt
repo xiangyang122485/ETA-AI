@@ -54,7 +54,7 @@ internal fun EtaArrowPreference(
             Spacer(Modifier.width(8.dp))
             val direction = LocalLayoutDirection.current
             Icon(
-                imageVector = MiuixIcons.Basic.ArrowRight,
+                imageVector = MiuixIcons.Symbol.NextForward,
                 contentDescription = null,
                 modifier = Modifier.size(8.dp, 14.dp).graphicsLayer {
                     scaleX = if (direction == LayoutDirection.Rtl) -1f else 1f

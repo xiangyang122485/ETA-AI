@@ -20,9 +20,10 @@ import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
 
 /** 每轮冻结的运行条件；不包含用户开关，也不触发授权请求。 */
 internal data class AgentToolCapabilities(
-    val rootAvailable: Boolean,
+    val rootAvailable: Boolean = false,
     val rootState: RootAccessState? = null,
     val lsposedAvailable: Boolean = false,
+    val adbAvailable: Boolean = false,
     val accessibilityAvailable: Boolean = true,
     val accessibilityRecoveryAvailable: Boolean = false,
     val notificationsAllowed: Boolean = true,
@@ -35,11 +36,25 @@ internal data class AgentToolCapabilities(
     val hotspotAvailable: Boolean = true,
     val nfcAvailable: Boolean = true,
     val nightLightAvailable: Boolean = true,
+    val virtualScreenAvailable: Boolean = true,
+    val healthConnectGranted: Boolean = true,
+    val notesCliConfigured: Boolean = false,
+    val cloudDrives: Set<String> = emptySet(),
+    val appReadableTools: Set<String> = emptySet(),
     val appFunctionsSdkSupported: Boolean = true,
     val appFunctionsNativeReady: Boolean = false,
     /** `null` 表示测试/未扫描默认态；空列表表示本机实测无支持 AppFunctions 的应用（模型目录隐藏以保零开销）。 */
     val appFunctionProviders: List<String>? = null,
 ) {
+    val privilegedAvailable: Boolean get() = rootAvailable || adbAvailable
+
+    val privilegedIdentity: String
+        get() = when {
+            rootAvailable -> "root"
+            adbAvailable -> "adb"
+            else -> "none"
+        }
+
     val appFunctionsAvailable: Boolean
         get() = appFunctionsSdkSupported && (rootAvailable || appFunctionsNativeReady)
 

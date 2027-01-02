@@ -18,8 +18,8 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.ChevronForward
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.icon.Glass
 
 /**
  * Static host-rendered entry for an Agent Home plugin shortcut.
@@ -77,7 +77,7 @@ internal fun PluginHomeShortcutSlot(
                             onOpenPage(shortcut.ownerId, shortcut.pageId, shortcut.ownerGeneration)
                         }
                     }
-                    .padding(horizontal = ConversationPanelMetrics.WorkbenchRowHorizontalPadding, vertical = 11.dp),
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 Column(
@@ -110,7 +110,7 @@ internal fun PluginHomeShortcutSlot(
             }
             if (index < activeShortcuts.lastIndex) {
                 HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = ConversationPanelMetrics.WorkbenchRowHorizontalPadding),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     thickness = 0.5.dp,
                     color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.45f),
                 )

@@ -62,6 +62,7 @@ internal data class ScheduledTaskRunContext(
                 }.orEmpty()
                 "因设备先前休眠/离线，当前为延迟补跑（原计划时间：$scheduledText）"
             }
+            else -> "由事件触发"
         }
         val deliveryDesc = when (deliveryMode) {
             ScheduledTaskDeliveryMode.ALWAYS ->

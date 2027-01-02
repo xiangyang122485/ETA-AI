@@ -92,7 +92,12 @@ internal class EvolutionReflector(
         val work = async(Dispatchers.IO) {
             try {
                 val response = providerFor(config).complete(
-                    ProviderRequest(config, messages, JSONArray(), purpose = ProviderRequestPurpose.EVOLUTION),
+                    ProviderRequest(
+                        config = config,
+                        messages = legacyProviderMessagesToTyped(messages),
+                        tools = emptyList(),
+                        purpose = ProviderRequestPurpose.EVOLUTION,
+                    ),
                     controller,
                 ) { event ->
                     if (event is ProviderEvent.BlockStart && event.kind == AssistantBlockKind.TOOL_CALL) {
@@ -102,7 +107,7 @@ internal class EvolutionReflector(
                 if (response.stopReason != AssistantStopReason.END_TURN) {
                     throw EvolutionReflectionFailure("分析轮未完整返回：${response.stopReason}")
                 }
-                response.assistantMessage.optString("content")
+                response.assistantMessage.textContent
             } catch (error: Throwable) {
                 error
             }

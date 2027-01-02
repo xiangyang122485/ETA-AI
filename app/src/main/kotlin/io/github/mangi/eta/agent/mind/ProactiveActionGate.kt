@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.mind
 
-import io.github.mangi.eta.agent.mcp.McpCatalogTools
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
@@ -156,8 +155,8 @@ internal class ProactiveActionGate(
 
         // 2. 外部 MCP、终端、文件、GUI、子分身、生图、技能安装等 Ring 2 能力硬拦截。
         if (rawName.startsWith("mcp_") ||
-            rawName == McpCatalogTools.CALL_TOOL ||
-            rawName == McpCatalogTools.SEARCH_TOOL
+            rawName == "mcp_call_tool" ||
+            rawName == "mcp_search_tools"
         ) {
             return Decision.Blocked(
                 code = CODE_RING2_BLOCKED,
@@ -754,8 +753,8 @@ internal class ProactiveActionGate(
                 name in AgentTerminalToolCatalog.names ||
                 name in AgentFileToolCatalog.names ||
                 name.startsWith("mcp_") ||
-                name == McpCatalogTools.CALL_TOOL ||
-                name == McpCatalogTools.SEARCH_TOOL ||
+                name == "mcp_call_tool" ||
+                name == "mcp_search_tools" ||
                 (name != "open_uri" && AgentToolRequirements.requiresGuiControl(name))
 
         /**

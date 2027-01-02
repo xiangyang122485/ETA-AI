@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.screens.device
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -168,7 +169,7 @@ internal fun DeviceDetailScreen(
                 ListEmptyState(
                     title = stringResource(R.string.device_space_empty_title),
                     summary = stringResource(R.string.device_space_empty_summary),
-                    icon = Icons.Rounded.Computer,
+                    icon = MiuixIcons.Symbol.Computer,
                 )
             }
             return@ScaffoldPage

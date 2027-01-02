@@ -73,6 +73,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun ImageGenSettingsScreen(
     onBack: () -> Unit,
+    embedded: Boolean = false,
     onOpenGallery: () -> Unit,
 ) {
     val context = LocalContext.current

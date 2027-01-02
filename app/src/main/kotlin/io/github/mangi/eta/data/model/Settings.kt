@@ -25,4 +25,5 @@ data class Settings(
     val memoryEnabled: Boolean = true,
     val startupConversationMode: StartupConversationMode = StartupConversationMode.NEW_CONVERSATION,
     val appearance: AppearanceSettings = AppearanceSettings(),
+    val virtualScreen: VirtualScreenSettings = VirtualScreenSettings(),
 )

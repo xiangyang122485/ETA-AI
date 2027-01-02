@@ -1689,6 +1689,208 @@ class AgentAccessibilityService : AccessibilityService() {
         return MainThreadCallResult.Completed(value)
     }
 
+
+    /** 没有聚焦输入框时的写法：整屏只有一个可编辑节点就直接写进去。 */
+    fun inputTextUniqueEditable(
+        text: String,
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+    ): NodeActionResult {
+        val snapshot = captureNodeSnapshot(MAX_UNFOCUSED_NODES, displayId)
+            ?: return NodeActionResult.failure("NO_OBSERVATION", "取不到当前屏的节点树")
+        val editables = snapshot.nodes.filter { it.editable && it.enabled }
+        val candidates = editables.filter { !it.password }
+        val only = candidates.singleOrNull()
+        if (only == null) {
+            return if (candidates.isEmpty() && editables.isNotEmpty()) {
+                NodeActionResult.failure("PASSWORD_INPUT_REFUSED", "当前屏只有密码输入框，不允许自动写入")
+            } else {
+                NodeActionResult.failure(
+                    "AMBIGUOUS_EDITABLE_TARGET",
+                    "屏上有 ${candidates.size} 个可编辑输入框且没有一个处于焦点，请改用 replace_text 指定 index",
+                )
+            }
+        }
+        val result = setTextNode(snapshot, only.index, text, displayId)
+        if (result.ok && result.verified == true) return result
+        if (!result.ok && result.code != "ACTION_OUTCOME_UNKNOWN") return result
+        repeat(UNFOCUSED_SETTLE_ROUNDS) {
+            Thread.sleep(UNFOCUSED_SETTLE_INTERVAL_MS)
+            val settled = runCatching { captureNodeSnapshot(MAX_UNFOCUSED_NODES, displayId) }.getOrNull()
+            if (settled?.nodes?.any { it.editable && it.text == text } == true) {
+                return NodeActionResult.success(method = "ACTION_SET_TEXT", verified = true)
+            }
+        }
+        return result
+    }
+
+    /** 映射屏上用户点的那一下：屏号由调用方钉住，不随当前代理屏重算。 */
+    fun mirrorTap(displayId: Int, x: Float, y: Float, durationMs: Long): NodeActionResult {
+        AndroidAgentLogger.info(
+            "Mirror touch action=tap display=$displayId point=${x.toInt()},${y.toInt()}",
+        )
+        return gestureTap(x, y, durationMs, displayId)
+    }
+
+    /** 映射屏连续拖动：按固定节拍发送带 willContinue 的续段，直到抬手或取消。 */
+    fun beginMirrorDrag(displayId: Int, x: Float, y: Float): MirrorDragSession? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            displayId != android.view.Display.DEFAULT_DISPLAY
+        ) {
+            return null
+        }
+        AndroidAgentLogger.info("Mirror touch action=drag_start display=$displayId point=${x.toInt()},${y.toInt()}")
+        return MirrorDragSession(displayId).also { it.start(x, y) }
+    }
+
+    inner class MirrorDragSession internal constructor(val displayId: Int) {
+        private val thread = HandlerThread("mirror-drag").apply {
+            isDaemon = true
+            start()
+        }
+        private val threadHandler = Handler(thread.looper)
+        private val lock = Any()
+        private var stroke: GestureDescription.StrokeDescription? = null
+        @Volatile private var lastX = 0f
+        @Volatile private var lastY = 0f
+        private var pending: FloatArray? = null
+        @Volatile private var closed = false
+        @Volatile private var finished = false
+        private var scheduledUntil = 0L
+        private var segments = 0
+        private var startedAt = 0L
+        @Volatile private var lastMoveAt = 0L
+
+        internal var onFinished: ((ok: Boolean, detail: String, segments: Int, durationMs: Long) -> Unit)? = null
+
+        internal fun start(x: Float, y: Float) {
+            threadHandler.post {
+                lastX = x
+                lastY = y
+                startedAt = SystemClock.uptimeMillis()
+                lastMoveAt = startedAt
+                if (!dispatchSegment(x, y, DRAG_SEGMENT_MS, willContinue = true)) {
+                    finish(false, "first_segment_rejected")
+                    return@post
+                }
+                scheduledUntil = startedAt + DRAG_SEGMENT_MS
+                threadHandler.post(tick)
+            }
+        }
+
+        fun move(x: Float, y: Float) {
+            synchronized(lock) {
+                if (closed) return
+                pending = floatArrayOf(x, y)
+            }
+            lastMoveAt = SystemClock.uptimeMillis()
+        }
+
+        fun end() = close("end")
+
+        fun cancel() = close("cancel")
+
+        private fun close(reason: String) {
+            val target = synchronized(lock) {
+                if (closed) return
+                closed = true
+                val point = pending ?: floatArrayOf(lastX, lastY)
+                pending = null
+                point
+            }
+            threadHandler.removeCallbacks(tick)
+            threadHandler.post {
+                val ok = dispatchSegment(target[0], target[1], DRAG_FINAL_SEGMENT_MS, willContinue = false)
+                finish(ok, if (ok) reason else "final_segment_rejected")
+            }
+        }
+
+        private val tick = object : Runnable {
+            override fun run() {
+                if (closed) return
+                if (SystemClock.uptimeMillis() - lastMoveAt > DRAG_IDLE_TIMEOUT_MS) {
+                    close("idle_timeout")
+                    return
+                }
+                if (scheduledUntil - SystemClock.uptimeMillis() > DRAG_MAX_QUEUE_MS) {
+                    threadHandler.postDelayed(this, DRAG_TICK_MS)
+                    return
+                }
+                val target = synchronized(lock) { pending.also { pending = null } }
+                val ok = if (target != null) {
+                    dispatchSegment(target[0], target[1], DRAG_SEGMENT_MS, willContinue = true)
+                } else {
+                    dispatchSegment(lastX, lastY, DRAG_SEGMENT_MS, willContinue = true)
+                }
+                if (!ok) {
+                    finish(false, "continuation_rejected")
+                    return
+                }
+                if (closed) return
+                scheduledUntil += DRAG_SEGMENT_MS
+                threadHandler.postDelayed(this, DRAG_TICK_MS)
+            }
+        }
+
+        private fun dispatchSegment(x: Float, y: Float, durationMs: Long, willContinue: Boolean): Boolean {
+            if (instance !== this@AgentAccessibilityService) return false
+            val path = Path().apply {
+                moveTo(lastX, lastY)
+                lineTo(x, y)
+            }
+            val next = runCatching {
+                stroke?.continueStroke(path, 0, durationMs, willContinue)
+                    ?: GestureDescription.StrokeDescription(path, 0, durationMs, willContinue)
+            }.getOrNull() ?: return false
+            val gesture = runCatching {
+                GestureDescription.Builder()
+                    .apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            setDisplayId(displayId)
+                        }
+                    }
+                    .addStroke(next)
+                    .build()
+            }.getOrNull() ?: return false
+            val dispatched = try {
+                dispatchGesture(gesture, null, null)
+            } catch (_: Throwable) {
+                false
+            }
+            if (dispatched) {
+                stroke = next
+                lastX = x
+                lastY = y
+                segments += 1
+            }
+            return dispatched
+        }
+
+        private fun finish(ok: Boolean, detail: String) {
+            threadHandler.post {
+                if (finished) return@post
+                finished = true
+                onFinished?.invoke(ok, detail, segments, SystemClock.uptimeMillis() - startedAt)
+                onFinished = null
+                thread.quitSafely()
+            }
+        }
+    }
+
+    internal class DisplayFrame(val bitmap: Bitmap?, val throttled: Boolean)
+
+    /** 映射屏取帧：走无障碍截图通道，不占 adb；撞上系统截图间隔限流单独标记。 */
+    internal fun captureDisplayFrame(displayId: Int): DisplayFrame {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return DisplayFrame(null, false)
+        if (Looper.myLooper() == Looper.getMainLooper()) return DisplayFrame(null, false)
+        val result = runCatching { screenshotCapturer.captureDisplayScreenshot(displayId) }
+            .getOrNull() ?: return DisplayFrame(null, false)
+        if (result.bitmap != null) return DisplayFrame(result.bitmap, false)
+        val intervalLimited = result.failureCodes.values.any {
+            it == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+        }
+        return DisplayFrame(null, intervalLimited || result.timedOut)
+    }
+
     data class NodeActionResult(
         val ok: Boolean,
         val code: String = "",
@@ -2072,6 +2274,14 @@ class AgentAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val CLIP_LABEL = "eta_agent"
+        private const val MAX_UNFOCUSED_NODES = 120
+        private const val UNFOCUSED_SETTLE_ROUNDS = 4
+        private const val UNFOCUSED_SETTLE_INTERVAL_MS = 120L
+        private const val DRAG_TICK_MS = 8L
+        private const val DRAG_SEGMENT_MS = 8L
+        private const val DRAG_FINAL_SEGMENT_MS = 12L
+        private const val DRAG_MAX_QUEUE_MS = 48L
+        private const val DRAG_IDLE_TIMEOUT_MS = 15_000L
         private const val WINDOW_POLL_FALLBACK_MS = 80L
         private const val MAX_UI_TREE_DEPTH = 24
         private const val UI_TREE_VISIT_MULTIPLIER = 8

@@ -62,6 +62,10 @@ internal class McpRunSnapshot(
 ) {
     private val byModelName = tools.associateBy(McpRunTool::modelName)
 
+    /** 兼容上游 4.0.7 目录模式判断：本快照有工具进入目录时即为目录模式。 */
+    val usesCatalogMode: Boolean
+        get() = directoryServerIds.isNotEmpty()
+
     private fun isToolAvailable(tool: McpRunTool): Boolean =
         tool.pluginBinding == null || EtaKernel.isPluginMcpBindingActive(tool.pluginBinding)
 

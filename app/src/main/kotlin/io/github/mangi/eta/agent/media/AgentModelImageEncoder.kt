@@ -20,6 +20,7 @@ import java.io.InputStream
 import kotlin.math.min
 import kotlin.math.sqrt
 
+internal const val MAX_AGENT_IMAGE_BYTES = 12 * 1024 * 1024
 internal const val MAX_SCREEN_IMAGE_BYTES = 32 * 1024 * 1024
 internal const val CHAT_PREVIEW_MAX_LONG_EDGE = 1_920
 
@@ -72,6 +73,9 @@ internal data class ModelImageBudget(
 /** 负责将任意来源的图片流式解码并编码为符合目标预算的模型图片或聊天预览。 */
 internal object AgentModelImageEncoder {
     private const val PREVIEW_JPEG_QUALITY = 88
+    private const val MEDIA_FRAME_JPEG_QUALITY = 85
+    private const val MEDIA_FRAME_LONG_EDGE = 1280
+    private const val DOCUMENT_PAGE_JPEG_QUALITY = 90
     private const val PREVIEW_MAX_BYTES = 2 * 1024 * 1024
     private const val PREVIEW_MAX_PIXELS = 1_800_000L
     private const val HEADER_MAGIC_BYTES = 16
@@ -87,6 +91,23 @@ internal object AgentModelImageEncoder {
     )
 
     private data class TargetSize(val width: Int, val height: Int)
+
+    private data class EncodingProfile(
+        val mimeType: String,
+        val quality: Int,
+        val maxLongEdge: Int? = null,
+        val maxPixels: Long? = null,
+    )
+
+    private val mediaFrameProfile = EncodingProfile(
+        mimeType = "image/jpeg",
+        quality = MEDIA_FRAME_JPEG_QUALITY,
+        maxLongEdge = MEDIA_FRAME_LONG_EDGE,
+    )
+    private val documentPageProfile = EncodingProfile(
+        mimeType = "image/jpeg",
+        quality = DOCUMENT_PAGE_JPEG_QUALITY,
+    )
 
     private val previewBudget = ModelImageBudget(
         maxEncodedBytes = PREVIEW_MAX_BYTES,
@@ -206,6 +227,49 @@ internal object AgentModelImageEncoder {
     ): AgentModelClient.ModelImage? = runCatching {
         attachment(bytes, source, mimeHint, budget)
     }.getOrNull()
+
+    fun mediaFrame(bitmap: Bitmap, source: String): AgentModelClient.ModelImage =
+        encodeProfileBitmap(bitmap, source, mediaFrameProfile, flattenAlpha = true)
+
+    fun documentPage(bitmap: Bitmap, source: String): AgentModelClient.ModelImage =
+        encodeProfileBitmap(bitmap, source, documentPageProfile, flattenAlpha = true)
+
+    private fun encodeProfileBitmap(
+        bitmap: Bitmap,
+        source: String,
+        profile: EncodingProfile,
+        flattenAlpha: Boolean,
+    ): AgentModelClient.ModelImage {
+        require(!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) { "图片位图不可用" }
+        var scale = profile.maxLongEdge
+            ?.let { limit -> min(1.0, limit.toDouble() / maxOf(bitmap.width, bitmap.height)) }
+            ?: 1.0
+        val scaledPixels = bitmap.width.toDouble() * bitmap.height * scale * scale
+        profile.maxPixels?.let { limit ->
+            if (scaledPixels > limit) scale *= sqrt(limit / scaledPixels)
+        }
+        val target = TargetSize(
+            width = (bitmap.width * scale).toInt().coerceIn(1, bitmap.width),
+            height = (bitmap.height * scale).toInt().coerceIn(1, bitmap.height),
+        )
+        val rendered = renderBitmap(bitmap, target, flattenAlpha)
+        try {
+            val encoded = compressJpeg(rendered, profile.quality)
+            require(encoded.isNotEmpty() && encoded.size <= MAX_AGENT_IMAGE_BYTES) {
+                "图片数据过大：${encoded.size}"
+            }
+            return AgentModelClient.ModelImage(
+                reference = "data:${profile.mimeType};base64,${Base64.encodeToString(encoded, Base64.NO_WRAP)}",
+                mimeType = profile.mimeType,
+                bytes = encoded.size,
+                width = rendered.width,
+                height = rendered.height,
+                source = source,
+            )
+        } finally {
+            if (rendered !== bitmap && !rendered.isRecycled) rendered.recycle()
+        }
+    }
 
     fun preview(
         context: Context,

@@ -496,6 +496,7 @@ internal object AgentModelClient {
         val content: String,
         val images: List<ModelImage> = emptyList(),
         val command: String? = null,
+        val sensitive: Boolean = false,
     )
 
     /** 图片引用：入口侧可为本地 URI/路径，进入模型协议前必须解析为远程 URL 或 data URL。 */

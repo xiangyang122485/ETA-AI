@@ -17,8 +17,8 @@ internal sealed interface AgentHomeAction {
      * 被拒绝时只有这一路才把正文写回输入框，替别人发的那一路不能覆盖用户正在框里打的草稿。
      */
     data class InsertDraftText(val text: String) : AgentHomeAction
-    data class SubmitMessage(val text: String, val draftWasCleared: Boolean) : AgentHomeAction
-    data class InterruptAndSubmitMessage(val text: String, val draftWasCleared: Boolean) : AgentHomeAction
+    data class SubmitMessage(val text: String, val draftWasCleared: Boolean = false) : AgentHomeAction
+    data class InterruptAndSubmitMessage(val text: String, val draftWasCleared: Boolean = false) : AgentHomeAction
     data class SteerQueuedMessage(val id: String) : AgentHomeAction
     data class GuideQueuedMessage(val id: String) : AgentHomeAction
     data class QueueQueuedMessage(val id: String) : AgentHomeAction

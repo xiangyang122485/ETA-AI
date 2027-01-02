@@ -33,7 +33,7 @@ internal enum class EndpointKind {
 }
 
 internal enum class ProviderRequestPurpose {
-    CHAT, COMPACTION, REPLY_REWRITE, TRANSCRIPT_REFINE, TITLE_GENERATION;
+    CHAT, COMPACTION, REPLY_REWRITE, TRANSCRIPT_REFINE, TITLE_GENERATION, AUTO_REVIEW, EVOLUTION;
 
     val allowsTools: Boolean get() = this == CHAT
 }
@@ -146,4 +146,61 @@ internal sealed interface ProviderEvent {
     data class Completed(
         val reason: String?
     ) : ProviderEvent
+}
+
+
+/** 将旧式 JSON 消息数组转换为运行时强类型消息，供审查/进化/宿主等内部一次性调用复用。 */
+internal fun legacyProviderMessagesToTyped(source: org.json.JSONArray): List<AgentMessage> {
+    val result = ArrayList<AgentMessage>(source.length())
+    for (index in 0 until source.length()) {
+        val item = source.optJSONObject(index) ?: continue
+        val role = item.optString("role").trim().lowercase()
+        val content = item.opt("content")
+        val text = when (content) {
+            is String -> content
+            is org.json.JSONArray -> buildString {
+                for (partIndex in 0 until content.length()) {
+                    when (val part = content.opt(partIndex)) {
+                        is String -> append(part)
+                        is org.json.JSONObject -> append(part.optString("text"))
+                    }
+                }
+            }
+            is org.json.JSONObject -> content.optString("text")
+            else -> ""
+        }
+        when (role) {
+            "system", "developer" -> result += AgentMessage.System(content = text)
+            "assistant" -> {
+                val blocks = ArrayList<AgentAssistantBlock>()
+                if (text.isNotEmpty()) blocks += AgentAssistantBlock.Text(text)
+                val reasoning = item.optString("reasoning_content").ifBlank { item.optString("reasoning") }
+                if (reasoning.isNotEmpty()) blocks += AgentAssistantBlock.Thinking(reasoning)
+                item.optJSONArray("tool_calls")?.let { calls ->
+                    for (callIndex in 0 until calls.length()) {
+                        val call = calls.optJSONObject(callIndex) ?: continue
+                        val function = call.optJSONObject("function") ?: continue
+                        val name = function.optString("name").trim()
+                        if (name.isEmpty()) continue
+                        val arguments = when (val raw = function.opt("arguments")) {
+                            is org.json.JSONObject -> raw.toString()
+                            is org.json.JSONArray -> raw.toString()
+                            is String -> raw.ifBlank { "{}" }
+                            else -> "{}"
+                        }
+                        blocks += AgentAssistantBlock.ToolCall(call.optString("id"), name, arguments)
+                    }
+                }
+                result += AgentMessage.Assistant(blocks = blocks)
+            }
+            "tool" -> result += AgentMessage.ToolResult(
+                toolCallId = item.optString("tool_call_id"),
+                content = text,
+                toolName = item.optString("name"),
+                isError = item.optBoolean("is_error", false),
+            )
+            else -> result += AgentMessage.User(parts = listOf(AgentUserContentPart.Text(text)))
+        }
+    }
+    return result
 }

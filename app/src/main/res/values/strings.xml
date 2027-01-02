@@ -332,6 +332,7 @@
   <string name="tool_read_file">Read file</string>
   <string name="tool_write_file">Write file</string>
   <string name="tool_list_directory">List directory</string>
+  <string name="system_notice_resumed">Run resumed</string>
   <string name="system_notice_stopped">Stopped</string>
   <string name="system_notice_empty_result">The run completed without a text response.</string>
   <string name="system_notice_runtime_failed">Runtime failed</string>

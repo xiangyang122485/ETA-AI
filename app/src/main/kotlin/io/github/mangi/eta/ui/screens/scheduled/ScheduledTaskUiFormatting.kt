@@ -69,6 +69,7 @@ internal object ScheduledTaskUiFormatting {
             AppStrings.get(R.string.scheduled_trigger_source_manual, "手动试跑")
         ScheduledTaskTriggerSource.MISFIRE_CATCHUP ->
             AppStrings.get(R.string.scheduled_trigger_source_misfire_catchup, "延迟补跑")
+        else -> "事件触发"
     }
 
     fun formatTimestamp(epochMs: Long?, nowMs: Long = System.currentTimeMillis()): String {

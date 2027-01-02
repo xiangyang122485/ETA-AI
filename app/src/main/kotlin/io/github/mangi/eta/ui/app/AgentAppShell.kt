@@ -601,4 +601,5 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
         if (route.modelId.isNullOrBlank()) R.string.page_add_model_532a64 else R.string.page_edit_model_29e31e,
     )
     null -> stringResource(R.string.app_name)
+    else -> ""
 }

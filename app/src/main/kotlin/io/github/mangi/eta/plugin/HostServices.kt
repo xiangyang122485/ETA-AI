@@ -155,19 +155,19 @@ internal class AndroidHostModelService : EtaHostModelService {
             val response = provider.complete(
                 ProviderRequest(
                     config = config,
-                    messages = messages,
-                    tools = JSONArray(),
+                    messages = legacyProviderMessagesToTyped(messages),
+                    tools = emptyList(),
                     purpose = ProviderRequestPurpose.EVOLUTION,
                 ),
                 controller,
             )
             val assistant = response.assistantMessage
-            val content = assistant.optString("content")
+            val content = assistant.textContent
             EtaHostModelResponse(
                 content = content,
                 model = config.model,
                 providerName = config.providerName.ifBlank { config.providerId },
-                finishReason = assistant.optString("finish_reason"),
+                finishReason = assistant.rawStopReason.ifBlank { assistant.stopReason.name },
             )
         }
         val thread = Thread(task, "eta-host-model-$ownerId").apply {

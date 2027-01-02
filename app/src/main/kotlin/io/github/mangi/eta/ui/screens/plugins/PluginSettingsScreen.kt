@@ -111,11 +111,8 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.Download
-import top.yukonga.miuix.kmp.icon.glass.File
-import top.yukonga.miuix.kmp.icon.glass.SettingsFill
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.icon.Glass
 
 private data class PluginSnapshot(
     val safeMode: Boolean,
@@ -1028,7 +1025,6 @@ internal fun PluginSettingsScreen(
             pluginSettingsPage -> ({ pluginSettingsPage = false })
             else -> onBack
         },
-        itemSpacing = 12.dp,
         actions = {
             if (!pluginSettingsPage && !mirrorPage) {
                 TopBarPlainActionButton(

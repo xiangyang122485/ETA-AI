@@ -358,3 +358,20 @@ private fun isLocalOrPrivateIpv6(bytes: ByteArray): Boolean {
 }
 
 private const val MAX_STYLE_LENGTH = 500
+
+
+internal fun edgeBaseUrl(value: String): String = edgeWebSocketUrl(value).toString()
+
+internal fun edgeWebSocketUrl(value: String): HttpUrl {
+    val normalized = value.trim().replaceFirst(Regex("^wss://", RegexOption.IGNORE_CASE), "https://")
+    val url = normalized.toHttpUrlOrNull()
+    if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+        url.query != null || url.fragment != null
+    ) {
+        throw SpeechFailure(
+            SpeechErrorCode.CONFIGURATION,
+            AppStrings.get(R.string.voice_i18n_config_base_url_invalid, "服务地址须为不含认证信息和查询参数的 HTTPS 地址"),
+        )
+    }
+    return url
+}

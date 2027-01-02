@@ -278,7 +278,6 @@ dependencies {
     implementation(libs.miuix.blur)
     implementation(libs.miuix.glass)
     implementation(libs.miuix.icons.symbol)
-    implementation(libs.miuix.glass.icons.old)
     implementation(libs.miuix.material)
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)

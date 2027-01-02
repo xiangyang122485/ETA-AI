@@ -102,7 +102,7 @@ internal class AgentModelFailure(
 
         private val invalidApiKeyReasons = setOf("API_KEY_INVALID", "API_KEY_EXPIRED")
 
-        fun http(status: Int, body: String, includeParameterDetails: Boolean = false): AgentModelFailure {
+        fun http(status: Int, body: String, includeParameterDetails: Boolean = false, retryAfterHeader: String? = null): AgentModelFailure {
             val error = try {
                 JSONObject(body).optJSONObject("error")
             } catch (_: org.json.JSONException) {

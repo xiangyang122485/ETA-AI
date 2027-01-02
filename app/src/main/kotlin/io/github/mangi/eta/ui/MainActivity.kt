@@ -10,6 +10,27 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentSize
+import top.yukonga.miuix.kmp.basic.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.sp
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,34 +39,40 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.mangi.eta.agent.boot.AutostartVerification
+import io.github.mangi.eta.agent.adb.AdbAccess
 import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.model.AppearanceThemeMode
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.ui.app.AgentAppRoot
 import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.app.PredictiveBackController
 import io.github.mangi.eta.ui.app.installStartupSplash
 import io.github.mangi.eta.ui.screens.mcp.McpHostTouchGuard
-import io.github.mangi.eta.ui.screens.onboarding.resolveInitialOnboardingRequired
 import java.util.Collections
 import java.util.IdentityHashMap
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var launchRequests by mutableStateOf(MainActivityLaunchRequests())
     private var appliedPredictiveBackEnabled = true
-    private var latestResolvedDarkMode: Boolean? = null
+    private var shouldPlayStartupAnimation = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 只有带着开机标记被拉起，才算系统真的放行了自启动；手动打开不写这条证据。
+        if (intent?.getBooleanExtra(AutostartVerification.EXTRA_FROM_BOOT, false) == true) {
+            Prefs.initLocal(applicationContext)
+            Prefs.markBootVerified()
+        }
         AndroidAgentLogger.info("Agent UI created: task=$taskId restored=${savedInstanceState != null}")
         var contentReady = false
+        shouldPlayStartupAnimation = savedInstanceState == null
         installStartupSplash { contentReady }
-        clearLegacyApplicationNightModeOverride()
         enableEdgeToEdge()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -57,15 +84,14 @@ class MainActivity : ComponentActivity() {
         launchRequests = MainActivityLaunchRequests.restore(savedInstanceState, intent)
         lifecycleScope.launch {
             val initialAppearance = AppearanceSettingsRepository.settings()
-            val initialShowOnboarding = if (launchRequests.hasDirectTarget) {
-                false
-            } else {
-                withContext(Dispatchers.IO) { resolveInitialOnboardingRequired() }
-            }
             appliedPredictiveBackEnabled = initialAppearance.predictiveBackEnabled
             setContent {
                 val appearance by AppearanceSettingsRepository.settingsFlow()
                     .collectAsStateWithLifecycle(initialValue = initialAppearance)
+
+                LaunchedEffect(appearance.themeMode) {
+                    updateApplicationNightMode(appearance.themeMode)
+                }
 
                 LaunchedEffect(appearance.predictiveBackEnabled) {
                     val enabled = appearance.predictiveBackEnabled
@@ -77,13 +103,33 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val pluginHost = EtaKernel.pluginHost()
+                val pluginSurfaceRevision by (pluginHost?.surfaceRevision ?: kotlinx.coroutines.flow.flowOf(0L))
+                    .collectAsStateWithLifecycle(initialValue = 0L)
+                val pluginThemes = remember(pluginSurfaceRevision) { EtaKernel.themeContributions(pluginHost) }
+                val startupAnimations = remember(pluginSurfaceRevision) { EtaKernel.startupAnimationContributions(pluginHost) }
+                val isDarkTheme = when (appearance.themeMode) {
+                    AppearanceThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    AppearanceThemeMode.LIGHT -> false
+                    AppearanceThemeMode.DARK -> true
+                }
+                val pluginTheme = pluginThemes.firstOrNull { (owner, theme) ->
+                    owner == appearance.selectedPluginThemeOwner && theme.id == appearance.selectedPluginThemeId
+                }?.second
+                val startupAnimation = startupAnimations.firstOrNull { (owner, animation) ->
+                    owner == appearance.selectedStartupAnimationOwner && animation.id == appearance.selectedStartupAnimationId
+                }?.second
                 AgentAppTheme(
                     appearance = appearance,
+                    pluginThemeColors = pluginTheme?.let { if (isDarkTheme) it.dark else it.light }.orEmpty(),
+                    pluginThemeBackground = pluginTheme?.backgroundImage,
+                    pluginThemeBackgroundAlpha = pluginTheme?.backgroundAlpha ?: 0.22f,
+                    applyInterfaceScale = true,
                     provideGlassHost = true,
                     onResolvedDarkModeChange = ::updateSystemBars,
                 ) {
+                    Box(Modifier.fillMaxSize()) {
                     AgentAppRoot(
-                        initialShowOnboarding = initialShowOnboarding,
                         assistantConversationKey = launchRequests.assistantConversationKey,
                         requestedConversationId = launchRequests.conversationId,
                         onRequestedConversationOpened = {
@@ -120,6 +166,16 @@ class MainActivity : ComponentActivity() {
                             launchRequests = launchRequests.copy(mcpServerHost = false)
                             intent?.action = null
                         },
+                        openEvolution = launchRequests.evolution,
+                        onEvolutionOpened = {
+                            launchRequests = launchRequests.copy(evolution = false)
+                            intent?.action = null
+                        },
+                        openScheduledTasks = launchRequests.scheduledTasks,
+                        onScheduledTasksOpened = {
+                            launchRequests = launchRequests.copy(scheduledTasks = false)
+                            intent?.action = null
+                        },
                         onAssistantConversationOpened = { opened ->
                             launchRequests = launchRequests.copy(assistantConversationKey = null)
                             intent?.action = null
@@ -128,6 +184,70 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                     )
+                    var startupAnimationVisible by remember(startupAnimation) {
+                        mutableStateOf(shouldPlayStartupAnimation && startupAnimation != null)
+                    }
+                    if (startupAnimationVisible && startupAnimation != null) {
+                        val alpha = androidx.compose.runtime.remember(startupAnimation) { Animatable(0f) }
+                        val scale = androidx.compose.runtime.remember(startupAnimation) { Animatable(startupAnimation.scaleFrom) }
+                        var frameIndex by remember(startupAnimation) { mutableIntStateOf(0) }
+                        val frameBytes = startupAnimation.frames.getOrNull(frameIndex)
+                        val frameBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, frameBytes) {
+                            value = withContext(Dispatchers.IO) {
+                                frameBytes?.let { bytes ->
+                                    runCatching {
+                                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                    }.getOrNull()
+                                }
+                            }
+                        }
+                        LaunchedEffect(startupAnimation, frameBitmap) {
+                            if (startupAnimation.frames.isNotEmpty() && frameBitmap == null) return@LaunchedEffect
+                            alpha.snapTo(0f)
+                            scale.snapTo(startupAnimation.scaleFrom)
+                            alpha.animateTo(1f, tween(startupAnimation.fadeInMs))
+                            val deadline = android.os.SystemClock.uptimeMillis() + startupAnimation.durationMs
+                            if (startupAnimation.frames.isNotEmpty()) {
+                                var nextFrameAt = android.os.SystemClock.uptimeMillis() + startupAnimation.frameDurationMs
+                                while (android.os.SystemClock.uptimeMillis() < deadline) {
+                                    kotlinx.coroutines.delay((nextFrameAt - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L))
+                                    frameIndex = (frameIndex + 1) % startupAnimation.frames.size
+                                    nextFrameAt += startupAnimation.frameDurationMs
+                                }
+                            } else {
+                                kotlinx.coroutines.delay((deadline - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
+                            }
+                            startupAnimationVisible = false
+                            shouldPlayStartupAnimation = false
+                        }
+                        Box(Modifier.fillMaxSize().background(Color(startupAnimation.backgroundColor)), contentAlignment = Alignment.Center) {
+                            val currentFrameBitmap = frameBitmap
+                            if (currentFrameBitmap != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = currentFrameBitmap,
+                                    contentDescription = startupAnimation.label,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer(
+                                        alpha = alpha.value,
+                                        scaleX = scale.value,
+                                        scaleY = scale.value,
+                                    ),
+                                )
+                            } else {
+                                Text(
+                                    startupAnimation.text,
+                                    color = Color(startupAnimation.foregroundColor),
+                                    fontSize = 28.sp,
+                                    modifier = Modifier.wrapContentSize().graphicsLayer(
+                                        alpha = alpha.value,
+                                        scaleX = scale.value,
+                                        scaleY = scale.value,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    }
                 }
             }
             contentReady = true
@@ -138,12 +258,17 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         startedInstances.add(this)
         isInForeground = true
+        // 进程没死但 adb 会话已断时，回前台补一次自动连接。
+        AdbAccess.autoReconnect()
         AgentRuntimeService.onEtaUiVisibilityChanged()
         // 已启用的 Eta MCP 服务在进程重建后于前台恢复；前台服务不能从后台启动
         lifecycleScope.launch(Dispatchers.IO) {
             EtaMcpServerHost.applySettings(applicationContext)
         }
     }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        McpHostTouchGuard.blocks(ev) || super.dispatchTouchEvent(ev)
 
     override fun onStop() {
         window.clearFlags(FLAG_KEEP_SCREEN_ON)
@@ -152,9 +277,6 @@ class MainActivity : ComponentActivity() {
         AgentRuntimeService.onEtaUiVisibilityChanged()
         super.onStop()
     }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-        McpHostTouchGuard.blocks(ev) || super.dispatchTouchEvent(ev)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -173,31 +295,22 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun onResume() {
-        super.onResume()
-        latestResolvedDarkMode?.let(::updateSystemBars)
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            latestResolvedDarkMode?.let(::updateSystemBars)
-        }
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
         launchRequests.saveTo(outState)
         super.onSaveInstanceState(outState)
     }
 
-    // 清除旧版本持久化的应用级夜间模式覆盖，避免系统改写 Configuration.uiMode 触发窗口闪烁或污染跟随系统判定。
-    private fun clearLegacyApplicationNightModeOverride() {
-        getSystemService(UiModeManager::class.java)
-            ?.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
+    private fun updateApplicationNightMode(themeMode: AppearanceThemeMode) {
+        val mode = when (themeMode) {
+            AppearanceThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            AppearanceThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+            // 应用级 AUTO 清除夜间模式覆盖，恢复跟随系统。
+            AppearanceThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+        }
+        getSystemService(UiModeManager::class.java).setApplicationNightMode(mode)
     }
 
     private fun updateSystemBars(isDark: Boolean) {
-        latestResolvedDarkMode = isDark
         val style = if (isDark) {
             SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         } else {
@@ -207,7 +320,6 @@ class MainActivity : ComponentActivity() {
             )
         }
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-        window.isNavigationBarContrastEnforced = false
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
@@ -236,6 +348,10 @@ class MainActivity : ComponentActivity() {
 
         const val ACTION_OPEN_TERMINAL = "io.github.mangi.eta.action.OPEN_TERMINAL"
         const val ACTION_OPEN_MCP_SERVER_HOST = "io.github.mangi.eta.action.OPEN_MCP_SERVER_HOST"
+        /** 提取结果通知点开后直接落到「进化」分页。 */
+        const val ACTION_OPEN_EVOLUTION = "io.github.mangi.eta.action.OPEN_EVOLUTION"
+        /** 定时任务结果通知点开后直接落到任务列表。 */
+        const val ACTION_OPEN_SCHEDULED_TASKS = "io.github.mangi.eta.action.OPEN_SCHEDULED_TASKS"
         /** 运行浮层的结果卡片回到本体：App 发起的 run 带会话 ID，直接打开该会话。 */
         const val ACTION_OPEN_CONVERSATION_ID = "io.github.mangi.eta.action.OPEN_CONVERSATION_ID"
         const val EXTRA_CONVERSATION_ID = "io.github.mangi.eta.extra.CONVERSATION_ID"

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.screens.knowledge
 
 import android.content.Context
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -146,7 +147,7 @@ internal fun AgentKnowledgeScreen(
                 ListEmptyState(
                     title = stringResource(R.string.knowledge_empty_title),
                     summary = stringResource(R.string.knowledge_empty_summary),
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    icon = MiuixIcons.Symbol.Document,
                 )
             }
         } else {

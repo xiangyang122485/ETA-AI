@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.components
 
-import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -13,13 +12,9 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -30,15 +25,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +38,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -55,48 +45,50 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
-import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
 import kotlin.math.abs
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalHapticFeedback
+import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.AiWriting
-import top.yukonga.miuix.kmp.icon.symbol.Download
-import top.yukonga.miuix.kmp.icon.symbol.Share
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 @Stable
 internal class ChatImagePreviewer {
@@ -112,11 +104,9 @@ internal class ChatImagePreviewer {
         initialIndex: Int = 0,
         groupKey: Any? = null,
         sourceBoundsProvider: ((Int) -> Rect?)? = null,
-        placeholderBitmapProvider: ((Int) -> ImageBitmap?)? = null,
-        sourceTopAlignedProvider: ((Int) -> Boolean)? = null,
-        preferLightCanvasProvider: ((Int) -> Boolean)? = null,
         sourceCornerRadius: Dp = 16.dp,
-        editActionLabel: String? = null,
+        referers: List<String?>? = null,
+        captions: List<String?>? = null,
         onEditImage: ((String) -> Unit)? = null,
     ) {
         if (images.isEmpty()) return
@@ -129,11 +119,9 @@ internal class ChatImagePreviewer {
             initialIndex = safeIndex,
             groupKey = groupKey,
             sourceBoundsProvider = sourceBoundsProvider,
-            placeholderBitmapProvider = placeholderBitmapProvider,
-            sourceTopAlignedProvider = sourceTopAlignedProvider,
-            preferLightCanvasProvider = preferLightCanvasProvider,
             sourceCornerRadius = sourceCornerRadius,
-            editActionLabel = editActionLabel,
+            referers = referers,
+            captions = captions,
             onEditImage = onEditImage,
         )
         targetOpen = true
@@ -155,12 +143,6 @@ internal class ChatImagePreviewer {
         return groupKey != null && current.groupKey == groupKey && activePage == index
     }
 
-    /** 用于多图折叠槽位（如 2×2 的第 4 格 +N）：任意归属页飞行时统一隐藏该槽位。 */
-    fun isPresentingInRange(groupKey: Any?, range: IntRange): Boolean {
-        val current = request ?: return false
-        return groupKey != null && current.groupKey == groupKey && activePage in range
-    }
-
     internal fun clearIfClosed(id: Int) {
         if (!targetOpen && request?.id == id) {
             request = null
@@ -174,11 +156,9 @@ internal class ChatImagePreviewRequest(
     val initialIndex: Int,
     val groupKey: Any?,
     val sourceBoundsProvider: ((Int) -> Rect?)?,
-    val placeholderBitmapProvider: ((Int) -> ImageBitmap?)?,
-    val sourceTopAlignedProvider: ((Int) -> Boolean)? = null,
-    val preferLightCanvasProvider: ((Int) -> Boolean)? = null,
     val sourceCornerRadius: Dp,
-    val editActionLabel: String? = null,
+    val referers: List<String?>? = null,
+    val captions: List<String?>? = null,
     val onEditImage: ((String) -> Unit)? = null,
 )
 
@@ -187,8 +167,8 @@ internal val LocalChatImagePreviewer = compositionLocalOf<ChatImagePreviewer?> {
 /**
  * 壳层顶部的全屏图片查看器宿主。
  *
- * 采用单 Animatable 驱动的原位共享边界过渡，叠加预测性返回与下拉跟手退出：
- * 全程只在绘制阶段读取动画与手势进度，不创建 Dialog 子窗口、不改动系统栏触发整树重排。
+ * 采用单 Animatable 驱动的原位共享边界过渡：从缩略图的真实窗口矩形（Crop 裁剪）平滑展开到全屏居中（Fit），
+ * 全程只在绘制阶段读取动画进度，不创建 Dialog 子窗口、不改动系统栏触发整树重排，保证 120Hz 满帧过渡。
  */
 @Composable
 internal fun ChatImagePreviewHost(
@@ -222,20 +202,6 @@ internal fun ChatImagePreviewHost(
     }
 }
 
-/** 关闭开始瞬间锁存当前帧几何态，保证缩放、下拉、预测性返回松手后沿单一路径飞回缩略图。 */
-private class DismissStartPose {
-    var captured = false
-    var startProgress = 1f
-    var centerOffsetX = 0f
-    var centerOffsetY = 0f
-    var scale = 1f
-    var clipLeft = 0f
-    var clipTop = 0f
-    var clipRight = 0f
-    var clipBottom = 0f
-    var cornerPx = 0f
-}
-
 @Composable
 private fun ChatImageViewerOverlay(
     request: ChatImagePreviewRequest,
@@ -243,65 +209,26 @@ private fun ChatImageViewerOverlay(
     hostWindowOffset: Offset,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
-    val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
-    val backProgress = remember { Animatable(0f) }
-    val dragDismissProgress = remember { mutableFloatStateOf(0f) }
-    var backSwipeEdge by remember { mutableIntStateOf(NavigationEvent.EDGE_NONE) }
-    var backCommitted by remember { mutableStateOf(false) }
-    var capturedBackdropAlpha by remember { mutableStateOf<Float?>(null) }
-
     val targetOpen = previewer.targetOpen
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = backState,
         isBackEnabled = targetOpen,
-        onBackCancelled = {
-            if (!backCommitted) {
-                scope.launch {
-                    backProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = INTERACTIVE_RESET_DAMPING,
-                            stiffness = INTERACTIVE_RESET_STIFFNESS,
-                        ),
-                    )
-                }
-            }
-        },
-        onBackCompleted = {
-            backCommitted = true
-            previewer.dismiss()
-        },
+        onBackCompleted = previewer::dismiss,
     )
-
-    // 实时同步预测性返回手势进度；仅更新 Animatable，不触发整树重组。
-    LaunchedEffect(backState.transitionState, targetOpen) {
-        val transition = backState.transitionState
-        if (targetOpen && transition is NavigationEventTransitionState.InProgress &&
-            transition.direction == NavigationEventTransitionState.TRANSITIONING_BACK
-        ) {
-            backSwipeEdge = transition.latestEvent.swipeEdge
-            backProgress.snapTo(transition.latestEvent.progress.coerceIn(0f, 1f))
-        }
-    }
 
     LaunchedEffect(targetOpen) {
         if (targetOpen) {
-            backCommitted = false
-            capturedBackdropAlpha = null
             keyboard?.hide()
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = OPEN_SPRING_DAMPING,
+                    dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = OPEN_SPRING_STIFFNESS,
                 ),
             )
         } else {
-            val interactive = maxOf(backProgress.value, dragDismissProgress.floatValue).coerceIn(0f, 1f)
-            val startOpenProgress = progress.value.coerceIn(0.001f, 1f)
-            capturedBackdropAlpha = BACKDROP_MAX_ALPHA * startOpenProgress * (1f - interactive * BACKDROP_GESTURE_FADE)
             progress.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
@@ -314,55 +241,32 @@ private fun ChatImageViewerOverlay(
     }
 
     var zoomedPage by remember { mutableIntStateOf(-1) }
-    val density = LocalDensity.current
-    val sourceCornerPx = with(density) { request.sourceCornerRadius.toPx() }
-    val gestureCornerPx = with(density) { GESTURE_CARD_CORNER.toPx() }
-    val chromeOffsetTopPx = with(density) { (-12).dp.toPx() }
-    val chromeOffsetBottomPx = with(density) { 18.dp.toPx() }
-    val interactiveDismiss = { maxOf(backProgress.value, dragDismissProgress.floatValue).coerceIn(0f, 1f) }
-    val chromeAlpha = {
-        val openFactor = ((progress.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
-        val gestureFactor = (1f - interactiveDismiss() * 3.2f).coerceIn(0f, 1f)
-        openFactor * gestureFactor
-    }
-    val closeStartProgress = remember(targetOpen) { if (!targetOpen) progress.value.coerceIn(0.001f, 1f) else 1f }
+    val sourceCornerPx = with(LocalDensity.current) { request.sourceCornerRadius.toPx() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
-                val captured = capturedBackdropAlpha
-                val alpha = if (!targetOpen && captured != null) {
-                    captured * (progress.value / closeStartProgress).coerceIn(0f, 1f)
-                } else {
-                    val interactive = interactiveDismiss()
-                    BACKDROP_MAX_ALPHA * progress.value.coerceIn(0f, 1f) * (1f - interactive * BACKDROP_GESTURE_FADE)
-                }
-                drawRect(Color.Black.copy(alpha = alpha.coerceIn(0f, BACKDROP_MAX_ALPHA)))
+                drawRect(Color.Black.copy(alpha = 0.94f * progress.value.coerceIn(0f, 1f)))
             },
     ) {
         if (request.images.size == 1) {
-            val fullBitmap = rememberChatImageBitmap(request.images[0], maxDimensionPx = 2560)
-            val placeholder = remember(request.id) { request.placeholderBitmapProvider?.invoke(0) }
+            val bitmap = rememberChatImageBitmap(
+                source = request.images[0],
+                maxDimensionPx = 2560,
+                referer = request.referers?.getOrNull(0),
+            )
             val sourceRect = request.sourceBoundsProvider?.invoke(0)?.translate(
                 translateX = -hostWindowOffset.x,
                 translateY = -hostWindowOffset.y,
             )
-            val sourceTopAligned = request.sourceTopAlignedProvider?.invoke(0) == true
-            val preferLightCanvas = request.preferLightCanvasProvider?.invoke(0) == true
             HeroZoomableImageCanvas(
-                bitmap = fullBitmap ?: placeholder,
+                bitmap = bitmap,
                 progress = { progress.value },
                 closing = !targetOpen,
-                backProgress = { backProgress.value },
-                backSwipeEdge = backSwipeEdge,
-                gestureCornerPx = gestureCornerPx,
                 sourceRect = sourceRect,
                 sourceCornerPx = sourceCornerPx,
-                sourceTopAligned = sourceTopAligned,
-                preferLightCanvas = preferLightCanvas,
                 isActivePage = true,
-                onDragDismissProgress = { dragDismissProgress.floatValue = it },
                 onZoomedChange = {},
                 onDismiss = previewer::dismiss,
             )
@@ -375,13 +279,7 @@ private fun ChatImageViewerOverlay(
                 previewer.activePage = pagerState.currentPage
             }
             val pagerScrollEnabled by remember {
-                derivedStateOf {
-                    zoomedPage != pagerState.currentPage &&
-                        targetOpen &&
-                        progress.value > 0.96f &&
-                        backProgress.value < 0.01f &&
-                        dragDismissProgress.floatValue < 0.01f
-                }
+                derivedStateOf { zoomedPage != pagerState.currentPage && targetOpen && progress.value > 0.96f }
             }
             HorizontalPager(
                 state = pagerState,
@@ -390,8 +288,11 @@ private fun ChatImageViewerOverlay(
                 userScrollEnabled = pagerScrollEnabled,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                val fullBitmap = rememberChatImageBitmap(request.images[page], maxDimensionPx = 2560)
-                val placeholder = remember(request.id, page) { request.placeholderBitmapProvider?.invoke(page) }
+                val bitmap = rememberChatImageBitmap(
+                    source = request.images[page],
+                    maxDimensionPx = 2560,
+                    referer = request.referers?.getOrNull(page),
+                )
                 val sourceRect = if (pagerState.currentPage == page) {
                     request.sourceBoundsProvider?.invoke(page)?.translate(
                         translateX = -hostWindowOffset.x,
@@ -400,25 +301,13 @@ private fun ChatImageViewerOverlay(
                 } else {
                     null
                 }
-                val sourceTopAligned = request.sourceTopAlignedProvider?.invoke(page) == true
-                val preferLightCanvas = request.preferLightCanvasProvider?.invoke(page) == true
                 HeroZoomableImageCanvas(
-                    bitmap = fullBitmap ?: placeholder,
+                    bitmap = bitmap,
                     progress = { progress.value },
                     closing = !targetOpen,
-                    backProgress = { if (pagerState.currentPage == page) backProgress.value else 0f },
-                    backSwipeEdge = backSwipeEdge,
-                    gestureCornerPx = gestureCornerPx,
                     sourceRect = sourceRect,
                     sourceCornerPx = sourceCornerPx,
-                    sourceTopAligned = sourceTopAligned,
-                    preferLightCanvas = preferLightCanvas,
                     isActivePage = pagerState.settledPage == page,
-                    onDragDismissProgress = { value ->
-                        if (pagerState.currentPage == page) {
-                            dragDismissProgress.floatValue = value
-                        }
-                    },
                     onZoomedChange = { zoomed ->
                         if (zoomed) {
                             zoomedPage = page
@@ -436,9 +325,7 @@ private fun ChatImageViewerOverlay(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
-                        val a = chromeAlpha()
-                        alpha = a
-                        translationY = lerp(chromeOffsetTopPx, 0f, a)
+                        alpha = ((progress.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
                     }
                     .statusBarsPadding()
                     .padding(top = 12.dp)
@@ -457,6 +344,23 @@ private fun ChatImageViewerOverlay(
             }
         }
 
+        val currentCaption = request.captions?.getOrNull(previewer.activePage)?.takeIf { it.isNotBlank() }
+        if (currentCaption != null) {
+            Text(
+                text = currentCaption,
+                style = MiuixTheme.textStyles.footnote1,
+                color = Color.White.copy(alpha = 0.9f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        alpha = ((progress.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                    }
+                    .navigationBarsPadding()
+                    .padding(bottom = 74.dp, start = 24.dp, end = 24.dp),
+            )
+        }
         val currentSource = request.images.getOrNull(previewer.activePage)
         if (!currentSource.isNullOrBlank()) {
             val viewerContext = LocalContext.current
@@ -468,12 +372,7 @@ private fun ChatImageViewerOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .graphicsLayer {
-                        val a = chromeAlpha()
-                        alpha = a
-                        translationY = lerp(chromeOffsetBottomPx, 0f, a)
-                        val barScale = lerp(0.94f, 1f, a)
-                        scaleX = barScale
-                        scaleY = barScale
+                        alpha = ((progress.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
                     }
                     .navigationBarsPadding()
                     .padding(bottom = 20.dp)
@@ -484,7 +383,7 @@ private fun ChatImageViewerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ViewerActionPill(
-                    icon = MiuixIcons.Symbol.Download,
+                    icon = Icons.Rounded.Download,
                     label = stringResource(if (saving) R.string.ui_misc_saving else R.string.action_save),
                     enabled = !saving,
                     onClick = {
@@ -513,7 +412,7 @@ private fun ChatImageViewerOverlay(
                     },
                 )
                 ViewerActionPill(
-                    icon = MiuixIcons.Symbol.Share,
+                    icon = Icons.Rounded.Share,
                     label = stringResource(R.string.ui_misc_share),
                     onClick = {
                         viewerScope.launch {
@@ -532,8 +431,8 @@ private fun ChatImageViewerOverlay(
                 )
                 request.onEditImage?.let { onEdit ->
                     ViewerActionPill(
-                        icon = MiuixIcons.Symbol.AiWriting,
-                        label = request.editActionLabel ?: stringResource(R.string.ui_misc_continue_editing),
+                        icon = Icons.Rounded.AutoFixHigh,
+                        label = stringResource(R.string.ui_misc_continue_editing),
                         onClick = {
                             viewerHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             previewer.dismiss()
@@ -548,7 +447,7 @@ private fun ChatImageViewerOverlay(
 
 @Composable
 private fun ViewerActionPill(
-    icon: VariableSymbol,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -562,7 +461,7 @@ private fun ViewerActionPill(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            painter = rememberSymbolPainter(icon),
+            imageVector = icon,
             contentDescription = label,
             tint = Color.White.copy(alpha = if (enabled) 0.94f else 0.45f),
             modifier = Modifier.size(16.dp),
@@ -583,50 +482,41 @@ private fun HeroZoomableImageCanvas(
     bitmap: ImageBitmap?,
     progress: () -> Float,
     closing: Boolean,
-    backProgress: () -> Float,
-    backSwipeEdge: Int,
-    gestureCornerPx: Float,
     sourceRect: Rect?,
     sourceCornerPx: Float,
-    sourceTopAligned: Boolean = false,
-    preferLightCanvas: Boolean = false,
     isActivePage: Boolean,
-    onDragDismissProgress: (Float) -> Unit,
     onZoomedChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
     val scale = remember { Animatable(1f) }
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
-    val dragX = remember { Animatable(0f) }
-    val dragY = remember { Animatable(0f) }
-    val dismissPose = remember { DismissStartPose() }
     val clipPath = remember { Path() }
     val imageDescription = stringResource(R.string.chat_image_attachment)
     val isZoomed by remember { derivedStateOf { scale.value > 1.02f } }
-    val dismissDistanceMinPx = with(density) { PULL_DISMISS_DISTANCE_DP.toPx() }
-    val dismissVelocityPx = with(density) { PULL_DISMISS_VELOCITY_DP.toPx() }
 
     LaunchedEffect(isZoomed) {
         onZoomedChange(isZoomed)
     }
 
     LaunchedEffect(isActivePage) {
-        if (!isActivePage) {
-            if (scale.value != 1f) scale.snapTo(1f)
-            if (offsetX.value != 0f) offsetX.snapTo(0f)
-            if (offsetY.value != 0f) offsetY.snapTo(0f)
-            if (dragX.value != 0f) dragX.snapTo(0f)
-            if (dragY.value != 0f) dragY.snapTo(0f)
-            onDragDismissProgress(0f)
+        if (!isActivePage && scale.value != 1f) {
+            scale.snapTo(1f)
+            offsetX.snapTo(0f)
+            offsetY.snapTo(0f)
         }
     }
 
     LaunchedEffect(closing) {
-        if (!closing) {
-            dismissPose.captured = false
+        if (closing && (scale.value != 1f || offsetX.value != 0f || offsetY.value != 0f)) {
+            val closeSpec = spring<Float>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = CLOSE_SPRING_STIFFNESS,
+            )
+            launch { scale.animateTo(1f, closeSpec) }
+            launch { offsetX.animateTo(0f, closeSpec) }
+            launch { offsetY.animateTo(0f, closeSpec) }
         }
     }
 
@@ -646,27 +536,22 @@ private fun HeroZoomableImageCanvas(
     val bmpW = bitmap.width.coerceAtLeast(1)
     val bmpH = bitmap.height.coerceAtLeast(1)
     val imageAspect = bmpW.toFloat() / bmpH.toFloat()
-    val currentImageAspect by rememberUpdatedState(imageAspect)
     val zoomSpring = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = ZOOM_SPRING_STIFFNESS,
     )
-    val resetSpring = spring<Float>(
-        dampingRatio = INTERACTIVE_RESET_DAMPING,
-        stiffness = INTERACTIVE_RESET_STIFFNESS,
-    )
 
-    fun fittedDimensions(viewW: Float, viewH: Float, aspect: Float = imageAspect): Pair<Float, Float> {
+    fun fittedDimensions(viewW: Float, viewH: Float): Pair<Float, Float> {
         val viewAspect = viewW / viewH.coerceAtLeast(1f)
-        return if (aspect > viewAspect) {
-            viewW to (viewW / aspect)
+        return if (imageAspect > viewAspect) {
+            viewW to (viewW / imageAspect)
         } else {
-            (viewH * aspect) to viewH
+            (viewH * imageAspect) to viewH
         }
     }
 
-    fun maxPan(viewW: Float, viewH: Float, targetScale: Float, aspect: Float = currentImageAspect): Pair<Float, Float> {
-        val (fitW, fitH) = fittedDimensions(viewW, viewH, aspect)
+    fun maxPan(viewW: Float, viewH: Float, targetScale: Float): Pair<Float, Float> {
+        val (fitW, fitH) = fittedDimensions(viewW, viewH)
         val maxX = ((fitW * targetScale - viewW) / 2f).coerceAtLeast(0f)
         val maxY = ((fitH * targetScale - viewH) / 2f).coerceAtLeast(0f)
         return maxX to maxY
@@ -676,8 +561,7 @@ private fun HeroZoomableImageCanvas(
         modifier = Modifier
             .fillMaxSize()
             .semantics { contentDescription = imageDescription }
-            .pointerInput(closing) {
-                if (closing) return@pointerInput
+            .pointerInput(bitmap) {
                 detectTapGestures(
                     onTap = { onDismiss() },
                     onDoubleTap = { tapOffset ->
@@ -703,38 +587,15 @@ private fun HeroZoomableImageCanvas(
                     },
                 )
             }
-            .pointerInput(closing) {
-                if (closing) return@pointerInput
-                val touchSlop = viewConfiguration.touchSlop
+            .pointerInput(bitmap) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    awaitFirstDown(requireUnconsumed = false)
                     val viewW = size.width.toFloat().coerceAtLeast(1f)
                     val viewH = size.height.toFloat().coerceAtLeast(1f)
-                    val velocityTracker = VelocityTracker()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                    var draggingToDismiss = false
-                    var totalDx = 0f
-                    var totalDy = 0f
-                    var multitouchUsed = false
-
                     do {
                         val event = awaitPointerEvent()
-                        val pressedChanges = event.changes.filter { it.pressed }
-                        val pointerCount = pressedChanges.size
-                        if (pointerCount >= 2) {
-                            multitouchUsed = true
-                            if (draggingToDismiss) {
-                                draggingToDismiss = false
-                                onDragDismissProgress(0f)
-                                scope.launch {
-                                    launch { dragX.animateTo(0f, resetSpring) }
-                                    launch { dragY.animateTo(0f, resetSpring) }
-                                }
-                            }
-                        }
+                        val pointerCount = event.changes.count { it.pressed }
                         val currentlyZoomed = scale.value > 1.02f
-
                         if (pointerCount >= 2 || currentlyZoomed) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
@@ -765,46 +626,10 @@ private fun HeroZoomableImageCanvas(
                                     }
                                 }
                             }
-                        } else if (!multitouchUsed && pointerCount == 1 && progress() > 0.85f) {
-                            val change = pressedChanges.first()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val delta = change.positionChange()
-                            totalDx += delta.x
-                            totalDy += delta.y
-
-                            if (!draggingToDismiss &&
-                                totalDy > touchSlop &&
-                                abs(totalDy) > abs(totalDx) * PULL_DISMISS_SLOPE_RATIO
-                            ) {
-                                draggingToDismiss = true
-                            }
-                            if (draggingToDismiss) {
-                                val nextY = if (totalDy >= 0f) totalDy else totalDy * 0.22f
-                                val nextX = totalDx * 0.82f
-                                val dragRatio = (nextY / (viewH * PULL_FADE_HEIGHT_RATIO)).coerceIn(0f, 1f)
-                                scope.launch {
-                                    dragX.snapTo(nextX)
-                                    dragY.snapTo(nextY)
-                                }
-                                onDragDismissProgress(dragRatio)
-                                if (change.positionChanged()) change.consume()
-                            }
                         }
                     } while (event.changes.any { it.pressed })
 
-                    if (draggingToDismiss) {
-                        val velocityY = velocityTracker.calculateVelocity().y
-                        val threshold = minOf(dismissDistanceMinPx, viewH * PULL_DISMISS_HEIGHT_RATIO)
-                        if (dragY.value > threshold || (dragY.value > 0f && velocityY > dismissVelocityPx)) {
-                            onDismiss()
-                        } else {
-                            onDragDismissProgress(0f)
-                            scope.launch {
-                                launch { dragX.animateTo(0f, resetSpring) }
-                                launch { dragY.animateTo(0f, resetSpring) }
-                            }
-                        }
-                    } else if (scale.value < 1f) {
+                    if (scale.value < 1f) {
                         scope.launch {
                             launch { scale.animateTo(1f, zoomSpring) }
                             launch { offsetX.animateTo(0f, zoomSpring) }
@@ -824,276 +649,75 @@ private fun HeroZoomableImageCanvas(
         val targetTop = (viewH - fitH) / 2f
         val targetRight = targetLeft + fitW
         val targetBottom = targetTop + fitH
+
         val src = sourceRect?.takeIf { it.width > 1f && it.height > 1f }
-
-        // 计算当前交互态（预测性返回 + 下拉拖拽）的几何参数，未关闭前直接驱动绘制。
-        val backP = backProgress().coerceIn(0f, 1f)
-        val edgeSign = when (backSwipeEdge) {
-            NavigationEvent.EDGE_LEFT -> 1f
-            NavigationEvent.EDGE_RIGHT -> -1f
-            else -> 0f
-        }
-        val pullDownPx = dragY.value.coerceAtLeast(0f)
-        val pullScale = lerp(1f, PULL_MIN_SCALE, (pullDownPx / (viewH * 0.65f)).coerceIn(0f, 1f))
-        val backScale = lerp(1f, BACK_MIN_SCALE, backP)
-        val interactiveRatio = maxOf(backP, (pullDownPx / (viewH * PULL_FADE_HEIGHT_RATIO)).coerceIn(0f, 1f))
-        val interactiveCorner = lerp(0f, gestureCornerPx, (interactiveRatio / 0.25f).coerceIn(0f, 1f))
-        val liveCenterOffsetX = offsetX.value + dragX.value + edgeSign * viewW * BACK_MAX_SHIFT_X_RATIO * backP
-        val liveCenterOffsetY = offsetY.value + dragY.value + viewH * BACK_MAX_SHIFT_Y_RATIO * backP
-        val liveScale = scale.value * pullScale * backScale
-
-        if (closing && !dismissPose.captured) {
-            dismissPose.captured = true
-            dismissPose.startProgress = p.coerceAtLeast(0.001f)
-            if (src != null && p < 0.999f) {
-                val cropScale = maxOf(src.width / fitW, src.height / fitH)
-                val startCenterY = if (sourceTopAligned) src.top + (fitH * cropScale) / 2f else src.center.y
-                dismissPose.centerOffsetX = lerp(src.center.x, viewW / 2f, p) - viewW / 2f + liveCenterOffsetX * p
-                dismissPose.centerOffsetY = lerp(startCenterY, viewH / 2f, p) - viewH / 2f + liveCenterOffsetY * p
-                dismissPose.scale = lerp(cropScale, liveScale, p)
-                dismissPose.clipLeft = lerp(src.left, targetLeft, p)
-                dismissPose.clipTop = lerp(src.top, targetTop, p)
-                dismissPose.clipRight = lerp(src.right, targetRight, p)
-                dismissPose.clipBottom = lerp(src.bottom, targetBottom, p)
-                dismissPose.cornerPx = lerp(sourceCornerPx, interactiveCorner, p)
-            } else {
-                dismissPose.centerOffsetX = liveCenterOffsetX
-                dismissPose.centerOffsetY = liveCenterOffsetY
-                dismissPose.scale = liveScale
-                val halfW = (fitW * liveScale) / 2f
-                val halfH = (fitH * liveScale) / 2f
-                val cx = viewW / 2f + liveCenterOffsetX
-                val cy = viewH / 2f + liveCenterOffsetY
-                dismissPose.clipLeft = cx - halfW
-                dismissPose.clipTop = cy - halfH
-                dismissPose.clipRight = cx + halfW
-                dismissPose.clipBottom = cy + halfH
-                dismissPose.cornerPx = interactiveCorner
-            }
-        }
-
-        if (closing && dismissPose.captured) {
-            val normT = (p / dismissPose.startProgress).coerceIn(0f, 1f)
-            if (src != null) {
-                val cropScale = maxOf(src.width / fitW, src.height / fitH)
-                val startCenterY = if (sourceTopAligned) src.top + (fitH * cropScale) / 2f else src.center.y
-                val currentScale = lerp(cropScale, dismissPose.scale, normT)
-                val centerX = lerp(src.center.x, viewW / 2f + dismissPose.centerOffsetX, normT)
-                val centerY = lerp(startCenterY, viewH / 2f + dismissPose.centerOffsetY, normT)
-                val clipLeft = lerp(src.left, dismissPose.clipLeft, normT)
-                val clipTop = lerp(src.top, dismissPose.clipTop, normT)
-                val clipRight = lerp(src.right, dismissPose.clipRight, normT)
-                val clipBottom = lerp(src.bottom, dismissPose.clipBottom, normT)
-                val corner = lerp(sourceCornerPx, dismissPose.cornerPx, normT)
-                drawClippedBitmap(
-                    bitmap = bitmap,
-                    bmpW = bmpW,
-                    bmpH = bmpH,
-                    fitW = fitW,
-                    fitH = fitH,
-                    currentScale = currentScale,
-                    centerX = centerX,
-                    centerY = centerY,
-                    clipLeft = clipLeft,
-                    clipTop = clipTop,
-                    clipRight = clipRight,
-                    clipBottom = clipBottom,
-                    cornerPx = corner,
-                    alpha = 1f,
-                    preferLightCanvas = preferLightCanvas,
-                    clipPath = clipPath,
-                )
-            } else {
-                val currentScale = lerp(dismissPose.scale * 0.88f, dismissPose.scale, normT)
-                val centerX = lerp(viewW / 2f + dismissPose.centerOffsetX * 0.6f, viewW / 2f + dismissPose.centerOffsetX, normT)
-                val centerY = lerp(viewH / 2f + dismissPose.centerOffsetY + viewH * 0.04f, viewH / 2f + dismissPose.centerOffsetY, normT)
-                val corner = lerp(gestureCornerPx, dismissPose.cornerPx, normT)
-                val halfW = (fitW * currentScale) / 2f
-                val halfH = (fitH * currentScale) / 2f
-                drawClippedBitmap(
-                    bitmap = bitmap,
-                    bmpW = bmpW,
-                    bmpH = bmpH,
-                    fitW = fitW,
-                    fitH = fitH,
-                    currentScale = currentScale,
-                    centerX = centerX,
-                    centerY = centerY,
-                    clipLeft = centerX - halfW,
-                    clipTop = centerY - halfH,
-                    clipRight = centerX + halfW,
-                    clipBottom = centerY + halfH,
-                    cornerPx = corner,
-                    alpha = normT,
-                    preferLightCanvas = preferLightCanvas,
-                    clipPath = clipPath,
-                )
-            }
-            return@Canvas
-        }
-
         if (src != null && p < 0.999f) {
             // 从缩略图的 Crop 矩形连续插值到全屏 Fit 矩形，亚像素浮点矩阵变换无抖动。
             val cropScale = maxOf(src.width / fitW, src.height / fitH)
-            val startCenterY = if (sourceTopAligned) src.top + (fitH * cropScale) / 2f else src.center.y
-            val currentScale = lerp(cropScale, 1f, p) * liveScale
-            val centerX = lerp(src.center.x, viewW / 2f, p) + liveCenterOffsetX * p
-            val centerY = lerp(startCenterY, viewH / 2f, p) + liveCenterOffsetY * p
+            val currentScale = lerp(cropScale, 1f, p) * scale.value
+            val centerX = lerp(src.center.x, viewW / 2f, p) + offsetX.value * p
+            val centerY = lerp(src.center.y, viewH / 2f, p) + offsetY.value * p
             val clipLeft = lerp(src.left, targetLeft, p)
             val clipTop = lerp(src.top, targetTop, p)
             val clipRight = lerp(src.right, targetRight, p)
             val clipBottom = lerp(src.bottom, targetBottom, p)
-            val corner = lerp(sourceCornerPx, interactiveCorner, p)
-            drawClippedBitmap(
-                bitmap = bitmap,
-                bmpW = bmpW,
-                bmpH = bmpH,
-                fitW = fitW,
-                fitH = fitH,
-                currentScale = currentScale,
-                centerX = centerX,
-                centerY = centerY,
-                clipLeft = clipLeft,
-                clipTop = clipTop,
-                clipRight = clipRight,
-                clipBottom = clipBottom,
-                cornerPx = corner,
-                alpha = 1f,
-                preferLightCanvas = preferLightCanvas,
-                clipPath = clipPath,
+            val corner = lerp(sourceCornerPx, 0f, p)
+
+            clipPath.reset()
+            clipPath.addRoundRect(
+                RoundRect(
+                    left = clipLeft,
+                    top = clipTop,
+                    right = clipRight,
+                    bottom = clipBottom,
+                    cornerRadius = CornerRadius(corner, corner),
+                ),
             )
-        } else {
-            val fallbackAlpha = if (src == null) p else 1f
-            val fallbackScale = if (src == null) lerp(0.92f, 1f, p) else 1f
-            val currentScale = fallbackScale * liveScale
-            val centerX = viewW / 2f + liveCenterOffsetX
-            val centerY = viewH / 2f + liveCenterOffsetY
-            if (interactiveCorner > 0.5f) {
-                val halfW = (fitW * currentScale) / 2f
-                val halfH = (fitH * currentScale) / 2f
-                drawClippedBitmap(
-                    bitmap = bitmap,
-                    bmpW = bmpW,
-                    bmpH = bmpH,
-                    fitW = fitW,
-                    fitH = fitH,
-                    currentScale = currentScale,
-                    centerX = centerX,
-                    centerY = centerY,
-                    clipLeft = centerX - halfW,
-                    clipTop = centerY - halfH,
-                    clipRight = centerX + halfW,
-                    clipBottom = centerY + halfH,
-                    cornerPx = interactiveCorner,
-                    alpha = fallbackAlpha,
-                    preferLightCanvas = preferLightCanvas,
-                    clipPath = clipPath,
-                )
-            } else {
-                val totalScaleX = (fitW / bmpW.toFloat()) * currentScale
-                val totalScaleY = (fitH / bmpH.toFloat()) * currentScale
-                val drawW = bmpW * totalScaleX
-                val drawH = bmpH * totalScaleY
-                val drawLeft = centerX - drawW / 2f
-                val drawTop = centerY - drawH / 2f
-                if (preferLightCanvas) {
-                    drawRect(
-                        color = LightImageCanvasColor.copy(alpha = fallbackAlpha),
-                        topLeft = Offset(drawLeft, drawTop),
-                        size = Size(drawW, drawH),
-                    )
-                }
+            val totalScaleX = (fitW / bmpW.toFloat()) * currentScale
+            val totalScaleY = (fitH / bmpH.toFloat()) * currentScale
+            clipPath(clipPath) {
                 withTransform({
-                    translate(left = drawLeft, top = drawTop)
+                    translate(
+                        left = centerX - (bmpW * totalScaleX) / 2f,
+                        top = centerY - (bmpH * totalScaleY) / 2f,
+                    )
                     scale(scaleX = totalScaleX, scaleY = totalScaleY, pivot = Offset.Zero)
                 }) {
                     drawImage(
                         image = bitmap,
                         dstSize = IntSize(bmpW, bmpH),
-                        alpha = fallbackAlpha,
                         filterQuality = FilterQuality.High,
                     )
                 }
+            }
+        } else {
+            val fallbackAlpha = if (src == null) p else 1f
+            val fallbackScale = if (src == null) lerp(0.94f, 1f, p) else 1f
+            val totalScaleX = (fitW / bmpW.toFloat()) * fallbackScale * scale.value
+            val totalScaleY = (fitH / bmpH.toFloat()) * fallbackScale * scale.value
+            val centerX = viewW / 2f + offsetX.value
+            val centerY = viewH / 2f + offsetY.value
+            withTransform({
+                translate(
+                    left = centerX - (bmpW * totalScaleX) / 2f,
+                    top = centerY - (bmpH * totalScaleY) / 2f,
+                )
+                scale(scaleX = totalScaleX, scaleY = totalScaleY, pivot = Offset.Zero)
+            }) {
+                drawImage(
+                    image = bitmap,
+                    dstSize = IntSize(bmpW, bmpH),
+                    alpha = fallbackAlpha,
+                    filterQuality = FilterQuality.High,
+                )
             }
         }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawClippedBitmap(
-    bitmap: ImageBitmap,
-    bmpW: Int,
-    bmpH: Int,
-    fitW: Float,
-    fitH: Float,
-    currentScale: Float,
-    centerX: Float,
-    centerY: Float,
-    clipLeft: Float,
-    clipTop: Float,
-    clipRight: Float,
-    clipBottom: Float,
-    cornerPx: Float,
-    alpha: Float,
-    preferLightCanvas: Boolean,
-    clipPath: Path,
-) {
-    clipPath.reset()
-    clipPath.addRoundRect(
-        RoundRect(
-            left = clipLeft,
-            top = clipTop,
-            right = clipRight,
-            bottom = clipBottom,
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-        ),
-    )
-    val totalScaleX = (fitW / bmpW.toFloat()) * currentScale
-    val totalScaleY = (fitH / bmpH.toFloat()) * currentScale
-    clipPath(clipPath) {
-        if (preferLightCanvas) {
-            drawRect(
-                color = LightImageCanvasColor.copy(alpha = alpha),
-                topLeft = Offset(clipLeft, clipTop),
-                size = Size((clipRight - clipLeft).coerceAtLeast(0f), (clipBottom - clipTop).coerceAtLeast(0f)),
-            )
-        }
-        withTransform({
-            translate(
-                left = centerX - (bmpW * totalScaleX) / 2f,
-                top = centerY - (bmpH * totalScaleY) / 2f,
-            )
-            scale(scaleX = totalScaleX, scaleY = totalScaleY, pivot = Offset.Zero)
-        }) {
-            drawImage(
-                image = bitmap,
-                dstSize = IntSize(bmpW, bmpH),
-                alpha = alpha,
-                filterQuality = FilterQuality.High,
-            )
-        }
-    }
-}
-
-internal val LightImageCanvasColor = Color(0xFFF5F6F8)
-
-private const val OPEN_SPRING_DAMPING = 0.9f
-private const val OPEN_SPRING_STIFFNESS = 400f
-private const val CLOSE_SPRING_STIFFNESS = 460f
-private const val ZOOM_SPRING_STIFFNESS = 460f
-private const val INTERACTIVE_RESET_DAMPING = 0.84f
-private const val INTERACTIVE_RESET_STIFFNESS = 420f
+private const val OPEN_SPRING_STIFFNESS = 580f
+private const val CLOSE_SPRING_STIFFNESS = 680f
+private const val ZOOM_SPRING_STIFFNESS = 520f
 private const val DOUBLE_TAP_ZOOM_SCALE = 2.5f
 private const val MIN_PINCH_SCALE = 0.85f
 private const val MAX_ZOOM_SCALE = 4f
-private const val BACKDROP_MAX_ALPHA = 0.94f
-private const val BACKDROP_GESTURE_FADE = 0.78f
-private const val BACK_MIN_SCALE = 0.84f
-private const val BACK_MAX_SHIFT_X_RATIO = 0.08f
-private const val BACK_MAX_SHIFT_Y_RATIO = 0.025f
-private const val PULL_MIN_SCALE = 0.72f
-private const val PULL_FADE_HEIGHT_RATIO = 0.34f
-private const val PULL_DISMISS_HEIGHT_RATIO = 0.22f
-private const val PULL_DISMISS_SLOPE_RATIO = 1.15f
-private val PULL_DISMISS_DISTANCE_DP = 140.dp
-private val PULL_DISMISS_VELOCITY_DP = 1_100.dp
-private val GESTURE_CARD_CORNER = 24.dp

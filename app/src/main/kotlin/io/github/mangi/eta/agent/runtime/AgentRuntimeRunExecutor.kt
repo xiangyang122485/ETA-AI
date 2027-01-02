@@ -373,7 +373,8 @@ internal class AgentRuntimeRunExecutor(
             )
             val routingExecutor = RoutingToolExecutor(
                 local = executor,
-                mcp = McpToolExecutor(mcpSnapshot, appContext),
+                mcp = McpToolExecutor(mcpSnapshot),
+                snapshot = mcpSnapshot,
             )
             toolExecutor = routingExecutor
             toolsBinding = runController.register(routingExecutor::close)
@@ -502,6 +503,7 @@ internal class AgentRuntimeRunExecutor(
                     val childRouting = RoutingToolExecutor(
                         local = childLocalTools,
                         mcp = McpToolExecutor(mcpSnapshot),
+                        snapshot = mcpSnapshot,
                     )
                     resourceScope.attachCloseable(childRouting)
                     AgentModelClient.ToolExecutor { subCall ->

@@ -1,6 +1,6 @@
 package io.github.mangi.eta.agent.phone
 
-import java.time.OffsetDateTime
+import io.github.mangi.eta.core.DeviceLocalTime
 import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +18,10 @@ internal object PhoneOperation {
             "search_calendar_events",
             "list_alarms",
             "read_note",
+            "wifi_credentials",
+            "scan_wifi",
+            // 当前剪贴板：App 身份在非焦点下读到的是 null，只有报对身份的 binder 调用才拿得到内容。
+            "clipboard_read",
         )
     val writes =
         setOf(
@@ -25,6 +29,9 @@ internal object PhoneOperation {
             "set_mobile_data",
             "set_hotspot",
             "set_sound_mode",
+            "connect_wifi",
+            "forget_wifi",
+            "send_sms",
             "create_calendar_event",
             "create_calendar_events",
             "update_calendar_event",
@@ -78,14 +85,15 @@ internal object PhoneOperation {
         if (!args.has(key)) default ?: error("INVALID_ARGUMENT", "缺少 $key")
         else args.opt(key) as? Boolean ?: error("INVALID_ARGUMENT", "$key 必须是布尔值")
 
-    fun time(args: JSONObject, key: String): Long =
-        try {
-            OffsetDateTime.parse(text(args, key, true, 64)).toInstant().toEpochMilli()
-        } catch (_: java.time.DateTimeException) {
-            error("INVALID_ARGUMENT", "$key 必须是带时区偏移的 ISO 8601 时间")
+    fun time(args: JSONObject, key: String): Long {
+        val instant = DeviceLocalTime.parse(text(args, key, true, 64).orEmpty())
+            ?: error("INVALID_ARGUMENT", "$key 认「${DeviceLocalTime.EXAMPLE}」这种写法，也认带时区偏移的 ISO 8601；裸的 epoch 数字不行")
+        return try {
+            instant.toEpochMilli()
         } catch (_: ArithmeticException) {
             error("INVALID_ARGUMENT", "$key 超出时间范围")
         }
+    }
 
     fun timezone(args: JSONObject): String =
         text(args, "timezone", false, 80)?.also {
@@ -113,4 +121,23 @@ internal object PhoneOperation {
         JSONObject().put("ok", false).put("code", code).put("message", message)
 
     fun safeList(values: List<JSONObject>) = JSONArray(values)
+
+    /**
+     * 本进程豁免隐藏 API：Wi-Fi 特权接口与 SoftApConfiguration 都不在公开名单里。
+     *
+     * 它是 Wi-Fi 特权网络、热点配置、按 App 媒体音量、建屏这几条能力的**共同前提**，
+     * 装不上时四条能力一起降级，而各自下游只会说"读不到/不可用"。所以这里必须留一行：
+     * 全吞会让真因永远看不见（照 `AdbDisplayHost` 那份副本的写法，HANDOFF §九十(十)）。
+     */
+    fun exemptHiddenApis() {
+        runCatching {
+            val vm = Class.forName("dalvik.system.VMRuntime")
+            val runtime = vm.getDeclaredMethod("getRuntime").invoke(null)
+            vm.getDeclaredMethod("setHiddenApiExemptions", Array<String>::class.java)
+                .apply { isAccessible = true }
+                .invoke(runtime, arrayOf("L"))
+            println("[hidden] exemptions installed")
+        }.onFailure { println("[hidden] exemptions unavailable ${it.javaClass.simpleName}") }
+        System.out.flush()
+    }
 }

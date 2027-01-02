@@ -1,13 +1,13 @@
 package io.github.mangi.eta.agent.document
 
-internal val String.wireName: String get() = this
-
 import io.github.mangi.eta.agent.terminal.files.FileToolBackend
 import io.github.mangi.eta.agent.terminal.files.FileToolException
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import org.json.JSONObject
+
+internal val String.wireName: String get() = this
 
 /**
  * 把已经组好的文档字节落到所选后端，并在同一处回读校验。

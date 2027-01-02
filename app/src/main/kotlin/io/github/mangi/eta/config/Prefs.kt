@@ -423,9 +423,6 @@ internal object Prefs {
         preferences?.getString(Keys.AGENT_DEFAULT_AGENT_PRESET, null)
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: "standard"
 
-    fun powerAssistantTarget(): PowerAssistantTarget = powerAssistantTarget(remote)
-
-
     fun powerAssistantTarget(preferences: SharedPreferences?): PowerAssistantTarget {
         val persistedValue = runCatching {
             preferences?.getString(Keys.POWER_KEY_ASSISTANT_TARGET, null)

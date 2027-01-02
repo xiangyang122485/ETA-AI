@@ -18,6 +18,7 @@ internal class BoundedRootCommandExecutor(
     private val logger: AgentLogger,
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
     private val onRootDenied: () -> Unit = RootAccess::markDenied,
+    private val channel: PrivilegedCommandChannel? = null,
     private val processStarter: (String) -> Process = { script ->
         RootAccess.processBuilder(script)
             .redirectErrorStream(false)
@@ -35,11 +36,15 @@ internal class BoundedRootCommandExecutor(
     ): Result {
         if (input != null && input.size > 128 * 1024) return Result.failed("ROOT_INPUT_LIMIT")
         if (closed.get()) return Result.failed("ROOT_EXECUTOR_CLOSED")
-        if (!rootAvailable()) return Result.failed("ROOT_REQUIRED")
+        if (!rootAvailable()) {
+            channel?.run(command, timeoutMillis, maxOutputBytes, input)?.let { return it }
+            return Result.failed("ROOT_REQUIRED")
+        }
         val envelope = RootCommandEnvelope(command)
         val process = runCatching {
             processStarter(envelope.script)
         }.getOrElse {
+            channel?.run(command, timeoutMillis, maxOutputBytes, input)?.let { return it }
             return Result.failed("ROOT_UNAVAILABLE")
         }
         if (!activeProcesses.add(process) || closed.get()) {
@@ -77,6 +82,7 @@ internal class BoundedRootCommandExecutor(
             if (stderrRead != null && rootOutput.denied(completed)) {
                 onRootDenied()
                 logger.warn("Agent root access outcome=denied code=ROOT_REQUIRED")
+                channel?.run(command, timeoutMillis, maxOutputBytes, input)?.let { return it }
                 return Result.failed("ROOT_REQUIRED")
             }
             Result(
