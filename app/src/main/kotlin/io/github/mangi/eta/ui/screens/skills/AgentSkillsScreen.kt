@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.screens.skills
 
+import io.github.mangi.eta.agent.skill.SkillParser
+import io.github.mangi.eta.agent.skill.SkillIndexEntry
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,36 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Compress
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private const val PLUGIN_SKILL_SOURCE_PREFIX = "plugin:"
+
+internal fun SkillItemUi.isPluginSkill(): Boolean = source.startsWith(PLUGIN_SKILL_SOURCE_PREFIX)
+
+internal fun visibleInstalledSkills(skills: List<SkillItemUi>): List<SkillItemUi> =
+    skills.filter { it.installed && (!it.isPluginSkill() || it.enabled) }
+
+internal fun skillsWithActivePlugins(
+    localSkills: List<SkillItemUi>,
+    pluginEntries: List<SkillIndexEntry>,
+): List<SkillItemUi> {
+    val localIds = localSkills.mapTo(mutableSetOf()) { SkillParser.normalizeSkillLookup(it.id) }
+    val pluginSkills = pluginEntries.asSequence()
+        .filter { it.installed && it.enabled && it.source.startsWith(PLUGIN_SKILL_SOURCE_PREFIX) }
+        .filterNot { SkillParser.normalizeSkillLookup(it.id) in localIds }
+        .map { entry ->
+            SkillItemUi(
+                id = entry.id,
+                name = entry.name,
+                description = entry.description,
+                source = entry.source,
+                enabled = true,
+                installed = true,
+                capabilities = emptyList(),
+            )
+        }
+        .toList()
+    return localSkills + pluginSkills
+}
 
 @Composable
 fun AgentSkillsScreen(

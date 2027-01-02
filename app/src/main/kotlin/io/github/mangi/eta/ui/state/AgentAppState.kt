@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.ui.model.usableModelProviders
 import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.AgentControlCatalog
 import io.github.mangi.eta.agent.evolution.EvolutionSkillSuggestion

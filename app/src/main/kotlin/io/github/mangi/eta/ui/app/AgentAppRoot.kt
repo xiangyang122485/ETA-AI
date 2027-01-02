@@ -215,7 +215,7 @@ import io.github.mangi.eta.ui.screens.terminal.WorkspaceScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenGalleryScreen
 import io.github.mangi.eta.ui.screens.imagegen.ImageGenSettingsScreen
 import io.github.mangi.eta.ui.screens.tools.AgentToolsScreen
-import io.github.mangi.eta.ui.screens.tools.WebToolsSettingsScreen
+import io.github.mangi.eta.ui.WebSearchSettingsScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechOssScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechRecognitionScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechSettingsScreen
@@ -251,6 +251,75 @@ import io.github.mangi.eta.ui.state.CharacterLibraryViewModel
 import io.github.mangi.eta.ui.state.CommunityCatalogViewModel
 import io.github.mangi.eta.ui.state.ConversationMarkdownExporter
 import io.github.mangi.eta.ui.state.buildToolsState
+
+internal fun shouldReconcilePluginPageRoute(
+    route: AppRoute.PluginPage,
+    currentRoute: top.yukonga.miuix.kmp.nav.core.NavKey?,
+    pageIsActive: Boolean,
+): Boolean = currentRoute == route && !pageIsActive
+
+internal fun reconcilePluginPageRoute(
+    route: AppRoute.PluginPage,
+    currentRoute: top.yukonga.miuix.kmp.nav.core.NavKey?,
+    pageIsActive: Boolean,
+    navigator: AgentNavigator,
+) {
+    if (pageIsActive || route !in navigator.backStack) return
+    if (currentRoute != route) {
+        navigator.backStack.remove(route)
+        return
+    }
+    val routeIndex = navigator.backStack.indexOf(route)
+    val previousRoute = navigator.backStack.getOrNull(routeIndex - 1)
+    if (previousRoute == AppRoute.PluginSettings || routeIndex == 0) {
+        navigator.replace(AppRoute.PluginSettings)
+    } else {
+        navigator.backStack.remove(route)
+    }
+}
+
+internal fun reconcileInactivePluginPageRoutes(
+    routes: List<AppRoute.PluginPage>,
+    activePageIds: Set<String>,
+    navigator: AgentNavigator,
+) {
+    routes.forEach { route ->
+        reconcilePluginPageRoute(
+            route = route,
+            currentRoute = navigator.current(),
+            pageIsActive = route.pageId in activePageIds,
+            navigator = navigator,
+        )
+    }
+}
+
+@Composable
+internal fun PluginPageRoute(
+    route: AppRoute.PluginPage,
+    navigator: AgentNavigator,
+    onBack: () -> Unit,
+    onRunFeature: (String) -> Unit,
+    pluginHost: PluginHost? = EtaKernel.pluginHost(),
+) {
+    val surfaceRevision = pluginHost?.surfaceRevision?.collectAsState()?.value ?: 0L
+    val page = remember(route, pluginHost, surfaceRevision) {
+        EtaKernel.uiPages(pluginHost).firstOrNull { it.id == route.pageId }
+    }
+    val pageStillActive = EtaKernel.uiPages(pluginHost).any { it.id == route.pageId }
+    SideEffect {
+        reconcilePluginPageRoute(route, navigator.current(), pageStillActive, navigator)
+    }
+    LaunchedEffect(surfaceRevision, route.pageId) {
+        reconcilePluginPageRoute(
+            route,
+            navigator.current(),
+            EtaKernel.uiPages(pluginHost).any { it.id == route.pageId },
+            navigator,
+        )
+    }
+    if (page == null || !pageStillActive) return
+    PluginPageScreen(page = page, surfaceRevision = surfaceRevision, onBack = onBack, onRunFeature = onRunFeature)
+}
 
 /**
  * Agent App 根组件：持有本地导航栈，并把 Screen actions 交给 [AgentAppState]。
@@ -369,6 +438,9 @@ fun AgentAppRoot(
     val agentState = appViewModel.state
     val skills = appViewModel.skills
     val memory = appViewModel.memory
+    val knowledge = appViewModel.knowledge
+    val cloudDrives = appViewModel.cloudDrives
+    val evolution = appViewModel.evolution
     val permissionHealth = appViewModel.permissionHealth
     val configuration = LocalConfiguration.current
     val toolsState = remember(configuration) { buildToolsState(context) }
@@ -486,6 +558,16 @@ fun AgentAppRoot(
                 conversationPaneController.snapTo(false)
             }
         }
+    }
+
+    /** 让智能体开专属会话：新建会话、绑定角色、回首页。 */
+    fun startAgentConversation(roleId: String) {
+        focusManager.clearFocus()
+        agentState.createConversation()
+        agentState.selectRole(roleId)
+        navigator.popToHome()
+        closeConversationPane(animate = false)
+        navigationResetKey++
     }
 
     LaunchedEffect(requestedArchivedConversation) {
@@ -789,6 +871,8 @@ fun AgentAppRoot(
                         AgentToolsAction.OpenBrowser -> openConversationBrowser()
                         AgentToolsAction.OpenWebToolsSettings -> onPush(AppRoute.WebToolsSettings)
                         AgentToolsAction.OpenImageGenSettings -> onPush(AppRoute.ImageGenSettings)
+                        AgentToolsAction.OpenVideoGenSettings -> onPush(AppRoute.VideoGenSettings)
+                        AgentToolsAction.OpenAudioGenSettings -> onPush(AppRoute.AudioGenSettings)
                         AgentToolsAction.OpenEnhancements -> onPush(AppRoute.SystemEnhance)
                         AgentToolsAction.OpenPermissions -> onPush(AppRoute.Permissions)
                     }
@@ -796,7 +880,7 @@ fun AgentAppRoot(
             )
         }
         secondaryEntry<AppRoute.WebToolsSettings>(swipeDismiss, showTopBarBackButton) {
-            WebToolsSettingsScreen(onBack = onPop)
+            WebSearchSettingsScreen(onBack = onPop)
         }
         secondaryEntry<AppRoute.ImageGenSettings>(swipeDismiss, showTopBarBackButton) {
             ImageGenSettingsScreen(
@@ -913,6 +997,7 @@ fun AgentAppRoot(
                         AgentSystemEnhanceAction.NavigateBack -> onPop()
                         AgentSystemEnhanceAction.RequestRoot -> { RootAccess.request(context) }
                         AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
+                        else -> Unit
                     }
                 },
             )
@@ -960,6 +1045,7 @@ fun AgentAppRoot(
                         AgentMemoryAction.Save -> memory.saveMemory()
                         AgentMemoryAction.Clear -> memory.clearMemory()
                         AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
+                        else -> Unit
                     }
                 },
             )
@@ -1273,7 +1359,7 @@ fun AgentAppRoot(
                                     agentState.selectRole(roleId)
                                     popRoute()
                                     navigator.popToHome()
-                                    conversationPaneOpen = false
+                                    closeConversationPane(animate = false)
                                 }
                             },
                         )
@@ -1357,7 +1443,7 @@ fun AgentAppRoot(
                                     Toast.LENGTH_SHORT,
                                 ).show()
                                 navigator.popToHome()
-                                conversationPaneOpen = false
+                                closeConversationPane(animate = false)
                                 navigationResetKey++
                             },
                             onStartSuperAgent = { mission ->
@@ -1373,14 +1459,14 @@ fun AgentAppRoot(
                                 agentState.toggleAgentControl(AgentControlCatalog.SUPER_AGENT_CONTROL_ID, true)
                                 agentState.sendCurrentMessage(prompt)
                                 navigator.popToHome()
-                                conversationPaneOpen = false
+                                closeConversationPane(animate = false)
                                 navigationResetKey++
                             },
                             onOpenConversation = { conversationId ->
                                 focusManager.clearFocus()
                                 agentState.selectConversation(conversationId)
                                 navigator.popToHome()
-                                conversationPaneOpen = false
+                                closeConversationPane(animate = false)
                                 navigationResetKey++
                             },
                         )
@@ -1568,6 +1654,7 @@ fun AgentAppRoot(
                             AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
                             AgentHomeAction.OpenBrowser -> openConversationBrowser()
                             AgentHomeAction.ExpandRunTrace -> Unit
+                            else -> Unit
                         }
                     }
                     entry<AppRoute.Home>(swipeDismiss = activeSwipeDismiss) {
@@ -1969,11 +2056,7 @@ fun AgentAppRoot(
     GlassDialog(
         show = conversationBatchDeleteTarget != null,
         backdrop = sceneBackdrop,
-        title = pluralStringResource(
-            R.plurals.conversation_batch_delete_title,
-            batchDeleteCount.coerceAtLeast(1),
-            batchDeleteCount,
-        ),
+        title = stringResource(R.string.conversation_batch_delete_title),
         summary = batchDeleteSummary,
         onDismissRequest = { conversationBatchDeleteTarget = null },
         onDismissFinished = { if (conversationBatchDeleteTarget == null) retainedBatchDelete = null },
@@ -2314,43 +2397,43 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     AppRoute.McpServers,
     is AppRoute.McpServerDetail,
     AppRoute.McpServerHost,
-    AppRoute.McpServerCalls,
+    is AppRoute.McpServerCalls,
     is AppRoute.ModelProviderDetail,
     is AppRoute.ModelProviderNew,
     is AppRoute.ModelEditor,
     AppRoute.AgentTeam,
     AppRoute.AudioGenSettings,
-    AppRoute.CloudDriveProviderDetail,
+    is AppRoute.CloudDriveProviderDetail,
     AppRoute.ConversationFlowSettings,
     AppRoute.DeveloperOptions,
     AppRoute.DeveloperPrompt,
-    AppRoute.DeviceDetail,
+    is AppRoute.DeviceDetail,
     AppRoute.DeviceLanDiscovery,
     AppRoute.DevicePairCode,
     AppRoute.DevicePairScan,
     AppRoute.DevicePrintServices,
-    AppRoute.DeviceRemoteScreen,
+    is AppRoute.DeviceRemoteScreen,
     AppRoute.DeviceSpace,
-    AppRoute.DeviceSshHost,
+    is AppRoute.DeviceSshHost,
     AppRoute.Doctor,
     AppRoute.Evolution,
-    AppRoute.HomeDeviceDetail,
-    AppRoute.HomePlatformAuth,
-    AppRoute.HomePlatformDetail,
+    is AppRoute.HomeDeviceDetail,
+    is AppRoute.HomePlatformAuth,
+    is AppRoute.HomePlatformDetail,
     AppRoute.HomePlatformMarket,
     AppRoute.KnowledgeLibrary,
     AppRoute.McpConnectorMarket,
-    AppRoute.McpConnectorPrompt,
+    is AppRoute.McpConnectorPrompt,
     AppRoute.MultimodalSettings,
     AppRoute.PetSettings,
     AppRoute.PluginMarket,
-    AppRoute.PluginPage,
+    is AppRoute.PluginPage,
     AppRoute.PluginSettings,
-    AppRoute.PluginSettingsTarget,
-    AppRoute.QqBotSettings,
+    is AppRoute.PluginSettingsTarget,
+    is AppRoute.QqBotSettings,
     AppRoute.RoleLibrary,
-    AppRoute.RuntimeDetail,
-    AppRoute.RuntimeMarket,
+    is AppRoute.RuntimeDetail,
+    is AppRoute.RuntimeMarket,
     AppRoute.SecuritySettings,
     AppRoute.SidecarSettings,
     AppRoute.SkillMarket,

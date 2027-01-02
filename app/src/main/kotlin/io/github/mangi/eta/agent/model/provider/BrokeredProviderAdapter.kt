@@ -84,8 +84,8 @@ internal class BrokeredProviderClient(
                 listOf("chat", "completions"),
                 OpenAiChatCompletionsProvider.buildRequestJson(
                     config,
-                    JSONArray(input.messagesJson),
-                    JSONArray(input.toolsJson),
+                    request.messages,
+                    request.effectiveTools,
                     request.purpose,
                 ),
             )

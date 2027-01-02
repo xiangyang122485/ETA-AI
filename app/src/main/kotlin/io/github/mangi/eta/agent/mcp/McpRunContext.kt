@@ -602,6 +602,9 @@ internal class McpRunSnapshot(
     companion object {
         val EMPTY = McpRunSnapshot(emptyList())
 
+        internal fun parseSchemaObject(rawSchema: String): JSONObject =
+            runCatching { JSONObject(rawSchema) }.getOrElse { JSONObject().put("type", "object") }
+
         private fun discoverPluginServer(
             binding: EtaKernel.PluginMcpServerBinding,
             openPluginClient: (McpServerSetting) -> McpClient,
@@ -1545,4 +1548,16 @@ internal class RoutingToolExecutor(
         runCatching { mcp.close() }
         (local as? AutoCloseable)?.let { runCatching { it.close() } }
     }
+}
+
+
+internal fun String.takeUtf8Bytes(maxBytes: Int): String {
+    if (toByteArray().size <= maxBytes) return this
+    var low = 0
+    var high = length
+    while (low < high) {
+        val middle = (low + high + 1) / 2
+        if (substring(0, middle).toByteArray().size <= maxBytes) low = middle else high = middle - 1
+    }
+    return substring(0, low)
 }

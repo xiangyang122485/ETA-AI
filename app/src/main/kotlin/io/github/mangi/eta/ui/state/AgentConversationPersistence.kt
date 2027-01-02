@@ -104,6 +104,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val roleplay: RoleplayBinding?,
         val roleplayMessages: RoleplayMessageState,
         val modelId: String?,
+        val roleId: String?,
         val messages: List<AgentChatMessageUi>,
         val history: List<AgentModelClient.ConversationMessage>,
         val journal: List<AgentModelClient.ConversationMessage>,
@@ -119,7 +120,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         ) : this(
             title, updatedAt, isPinned, projectId, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
-            state.modelId, state.messages, state.history, state.journal.ifEmpty { state.history },
+            state.modelId, state.roleId, state.messages, state.history, state.journal.ifEmpty { state.history },
             state.isConversationLoaded, state.messageStartIndex,
         )
 
