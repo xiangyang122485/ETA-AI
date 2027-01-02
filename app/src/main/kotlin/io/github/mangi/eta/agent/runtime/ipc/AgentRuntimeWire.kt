@@ -601,9 +601,9 @@ internal object AgentRuntimeWire {
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
                 ),
                 systemPrompt = if (readText) AgentWireText.read(bundle, KEY_SYSTEM_PROMPT).orEmpty() else "",
-                agentPresetId = bundle.getString(KEY_AGENT_PRESET_ID).orEmpty(),
-                roleId = bundle.getString(KEY_ROLE_ID).orEmpty(),
+                agentPresetId = bundle.getString(KEY_AGENT_PRESET_ID).orEmpty()
                     .ifBlank { io.github.mangi.eta.agent.model.AgentPresetCatalog.DEFAULT_ID },
+                roleId = bundle.getString(KEY_ROLE_ID).orEmpty(),
                 anthropicVersion = bundle.getString(KEY_ANTHROPIC_VERSION).orEmpty()
                     .ifBlank { io.github.mangi.eta.data.model.AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
                 openAiEndpointMode = bundle.getString(KEY_OPENAI_ENDPOINT_MODE).orEmpty()
