@@ -82,11 +82,6 @@ internal object AgentPersonalResultFormatter {
                 count,
             )
             val suffix = buildList {
-                // truncated 只说明某几列被截，没有游标可跟；把它也说成"还有更多"会骗模型去找下一页。
-                // 带游标的截断由 AgentTraceFormatter.withResultMarkers 补「可继续读取」。
-                if (json.optBoolean("has_more")) {
-                    add(AppStrings.get(R.string.trace_res_has_more, "还有更多"))
-                }
                 if (json.optBoolean("partial") || json.optBoolean("scan_limited")) {
                     add(AppStrings.get(R.string.trace_res_partial_scope, "采集范围有限"))
                 }
