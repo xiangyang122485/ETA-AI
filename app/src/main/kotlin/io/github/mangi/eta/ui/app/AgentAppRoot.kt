@@ -334,6 +334,10 @@ fun AgentAppRoot(
     onArchivedConversationOpened: () -> Unit = {},
     requestedScheduledTaskId: String? = null,
     onScheduledTaskOpened: () -> Unit = {},
+    openEvolution: Boolean = false,
+    onEvolutionOpened: () -> Unit = {},
+    openScheduledTasks: Boolean = false,
+    onScheduledTasksOpened: () -> Unit = {},
     sharedContent: IncomingShareRequest? = null,
     onSharedContentAccepted: () -> Unit = {},
     openSpeechSettings: Boolean = false,
@@ -397,6 +401,24 @@ fun AgentAppRoot(
             if (detailRoutes.isNotEmpty()) {
                 backStack.addAll(settingsIndex + 1, detailRoutes)
             }
+        }
+    }
+    LaunchedEffect(openEvolution) {
+        if (openEvolution) {
+            if (backStack.lastOrNull() != AppRoute.Evolution) {
+                suppressNavTransition = false
+                backStack.add(AppRoute.Evolution)
+            }
+            onEvolutionOpened()
+        }
+    }
+    LaunchedEffect(openScheduledTasks) {
+        if (openScheduledTasks) {
+            if (backStack.lastOrNull() != AppRoute.ScheduledTasks) {
+                suppressNavTransition = false
+                backStack.add(AppRoute.ScheduledTasks)
+            }
+            onScheduledTasksOpened()
         }
     }
     LaunchedEffect(openSpeechSettings) {
@@ -913,6 +935,8 @@ fun AgentAppRoot(
                         AgentSkillsAction.ConfirmZipReplacement -> skills.confirmSkillZipReplacement()
                         AgentSkillsAction.CancelZipReplacement -> skills.cancelSkillZipReplacement()
                         AgentSkillsAction.DismissNotice -> skills.dismissSkillNotice()
+                        AgentSkillsAction.OpenSkillMarket -> onPush(AppRoute.SkillMarket)
+                        else -> Unit
                         is AgentSkillsAction.ToggleSkill -> skills.toggleSkill(action.skillId, action.enabled)
                         is AgentSkillsAction.DeleteSkill -> skills.deleteSkill(action.skillId)
                         is AgentSkillsAction.ReinstallBuiltin -> skills.reinstallBuiltin(action.skillId)
