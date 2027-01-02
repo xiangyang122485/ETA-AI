@@ -346,10 +346,22 @@ internal object ScheduledTaskRepository {
                     isCurrentBinding?.invoke() == false)
             ) return@withTransaction false
             d.upsertRun(run.toEntity())
+            // 认领即推进排期：执行期间主闹钟即使再次醒来，也不会把同一个运行中的任务当成新到期任务重复触发。
+            val claimedNextRunAt = if (current.enabled) {
+                ScheduledTaskScheduleCalculator.computeNextRunAt(
+                    schedule = current.schedule,
+                    afterMs = maxOf(run.startedAt, run.scheduledForAt ?: run.startedAt),
+                    quietHours = current.quietHours,
+                    defaultZone = ZoneId.systemDefault(),
+                )
+            } else {
+                null
+            }
             d.upsertTask(
                 current.copy(
                     lastRunAt = run.startedAt,
                     lastStatus = ScheduledTaskRunStatus.RUNNING,
+                    nextRunAt = claimedNextRunAt,
                     updatedAt = run.startedAt,
                 ).toEntity()
             )
@@ -424,14 +436,9 @@ internal object ScheduledTaskRepository {
             isOneShotFinished -> false
             else -> current.enabled
         }
+        // 排期已在 recordRunStarted 认领时推进；这里只收敛终态、熔断与一次性任务开关，避免重复推进或回退。
         val nextRunAt = when {
             !nextEnabled -> null
-            advanceSchedule -> ScheduledTaskScheduleCalculator.computeNextRunAt(
-                schedule = current.schedule,
-                afterMs = maxOf(nowMs, run.scheduledForAt ?: nowMs),
-                quietHours = current.quietHours,
-                defaultZone = defaultZone,
-            )
             else -> current.nextRunAt
         }
         val updatedTask = current.copy(
