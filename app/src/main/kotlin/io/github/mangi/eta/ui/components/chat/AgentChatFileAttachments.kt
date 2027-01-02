@@ -161,8 +161,7 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Add
-import top.yukonga.miuix.kmp.icon.glass.Contacts
+import top.yukonga.miuix.kmp.icon.Glass
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -194,7 +193,7 @@ internal data class InputBarPopupLayout(
  */
 internal fun calculateInputBarPopupLayout(
     inputContainerTopPx: Float,
-    inputContainerBottomPx: Float,
+    inputContainerBottomPx: Float = inputContainerTopPx,
     anchorTopPx: Float,
     anchorBottomPx: Float,
     measuredHeightPx: Float,
@@ -229,7 +228,7 @@ internal fun calculateInputBarPopupLayout(
 @Composable
 internal fun rememberInputBarPopupLayout(
     inputContainerTopPx: Float,
-    inputContainerBottomPx: Float,
+    inputContainerBottomPx: Float = inputContainerTopPx,
     anchorTopPx: Float,
     anchorBottomPx: Float,
     measuredHeightPx: Float,
@@ -2064,37 +2063,60 @@ internal fun SentComposerReferenceFlow(
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SentFileReferenceFlow(
     references: List<AgentFileReference>,
+    assistantOverlay: Boolean = false,
+    overlaySurfaceColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+    highlightBorder: Boolean = false,
+    highlightColor: Color = MiuixTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
 ) {
+    val cornerRadius = if (assistantOverlay) 10.dp else 14.dp
+    val surfaceColor = if (assistantOverlay) {
+        overlaySurfaceColor
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
+    }
+    val textColor = if (assistantOverlay) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MiuixTheme.colorScheme.onSurfaceContainer
+    }
     FlowRow(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         references.forEach { reference ->
             Row(
                 modifier = Modifier
-                    .height(38.dp)
-                    .widthIn(max = 280.dp)
+                    .height(if (assistantOverlay) 34.dp else 38.dp)
+                    .widthIn(max = if (assistantOverlay) 248.dp else 280.dp)
                     .squircleSurface(
-                        color = MiuixTheme.colorScheme.surface,
-                        cornerRadius = 12.dp,
+                        color = surfaceColor,
+                        cornerRadius = cornerRadius,
                     )
-                    .squircleBorder(
-                        width = 0.5.dp,
-                        color = MiuixTheme.colorScheme.outline.copy(alpha = 0.45f),
-                        cornerRadius = 12.dp,
+                    .then(
+                        if (highlightBorder) {
+                            Modifier.squircleBorder(
+                                width = 1.dp,
+                                color = highlightColor,
+                                cornerRadius = cornerRadius,
+                            )
+                        } else {
+                            Modifier
+                        },
                     )
-                    .padding(horizontal = 11.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = if (reference.kind == AgentFileReferenceKind.Directory) {
-                        Icons.Rounded.FolderOpen
-                    } else {
-                        Icons.Rounded.Description
-                    },
+                    painter = rememberSymbolPainter(
+                        if (reference.kind == AgentFileReferenceKind.Directory) {
+                            MiuixIcons.Symbol.Folder
+                        } else {
+                            MiuixIcons.Symbol.File
+                        },
+                    ),
                     contentDescription = null,
                     modifier = Modifier.size(17.dp),
                     tint = MiuixTheme.colorScheme.primary,
@@ -2103,7 +2125,7 @@ internal fun SentFileReferenceFlow(
                     text = reference.displayName +
                         if (reference.kind == AgentFileReferenceKind.Directory) "/" else "",
                     style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2112,47 +2134,3 @@ internal fun SentFileReferenceFlow(
     }
 }
 
-internal class InputPopupPositionProvider(
-    private val inputContainerTopPx: Int,
-    private val windowHorizontalInsetPx: Int? = null,
-) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowBounds: IntRect,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-        popupMargin: IntRect,
-        alignment: PopupPositionProvider.Align,
-    ): IntOffset {
-        val alignToEnd = when (alignment) {
-            PopupPositionProvider.Align.End,
-            PopupPositionProvider.Align.TopEnd,
-            PopupPositionProvider.Align.BottomEnd,
-            -> true
-
-            else -> false
-        }
-        val physicalEnd = if (layoutDirection == LayoutDirection.Ltr) alignToEnd else !alignToEnd
-        val requestedX = when {
-            windowHorizontalInsetPx != null && physicalEnd ->
-                windowBounds.right - popupContentSize.width - popupMargin.right - windowHorizontalInsetPx
-
-            windowHorizontalInsetPx != null ->
-                windowBounds.left + popupMargin.left + windowHorizontalInsetPx
-
-            physicalEnd -> anchorBounds.right - popupContentSize.width - popupMargin.right
-            else -> anchorBounds.left + popupMargin.left
-        }
-        val maxX = (windowBounds.right - popupContentSize.width - popupMargin.right)
-            .coerceAtLeast(windowBounds.left)
-        val requestedY = inputContainerTopPx - popupContentSize.height - popupMargin.bottom
-        val maxY = windowBounds.bottom - popupContentSize.height - popupMargin.bottom
-        val minY = (windowBounds.top + popupMargin.top).coerceAtMost(maxY)
-        return IntOffset(
-            x = requestedX.coerceIn(windowBounds.left, maxX),
-            y = requestedY.coerceIn(minY, maxY),
-        )
-    }
-
-    override fun getMargins(): PaddingValues = PaddingValues(vertical = ChatInputPopupMargin)
-}

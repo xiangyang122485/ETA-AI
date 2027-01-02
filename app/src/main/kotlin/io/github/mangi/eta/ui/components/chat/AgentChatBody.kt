@@ -665,25 +665,6 @@ private fun AgentChatScaffold(
                         onSelectContextSource = onSelectContextSource,
                         composerReferences = composerReferences,
                         onRemoveComposerReference = onRemoveComposerReference,
-                        onInviteRole = onInviteRole,
-                        selectedComposerReferenceIds = composerReferences.map { it.id }.toSet(),
-                        onToggleComposerReference = onToggleComposerReference,
-                        leadingSlot = {
-                            AgentChatSlotHost(
-                                slotId = EtaUiSlots.CHAT_COMPOSER_LEADING.id,
-                                entries = chatSlotEntries,
-                                onAction = onChatSlotAction,
-                                fillWidth = false,
-                            )
-                        },
-                        trailingSlot = {
-                            AgentChatSlotHost(
-                                slotId = EtaUiSlots.CHAT_COMPOSER_TRAILING.id,
-                                entries = chatSlotEntries,
-                                onAction = onChatSlotAction,
-                                fillWidth = false,
-                            )
-                        },
                         onInsertDraftText = onInsertDraftText,
                         onInviteRole = onInviteRole,
                         onToggleComposerReference = onToggleComposerReference,
@@ -1820,6 +1801,25 @@ internal fun AgentChatBottomBar(
                         onSelectContextSource = onSelectContextSource,
                         composerReferences = composerReferences,
                         onRemoveComposerReference = onRemoveComposerReference,
+                        onInviteRole = onInviteRole,
+                        selectedComposerReferenceIds = composerReferences.map { it.id }.toSet(),
+                        onToggleComposerReference = onToggleComposerReference,
+                        leadingSlot = {
+                            AgentChatSlotHost(
+                                slotId = EtaUiSlots.CHAT_COMPOSER_LEADING.id,
+                                entries = chatSlotEntries,
+                                onAction = onChatSlotAction,
+                                fillWidth = false,
+                            )
+                        },
+                        trailingSlot = {
+                            AgentChatSlotHost(
+                                slotId = EtaUiSlots.CHAT_COMPOSER_TRAILING.id,
+                                entries = chatSlotEntries,
+                                onAction = onChatSlotAction,
+                                fillWidth = false,
+                            )
+                        },
                         composerState = composerState,
                         composerCallbacks = composerCallbacks,
                         onInputBarHeightChanged = onInputBarHeightChanged,
