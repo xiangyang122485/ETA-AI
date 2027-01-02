@@ -133,6 +133,13 @@ import io.github.mangi.eta.ui.model.branchMessageOutline
 import io.github.mangi.eta.ui.model.latestContextUsage
 import io.github.mangi.eta.ui.components.SpeechAutoReadAloud
 import io.github.mangi.eta.ui.components.SpeechPlaybackHost
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
+import io.github.mangi.eta.kernel.EtaUiSlots
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -218,6 +225,9 @@ internal fun AgentChatBody(
     onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit = {},
     composerReferences: List<io.github.mangi.eta.ui.model.ComposerReferenceUi> = emptyList(),
     onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
+    onInsertDraftText: (String) -> Unit = {},
+    onInviteRole: (() -> Unit)? = null,
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteMessage: (String) -> Unit,
     onRegenerateMessage: (String) -> Unit,
     onBranchMessage: (String) -> Unit,
@@ -430,6 +440,9 @@ internal fun AgentChatBody(
                 onSelectContextSource = onSelectContextSource,
                 composerReferences = composerReferences,
                 onRemoveComposerReference = onRemoveComposerReference,
+                onInsertDraftText = onInsertDraftText,
+                onInviteRole = onInviteRole,
+                onToggleComposerReference = onToggleComposerReference,
                 onDeleteMessage = onDeleteMessage,
                 onRegenerateMessage = onRegenerateMessage,
                 onBranchMessage = onBranchMessage,
@@ -549,6 +562,9 @@ private fun AgentChatScaffold(
     onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit = {},
     composerReferences: List<io.github.mangi.eta.ui.model.ComposerReferenceUi> = emptyList(),
     onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
+    onInsertDraftText: (String) -> Unit = {},
+    onInviteRole: (() -> Unit)? = null,
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteMessage: (String) -> Unit,
     onRegenerateMessage: (String) -> Unit,
     onBranchMessage: (String) -> Unit,
@@ -649,6 +665,28 @@ private fun AgentChatScaffold(
                         onSelectContextSource = onSelectContextSource,
                         composerReferences = composerReferences,
                         onRemoveComposerReference = onRemoveComposerReference,
+                        onInviteRole = onInviteRole,
+                        selectedComposerReferenceIds = composerReferences.map { it.id }.toSet(),
+                        onToggleComposerReference = onToggleComposerReference,
+                        leadingSlot = {
+                            AgentChatSlotHost(
+                                slotId = EtaUiSlots.CHAT_COMPOSER_LEADING.id,
+                                entries = chatSlotEntries,
+                                onAction = onChatSlotAction,
+                                fillWidth = false,
+                            )
+                        },
+                        trailingSlot = {
+                            AgentChatSlotHost(
+                                slotId = EtaUiSlots.CHAT_COMPOSER_TRAILING.id,
+                                entries = chatSlotEntries,
+                                onAction = onChatSlotAction,
+                                fillWidth = false,
+                            )
+                        },
+                        onInsertDraftText = onInsertDraftText,
+                        onInviteRole = onInviteRole,
+                        onToggleComposerReference = onToggleComposerReference,
                         browserSession = browserSession,
                         browserSnapshot = browserSnapshot,
                         isKeyboardVisible = isKeyboardVisible,
@@ -1607,6 +1645,9 @@ internal fun AgentChatBottomBar(
     onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit = {},
     composerReferences: List<io.github.mangi.eta.ui.model.ComposerReferenceUi> = emptyList(),
     onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
+    onInsertDraftText: (String) -> Unit = {},
+    onInviteRole: (() -> Unit)? = null,
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     browserSession: AgentBrowserSession? = null,
     browserSnapshot: BrowserSessionSnapshot = BrowserSessionSnapshot(),
     isKeyboardVisible: Boolean = false,
@@ -1680,6 +1721,63 @@ internal fun AgentChatBottomBar(
                         .windowInsetsPadding(bottomBarInsets)
                         .padding(top = 12.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
                 ) {
+                    val pluginHost = EtaKernel.pluginHost()
+                    val surfaceRevision = pluginHost?.surfaceRevision?.collectAsStateWithLifecycle()?.value ?: 0L
+                    val chatSlotEntries = remember(pluginHost, surfaceRevision) {
+                        pluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
+                    }
+                    val slotContext = LocalContext.current
+                    val slotScope = rememberCoroutineScope()
+                    val onChatSlotAction: (String) -> Unit = remember(pluginHost, slotContext) {
+                        { actionId ->
+                            if (pluginHost != null) {
+                                slotScope.launch {
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        runCatching { EtaKernel.runFeature(actionId, pluginHost) }.getOrNull()
+                                    }
+                                    val message = when {
+                                        outcome == null -> "插件功能不存在或已停用"
+                                        outcome.success -> outcome.message.ifBlank { "已完成" }
+                                        else -> outcome.message
+                                    }
+                                    Toast.makeText(slotContext, message, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                    AgentChatSlotHost(
+                        slotId = EtaUiSlots.CHAT_TOP.id,
+                        entries = chatSlotEntries,
+                        onAction = onChatSlotAction,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    AgentChatSlotHost(
+                        slotId = EtaUiSlots.CHAT_COMPOSER_ABOVE.id,
+                        entries = chatSlotEntries,
+                        onAction = onChatSlotAction,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    DshGoSessionOpenedEffect(ownerId = "dshgo-chat-ui", conversationId = conversationKey)
+                    DshGoMicroCaptionRow(
+                        ownerId = "dshgo-chat-ui",
+                        conversationId = conversationKey,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    DshGoComposerStripRow(
+                        ownerId = "dshgo-chat-ui",
+                        draft = input,
+                        conversationId = conversationKey,
+                        isStreaming = isStreaming,
+                        onInsertText = onInsertDraftText,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    DshGoComposerActionsRow(
+                        ownerId = "dshgo-chat-ui",
+                        draft = input,
+                        conversationId = conversationKey,
+                        onInsertText = onInsertDraftText,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
                     AgentChatInputBar(
                         conversationKey = conversationKey,
                         input = input,

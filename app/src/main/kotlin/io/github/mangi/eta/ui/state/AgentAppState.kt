@@ -2215,6 +2215,18 @@ internal class AgentAppState(
         },
     )
 
+    fun insertDraftText(text: String) {
+        if (!homeState.isConversationLoaded || text.isEmpty()) return
+        if (homeState.input.length + text.length > 200_000) return
+        updateCurrentConversation(
+            state = homeState.copy(
+                input = homeState.input + text,
+                inputSyncVersion = homeState.inputSyncVersion + 1,
+            ),
+            updateTimestamp = false,
+        )
+    }
+
     fun sendCurrentMessage(submittedText: String? = null) {
         submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = false)
     }

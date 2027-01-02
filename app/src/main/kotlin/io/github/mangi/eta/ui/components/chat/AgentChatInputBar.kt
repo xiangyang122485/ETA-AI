@@ -193,6 +193,11 @@ internal fun AgentChatInputBar(
     onInputBarHeightChanged: ((Int) -> Unit)? = null,
     glassBackdrop: Backdrop? = null,
     placeholderOverride: String? = null,
+    leadingSlot: (@Composable () -> Unit)? = null,
+    trailingSlot: (@Composable () -> Unit)? = null,
+    onInviteRole: (() -> Unit)? = null,
+    selectedComposerReferenceIds: Set<String> = emptySet(),
+    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -200,6 +205,17 @@ internal fun AgentChatInputBar(
     val focusRequester = remember { FocusRequester() }
     var showAgentModes by remember { mutableStateOf(false) }
     val textFieldState = rememberTextFieldState(initialText = input)
+    val insertTextAtCursor: (String) -> Unit = { text ->
+        if (text.isNotEmpty()) {
+            textFieldState.edit {
+                val range = selection
+                replace(range.min, range.max, text)
+                selection = TextRange(range.min + text.length)
+            }
+        }
+    }
+    val modeUi = LocalAgentModeUi.current
+    val pickerAgentPreset = remember(modeUi.selectedPresetId) { io.github.mangi.eta.agent.model.AgentPresetCatalog.find(modeUi.selectedPresetId) }
     val speechSettings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsStateWithLifecycle(initialValue = null)
     val recognitionEnabled = speechSettings?.recognitionEnabled == true
     val dictation = rememberSpeechInput(
@@ -496,6 +512,10 @@ internal fun AgentChatInputBar(
         )
         val inputShape = remember { GlassShape(24.dp) }
         var inputContainerTopPx by remember { mutableFloatStateOf(0f) }
+        var inputContainerBottomPx by remember { mutableFloatStateOf(0f) }
+        val inputContainerBottomUpdater = Modifier.onGloballyPositioned { coordinates ->
+            inputContainerBottomPx = coordinates.boundsInWindow().bottom
+        }
         val agentMode = LocalAgentModeUi.current
         if (agentMode.goal.isNotBlank()) {
             Row(
@@ -527,6 +547,7 @@ internal fun AgentChatInputBar(
                 .fillMaxWidth()
                 .onGloballyPositioned { coordinates ->
                     inputContainerTopPx = coordinates.boundsInWindow().top
+                    inputContainerBottomPx = coordinates.boundsInWindow().bottom
                 },
         ) {
             Column(
@@ -682,13 +703,19 @@ internal fun AgentChatInputBar(
                             AgentAttachmentPickerButton(
                                 glassBackdrop = glassBackdrop,
                                 inputContainerTopPx = inputContainerTopPx,
+                                inputContainerBottomPx = inputContainerBottomPx,
                                 onAttachImage = onAttachImage,
                                 onAttachFiles = onAttachFiles,
                                 onAttachFolder = onAttachFolder,
                                 onAttachFilePath = onAttachFilePath,
-                                onTriggerReference = { triggerFromShortcut(ComposerTriggerKind.AT) },
-                                onTriggerCommand = { triggerFromShortcut(ComposerTriggerKind.SLASH) },
-                                onOpenAgentModes = { showAgentModes = true },
+                                onInviteRole = onInviteRole,
+                                agentPreset = pickerAgentPreset,
+                                onSelectAgentPreset = modeUi.onSelectPreset,
+                                enabledAgentControlIds = modeUi.enabledControlIds,
+                                onToggleAgentControl = modeUi.onToggleControl,
+                                selectedComposerReferenceIds = selectedComposerReferenceIds,
+                                onToggleComposerReference = onToggleComposerReference,
+                                onInsertText = insertTextAtCursor,
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))
@@ -703,6 +730,15 @@ internal fun AgentChatInputBar(
                                     onEffortChange = onReasoningEffortChange,
                                 )
                             }
+                        }
+
+                        if (leadingSlot != null) {
+                            leadingSlot()
+                        }
+
+                        if (trailingSlot != null) {
+                            trailingSlot()
+                            Spacer(modifier = Modifier.width(2.dp))
                         }
 
                         Spacer(modifier = Modifier.weight(1f))

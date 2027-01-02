@@ -1637,6 +1637,9 @@ fun AgentAppRoot(
                             is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
                             AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
                             is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
+                            is AgentHomeAction.ContextSourceSelected -> agentState.selectContextSource(action.descriptor)
+                            is AgentHomeAction.WorkflowSelected -> agentState.selectWorkflow(action.workflowKey)
+                            is AgentHomeAction.InsertDraftText -> agentState.insertDraftText(action.text)
                             is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
                             is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
                             is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
@@ -1699,6 +1702,8 @@ fun AgentAppRoot(
                                     onToggleAgentControl = agentState::toggleAgentControl,
                                     onClearGoal = agentState::clearGoal,
                                     onOpenRoleLibrary = { pushRoute(AppRoute.RoleLibrary) },
+                                    onInviteRole = { pushRoute(AppRoute.RoleLibrary) },
+                                    onToggleComposerReference = agentState::toggleComposerReference,
                                     activeAgentWorkflows = agentState.activeAgentWorkflows,
                                     selectedWorkflowId = agentState.selectedWorkflowId,
                                     onSelectWorkflow = agentState::selectWorkflow,
@@ -1706,6 +1711,7 @@ fun AgentAppRoot(
                                     selectedContextSource = agentState.selectedContextSourceDescriptor,
                                     onSelectContextSource = agentState::selectContextSource,
                                     onRemoveComposerReference = agentState::removeComposerReference,
+                                    onInsertDraftText = { text -> handleChatAction(AgentHomeAction.InsertDraftText(text)) },
                                     isLoadingConversation = agentState.isLoadingConversation,
                                     conversationLoadFailed = agentState.conversationLoadFailed,
                                     historyLoadState = agentState.historyLoadState,
