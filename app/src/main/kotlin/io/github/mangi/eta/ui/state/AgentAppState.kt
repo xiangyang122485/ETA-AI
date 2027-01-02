@@ -2237,7 +2237,36 @@ internal class AgentAppState(
 
     fun sendCurrentMessage(submittedText: String? = null) {
         maybeRecommendConnector(submittedText ?: homeState.input)
-        submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = false)
+        when (Prefs.agentSendMode()) {
+            io.github.mangi.eta.config.AgentSendMode.SYSTEM,
+            io.github.mangi.eta.config.AgentSendMode.QUEUE,
+            -> submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = false)
+            io.github.mangi.eta.config.AgentSendMode.INTERRUPT ->
+                submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = true)
+            io.github.mangi.eta.config.AgentSendMode.GUIDE ->
+                submitGuideOrQueueCurrentMessage(submittedText)
+        }
+    }
+
+    /** 引导发送仅用于运行中的纯文本消息；带附件、编辑消息或空闲时回退到正常发送/排队。 */
+    private fun submitGuideOrQueueCurrentMessage(submittedText: String?) {
+        val prompt = (submittedText ?: homeState.input).trim()
+        val conversationId = selectedConversationId
+        val runId = conversationId?.let { runStore.activeRunId(it) }
+        val canGuide = homeState.isConversationLoaded && homeState.isStreaming && !homeState.isCompacting &&
+            homeState.messageEdit == null && homeState.pendingImages.isEmpty() &&
+            homeState.pendingFileReferences.isEmpty() && prompt.isNotBlank() &&
+            runId != null && conversationId !in pendingConversationDeletes
+        if (!canGuide) {
+            submitOrQueueCurrentMessage(submittedText = submittedText, immediateInterrupt = false)
+            return
+        }
+        val item = QueuedMessageUi(
+            id = "queue-${java.util.UUID.randomUUID()}",
+            content = prompt,
+        )
+        updateCurrentConversation(AgentMessageQueueReducer.enqueue(homeState, item), updateTimestamp = false)
+        steerToActiveRun(conversationId, item)
     }
 
     fun interruptAndSendCurrentMessage(submittedText: String? = null) {
@@ -2288,6 +2317,31 @@ internal class AgentAppState(
                     connectorSuggestion = suggestion
                 }
             }
+        }
+    }
+
+    /** 将排队中的纯文本消息引导到当前活跃运行，不打断当前回合。 */
+    fun guideQueuedMessage(id: String) {
+        if (!homeState.isConversationLoaded || homeState.isCompacting) return
+        val item = homeState.queuedMessages.firstOrNull { it.id == id } ?: return
+        if (item.content.isBlank()) return
+        if (item.pendingImages.isNotEmpty() || item.pendingFileReferences.isNotEmpty()) return
+        val conversationId = selectedConversationId ?: return
+        if (!homeState.isStreaming) {
+            val nextState = AgentMessageQueueReducer.remove(homeState, id)
+            if (nextState !== homeState) updateCurrentConversation(nextState, updateTimestamp = false)
+            dispatchQueuedMessage(conversationId, item)
+            return
+        }
+        steerToActiveRun(conversationId, item)
+    }
+
+    /** 把队列里已标记打断的消息退回普通排队。 */
+    fun queueQueuedMessage(id: String) {
+        if (!homeState.isConversationLoaded) return
+        val nextState = AgentMessageQueueReducer.clearInterruptFlag(homeState, id)
+        if (nextState !== homeState) {
+            updateCurrentConversation(nextState, updateTimestamp = false)
         }
     }
 

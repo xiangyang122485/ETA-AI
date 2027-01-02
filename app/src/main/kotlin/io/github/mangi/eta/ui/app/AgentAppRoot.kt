@@ -1643,6 +1643,8 @@ fun AgentAppRoot(
                             is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
                             is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
                             is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
+                            is AgentHomeAction.GuideQueuedMessage -> { requestExecutionNotifications(); agentState.guideQueuedMessage(action.id) }
+                            is AgentHomeAction.QueueQueuedMessage -> agentState.queueQueuedMessage(action.id)
                             is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
                             is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
                             AgentHomeAction.StopRun -> agentState.stopCurrentRun()
