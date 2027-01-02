@@ -15,6 +15,7 @@ internal data class CommandRequest(
     val linuxRootfsPath: String? = null,
     val linuxSharedMounts: List<SharedFolderMount> = emptyList(),
     val maxOutputBytes: Int = Int.MAX_VALUE,
+    val keepTail: Boolean = false,
     val terminalProfileId: String? = null,
     val terminalProfileBinding: TerminalProfileBinding? = null,
 )
@@ -48,6 +49,7 @@ internal class ShellCommandExecutor(
         linuxRootfsPath = request.linuxRootfsPath,
         linuxSharedMounts = request.linuxSharedMounts,
         maxOutputBytes = request.maxOutputBytes,
+        keepTail = request.keepTail,
         terminalProfileId = request.terminalProfileId,
         terminalProfileBinding = request.terminalProfileBinding,
     )

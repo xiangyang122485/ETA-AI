@@ -1414,11 +1414,12 @@ internal class RootShellTerminalController(
             terminalProfileId = terminalProfileId,
             terminalProfileBinding = terminalProfileBinding,
             maxOutputBytes = MAX_COMMAND_OUTPUT_BYTES,
+            keepTail = true,
         )
         return ShellTextResult(
             exitCode = result.exitCode,
-            output = result.output.decodeToString().trimEnd(),
-            stderr = result.stderr.decodeToString().trimEnd(),
+            output = decodeTailSafe(result.output, result.outputTruncated).trimEnd(),
+            stderr = decodeTailSafe(result.stderr, result.stderrTruncated).trimEnd(),
             outputTruncated = result.outputTruncated,
             stderrTruncated = result.stderrTruncated,
         )
@@ -1434,6 +1435,7 @@ internal class RootShellTerminalController(
         terminalProfileId: String? = null,
         terminalProfileBinding: TerminalProfileBinding? = null,
         maxOutputBytes: Int = Int.MAX_VALUE,
+        keepTail: Boolean = false,
     ): OneShotShellResult =
         executors.executor(identity).run(
             CommandRequest(
@@ -1444,10 +1446,18 @@ internal class RootShellTerminalController(
                 linuxRootfsPath = rootfsPath,
                 linuxSharedMounts = sharedMountsFor(environment),
                 maxOutputBytes = maxOutputBytes,
+                keepTail = keepTail,
                 terminalProfileId = terminalProfileId,
                 terminalProfileBinding = terminalProfileBinding,
             ),
         )
+
+    private fun decodeTailSafe(raw: ByteArray, truncated: Boolean): String {
+        if (!truncated || raw.isEmpty()) return raw.decodeToString()
+        var start = 0
+        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) start++
+        return raw.decodeToString(startIndex = start)
+    }
 
     /** 没传偏移就照旧读文件结尾，传了才按绝对偏移走——加分页不许改掉原来的默认行为。 */
     private fun offsetBytesArg(args: JSONObject): Int? =

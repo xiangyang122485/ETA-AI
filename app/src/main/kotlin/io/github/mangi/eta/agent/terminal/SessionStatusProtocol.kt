@@ -85,7 +85,7 @@ internal class ByteArrayOutputCollector(
     private var totalBytesRead = 0L
     private var truncated = false
 
-    fun readFrom(input: java.io.InputStream, maxBytes: Int = Int.MAX_VALUE) {
+    fun readFrom(input: java.io.InputStream, maxBytes: Int = Int.MAX_VALUE, keepTail: Boolean = false) {
         runCatching {
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             while (true) {
@@ -94,13 +94,33 @@ internal class ByteArrayOutputCollector(
                 synchronized(this) {
                     totalBytesRead += read.toLong()
                     appendTail(buffer, read)
-                    val allowed = (maxBytes - output.size()).coerceAtLeast(0)
-                    if (allowed > 0) {
-                        output.write(buffer, 0, read.coerceAtMost(allowed))
-                    }
-                    if (read > allowed) {
+                    if (!keepTail) {
+                        val allowed = (maxBytes - output.size()).coerceAtLeast(0)
+                        if (allowed > 0) {
+                            output.write(buffer, 0, read.coerceAtMost(allowed))
+                        }
+                        if (read > allowed) {
+                            truncated = true
+                        }
+                    } else if (maxBytes <= 0) {
                         truncated = true
+                    } else if (read >= maxBytes) {
+                        output.reset()
+                        output.write(buffer, read - maxBytes, maxBytes)
+                        truncated = true
+                    } else {
+                        output.write(buffer, 0, read)
+                        if (output.size() > maxBytes) {
+                            truncated = true
+                            val limit = if (maxBytes <= Int.MAX_VALUE / 2) maxBytes * 2 else Int.MAX_VALUE
+                            if (output.size() >= limit) compactTailLocked(maxBytes)
+                        }
                     }
+                }
+            }
+            if (keepTail && maxBytes > 0) {
+                synchronized(this) {
+                    if (output.size() > maxBytes) compactTailLocked(maxBytes)
                 }
             }
         }.onFailure { throwable ->
@@ -108,9 +128,23 @@ internal class ByteArrayOutputCollector(
         }
     }
 
+    private fun compactTailLocked(maxBytes: Int) {
+        val current = output.toByteArray()
+        if (current.size <= maxBytes) return
+        val start = current.size - maxBytes
+        output.reset()
+        output.write(current, start, maxBytes)
+    }
+
     fun bytes(): ByteArray = synchronized(this) { output.toByteArray() }
 
-    fun text(): String = bytes().decodeToString()
+    fun text(): String {
+        val raw = bytes()
+        if (!isTruncated() || raw.isEmpty()) return raw.decodeToString()
+        var start = 0
+        while (start < raw.size && start < 4 && (raw[start].toInt() and 0xC0) == 0x80) start++
+        return raw.decodeToString(startIndex = start)
+    }
 
     /** 最近读到的这段，可能与 [text] 的末尾重叠，也可能整段都在被丢弃的中段之后。 */
     fun tailText(): String = synchronized(this) { tail.copyOfRange(0, tailLength).decodeToString() }
