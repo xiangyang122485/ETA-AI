@@ -55,6 +55,10 @@ require(buildMetadata == null || buildMetadata.matches(Regex("[0-9A-Za-z.-]+")))
 }
 val buildMetadataSuffix = buildMetadata?.let { "+$it" }.orEmpty()
 
+// CI 发版构建：产物名与包名保持官方形态（不带 .localrelease / -release）。
+// 本机仍保留后缀，避免本地包覆盖手机上的官方安装；CI 由工作流传 -Peta.cleanReleaseArtifacts=true。
+val cleanReleaseArtifacts = providers.gradleProperty("eta.cleanReleaseArtifacts").isPresent
+
 android {
     namespace = "io.github.mangi.eta"
     compileSdk {
@@ -66,15 +70,32 @@ android {
 
     defaultConfig {
         applicationId = "io.github.mangi.eta"
-        minSdk = 34
+        minSdk = 31
         targetSdk = 37
-        // 版本号维护在根目录 version.properties，单独提交版本号更新不触发 main 分支 CI 构建。
-        versionCode = appVersionCode
-        versionName = appVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
+        versionCode = 2027010149
+        versionName = "4.0.7-r59"
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
             abiFilters += "arm64-v8a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                // c++_static：这个 so 只用 BoringSSL 的 C 接口，静态链 libc++ 可以不再带
+                // libc++_shared.so，ARM64 单 ABI 下省掉一个约 1MB 的运行时依赖。
+                arguments += "-DANDROID_STL=c++_static"
+                cppFlags += "-std=c++17"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
         }
     }
 
@@ -94,17 +115,27 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            // 本地开发包与手机上的官方发布包并存：applicationId 加后缀，避免签名冲突覆盖官方安装。
+            applicationIdSuffix = ".dev"
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
-            versionNameSuffix = "-debug" + buildMetadataSuffix
+            versionNameSuffix = "-DEV" + buildMetadataSuffix
+            isDebuggable = true
             // CI 或本地提供发布证书时复用固定签名，确保 Debug 包可连续覆盖安装
             signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = false
             isPseudoLocalesEnabled = true
         }
         release {
-            versionNameSuffix = buildMetadataSuffix
-            signingConfig = signingConfigs.findByName("release")
+            // 正式包与 defaultConfig 使用同一包名 io.github.mangi.eta。
+            versionNameSuffix = (if (cleanReleaseArtifacts) "" else "-release") + buildMetadataSuffix
+            signingConfig = signingConfigs.findByName("release") ?: run {
+                logger.warn(
+                    "未配置 ETA_RELEASE_* 签名环境变量：release 将使用 debug 签名，仅可用于本机验证，" +
+                        "不能覆盖已安装的官方版本。",
+                )
+                signingConfigs.getByName("debug")
+            }
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -123,6 +154,8 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+        // 让 CMake 能通过 find_package(boringssl CONFIG) 拿到 prefab 里的头文件与静态库。
+        prefab = true
     }
 
     androidResources {
@@ -149,6 +182,9 @@ android {
             excludes += "META-INF/*.kotlin_module"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            // J2V8 的 AAR 资源里带有桌面平台原生库，Android 只保留 jniLibs 下的 arm64 .so
+            excludes += "libj2v8-*.dylib"
+            excludes += "libj2v8-*.dll"
             // 运行期不读取的库内资源：commons-codec 的人名语音规则、仅完整 kotlin-reflect 使用的内建元数据、协程调试探针
             excludes += "org/apache/commons/codec/language/**"
             excludes += "kotlin/**.kotlin_builtins"
@@ -163,10 +199,28 @@ android {
         disable += "HighAppVersionCode"
     }
 
+    sourceSets {
+        getByName("androidTest") {
+            assets.srcDir("../samples/plugins")
+        }
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // Robolectric 在高版本 JDK 下需要访问内部 API，参数只作用于测试 JVM。
         unitTests.all {
+            // 大字段备份用例要搬 17 MB 文本的多份副本，默认堆会把这条压成 OOM 而不是检查结果。
+            it.maxHeapSize = "2g"
+            // adb 线上格式探针默认跳过，只有显式传端口 + 已授权 adbkey 时才连真机测量。
+            it.systemProperty("eta.adb.probe.port", providers.gradleProperty("eta.adb.probe.port").orNull.orEmpty())
+            it.systemProperty("eta.adb.probe.key", providers.gradleProperty("eta.adb.probe.key").orNull.orEmpty())
+            // SSH 在线测试默认跳过；传 -Peta.ssh.it=1（本机已起 sshd）才连 2222 实测。
+            it.systemProperty("eta.ssh.it", providers.gradleProperty("eta.ssh.it").orNull.orEmpty())
+            // 某些受限环境不允许在 user.home 创建 Robolectric 下载锁；可通过 ETA_ROBOLECTRIC_HOME
+            // 将测试 JVM 的 user.home 指向可写目录。不设置时保持默认行为，CI 不受影响。
+            System.getenv("ETA_ROBOLECTRIC_HOME")?.takeIf { it.isNotBlank() }?.let { home ->
+                it.systemProperty("user.home", file(home).absolutePath)
+            }
             it.jvmArgs(
                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
                 "--add-opens=java.base/java.util=ALL-UNNAMED",
@@ -193,11 +247,24 @@ androidComponents {
 }
 
 dependencies {
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     implementation(libs.jsoup)
+    // ADB 无线调试配对需要 SPAKE2，Java/Android 公版加密栈里没有这个原语，只能走 BoringSSL 原生库。
+    implementation(libs.boringssl)
     implementation(libs.commons.compress)
     implementation(libs.xz)
+    implementation(libs.zxing.core)
+    implementation(libs.camera.core)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
     compileOnly(libs.libxposed.api)
+    // 隐藏建屏接口的编译期桩（app/stub-src），运行期由 boot classpath 提供真实现，不进 APK。
+    // 生成方式见 scripts/build-hidden-stub.sh。
+    compileOnly(files("libs/eta-hidden-stub.jar"))
+    // SSH 客户端（mwiede JSch，纯 Java、支持 ed25519）；离线环境以 jar 形式随仓库分发。
+    implementation(files("libs/jsch-0.2.20.jar"))
     // UI 侧 RemotePreferences 写入桥：通过 XposedService 将配置提交到 LSPosed 数据库；
     // Hook 侧用 XposedInterface.getRemotePreferences 读取当前进程持有的配置缓存。
     implementation(libs.libxposed.service)
@@ -214,6 +281,7 @@ dependencies {
     implementation(libs.miuix.material)
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
+    implementation(libs.material.icons.extended)
     implementation(libs.androidx.navigationevent)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -236,6 +304,11 @@ dependencies {
     implementation(libs.nimbus.jose.jwt)
     implementation(libs.okhttp.sse)
 
+    // Health Connect：健康数据在本机没有 shell 可读路径，改由 App 自己带用户授权读取。
+    implementation(libs.health.connect.client)
+
+    // androidx.webkit：document-start 脚本，让浏览器钩子在页面脚本之前就位。
+
     // Kotlinx Serialization：Provider 设置与运行时配置 JSON
     implementation(libs.kotlinx.serialization.json)
 
@@ -246,4 +319,6 @@ dependencies {
     testImplementation(libs.json)
     testImplementation(libs.room.testing)
     testImplementation(libs.robolectric)
+    androidTestImplementation(libs.androidxTestRunner)
+    androidTestImplementation(libs.androidxTestExtJunit)
 }
