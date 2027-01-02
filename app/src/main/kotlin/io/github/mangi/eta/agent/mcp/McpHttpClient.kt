@@ -3,13 +3,13 @@ package io.github.mangi.eta.agent.mcp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.data.model.McpDiscoveryTruncation
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
 import io.github.mangi.eta.data.model.McpToolDefinition
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import okhttp3.Call
+import okhttp3.Dns
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -17,25 +17,23 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.Buffer
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal class McpHttpClient(
     private val server: McpServerSetting,
     bearerToken: String?,
-    private val onUnauthorizedRefresh: ((rejectedToken: String) -> String?)? = null,
-) : AutoCloseable {
-    data class Discovery(
-        val protocolVersion: String,
-        val tools: List<McpToolDefinition>,
-        val cacheTtlMs: Long?,
-        val truncation: McpDiscoveryTruncation? = null,
-    )
-
+    private val customHeaders: Map<String, String> = emptyMap(),
+    /** 令牌过期时同步换一次；只由浏览器授权档提供，静态 Bearer 传 null。 */
+    private val tokenRefresher: ((String?) -> String?)? = null,
+    urlKeyValue: String? = null,
+    private val followRedirects: Boolean = true,
+    private val dns: Dns? = null,
+) : McpClient {
+    @Volatile
+    private var bearerToken: String? = bearerToken
     private data class ToolList(
         val tools: List<McpToolDefinition>,
         val cacheTtlMs: Long?,
-        val truncation: McpDiscoveryTruncation? = null,
     )
 
     private data class WireResponse(
@@ -44,19 +42,25 @@ internal class McpHttpClient(
     )
 
     private val endpoint = validateMcpEndpoint(server.url)
+        .withUrlKey(server.urlKeyParam, urlKeyValue)
+    private val pluginClient = AgentHttpClient.toolClient.newBuilder()
+        .pinMcpConnection(dns)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
     private val requestIds = AtomicLong(1)
     private val toolHeadersByName = mutableMapOf<String, McpToolHeaders>()
     private val lifecycleLock = Any()
     private var activeCall: Call? = null
     private var closed = false
     @Volatile
-    private var currentToken: String? = bearerToken
-    @Volatile
     private var negotiatedVersion: String? = null
     @Volatile
     private var legacySessionId: String? = null
+    @Volatile
+    private var serverInstructions: String? = null
 
-    fun discoverTools(): Discovery {
+    override fun discoverTools(): McpToolDiscovery {
         val requestedMode = server.protocolMode
         if (requestedMode == McpProtocolMode.LEGACY) return discoverLegacy()
         if (requestedMode == McpProtocolMode.LATEST) return discoverLatest()
@@ -67,11 +71,11 @@ internal class McpHttpClient(
         }
     }
 
-    fun callTool(tool: McpToolDefinition, arguments: JSONObject): JSONObject {
+    override fun callTool(tool: McpToolDefinition, arguments: JSONObject): JSONObject {
         val version = negotiatedVersion ?: when (
             server.lastProtocolVersion ?: server.protocolMode
         ) {
-            in SUPPORTED_LEGACY_PROTOCOL_VERSIONS -> initializeLegacy()
+            in SUPPORTED_MCP_LEGACY_VERSIONS -> initializeLegacy()
             else -> McpProtocolMode.LATEST.also { negotiatedVersion = it }
         }
         val parameterHeaders = if (version == McpProtocolMode.LATEST) {
@@ -92,11 +96,10 @@ internal class McpHttpClient(
                     protocolVersion = version,
                     sessionId = sessionId,
                     additionalHeaders = parameterHeaders,
-                    maxResponseBytes = MAX_TOOL_CALL_RESPONSE_BYTES,
                 ).json,
             ) { AppStrings.get(R.string.mcp_err_tool_empty, "MCP 工具返回为空") },
         )
-        return if (version in SUPPORTED_LEGACY_PROTOCOL_VERSIONS) {
+        return if (version in SUPPORTED_MCP_LEGACY_VERSIONS) {
             withLegacySessionRetry(::invoke)
         } else {
             invoke(sessionId = null)
@@ -117,16 +120,16 @@ internal class McpHttpClient(
             protocolVersion = negotiatedVersion
         }
         call?.cancel()
-        if (sessionId != null && protocolVersion in SUPPORTED_LEGACY_PROTOCOL_VERSIONS) {
+        if (sessionId != null && protocolVersion in SUPPORTED_MCP_LEGACY_VERSIONS) {
             releaseLegacySession(sessionId, requireNotNull(protocolVersion))
         }
     }
 
-    private fun discoverLatest(): Discovery {
+    private fun discoverLatest(): McpToolDiscovery {
         negotiatedVersion = McpProtocolMode.LATEST
         return try {
             val listed = listTools(McpProtocolMode.LATEST, sessionId = null)
-            Discovery(McpProtocolMode.LATEST, listed.tools, listed.cacheTtlMs, listed.truncation)
+            McpToolDiscovery(McpProtocolMode.LATEST, listed.tools, listed.cacheTtlMs, serverInstructions)
         } catch (failure: McpHttpStatusException) {
             if (
                 failure.code in setOf(400, 404, 405) &&
@@ -143,15 +146,15 @@ internal class McpHttpClient(
         }
     }
 
-    private fun discoverLegacy(): Discovery {
+    private fun discoverLegacy(): McpToolDiscovery {
         val listed = withLegacySessionRetry { sessionId ->
             listTools(requireNotNull(negotiatedVersion), sessionId)
         }
-        return Discovery(
-            protocolVersion = requireNotNull(negotiatedVersion),
-            tools = listed.tools,
+        return McpToolDiscovery(
+            requireNotNull(negotiatedVersion),
+            listed.tools,
             cacheTtlMs = null,
-            truncation = listed.truncation,
+            instructions = serverInstructions,
         )
     }
 
@@ -171,7 +174,7 @@ internal class McpHttpClient(
 
     private fun initializeLegacy(): String {
         val currentVersion = negotiatedVersion
-        if (currentVersion in SUPPORTED_LEGACY_PROTOCOL_VERSIONS && legacySessionId != null) {
+        if (currentVersion in SUPPORTED_MCP_LEGACY_VERSIONS && legacySessionId != null) {
             return requireNotNull(currentVersion)
         }
         val initialized = request(
@@ -181,7 +184,7 @@ internal class McpHttpClient(
                 .put("capabilities", JSONObject())
                 .put(
                     "clientInfo",
-                    JSONObject().put("name", "Eta").put("version", CLIENT_VERSION),
+                    JSONObject().put("name", "Eta").put("version", MCP_CLIENT_VERSION),
                 ),
             protocolVersion = McpProtocolMode.LEGACY,
             sessionId = null,
@@ -190,7 +193,7 @@ internal class McpHttpClient(
             requireNotNull(initialized.json) { AppStrings.get(R.string.mcp_err_init_empty, "MCP initialize 返回为空") }
         )
         val protocolVersion = initializeResult.optString("protocolVersion")
-        require(protocolVersion in SUPPORTED_LEGACY_PROTOCOL_VERSIONS) {
+        require(protocolVersion in SUPPORTED_MCP_LEGACY_VERSIONS) {
             AppStrings.get(R.string.mcp_err_unsupported_protocol, "MCP 服务器返回了不支持的协议版本")
         }
         val newSessionId = initialized.sessionId
@@ -212,16 +215,13 @@ internal class McpHttpClient(
             sessionId = legacySessionId,
         )
         negotiatedVersion = protocolVersion
+        serverInstructions = normalizeMcpInstructions(initializeResult.opt("instructions") as? String)
         return protocolVersion
     }
 
     private fun listTools(protocolVersion: String, sessionId: String?): ToolList {
-        val tools = mutableListOf<McpToolDefinition>()
-        val seenCursors = hashSetOf<String>()
-        var cursor: String? = null
         var cacheTtlMs: Long? = null
-        var catalogChars = 0
-        repeat(MAX_LIST_PAGES) {
+        val tools = McpToolParsing.collect { cursor ->
             val params = JSONObject()
             cursor?.let { params.put("cursor", it) }
             val response = request(
@@ -245,53 +245,9 @@ internal class McpHttpClient(
                 val pageTtl = result.nullableLong("ttlMs")?.coerceAtLeast(0L) ?: 0L
                 cacheTtlMs = cacheTtlMs?.let { minOf(it, pageTtl) } ?: pageTtl
             }
-            val page = result.optJSONArray("tools") ?: JSONArray()
-            for (index in 0 until page.length()) {
-                val rawTool = page.optJSONObject(index) ?: continue
-                if (tools.size >= MAX_DISCOVERED_TOOLS) {
-                    return ToolList(tools, cacheTtlMs, McpDiscoveryTruncation.TOOL_LIMIT)
-                }
-                val parsed = parseTool(rawTool)
-                val estimatedChars = estimatedToolChars(parsed)
-                if (tools.isNotEmpty() && catalogChars + estimatedChars > MAX_CATALOG_CHARS) {
-                    return ToolList(tools, cacheTtlMs, McpDiscoveryTruncation.SIZE_LIMIT)
-                }
-                tools += parsed
-                catalogChars += estimatedChars
-            }
-            // MCP 规范要求将游标视为不透明字符串：空字符串也是合法游标，仅缺失或 null 表示结束。
-            val nextCursor = if (result.has("nextCursor") && !result.isNull("nextCursor")) {
-                result.optString("nextCursor")
-            } else {
-                null
-            } ?: return ToolList(tools, cacheTtlMs)
-            if (!seenCursors.add(nextCursor)) {
-                return ToolList(tools, cacheTtlMs, McpDiscoveryTruncation.CURSOR_LOOP)
-            }
-            cursor = nextCursor
+            result
         }
-        return ToolList(tools, cacheTtlMs, McpDiscoveryTruncation.PAGE_LIMIT)
-    }
-
-    private fun estimatedToolChars(tool: McpToolDefinition): Int =
-        tool.name.length + tool.title.length + tool.description.length + tool.inputSchemaJson.length + 128
-
-    private fun parseTool(source: JSONObject): McpToolDefinition {
-        val name = source.optString("name").trim()
-        val schema = source.optJSONObject("inputSchema")
-        val annotations = source.optJSONObject("annotations")
-        return McpToolDefinition(
-            name = name,
-            title = source.optString("title").ifBlank {
-                annotations?.optString("title").orEmpty()
-            }.take(MAX_TITLE_CHARS),
-            description = source.optString("description").take(MAX_DESCRIPTION_CHARS),
-            inputSchemaJson = (schema ?: JSONObject()).toString(),
-            readOnlyHint = annotations?.nullableBoolean("readOnlyHint"),
-            destructiveHint = annotations?.nullableBoolean("destructiveHint"),
-            idempotentHint = annotations?.nullableBoolean("idempotentHint"),
-            openWorldHint = annotations?.nullableBoolean("openWorldHint"),
-        )
+        return ToolList(tools, cacheTtlMs)
     }
 
     private fun request(
@@ -301,7 +257,6 @@ internal class McpHttpClient(
         sessionId: String?,
         name: String? = null,
         additionalHeaders: Map<String, String> = emptyMap(),
-        maxResponseBytes: Long = MAX_RESPONSE_BYTES,
     ): WireResponse {
         val id = requestIds.getAndIncrement()
         val decoratedParams = JSONObject(params.toString())
@@ -312,7 +267,7 @@ internal class McpHttpClient(
                     .put("io.modelcontextprotocol/protocolVersion", protocolVersion)
                     .put(
                         "io.modelcontextprotocol/clientInfo",
-                        JSONObject().put("name", "Eta").put("version", CLIENT_VERSION),
+                        JSONObject().put("name", "Eta").put("version", MCP_CLIENT_VERSION),
                     )
                     .put("io.modelcontextprotocol/clientCapabilities", JSONObject()),
             )
@@ -322,7 +277,7 @@ internal class McpHttpClient(
             .put("id", id)
             .put("method", method)
             .put("params", decoratedParams)
-        val httpRequest = Request.Builder()
+        fun build(): Request = Request.Builder()
             .url(endpoint)
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
             .header("Accept", "application/json, text/event-stream")
@@ -346,12 +301,16 @@ internal class McpHttpClient(
             }
             .applyAuthorization()
             .build()
-        return execute(
-            request = httpRequest,
-            expectsBody = true,
-            expectedId = id,
-            maxResponseBytes = maxResponseBytes,
-        )
+        return try {
+            execute(build(), expectsBody = true, expectedId = id)
+        } catch (failure: McpHttpStatusException) {
+            // 会话令牌会在长时间 run 中途过期；换一次再打，避免整轮工具调用都吃 401。
+            if (failure.code != 401) throw failure
+            val refreshed = tokenRefresher?.invoke(bearerToken)?.takeIf { it.isNotBlank() }
+            if (refreshed == null || refreshed == bearerToken) throw failure
+            bearerToken = refreshed
+            execute(build(), expectsBody = true, expectedId = id)
+        }
     }
 
     private fun notification(
@@ -375,49 +334,38 @@ internal class McpHttpClient(
         execute(httpRequest, expectsBody = false, expectedId = null)
     }
 
+    /**
+     * 并行子代理会共用同一个 MCP 客户端。Streamable HTTP 的会话状态（session id、协议版本）
+     * 在一次请求里是读改写的，两个请求交错会互相覆盖；这里按调用串行排队，而不是直接抛
+     * "正在执行其他请求"把其中一个子代理判失败。
+     */
+    private val callLock = Any()
+
     private fun execute(
         request: Request,
         expectsBody: Boolean,
         expectedId: Long?,
-        allowAuthRetry: Boolean = true,
-        maxResponseBytes: Long = MAX_RESPONSE_BYTES,
-    ): WireResponse {
-        val sentToken = currentToken
-        val call = AgentHttpClient.client.newCall(request)
+    ): WireResponse = synchronized(callLock) {
+        val client = if (followRedirects && dns == null) AgentHttpClient.toolClient else pluginClient
+        val call = client.newCall(request)
         synchronized(lifecycleLock) {
             check(!closed) { AppStrings.get(R.string.mcp_err_client_closed, "MCP 客户端已关闭") }
-            check(activeCall == null) { AppStrings.get(R.string.mcp_err_client_busy, "MCP 客户端正在执行其他请求") }
             activeCall = call
         }
-        var retryWithToken: String? = null
         try {
             call.execute().use { response ->
                 val sessionId = response.header(HEADER_SESSION_ID)
                 if (response.isSuccessful && !expectsBody) return WireResponse(null, sessionId)
                 val json = if (response.isSuccessful) {
-                    response.readWireJson(expectedId, maxResponseBytes)
+                    response.readWireJson(expectedId)
                 } else {
-                    runCatching { response.readWireJson(expectedId, MAX_RESPONSE_BYTES) }.getOrNull()
+                    runCatching { response.readWireJson(expectedId) }.getOrNull()
                 }
                 if (!response.isSuccessful) {
-                    if (response.code == 401 && allowAuthRetry && onUnauthorizedRefresh != null) {
-                        val refreshed = onUnauthorizedRefresh.invoke(sentToken.orEmpty())
-                            ?.trim()
-                            ?.takeIf(String::isNotEmpty)
-                        if (refreshed != null) {
-                            currentToken = refreshed
-                            retryWithToken = refreshed
-                            return@use
-                        }
-                    }
-                    val wwwAuth = response.headers("WWW-Authenticate")
-                        .takeIf(List<String>::isNotEmpty)
-                        ?.joinToString("\n")
                     throw McpHttpStatusException(
                         code = response.code,
                         safeMessage = response.safeErrorSummary(),
                         jsonRpcCode = json?.optJSONObject("error")?.optInt("code"),
-                        wwwAuthenticate = wwwAuth,
                     )
                 }
                 if (json == null) throw IOException(AppStrings.get(R.string.mcp_err_body_empty, "MCP 响应正文为空"))
@@ -437,17 +385,6 @@ internal class McpHttpClient(
                 if (activeCall === call) activeCall = null
             }
         }
-        val refreshedToken = requireNotNull(retryWithToken)
-        val retriedRequest = request.newBuilder()
-            .header("Authorization", "Bearer $refreshedToken")
-            .build()
-        return execute(
-            request = retriedRequest,
-            expectsBody = expectsBody,
-            expectedId = expectedId,
-            allowAuthRetry = false,
-            maxResponseBytes = maxResponseBytes,
-        )
     }
 
     private fun releaseLegacySession(sessionId: String, protocolVersion: String) {
@@ -458,7 +395,8 @@ internal class McpHttpClient(
             .header(HEADER_SESSION_ID, sessionId)
             .applyAuthorization()
             .build()
-        AgentHttpClient.client.newCall(request).enqueue(
+        val cleanupClient = if (followRedirects && dns == null) AgentHttpClient.client else pluginClient
+        cleanupClient.newCall(request).enqueue(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) = Unit
 
@@ -470,34 +408,36 @@ internal class McpHttpClient(
     }
 
     private fun Request.Builder.applyAuthorization(): Request.Builder = apply {
-        currentToken?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
+        bearerToken?.trim()?.takeIf { it.isNotBlank() }?.let { token ->
             header("Authorization", "Bearer $token")
         }
+        // 连接器的凭证形态不只有 Bearer：腾讯文档要原始 Authorization，飞书要 X-Lark-MCP-*。
+        McpCustomHeaders.apply(this, customHeaders)
     }
 
     private fun unwrapResult(response: JSONObject): JSONObject =
         response.optJSONObject("result") ?: error(AppStrings.get(R.string.mcp_err_missing_result, "MCP 响应缺少 result"))
 
-    private fun Response.readWireJson(expectedId: Long?, maxResponseBytes: Long): JSONObject? =
+    private fun Response.readWireJson(expectedId: Long?): JSONObject? =
         if (header("Content-Type").orEmpty().contains("text/event-stream", ignoreCase = true)) {
-            readSseJson(expectedId, maxResponseBytes)
+            readSseJson(expectedId)
         } else {
-            readBoundedBody(maxResponseBytes).takeIf(String::isNotBlank)?.let(::JSONObject)
+            readBoundedBody().takeIf(String::isNotBlank)?.let(::JSONObject)
         }
 
-    private fun Response.readBoundedBody(maxResponseBytes: Long): String {
+    private fun Response.readBoundedBody(): String {
         val bytes = body.source().use { source ->
             val buffer = Buffer()
-            while (buffer.size <= maxResponseBytes) {
+            while (buffer.size <= MAX_RESPONSE_BYTES) {
                 val read = source.read(
                     buffer,
-                    minOf(8_192L, maxResponseBytes + 1L - buffer.size),
+                    minOf(8_192L, MAX_RESPONSE_BYTES + 1L - buffer.size),
                 )
                 if (read == -1L) break
             }
             buffer.readByteArray()
         }
-        require(bytes.size <= maxResponseBytes) {
+        require(bytes.size <= MAX_RESPONSE_BYTES) {
             AppStrings.get(R.string.mcp_err_response_too_large, "MCP 响应超过大小限制")
         }
         return bytes.toString(Charsets.UTF_8)
@@ -506,7 +446,7 @@ internal class McpHttpClient(
     private fun Response.safeErrorSummary(): String =
         message.take(MAX_ERROR_CHARS).ifBlank { "HTTP $code" }
 
-    private fun Response.readSseJson(expectedId: Long?, maxResponseBytes: Long): JSONObject? {
+    private fun Response.readSseJson(expectedId: Long?): JSONObject? {
         val source = body.source()
         val dataLines = mutableListOf<String>()
         var totalBytes = 0L
@@ -521,9 +461,9 @@ internal class McpHttpClient(
         }
 
         while (true) {
-            val line = source.readBoundedSseLine(maxResponseBytes - totalBytes) ?: break
+            val line = source.readBoundedSseLine(MAX_RESPONSE_BYTES - totalBytes) ?: break
             totalBytes += line.toByteArray().size + 1L
-            require(totalBytes <= maxResponseBytes) {
+            require(totalBytes <= MAX_RESPONSE_BYTES) {
                 AppStrings.get(R.string.mcp_err_response_too_large, "MCP 响应超过大小限制")
             }
             when {
@@ -553,33 +493,18 @@ internal class McpHttpClient(
         return tail.ifEmpty { null }
     }
 
-    private fun JSONObject.nullableBoolean(key: String): Boolean? =
-        if (has(key) && !isNull(key)) optBoolean(key) else null
-
     private fun JSONObject.nullableLong(key: String): Long? =
         if (has(key) && !isNull(key)) optLong(key) else null
 
     internal companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        const val CLIENT_VERSION = "1"
         const val HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"
         const val HEADER_METHOD = "Mcp-Method"
         const val HEADER_NAME = "Mcp-Name"
         const val HEADER_SESSION_ID = "Mcp-Session-Id"
-        const val MAX_RESPONSE_BYTES = 1_048_576L
-        const val MAX_TOOL_CALL_RESPONSE_BYTES = 12L * 1024L * 1024L
+        /** 官方是 1 MiB；读大文件/大 diff 会超，取更宽松的 8 MiB。 */
+        const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
         const val MAX_ERROR_CHARS = 200
-        const val MAX_TITLE_CHARS = 160
-        const val MAX_DESCRIPTION_CHARS = 2_000
-        const val MAX_DISCOVERED_TOOLS = 2_048
-        const val MAX_LIST_PAGES = 64
-        const val MAX_CATALOG_CHARS = 2_000_000
-        val SUPPORTED_LEGACY_PROTOCOL_VERSIONS = setOf(
-            "2024-11-05",
-            "2025-03-26",
-            "2025-06-18",
-            McpProtocolMode.LEGACY,
-        )
         val MODERN_JSON_RPC_ERRORS = setOf(-32601, -32020, -32021, -32022)
     }
 }
@@ -588,7 +513,6 @@ internal class McpHttpStatusException(
     val code: Int,
     safeMessage: String,
     val jsonRpcCode: Int? = null,
-    val wwwAuthenticate: String? = null,
 ) : IOException(AppStrings.get(R.string.mcp_err_http_status, "MCP 请求失败：HTTP %1\$d %2\$s", code, safeMessage.take(200)))
 
 internal class McpJsonRpcException(

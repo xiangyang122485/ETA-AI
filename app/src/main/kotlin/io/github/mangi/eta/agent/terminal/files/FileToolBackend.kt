@@ -37,4 +37,45 @@ internal interface FileToolBackend {
     fun readBytes(path: String, offset: Long, limit: Int): ByteArray
     fun list(path: String, offset: Int, limit: Int): FileToolDirectoryPage
     fun write(path: String, bytes: ByteArray, append: Boolean = false): FileToolWriteResult
+
+    /** 文档写入通道的单次分块上限。 */
+    val maxWriteBytes: Int get() = 256 * 1024
+
+    /** 整份回读；后端不支持时返回 null。 */
+    fun readAllBytes(path: String, maxBytes: Int): ByteArray? {
+        val stat = stat(path)
+        if (stat.sizeBytes > maxBytes.toLong()) return null
+        val total = stat.sizeBytes.toInt()
+        val output = ByteArray(total)
+        var offset = 0
+        while (offset < total) {
+            val chunk = readBytes(path, offset.toLong(), minOf(64 * 1024, total - offset))
+            if (chunk.isEmpty()) return null
+            chunk.copyInto(output, offset, 0, minOf(chunk.size, total - offset))
+            offset += chunk.size
+        }
+        return output
+    }
+
+    fun list(
+        path: String,
+        offset: Int,
+        limit: Int,
+        expectedRevision: String?,
+    ): FileToolDirectoryPage = list(path, offset, limit)
+
+    fun write(
+        path: String,
+        bytes: ByteArray,
+        append: Boolean,
+        expectedRevision: String?,
+        expectedSha256: String?,
+        requireAbsent: Boolean,
+    ): FileToolWriteResult {
+        if (requireAbsent) {
+            val exists = runCatching { stat(path) }.isSuccess
+            if (exists) throw FileToolException("FILE_EXISTS", "目标已存在，本次拒绝覆盖：$path")
+        }
+        return write(path, bytes, append)
+    }
 }

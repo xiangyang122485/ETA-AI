@@ -5,7 +5,9 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.mangi.eta.data.model.requireValidScheduledTaskOwnership
 
+/** 定时任务的排期统一存在 `trigger_kind` + `schedule_json`。 */
 @Entity(
     tableName = "scheduled_tasks",
     indices = [
@@ -23,11 +25,13 @@ internal data class ScheduledTaskEntity(
     @ColumnInfo(name = "misfire_window_minutes") val misfireWindowMinutes: Int,
     @ColumnInfo(name = "quiet_hours_json") val quietHoursJson: String,
     @ColumnInfo(name = "delivery_mode") val deliveryMode: String,
-    @ColumnInfo(name = "show_running_notification", defaultValue = "0") val showRunningNotification: Boolean = false,
+    @ColumnInfo(name = "show_running_notification", defaultValue = "0")
+    val showRunningNotification: Boolean = false,
     @ColumnInfo(name = "session_mode") val sessionMode: String,
     @ColumnInfo(name = "dedicated_conversation_key") val dedicatedConversationKey: String?,
     @ColumnInfo(name = "model_id") val modelId: String?,
     @ColumnInfo(name = "reasoning_effort") val reasoningEffort: String?,
+    @ColumnInfo(name = "role_id") val roleId: String? = null,
     @ColumnInfo(name = "capabilities_json") val capabilitiesJson: String,
     @ColumnInfo(name = "timeout_seconds") val timeoutSeconds: Int,
     val memo: String,
@@ -40,7 +44,13 @@ internal data class ScheduledTaskEntity(
     @ColumnInfo(name = "auto_disabled_reason") val autoDisabledReason: String?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
-)
+    @ColumnInfo(name = "plugin_owner_id") val pluginOwnerId: String? = null,
+    @ColumnInfo(name = "plugin_activation_generation") val pluginActivationGeneration: Long? = null,
+) {
+    init {
+        requireValidScheduledTaskOwnership(pluginOwnerId, pluginActivationGeneration)
+    }
+}
 
 @Entity(
     tableName = "scheduled_task_runs",

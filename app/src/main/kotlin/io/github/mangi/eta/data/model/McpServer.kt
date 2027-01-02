@@ -52,12 +52,6 @@ internal data class McpOAuthCredential(
     override fun toString(): String =
         "McpOAuthCredential(authorized=$isAuthorized, hasRefresh=${refreshToken.isNotBlank()}, " +
             "needsReauthorization=$needsReauthorization)"
-    /** 自定义请求头（如腾讯文档的原始 Authorization、飞书的 X-Lark-MCP-*）。 */
-    const val CUSTOM_HEADERS = "headers"
-    /** 浏览器授权换到的可刷新令牌；与静态 Bearer 分开，过期时要先刷新再连。 */
-    const val OAUTH2 = "oauth2"
-    /** 密钥拼在 URL 查询参数里（如 `?key=`）；库里只存参数名，值进 Keystore。 */
-    const val URL_KEY = "url_key"
 }
 
 internal object McpTransportKind {

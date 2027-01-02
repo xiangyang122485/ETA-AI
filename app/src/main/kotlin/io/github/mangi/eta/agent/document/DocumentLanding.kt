@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.document
 
+internal val String.wireName: String get() = this
+
 import io.github.mangi.eta.agent.terminal.files.FileToolBackend
 import io.github.mangi.eta.agent.terminal.files.FileToolException
 import java.io.File
