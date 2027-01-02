@@ -21,6 +21,9 @@
     <string name="trace_arg_search_apps">搜尋應用程式</string>
     <string name="trace_arg_launch_app">開啟應用程式</string>
     <string name="trace_arg_app_functions_list">探索 AppFunctions</string>
+    <string name="trace_arg_use_tool_search">檢索擴充工具</string>
+    <string name="trace_arg_use_tool_call">呼叫擴充工具</string>
+    <string name="trace_arg_use_tool">擴充工具</string>
     <string name="trace_arg_app_functions_execute">呼叫 AppFunction</string>
     <string name="trace_arg_present_to_user">呈現到主畫面</string>
     <string name="trace_arg_get_current_context">讀取時間與位置</string>

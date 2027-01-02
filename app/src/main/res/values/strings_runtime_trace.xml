@@ -21,6 +21,9 @@
     <string name="trace_arg_search_apps">Search apps</string>
     <string name="trace_arg_launch_app">Open app</string>
     <string name="trace_arg_app_functions_list">Discover AppFunctions</string>
+    <string name="trace_arg_use_tool_search">Search extended tools</string>
+    <string name="trace_arg_use_tool_call">Call extended tool</string>
+    <string name="trace_arg_use_tool">Extended tool</string>
     <string name="trace_arg_app_functions_execute">Call AppFunction</string>
     <string name="trace_arg_present_to_user">Present to main screen</string>
     <string name="trace_arg_get_current_context">Read time &amp; location</string>

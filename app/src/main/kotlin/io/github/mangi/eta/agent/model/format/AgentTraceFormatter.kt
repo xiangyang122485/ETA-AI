@@ -49,6 +49,7 @@ internal class AgentTraceFormatter {
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)
             "open_uri" -> summarizeOpenUriArguments(toolCall.argumentsJson)
             "app_functions" -> summarizeAppFunctionsArguments(toolCall.argumentsJson)
+            "use_tool" -> summarizeUseToolArguments(toolCall)
             "linux_environment" -> summarizeLinuxEnvironmentArguments(toolCall.argumentsJson)
             in AgentFridaToolCatalog.names -> summarizeFridaArguments(toolCall.name, toolCall.argumentsJson)
             in AgentTerminalToolCatalog.names -> summarizeTerminalArguments(toolCall.name, toolCall.argumentsJson)
@@ -639,6 +640,39 @@ internal class AgentTraceFormatter {
      * 结果只给出结论，避免工作过程同一行重复。
      */
     /** AppFunctions 轨迹摘要只保留动作、包名、短函数名与计数，不暴露原始参数、返回值或第三方异常正文。 */
+    private fun summarizeUseToolArguments(toolCall: AgentModelClient.ToolCall): String {
+        val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
+            ?: return AppStrings.get(R.string.trace_arg_use_tool, "扩展工具")
+        val action = args.optString("action").trim().lowercase(java.util.Locale.ROOT)
+        if (action == "call" || action == "execute") {
+            val target = args.optString("name").trim()
+            if (target.isNotEmpty() && target != "use_tool") {
+                val rawArgs = args.opt("arguments")
+                val innerArgs = when (rawArgs) {
+                    null, JSONObject.NULL -> "{}"
+                    is JSONObject -> rawArgs.toString()
+                    is String -> rawArgs
+                    else -> "{}"
+                }
+                return summarizeArguments(toolCall.copy(name = target, argumentsJson = innerArgs))
+            }
+            return AppStrings.get(R.string.trace_arg_use_tool_call, "调用扩展工具")
+        }
+        val query = args.optString("query").trim()
+        val domain = args.optString("domain").trim()
+        val names = buildList {
+            args.optJSONArray("names")?.let { arr ->
+                for (index in 0 until arr.length()) arr.optString(index).trim().takeIf(String::isNotEmpty)?.let(::add)
+            }
+        }
+        return buildList {
+            add(AppStrings.get(R.string.trace_arg_use_tool_search, "检索扩展工具"))
+            if (domain.isNotEmpty()) add(domain)
+            if (names.isNotEmpty()) add(names.joinToString(", "))
+            else if (query.isNotEmpty()) add(query.take(40))
+        }.joinToString(" · ")
+    }
+
     private fun summarizeAppFunctionsArguments(argumentsJson: String): String {
         val json = runCatching { JSONObject(argumentsJson) }.getOrNull()
         val action = json?.optString("action")?.trim()?.lowercase(Locale.ROOT).orEmpty()
