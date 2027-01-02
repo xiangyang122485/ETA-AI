@@ -5,6 +5,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
@@ -42,9 +43,11 @@ internal object ModelRepository {
     suspend fun saveModel(providerId: String, draft: Model): Model = ProviderRepository.mutationMutex.withLock {
         val models = currentModels(providerId)
         val modelId = draft.modelId.trim()
-        val displayName = draft.displayName.trim()
         require(modelId.isNotEmpty()) {
             AppStrings.get(R.string.repo_err_model_id_required, "Model ID 不能为空")
+        }
+        val displayName = draft.displayName.trim().ifBlank {
+            ModelMetadataCatalog.resolve(modelId)?.displayName.orEmpty()
         }
         require(displayName.isNotEmpty()) {
             AppStrings.get(R.string.repo_err_model_display_name_required, "展示名称不能为空")
@@ -83,7 +86,7 @@ internal object ModelRepository {
 
         val existing = models.firstOrNull { it.id == draft.id }
         val saved = if (existing == null) {
-            draft.copy(
+            ModelMetadataCatalog.enrich(draft.copy(
                 id = draft.id.ifBlank(::newId),
                 modelId = modelId,
                 displayName = displayName,
@@ -92,9 +95,9 @@ internal object ModelRepository {
                 isBuiltIn = false,
                 sortOrder = (models.maxOfOrNull { it.sortOrder } ?: -1) + 1,
                 source = ModelSource.MANUAL,
-            )
+            ))
         } else {
-            draft.copy(
+            ModelMetadataCatalog.enrich(draft.copy(
                 id = existing.id,
                 modelId = modelId,
                 displayName = displayName,
@@ -104,7 +107,7 @@ internal object ModelRepository {
                 sortOrder = existing.sortOrder,
                 source = existing.source,
                 createdAt = existing.createdAt,
-            )
+            ))
         }
         ProviderRepository.replaceModels(
             providerId,
@@ -200,7 +203,7 @@ internal object ModelRepository {
                     )
                 }
             }
-            applyRemoteModels(provider, catalog.models, adoptedModelIds)
+            applyRemoteModels(provider, catalog.models, adoptedModelIds, catalog.listedModelIds)
         }
         if (result.applied) ProviderRepository.repairSelection()
         result
@@ -210,12 +213,14 @@ internal object ModelRepository {
         provider: ProviderSetting,
         fetched: List<Model>,
         adoptedModelIds: Set<String>,
+        listedModelIds: Set<String> = emptySet(),
     ): RemoteModelSyncResult {
         val merged = reconcileRemoteModels(
             existing = provider.models.sortedBy { it.sortOrder },
             fetched = fetched.map { it.copy(id = it.id.ifBlank(::newId)) },
             adoptedModelIds = adoptedModelIds,
             authMode = provider.authMode,
+            listedModelIds = listedModelIds,
         )
         if (merged.result.applied) ProviderRepository.replaceModels(provider.id, merged.models)
         return merged.result

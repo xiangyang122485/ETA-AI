@@ -38,21 +38,11 @@ internal object ProviderRequestHeaders {
             builder.set("OpenAI-Beta", "responses=experimental")
             builder.set("session-id", sessionId)
         }
-        if (baseUrl.toHttpUrlOrNull()?.host == "opencode.ai") {
-            // 会话头由 Runtime 持有，避免固定自定义值把所有对话合并到同一路由。
-            builder.set(
-                "x-opencode-session",
-                UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString(),
-            )
-        }
-        if (baseUrl.toHttpUrlOrNull()?.host.equals("openrouter.ai", ignoreCase = true) &&
-            builder["x-session-id"] == null
-        ) {
-            // OpenRouter 通过 x-session-id 将同一会话路由至相同上游副本以提高缓存命中率。
-            builder.set(
-                "x-session-id",
-                UUID.nameUUIDFromBytes(sessionId.toByteArray(Charsets.UTF_8)).toString(),
-            )
+        val host = baseUrl.toHttpUrlOrNull()?.host
+        if (host == "ai-gateway.kilo.ai" || host == "api.kilo.ai") {
+            // Kilo 网关的可选归属头，用于标识调用方，不参与鉴权。
+            builder.set("x-title", "Eta")
+            builder.set("http-referer", "https://kilo.ai/")
         }
     }
 

@@ -2,7 +2,9 @@ package io.github.mangi.eta.agent.phone
 
 import android.net.Uri
 import io.github.mangi.eta.agent.context.PersonalContextTimeUnit
-import java.time.OffsetDateTime
+import io.github.mangi.eta.agent.tool.putCursor
+import io.github.mangi.eta.core.Android17OtpDelay
+import io.github.mangi.eta.core.DeviceLocalTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,6 +21,8 @@ internal class NativePersonalQueries(
         val time: String,
         val millis: Boolean,
         val where: String? = null,
+        /** 主时间列之外还要额外换算成本地时间的列（列名 → 是否毫秒）。这些列不参与时间窗筛选。 */
+        val extraTimes: Map<String, Boolean> = emptyMap(),
     )
 
     fun execute(tool: String, args: JSONObject): JSONObject {
@@ -42,14 +46,8 @@ internal class NativePersonalQueries(
                     "$name LIKE ? ESCAPE '\\'"
                 }
         }
-        val start =
-            PhoneOperation.text(args, "start_time", false, 64)?.let {
-                OffsetDateTime.parse(it).toInstant()
-            }
-        val end =
-            PhoneOperation.text(args, "end_time", false, 64)?.let {
-                OffsetDateTime.parse(it).toInstant()
-            }
+        val start = PhoneOperation.text(args, "start_time", false, 64)?.let(::parseTime)
+        val end = PhoneOperation.text(args, "end_time", false, 64)?.let(::parseTime)
         if (start != null && end != null && end <= start)
             PhoneOperation.error("INVALID_ARGUMENT", "结束时间必须晚于开始")
         if (source.time.isBlank() && (start != null || end != null))
@@ -67,7 +65,12 @@ internal class NativePersonalQueries(
             values += it.toString()
         }
         val base = Uri.parse(source.uri)
-        val uri = base.buildUpon().authority("$userId@${base.authority}").build()
+        val uri =
+            if (resolver.userQualifiedAuthority) {
+                base.buildUpon().authority("$userId@${base.authority}").build()
+            } else {
+                base
+            }
         val order = source.order + if (sort == "oldest") " ASC" else " DESC"
         val cursor =
             resolver.query(
@@ -78,6 +81,7 @@ internal class NativePersonalQueries(
                 order,
             ) ?: PhoneOperation.error("PERSONAL_DATA_UNAVAILABLE", "个人数据源没有返回可读取结果")
         val items = JSONArray()
+        val clippedFields = linkedSetOf<String>()
         var more = false
         var truncated = false
         var budget = 40000
@@ -89,16 +93,24 @@ internal class NativePersonalQueries(
                     break
                 }
                 val row = JSONObject()
+                val rowClipped = mutableListOf<String>()
                 source.columns.forEach { name ->
                     val index = c.getColumnIndex(name)
                     val raw = if (index < 0 || c.isNull(index)) null else c.getString(index)
-                    if (raw != null && raw.length > 1500) truncated = true
+                    if (raw != null && raw.length > 1500) {
+                        truncated = true
+                        rowClipped += name
+                    }
                     row.put(name, raw?.take(1500) ?: JSONObject.NULL)
                 }
                 if (tool == "search_media")
                     row.put("uri", "content://media/external/images/media/${row.optString("_id")}")
                 if (tool == "search_contacts") row.put("contact_id", row.optString("_id"))
                 if (tool == "search_notes") row.put("note_id", row.optString("local_id"))
+                // 通话记录的 type 是系统里的数字枚举，模型容易把 2 读成"未接"之外的一切；这里逐行翻成标签。
+                if (tool == "search_call_history")
+                    row.put("type_label", CALL_TYPES[row.optString("type")] ?: "unknown")
+                attachLocalTimes(row, source)
                 val size = row.toString().length
                 if (size > budget) {
                     more = true
@@ -106,6 +118,7 @@ internal class NativePersonalQueries(
                     break
                 }
                 budget -= size
+                clippedFields += rowClipped
                 items.put(row)
             }
         }
@@ -116,15 +129,42 @@ internal class NativePersonalQueries(
             .put("count", items.length())
             .put("has_more", more)
             .put("truncated", truncated)
-            .put(
-                "next_offset",
-                if (more && offset + items.length() <= 10000) offset + items.length()
-                else JSONObject.NULL,
-            )
+            .put("truncated_fields", JSONArray(clippedFields.toList()))
+            .putCursor(more, offset + items.length())
+            .also { result ->
+                // Android 17 起含动态密码的短信延迟约 3 小时才可读；空结果要讲，非空更要讲——
+                // 被扣住的那条根本不在这一页里，"查到了"完全可能是更早的一条，模型得当心过期码。
+                if (tool == "search_messages" && Android17OtpDelay.applies) {
+                    result.put(
+                        "notice",
+                        "Android 17 起系统会把含动态密码的短信延迟约 3 小时才允许程序读取；" +
+                            "结果里没有验证码，不等于没有收到，读到的也可能不是最新一条，请按每行的 date_local 判断新旧",
+                    )
+                }
+            }
     }
 
-    private fun parseTime(value: String) = try { OffsetDateTime.parse(value).toInstant() } catch (_: java.time.DateTimeException) {
-        PhoneOperation.error("INVALID_ARGUMENT", "时间必须是带偏移的 ISO 8601 格式")
+    /**
+     * 入参必须认我们自己发出去的那一列：`*_local` 用的是本家写法（空格分隔、偏移跟在后面），
+     * 模型照着结果里看到的写法回填 start_time/end_time，只认带 `T` 的 ISO 会把合法输入判成非法参数，
+     * 报错看上去还像它写错了。这一条在离机沙箱里就是差分项：同一时刻两种写法都得进同一个窗口。
+     */
+    private fun parseTime(value: String) = DeviceLocalTime.parse(value)
+        ?: PhoneOperation.error("INVALID_ARGUMENT", "时间认「${DeviceLocalTime.EXAMPLE}」这种写法，也认带时区偏移的 ISO 8601")
+
+    /**
+     * 裸 epoch 值不能直接交给模型：13 位毫秒和 10 位秒在不同来源里混着用，换算时区全靠它自己猜，
+     * 猜错就讲成别的时间。这里按来源登记的时间列统一补 `*_local`（设备时区），原始列一律保留，
+     * 筛选与排序照旧走裸值。单位取自 [Source.millis]/[Source.extraTimes]——也就是时间窗筛选
+     * 已经在用的同一份登记，两处不会出现"筛选按秒、显示按毫秒"这种自相矛盾。
+     */
+    private fun attachLocalTimes(row: JSONObject, source: Source) {
+        if (source.time.isNotBlank()) attachLocal(row, source.time, source.millis)
+        source.extraTimes.forEach { (column, millis) -> attachLocal(row, column, millis) }
+    }
+
+    private fun attachLocal(row: JSONObject, column: String, millis: Boolean) {
+        if (millis) DeviceLocalTime.attachMillis(row, column) else DeviceLocalTime.attachSeconds(row, column)
     }
 
     fun probe(tool: String): Boolean {
@@ -144,6 +184,18 @@ internal class NativePersonalQueries(
     companion object {
         private fun columns(value: String) = value.split(',')
 
+        /** CallLog.Calls.TYPE 的系统枚举值，按官方定义逐个对号。 */
+        private val CALL_TYPES =
+            mapOf(
+                "1" to "outgoing",
+                "2" to "incoming",
+                "3" to "missed",
+                "4" to "voicemail",
+                "5" to "rejected",
+                "6" to "blocked",
+                "7" to "answered_externally",
+            )
+
         val sources =
             mapOf(
                 "search_media" to
@@ -156,6 +208,7 @@ internal class NativePersonalQueries(
                         "date_added",
                         "date_added",
                         false,
+                        extraTimes = mapOf("datetaken" to true, "date_modified" to false),
                     ),
                 "search_files" to
                     Source(
@@ -217,16 +270,22 @@ internal class NativePersonalQueries(
                         "date",
                         true,
                     ),
+                // 2026-10-27 23:55 实测：`content://downloads/all_downloads` 在 uid 2000 下报
+                // SecurityException: requires android.permission.ACCESS_ALL_DOWNLOADS（signature|privileged，
+                // 普通 App 和 shell 都拿不到），但 MediaStore 自己的下载集合完全可读：本机 760 行、
+                // 逐行带 title/mime_type/_size/date_modified（秒），zip 与 tar.gz 都在，删除不会留幽灵行。
+                // 语义差别要认：这里给的是"下载目录里的文件"，没有 DownloadManager 的任务状态与进度。
                 "search_downloads" to
                     Source(
-                        "content://downloads/all_downloads",
+                        "content://media/external/downloads",
                         columns(
-                            "_id,title,description,mime_type,total_size,lastmod,status,local_uri"
+                            "_id,title,description,mime_type,_data,_size,date_modified,is_download,is_pending"
                         ),
-                        columns("title,description"),
-                        "lastmod",
-                        "lastmod",
-                        true,
+                        columns("title,description,_data"),
+                        "date_modified",
+                        "date_modified",
+                        false,
+                        "is_download=1",
                     ),
                 "search_notes" to
                     Source(
@@ -237,6 +296,7 @@ internal class NativePersonalQueries(
                         "update_time",
                         true,
                         "deleted=0 AND recycle_time=0 AND encrypted=0",
+                        extraTimes = mapOf("create_time" to true),
                     ),
                 "search_recording_summaries" to
                     Source(
@@ -247,6 +307,9 @@ internal class NativePersonalQueries(
                         "",
                         true,
                     ),
+                // ColorOS 专有来源。这里登记的单位是毫秒，与时间窗筛选用的是同一份声明；本机（vivo）
+                // 装不上这个提供器，所以单位没在真机上核过。*_local 只是照同一假设换算，
+                // 不会引入比筛选更错的口径——真要纠正，改这一处即可，两处一起跟着变。
                 "search_coloros_recordings" to
                     Source(
                         "content://com.coloros.soundrecorder.provider/records",

@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,12 +47,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.File
-import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -192,7 +192,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                         endActions = {
                             IconButton(onClick = { message = null }) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+                                    imageVector = Icons.Rounded.Close,
                                     contentDescription = stringResource(R.string.action_close),
                                     modifier = Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -219,7 +219,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                         title = stringResource(R.string.capability_workspace_parent),
                         startAction = {
                             Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                                imageVector = Icons.Rounded.FolderOpen,
                                 contentDescription = null,
                                 modifier = Modifier.padding(end = 8.dp).size(24.dp),
                                 tint = MiuixTheme.colorScheme.primary,
@@ -243,7 +243,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                 ListEmptyState(
                     title = stringResource(R.string.capability_workspace_empty),
                     summary = stringResource(R.string.capability_workspace_empty_summary),
-                    icon = MiuixIcons.Symbol.Folder,
+                    icon = Icons.Rounded.FolderOpen,
                 )
             }
             else -> itemsIndexed(currentEntries, key = { _, entry -> entry.path }) { index, entry ->
@@ -252,7 +252,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                     R.string.capability_workspace_file_export,
                     Formatter.formatShortFileSize(context, entry.size),
                 )
-                val icon = if (entry.directory) MiuixIcons.Symbol.Folder else MiuixIcons.Symbol.File
+                val icon = if (entry.directory) Icons.Rounded.Folder else Icons.AutoMirrored.Rounded.InsertDriveFile
                 val onEntryClick: () -> Unit = {
                     if (entry.directory) {
                         path = entry.path
@@ -270,7 +270,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                         summary = summary,
                         startAction = {
                             Icon(
-                                painter = rememberSymbolPainter(icon),
+                                imageVector = icon,
                                 contentDescription = null,
                                 modifier = Modifier.padding(end = 8.dp).size(24.dp),
                                 tint = if (entry.directory) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantActions,

@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.state
 
-import io.github.mangi.eta.agent.model.AgentComposerDirectives
 import io.github.mangi.eta.ui.model.AgentChatUiState
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 
@@ -14,19 +13,6 @@ import io.github.mangi.eta.ui.model.QueuedMessageUi
  * - 用户主动点击停止按钮时保留队列不自动发出，防止想停下时后续排队指令继续跑起来。
  */
 internal object AgentMessageQueueReducer {
-
-    /**
-     * 判断排队项是否可在活跃 Run 期间直接通过 `MSG_STEER` 插话发送。
-     * 包含图片、显式 Skill 或需完整展开的记忆/会话上下文时，降级至队首等待当前回合收尾后发出。
-     */
-    fun canSteerInActiveRun(item: QueuedMessageUi): Boolean {
-        if (item.pendingImages.isNotEmpty()) return false
-        val directives = AgentComposerDirectives(
-            explicitSkillIds = item.explicitSkills.map { it.skillId },
-            contextReferences = item.contextReferences,
-        )
-        return !directives.hasHeavyExpansion
-    }
 
     fun enqueue(
         state: AgentChatUiState,
@@ -132,6 +118,20 @@ internal object AgentMessageQueueReducer {
         if (state.queuedMessages.none { it.id == id }) return state
         return state.copy(
             queuedMessages = state.queuedMessages.filterNot { it.id == id },
+        )
+    }
+
+    /** 把已提升为插话的消息退回普通排队，不再触发打断。 */
+    fun markQueued(
+        state: AgentChatUiState,
+        id: String,
+    ): AgentChatUiState {
+        val target = state.queuedMessages.firstOrNull { it.id == id } ?: return state
+        if (!target.immediateInterrupt) return state
+        return state.copy(
+            queuedMessages = state.queuedMessages.map {
+                if (it.id == id) it.copy(immediateInterrupt = false) else it
+            },
         )
     }
 

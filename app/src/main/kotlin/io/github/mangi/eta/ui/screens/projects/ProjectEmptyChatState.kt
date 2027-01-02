@@ -37,6 +37,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Folder
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.project.ProjectInstructionLoader
 import io.github.mangi.eta.agent.project.ProjectWorkingDirResolver
@@ -48,11 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val ProjectEmptyMaxContentWidth = 620.dp
@@ -130,7 +129,7 @@ internal fun ProjectEmptyChatState(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                        imageVector = Icons.Rounded.Folder,
                         contentDescription = null,
                         modifier = Modifier.size(if (isCompactHeight) 21.dp else 24.dp),
                         tint = colors.primary,
@@ -189,7 +188,7 @@ internal fun ProjectEmptyChatState(
                         ProjectEmptyActionChip(
                             icon = {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                                    imageVector = Icons.Rounded.Folder,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp),
                                     tint = colors.onSurfaceVariantSummary,
@@ -202,7 +201,7 @@ internal fun ProjectEmptyChatState(
                         ProjectEmptyActionChip(
                             icon = {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Computer),
+                                    imageVector = Icons.Rounded.Computer,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp),
                                     tint = colors.onSurfaceVariantSummary,

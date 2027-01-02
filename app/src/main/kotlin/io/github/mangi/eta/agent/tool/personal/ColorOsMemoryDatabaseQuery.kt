@@ -3,10 +3,13 @@ package io.github.mangi.eta.agent.tool.personal
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteQueryBuilder
+import io.github.mangi.eta.agent.phone.PhoneOperation
+import io.github.mangi.eta.agent.phone.PhoneOperationFailure
 import io.github.mangi.eta.core.ColorOsMemoryBridgeProtocol
 import java.nio.charset.StandardCharsets
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.tool.putCursor
 
 internal fun quoteColorOsMemoryIdentifier(value: String): String =
     "\"" + value.replace("\"", "\"\"") + "\""
@@ -21,16 +24,44 @@ internal object ColorOsMemoryDatabaseQuery {
     fun execute(database: SQLiteDatabase, operation: String, args: JSONObject): String =
         execute(ColorOsMemoryReadDatabase(database::rawQuery), operation, args)
 
-    fun execute(database: ColorOsMemoryReadDatabase, operation: String, args: JSONObject): String = when (operation) {
-        ColorOsMemoryBridgeProtocol.OPERATION_SEARCH -> searchMemories(database, args)
-        ColorOsMemoryBridgeProtocol.OPERATION_ORDERS -> searchMemories(
-            database = database,
-            args = args,
-            ordersOnly = true,
-            toolName = "search_personal_orders",
-        )
-        ColorOsMemoryBridgeProtocol.OPERATION_PLACES -> searchPlaces(database, args)
-        else -> error("COLOROS_MEMORY_OPERATION_UNSUPPORTED", "不支持的 ColorOS 系统记忆查询")
+    fun execute(database: ColorOsMemoryReadDatabase, operation: String, args: JSONObject): String =
+        try {
+            when (operation) {
+                ColorOsMemoryBridgeProtocol.OPERATION_SEARCH -> searchMemories(database, args)
+                ColorOsMemoryBridgeProtocol.OPERATION_ORDERS -> searchMemories(
+                    database = database,
+                    args = args,
+                    ordersOnly = true,
+                    toolName = "search_personal_orders",
+                )
+                ColorOsMemoryBridgeProtocol.OPERATION_PLACES -> searchPlaces(database, args)
+                else -> error("COLOROS_MEMORY_OPERATION_UNSUPPORTED", "不支持的 ColorOS 系统记忆查询")
+            }
+        } catch (failure: PhoneOperationFailure) {
+            // 参数错误要作为结论交回去：吞成"查询失败"会让模型以为系统没数据，继续重试同一条。
+            error(failure.code, failure.message ?: "参数无效")
+        }
+
+    private data class Window(val limit: Int, val offset: Int, val sort: String)
+
+    /**
+     * 分页窗口与排序。`sort` 在来源没有创建时间字段时不生效，结果里会明说，
+     * 不能回一份"看起来按新到旧排过"但其实没排的列表。
+     */
+    private fun window(args: JSONObject): Window {
+        val limit =
+            PhoneOperation.integer(args, "limit", 1, MAX_LIMIT.toLong(), DEFAULT_LIMIT.toLong()).toInt()
+        val offset = PhoneOperation.integer(args, "offset", 0, MAX_OFFSET.toLong(), 0).toInt()
+        val sort = PhoneOperation.text(args, "sort", false, 10) ?: "newest"
+        if (sort !in setOf("newest", "oldest")) PhoneOperation.error("INVALID_ARGUMENT", "sort 无效")
+        return Window(limit, offset, sort)
+    }
+
+    private fun placeWindow(args: JSONObject): Window {
+        val limit =
+            PhoneOperation.integer(args, "limit", 1, MAX_LIMIT.toLong(), DEFAULT_LIMIT.toLong()).toInt()
+        val offset = PhoneOperation.integer(args, "offset", 0, MAX_OFFSET.toLong(), 0).toInt()
+        return Window(limit, offset, "newest")
     }
 
     private fun searchMemories(
@@ -45,7 +76,7 @@ internal object ColorOsMemoryDatabaseQuery {
         }
         val projection = CORE_COLUMNS.filter(memoryColumns::contains)
         val keyword = args.optString("query").trim()
-        val limit = args.optInt("limit", DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
+        val window = window(args)
         val selectionParts = mutableListOf<String>()
         val selectionArgs = mutableListOf<String>()
         if ("deleted" in memoryColumns) selectionParts += "${"deleted".sqlIdentifier()}=0"
@@ -109,6 +140,10 @@ internal object ColorOsMemoryDatabaseQuery {
                 selectionParts += searchPredicates.joinToString(" OR ", prefix = "(", postfix = ")")
             }
         }
+        val order =
+            if ("created_time" in memoryColumns)
+                "${"created_time".sqlIdentifier()} " + if (window.sort == "oldest") "ASC" else "DESC"
+            else null
         val cursor = database.query(
             MEMORIES_TABLE,
             projection.sqlProjection(),
@@ -116,14 +151,21 @@ internal object ColorOsMemoryDatabaseQuery {
             selectionArgs.takeIf { it.isNotEmpty() }?.toTypedArray(),
             null,
             null,
-            if ("created_time" in memoryColumns) "${"created_time".sqlIdentifier()} DESC" else null,
-            limit.toString(),
+            order,
+            // 多取一条只为判断后面还有没有；最后一条永远不交给模型。
+            "${window.limit + 1} OFFSET ${window.offset}",
         )
         val items = JSONArray()
         var resultBytes = 0
         var resultTruncated = false
+        var hasMore = false
+        val clippedFields = linkedSetOf<String>()
         cursor.use {
             while (it.moveToNext()) {
+                if (items.length() >= window.limit) {
+                    hasMore = true
+                    break
+                }
                 val item = it.currentRow()
                 val memoryId = item.optString("memory_id")
                 if (memoryId.isNotBlank()) {
@@ -134,23 +176,38 @@ internal object ColorOsMemoryDatabaseQuery {
                 if (resultBytes + serializedBytes > MAX_RESULT_BYTES && item.has("details")) {
                     item.remove("details")
                     item.put("details_truncated", true)
+                    clippedFields += "details"
                     serializedBytes = item.toString().toByteArray(StandardCharsets.UTF_8).size
                 }
-                if (resultBytes + serializedBytes > MAX_RESULT_BYTES) {
+                // 一页连一条都放不下时也要交出这一条，否则 next_offset 原地不动，翻页永远停在这里。
+                if (resultBytes + serializedBytes > MAX_RESULT_BYTES && items.length() > 0) {
                     resultTruncated = true
+                    hasMore = true
                     break
                 }
                 items.put(item)
                 resultBytes += serializedBytes
             }
-            if (!it.isAfterLast) resultTruncated = true
         }
         return JSONObject()
             .put("ok", true)
             .put("tool", toolName)
             .put("items", items)
             .put("count", items.length())
-            .put("truncated", resultTruncated || items.length() == limit)
+            .put("offset", window.offset)
+            .put("has_more", hasMore)
+            .put("truncated", resultTruncated || clippedFields.isNotEmpty())
+            .put("truncated_fields", JSONArray(clippedFields.toList()))
+            .putCursor(hasMore, window.offset + items.length(), MAX_OFFSET)
+            .apply {
+                val notices = mutableListOf<String>()
+                if ("created_time" !in memoryColumns && args.has("sort"))
+                    notices += "系统记忆没有可用的创建时间字段，sort 没有生效，结果顺序由系统给出"
+                // 直读通道不按时间窗口筛：不说一声的话，模型会把窗口外的记录当成命中。
+                if (args.has("start_time") || args.has("end_time"))
+                    notices += "这条直读通道不按时间窗口筛选，start_time/end_time 没有生效，结果里可能有窗口外的记录"
+                if (notices.isNotEmpty()) put("notice", notices.joinToString("；"))
+            }
             .toString()
     }
 
@@ -161,7 +218,7 @@ internal object ColorOsMemoryDatabaseQuery {
         }
         val projection = PLACE_COLUMNS.filter(columns::contains)
         val keyword = args.optString("query").trim()
-        val limit = args.optInt("limit", DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
+        val window = placeWindow(args)
         val searchable = PLACE_SEARCH_COLUMNS.filter(columns::contains)
         val selection = if (keyword.isNotBlank() && searchable.isNotEmpty()) {
             searchable.joinToString(" OR ", prefix = "(", postfix = ")") {
@@ -176,6 +233,7 @@ internal object ColorOsMemoryDatabaseQuery {
             null
         }
         val items = JSONArray()
+        var hasMore = false
         database.query(
             "memory_address",
             projection.sqlProjection(),
@@ -184,14 +242,25 @@ internal object ColorOsMemoryDatabaseQuery {
             null,
             null,
             if ("create_time" in columns) "${"create_time".sqlIdentifier()} DESC" else null,
-            limit.toString(),
-        ).use { cursor -> while (cursor.moveToNext()) items.put(cursor.currentRow()) }
+            "${window.limit + 1} OFFSET ${window.offset}",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (items.length() >= window.limit) {
+                    hasMore = true
+                    break
+                }
+                items.put(cursor.currentRow())
+            }
+        }
         return JSONObject()
             .put("ok", true)
             .put("tool", "search_saved_places")
             .put("items", items)
             .put("count", items.length())
-            .put("truncated", items.length() == limit)
+            .put("offset", window.offset)
+            .put("has_more", hasMore)
+            .put("truncated", false)
+            .putCursor(hasMore, window.offset + items.length(), MAX_OFFSET)
             .toString()
     }
 
@@ -304,6 +373,7 @@ internal object ColorOsMemoryDatabaseQuery {
     private const val MEMORIES_TABLE = "memories"
     private const val DEFAULT_LIMIT = 10
     private const val MAX_LIMIT = 30
+    private const val MAX_OFFSET = 10_000
     private const val RELATED_LIMIT = 3
     private const val MAX_FIELD_CHARS = 4_000
     private const val MAX_RESULT_BYTES = 240 * 1024

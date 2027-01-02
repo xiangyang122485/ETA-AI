@@ -69,8 +69,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.Glass
-import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.glass.Add
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.squircle.squircleSurface
@@ -546,7 +545,7 @@ internal fun SubagentSettingsScreen(
                     ListEmptyState(
                         title = stringResource(R.string.subagent_settings_empty_title),
                         summary = stringResource(R.string.subagent_settings_empty_summary),
-                        icon = MiuixIcons.Symbol.Document,
+                        icon = Icons.Rounded.JoinLeft,
                         action = {
                             TextButton(
                                 text = stringResource(R.string.subagent_settings_create),

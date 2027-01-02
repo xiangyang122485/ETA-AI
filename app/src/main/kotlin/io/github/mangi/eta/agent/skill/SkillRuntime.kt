@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.skill
 
+import io.github.mangi.eta.plugin.EtaKernel
+
 import android.content.Context
 import android.content.res.AssetManager
 import io.github.mangi.eta.R
@@ -153,24 +155,8 @@ private class BuiltinSkillAssetStore(
 
     fun seedMissingBuiltins(registryStore: SkillRegistryStore) {
         val registry = registryStore.read()
-        val currentBuiltins = listBuiltins()
-        val builtinIds = currentBuiltins.mapTo(mutableSetOf()) { it.id }
         var changed = false
-
-        // 清理已从 manifest 下线的旧内置技能，不动用户自行安装的同名技能。
-        val retiredIds = registry.entries
-            .filter { (id, entry) -> entry.source == BUILTIN_SOURCE && id !in builtinIds }
-            .map { it.key }
-        retiredIds.forEach { retiredId ->
-            val targetDir = File(skillsRoot, retiredId)
-            if (Files.exists(targetDir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                deleteSkillPathWithoutFollowingLinks(skillsRoot, targetDir)
-            }
-            registry.remove(retiredId)
-            changed = true
-        }
-
-        currentBuiltins.forEach { builtin ->
+        listBuiltins().forEach { builtin ->
             val entry = registry[builtin.id]
             if (entry?.installState == INSTALL_STATE_REMOVED_BUILTIN) return@forEach
             if (entry?.source == USER_SOURCE) return@forEach
@@ -570,8 +556,8 @@ class SkillIndexService(
         registry: Map<String, SkillRegistryEntry>,
         builtinAssets: Map<String, BuiltinSkillAsset>,
     ): SkillIndexEntry? {
-        val canonicalRoot = skillsRoot.canonicalFile.toPath()
-        val canonicalDir = skillDir.canonicalFile
+        val canonicalRoot = runCatching { skillsRoot.canonicalFile.toPath() }.getOrNull() ?: return null
+        val canonicalDir = runCatching { skillDir.canonicalFile }.getOrNull() ?: return null
         val canonicalPath = canonicalDir.toPath()
         if (!canonicalPath.startsWith(canonicalRoot) || canonicalPath == canonicalRoot) return null
         val skillFile = File(canonicalDir, "SKILL.md")
@@ -594,6 +580,7 @@ class SkillIndexService(
             name = frontmatter["name"]?.ifBlank { id } ?: id,
             description = frontmatter["description"]?.trim().orEmpty(),
             compatibility = frontmatter["compatibility"]?.trim(),
+            requiresApps = SkillParser.parseListScalar(frontmatter["requires_apps"]),
             metadata = metadata,
             rootPath = canonicalDir.absolutePath,
             skillFilePath = skillFile.absolutePath,
@@ -687,10 +674,12 @@ class SkillLoader(private val skillsRoot: File) {
     private val canonicalSkillsRoot = skillsRoot.canonicalFile
     private val resourceReader = SkillResourceReader(skillsRoot)
 
-    fun load(entry: SkillIndexEntry, triggerReason: String): ResolvedSkillContext? =
-        SkillMutationLock.withLock(skillsRoot) {
+    fun load(entry: SkillIndexEntry, triggerReason: String): ResolvedSkillContext? {
+        if (entry.source.startsWith("plugin:")) return EtaKernel.pluginSkill(entry, triggerReason)
+        return SkillMutationLock.withLock(skillsRoot) {
             loadAfterRecovery(entry, triggerReason)
         }
+    }
 
     private fun loadAfterRecovery(
         entry: SkillIndexEntry,
@@ -728,22 +717,34 @@ class SkillLoader(private val skillsRoot: File) {
 // =====================================================================================
 
 object SkillCompatibilityChecker {
-    fun evaluate(entry: SkillIndexEntry): SkillCompatibilityResult {
-        val raw = buildString {
-            append(entry.compatibility.orEmpty())
-            if (entry.metadata.isNotEmpty()) {
-                append(' ')
-                append(entry.metadata.values.joinToString(" "))
-            }
-            append(' ')
-            append(entry.description)
-        }.lowercase()
-        return when {
-            raw.contains("apple-") || raw.contains("homekit") || raw.contains("healthkit") ->
-                SkillCompatibilityResult(available = false, reason = "不支持 Apple 专属运行时")
-            raw.contains("ios") && !raw.contains("android") ->
-                SkillCompatibilityResult(available = false, reason = "该 Skill 标注为 iOS 专属")
-            else -> SkillCompatibilityResult(available = true)
+    /**
+     * 只判定 Skill 明确声明的依赖是否满足。Eta 只有 Android 版，不做平台猜测：
+     * 描述里出现 iOS/Apple 字样的跨平台 Skill 照常可用。
+     */
+    fun evaluate(
+        entry: SkillIndexEntry,
+        isAppInstalled: (String) -> Boolean,
+    ): SkillCompatibilityResult {
+        val missing = missingApps(entry, isAppInstalled)
+        if (missing.isNotEmpty()) {
+            return SkillCompatibilityResult(available = false, reason = missingAppsReason(missing))
+        }
+        return SkillCompatibilityResult(available = true)
+    }
+
+    fun missingApps(
+        entry: SkillIndexEntry,
+        isAppInstalled: (String) -> Boolean,
+    ): List<String> = entry.requiresApps.filterNot(isAppInstalled)
+
+    fun missingAppsReason(missing: List<String>): String =
+        "缺少该 Skill 依赖的应用：${missing.joinToString("、")}"
+
+    /** 按包名查询是否已安装；本应用声明了 QUERY_ALL_PACKAGES，不受包可见性限制。 */
+    fun appInstalledChecker(context: Context): (String) -> Boolean {
+        val packageManager = context.packageManager
+        return { packageName ->
+            runCatching { packageManager.getApplicationInfo(packageName, 0) }.isSuccess
         }
     }
 }

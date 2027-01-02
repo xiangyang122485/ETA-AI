@@ -1,9 +1,6 @@
 package io.github.mangi.eta.agent.model.provider
 
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.ChatToolCallHistory
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -28,7 +25,12 @@ internal object DshSidecarProvider : AgentProviderClient {
 
     override val capabilities: ProviderCapabilities = ProviderCapabilities(
         endpoint = EndpointKind.CHAT_COMPLETIONS,
+        streamingText = true,
+        streamingToolCalls = true,
+        imageInput = true,
         toolResultImages = false,
+        strictTools = false,
+        parallelToolCalls = true,
     )
 
     override fun complete(
@@ -67,7 +69,7 @@ internal object DshSidecarProvider : AgentProviderClient {
             )
         }
         val assistantMessage = assembler.buildAssistantMessage()
-        onEvent(ProviderEvent.Completed(assistantMessage.rawStopReason.ifBlank { null }))
+        onEvent(ProviderEvent.Completed(assistantMessage.optString("finish_reason").ifBlank { null }))
         return ProviderResponse(assistantMessage)
     }
 }
@@ -89,7 +91,7 @@ internal object DshRequestProjection {
             .put("provider", route)
             .put("model", modelId)
             .put("sessionId", request.sessionId)
-            .put("messages", projectMessages(legacyMessagesJson(request.messages)))
+            .put("messages", projectMessages(request.messages))
         if (request.purpose.allowsTools) {
             val tools = projectTools(request.effectiveTools)
             if (tools.length() > 0) options.put("tools", tools)
@@ -98,53 +100,6 @@ internal object DshRequestProjection {
         val effort = config.effectiveReasoningEffort
         if (effort != ReasoningEffort.DEFAULT) options.put("reasoningEffort", effort.wireValue)
         return options
-    }
-
-    private fun legacyMessagesJson(messages: List<AgentMessage>): JSONArray {
-        val result = JSONArray()
-        for (message in messages) {
-            when (message) {
-                is AgentMessage.System -> result.put(JSONObject().put("role", "system").put("content", message.content))
-                is AgentMessage.User -> {
-                    val parts = JSONArray()
-                    for (part in message.parts) {
-                        when (part) {
-                            is AgentUserContentPart.Text -> parts.put(JSONObject().put("type", "text").put("text", part.text))
-                            is AgentUserContentPart.Image -> parts.put(
-                                JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", part.reference)),
-                            )
-                        }
-                    }
-                    result.put(JSONObject().put("role", "user").put("content", parts))
-                }
-                is AgentMessage.Assistant -> {
-                    val calls = JSONArray()
-                    for (block in message.blocks) {
-                        if (block is AgentAssistantBlock.ToolCall) {
-                            calls.put(JSONObject()
-                                .put("id", block.id)
-                                .put("type", "function")
-                                .put("function", JSONObject()
-                                    .put("name", block.name)
-                                    .put("arguments", block.argumentsJson)))
-                        }
-                    }
-                    val item = JSONObject()
-                        .put("role", "assistant")
-                        .put("content", message.textContent)
-                        .put("reasoning_content", message.reasoningContent)
-                    if (calls.length() > 0) item.put("tool_calls", calls)
-                    result.put(item)
-                }
-                is AgentMessage.ToolResult -> result.put(JSONObject()
-                    .put("role", "tool")
-                    .put("tool_call_id", message.toolCallId)
-                    .put("name", message.toolName)
-                    .put("content", message.content)
-                    .put("is_error", message.isError))
-            }
-        }
-        return result
     }
 
     private fun projectMessages(source: JSONArray): JSONArray {
@@ -261,16 +216,17 @@ internal object DshRequestProjection {
         return source.optString("url").ifBlank { source.optString("data") }
     }
 
-    private fun projectTools(source: List<AgentToolDefinition>): JSONArray {
+    private fun projectTools(source: JSONArray): JSONArray {
         val result = JSONArray()
-        for (definition in source) {
-            val name = definition.name.trim()
+        for (index in 0 until source.length()) {
+            val raw = source.optJSONObject(index) ?: continue
+            val function = raw.optJSONObject("function") ?: raw
+            val name = function.optString("name").trim()
             if (name.isEmpty()) continue
-            val parameters = runCatching { definition.parametersObject() }
-                .getOrElse { JSONObject().put("type", "object").put("properties", JSONObject()) }
+            val parameters = function.optJSONObject("parameters") ?: JSONObject().put("type", "object").put("properties", JSONObject())
             result.put(JSONObject()
                 .put("name", name)
-                .put("description", definition.description)
+                .put("description", function.optString("description"))
                 .put("parameters", parameters))
         }
         return result
@@ -280,7 +236,7 @@ internal object DshRequestProjection {
 internal class DshStreamAssembler(
     private val runController: AgentRunController,
     private val onEvent: (ProviderEvent) -> Unit,
-    private val requestMessages: List<AgentMessage>,
+    private val requestMessages: JSONArray,
 ) {
     var finished: Boolean = false
         private set
@@ -513,21 +469,12 @@ internal class DshStreamAssembler(
         return parsed.takeUnless { it.isEmpty }
     }
 
-    fun buildAssistantMessage(): AgentMessage.Assistant {
-        val existingIds = requestMessages.asSequence()
-            .filterIsInstance<AgentMessage.Assistant>()
-            .flatMap { it.blocks.asSequence() }
-            .filterIsInstance<AgentAssistantBlock.ToolCall>()
-            .map { it.id }
-            .toMutableSet()
+    fun buildAssistantMessage(): JSONObject {
+        val content = textBlocks.entries.sortedBy { it.key }.joinToString("") { it.value.toString() }
+        val reasoning = reasoningBlocks.entries.sortedBy { it.key }.joinToString("") { it.value.toString() }
+        val existingIds = ChatToolCallHistory.referencedIds(requestMessages).toMutableSet()
         val prefix = "call_dsh_${UUID.randomUUID().toString().replace("-", "")}_"
-        val combined = mutableListOf<Pair<Int, AgentAssistantBlock>>()
-        textBlocks.forEach { (index, text) ->
-            if (text.isNotEmpty()) combined += requireContentIndex(index) to AgentAssistantBlock.Text(text.toString())
-        }
-        reasoningBlocks.forEach { (index, text) ->
-            if (text.isNotEmpty()) combined += requireContentIndex(index) to AgentAssistantBlock.Thinking(text.toString())
-        }
+        val calls = JSONArray()
         toolBlocks.entries.sortedBy { it.value.contentIndex }.forEachIndexed { index, (_, state) ->
             var id = state.id.trim()
             if (id.isEmpty() || id in existingIds) {
@@ -540,17 +487,33 @@ internal class DshStreamAssembler(
             } else {
                 existingIds.add(id)
             }
-            combined += state.contentIndex to AgentAssistantBlock.ToolCall(
-                id = id,
-                name = state.name.toString().trim(),
-                argumentsJson = state.arguments.toString().ifBlank { "{}" },
-            )
+            calls.put(JSONObject()
+                .put("id", id)
+                .put("type", "function")
+                .put("function", JSONObject()
+                    .put("name", state.name.toString().trim())
+                    .put("arguments", state.arguments.toString().ifBlank { "{}" })))
         }
-        return AgentMessage.Assistant(
-            blocks = combined.sortedBy { it.first }.map { it.second },
-            stopReason = AssistantStopReason.fromWireValue(finishReason),
-            rawStopReason = finishReason.orEmpty(),
-        )
+        return JSONObject()
+            .put("role", "assistant")
+            .put("content", content)
+            .put("reasoning_content", reasoning)
+            .put("finish_reason", finishReason.orEmpty())
+            .also { message ->
+                usage?.let { tokenUsage ->
+                    message.put("usage", JSONObject().apply {
+                        tokenUsage.contextTokens?.let { put("total_tokens", it) }
+                        tokenUsage.inputTokens?.let { put("input_tokens", it) }
+                        tokenUsage.outputTokens?.let { put("output_tokens", it) }
+                        tokenUsage.reasoningTokens?.let { put("reasoning_tokens", it) }
+                        tokenUsage.cachedTokens?.let { put("cached_tokens", it) }
+                        tokenUsage.cacheWriteTokens?.let { put("cache_write_tokens", it) }
+                    })
+                }
+            }
+            .also { message ->
+                if (calls.length() > 0) message.put("tool_calls", calls)
+            }
     }
 
     private data class ToolBlockState(

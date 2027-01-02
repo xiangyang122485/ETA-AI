@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.repository
 
+import android.app.Application
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsProvider
 import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
 import io.github.mangi.eta.agent.model.provider.gemini.VertexGenerateContentProvider
@@ -19,12 +20,10 @@ import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.BuiltinProviders
-import io.github.mangi.eta.data.provider.OfficialModelCatalog
-import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.ui.screens.providers.ProviderConfigDraft
 import io.github.mangi.eta.ui.screens.providers.providerAccountAuthMode
 import io.github.mangi.eta.ui.screens.providers.toProvider
-import io.github.mangi.eta.ui.screens.providers.withProtocol
+import io.github.mangi.eta.ui.screens.providers.withGeminiEndpointMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
@@ -35,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,14 +45,13 @@ import io.github.mangi.eta.data.repository.backup.EtaBackupDocument
 import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], application = Application::class)
 class GeminiProviderConfigurationTest {
     private val context = RuntimeEnvironment.getApplication()
 
     @Before
     fun setUp() {
-        EtaDatabase.closeForTests()
-        context.deleteDatabase("eta.db")
+        clearDatabase()
         SettingsDataStore.init(context)
         ProviderRepository.init(context)
         AgentMemoryRepository.init(context)
@@ -60,6 +59,16 @@ class GeminiProviderConfigurationTest {
             SettingsDataStore.setSelection(null, null)
             SettingsDataStore.setOfficialModelCatalogRevision(3)
         }
+    }
+
+    @After
+    fun tearDown() {
+        clearDatabase()
+    }
+
+    private fun clearDatabase() {
+        EtaDatabase.closeForTests()
+        if (context.getDatabasePath("eta.db").exists()) check(context.deleteDatabase("eta.db"))
     }
 
     @Test
@@ -122,7 +131,7 @@ class GeminiProviderConfigurationTest {
     }
 
     @Test
-    fun heliumUpgradePreservesExistingModelsAndDoesNotRestoreDeletedPresets() = runBlocking {
+    fun neonAndHydrogenUpgradePreservesExistingModelsAndDoesNotRestoreDeletedPresets() = runBlocking {
         val neon = Model(id = "existing-neon", modelId = "gemini-4-neon", displayName = "我的 Neon",
             contextWindowOverride = 200_000)
         val provider = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.GEMINI_ID))
@@ -132,29 +141,8 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val stored = requireNotNull(ProviderRepository.providerById(provider.id)).models
         assertEquals(neon, stored.first { it.modelId == "gemini-4-neon" })
-        assertEquals(
-            setOf("gemini-helium", "gemini-4-neon", "gemini-4-hydrogen"),
-            stored.mapTo(mutableSetOf()) { it.modelId },
-        )
-        assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
-    }
-
-    @Test
-    fun heliumUpgradeFromRevisionSixPreservesCustomHeliumAndDoesNotRestoreDeletedPresets() = runBlocking {
-        val customHelium = Model(
-            id = "existing-helium",
-            modelId = "gemini-helium",
-            displayName = "我的 Helium",
-            contextWindowOverride = 512_000,
-        )
-        val provider = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.GEMINI_ID))
-            .withModels(listOf(customHelium))
-        ProviderRepository.addProvider(provider)
-        SettingsDataStore.setOfficialModelCatalogRevision(6)
-        ProviderRepository.ensureBuiltInsMerged()
-        val stored = requireNotNull(ProviderRepository.providerById(provider.id)).models
-        assertEquals(listOf(customHelium), stored)
-        assertEquals(OfficialModelCatalog.CURRENT_REVISION, SettingsDataStore.officialModelCatalogRevision())
+        assertEquals(setOf("gemini-4-neon", "gemini-4-hydrogen"), stored.mapTo(mutableSetOf()) { it.modelId })
+        assertEquals(6, SettingsDataStore.officialModelCatalogRevision())
     }
 
     @Test
@@ -169,18 +157,15 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val providers = ProviderRepository.allProviders()
         assertEquals(source, providers.first())
-        val gemini = providers.first { it.id == BuiltinProviders.GEMINI_ID }
+        val gemini = providers.single { it.id == BuiltinProviders.GEMINI_ID }
         assertTrue(gemini is GeminiProviderSetting)
         assertEquals(source.id, SettingsDataStore.settings().selectedProviderId)
         assertEquals(source.models.single().id, SettingsDataStore.settings().selectedModelId)
-        assertEquals(4, gemini.models.size)
-        assertTrue(gemini.models.any { it.modelId == "gemini-helium" })
+        // 内置 Gemini 的目录是 6 条；按 id 取，不能拿 providers.last()（排序末尾是别的内置源）。
+        assertEquals(6, gemini.models.size)
         assertTrue(gemini.models.any { it.modelId == "gemini-4-neon" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-hydrogen" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-carbon" })
-        assertFalse(gemini.models.any { it.modelId == "gemini-3.8-flash" })
-        assertFalse(gemini.models.any { it.modelId == "gemini-4-argon" })
-        assertFalse(gemini.models.any { it.modelId == "gemini-3.5-flash-lite" })
     }
 
     @Test
@@ -193,15 +178,15 @@ class GeminiProviderConfigurationTest {
         val updated = draft.toProvider(source)
         assertTrue(updated is GeminiProviderSetting)
         assertEquals(draft, ProviderConfigDraft.from(updated))
-        assertEquals(ApiProtocol.GEMINI_INTERACTIONS, draft.protocol)
+        assertEquals(GeminiEndpointMode.AI_STUDIO, draft.endpointMode)
         assertNull(providerAccountAuthMode(updated))
 
-        val switchedVertex = ProviderConfigDraft.from(source).withProtocol(ApiProtocol.GEMINI_VERTEX_AI)
-        assertEquals(ApiProtocol.GEMINI_VERTEX_AI, switchedVertex.protocol)
+        val switchedVertex = ProviderConfigDraft.from(source).withGeminiEndpointMode(GeminiEndpointMode.VERTEX_AI)
+        assertEquals(GeminiEndpointMode.VERTEX_AI, switchedVertex.endpointMode)
         assertEquals(GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL, switchedVertex.baseUrl)
         assertEquals(GeminiProviderSetting.DEFAULT_VERTEX_LOCATION, switchedVertex.vertexLocation)
 
-        val customProxySwitched = draft.withProtocol(ApiProtocol.GEMINI_VERTEX_AI)
+        val customProxySwitched = draft.withGeminiEndpointMode(GeminiEndpointMode.VERTEX_AI)
         assertEquals("https://proxy.example/v1beta", customProxySwitched.baseUrl)
     }
 
@@ -254,21 +239,6 @@ class GeminiProviderConfigurationTest {
         assertTrue(restored.isVertexAi)
         assertEquals("my-gcp-project", restored.vertexProject)
         assertEquals("us-central1", restored.vertexLocation)
-
-        // Vertex AI 未知新模型支持手动勾选思考档位并透传到运行配置。
-        val manualCaps = ModelReasoningCapabilities(
-            supportedEfforts = listOf(ReasoningEffort.MINIMAL, ReasoningEffort.HIGH, ReasoningEffort.XHIGH),
-            defaultEnabled = true,
-            mandatory = true,
-        )
-        val futureVertexModel = Model(
-            id = "vertex-future",
-            modelId = "gemini-lithium",
-            displayName = "Gemini Lithium",
-            reasoningOverride = true,
-            reasoningCapabilitiesOverride = manualCaps,
-        )
-        assertEquals(manualCaps, RuntimeConfigRepository.buildRuntimeConfig(restored, futureVertexModel).reasoningCapabilities)
     }
 
     @Test

@@ -6,40 +6,40 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.provider.ProviderUrls
-import io.github.mangi.eta.data.model.ApiProtocol
+import io.github.mangi.eta.data.model.AnthropicProviderSetting
+import io.github.mangi.eta.data.model.GeminiEndpointMode
+import io.github.mangi.eta.data.model.GeminiProviderSetting
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
-import io.github.mangi.eta.data.provider.allowedProtocols
+import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.SecureTextField
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Hide
-import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun ProviderConnectionFields(
     provider: ProviderSetting,
-    isNew: Boolean,
     draft: ProviderConfigDraft,
     onDraftChange: (ProviderConfigDraft) -> Unit,
     loginState: ProviderLoginState,
@@ -50,34 +50,42 @@ internal fun ProviderConnectionFields(
     onLogin: () -> Unit,
     onDisconnect: () -> Unit,
     onCancel: () -> Unit,
+    onBrowserKeyLogin: () -> Unit,
+    onOpenTokenPage: () -> Unit,
 ) {
     val nameState = rememberDraftTextFieldState(draft.name) { onDraftChange(draft.copy(name = it)) }
     val baseUrlState = rememberDraftTextFieldState(draft.baseUrl) { onDraftChange(draft.copy(baseUrl = it)) }
     val apiKeyState = rememberDraftTextFieldState(draft.apiKey) { onDraftChange(draft.copy(apiKey = it)) }
     val vertexProjectState = rememberDraftTextFieldState(draft.vertexProject) { onDraftChange(draft.copy(vertexProject = it)) }
     val vertexLocationState = rememberDraftTextFieldState(draft.vertexLocation) { onDraftChange(draft.copy(vertexLocation = it)) }
+    val anthropicVersionState = rememberDraftTextFieldState(draft.anthropicVersion) { onDraftChange(draft.copy(anthropicVersion = it)) }
     var apiKeyVisible by remember(provider.id) { mutableStateOf(false) }
     val oauth = ProviderAuthModes.isOAuth(draft.authMode)
     val accountMode = providerAccountAuthMode(provider)
-    val protocolOptions = remember(provider.id, provider.isBuiltIn, isNew) {
-        provider.allowedProtocols(isNew)
-    }
-    val selectedProtocolIndex = protocolOptions.indexOf(draft.protocol).coerceAtLeast(0)
-    val endpointPreview = remember(draft.protocol, draft.baseUrl, draft.vertexProject, draft.vertexLocation) {
-        ProviderUrls.previewInferenceUrl(
-            protocol = draft.protocol,
-            baseUrl = draft.baseUrl,
-            vertexProject = draft.vertexProject,
-            vertexLocation = draft.vertexLocation,
-        )
-    }
+    val sourceType = ProviderSourceRegistry.resolve(provider)
+    val isGeminiVertex = provider is GeminiProviderSetting &&
+        GeminiEndpointMode.normalize(draft.endpointMode) == GeminiEndpointMode.VERTEX_AI
+    val showWebSearchSwitch =
+        (provider is GeminiProviderSetting && !isGeminiVertex) ||
+            (draft.endpointMode == OpenAiEndpointMode.RESPONSES && provider !is AnthropicProviderSetting)
+    val geminiPlatformTitle = stringResource(R.string.provider_i18n_gemini_platform)
+    val geminiPlatformSummary = stringResource(
+        if (isGeminiVertex) R.string.provider_i18n_gemini_vertex_summary else R.string.provider_i18n_gemini_ai_studio_summary,
+    )
     val authMethodTitle = stringResource(R.string.provider_i18n_auth_method)
     val accountLoginLabel = stringResource(R.string.provider_i18n_auth_account_login)
     val apiKeyToggleDescription = stringResource(
         if (apiKeyVisible) R.string.page_hide_bb0e7e else R.string.page_show_71b677,
     )
+    val endpointModeSummary = stringResource(
+        if (draft.endpointMode == OpenAiEndpointMode.RESPONSES) {
+            R.string.page_using_typed_items_with_semantic_streaming_events_f9c906
+        } else {
+            R.string.page_use_standard_chat_completions_ee4b1a
+        },
+    )
 
-    Column(modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp)) {
+    Column(modifier = Modifier.padding(16.dp)) {
         TextField(
             state = nameState,
             lineLimits = TextFieldLineLimits.SingleLine,
@@ -86,29 +94,30 @@ internal fun ProviderConnectionFields(
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (!oauth) {
-        GlassDropdownPreference(
-            title = stringResource(R.string.provider_i18n_api_protocol),
-            items = remember(protocolOptions) {
-                protocolOptions.map { it.displayName }
-            },
-            selectedIndex = selectedProtocolIndex,
-            backdrop = currentGlassOverlayBackdrop(),
+    if (provider is GeminiProviderSetting) {
+        GlassSpinnerPreference(
+            title = geminiPlatformTitle,
+            items = listOf(
+                DropdownItem(text = "Google AI Studio"),
+                DropdownItem(text = "Google Cloud Vertex AI"),
+            ),
+            selectedIndex = if (isGeminiVertex) 1 else 0,
             enabled = enabled,
-            summary = protocolSummaryText(draft.protocol),
+            summary = geminiPlatformSummary,
             onSelectedIndexChange = { index ->
-                protocolOptions.getOrNull(index)?.let { selected ->
-                    onDraftChange(draft.withProtocol(selected, provider.id.takeIf { provider.isBuiltIn }))
-                }
+                onDraftChange(
+                    draft.withGeminiEndpointMode(
+                        if (index == 1) GeminiEndpointMode.VERTEX_AI else GeminiEndpointMode.AI_STUDIO,
+                    ),
+                )
             },
         )
     }
     if (accountMode != null) {
-        GlassDropdownPreference(
+        GlassSpinnerPreference(
             title = authMethodTitle,
-            items = listOf("API Key", accountLoginLabel),
+            items = listOf(DropdownItem(text = "API Key"), DropdownItem(text = accountLoginLabel)),
             selectedIndex = if (oauth) 1 else 0,
-            backdrop = currentGlassOverlayBackdrop(),
             enabled = enabled,
             onSelectedIndexChange = { index ->
                 onDraftChange(draft.withAuthMode(if (index == 0) ProviderAuthModes.API_KEY else accountMode, provider))
@@ -128,7 +137,7 @@ internal fun ProviderConnectionFields(
             onCancel = onCancel,
         )
     } else {
-        Column(modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             TextField(
                 state = baseUrlState,
                 lineLimits = TextFieldLineLimits.SingleLine,
@@ -136,25 +145,6 @@ internal fun ProviderConnectionFields(
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
             )
-            when {
-                endpointPreview != null -> {
-                    Text(
-                        text = "POST $endpointPreview",
-                        style = MiuixTheme.textStyles.footnote2.copy(fontFamily = FontFamily.Monospace),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        softWrap = true,
-                        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
-                    )
-                }
-                draft.baseUrl.isBlank() -> {
-                    Text(
-                        text = stringResource(R.string.provider_i18n_base_url_example, draft.protocol.placeholderBaseUrl),
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
-                    )
-                }
-            }
             Spacer(modifier = Modifier.height(12.dp))
             SecureTextField(
                 state = apiKeyState,
@@ -164,16 +154,31 @@ internal fun ProviderConnectionFields(
                 trailingIcon = {
                     IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
                         Icon(
-                            painter = rememberSymbolPainter(
-                                if (apiKeyVisible) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide,
-                            ),
+                            imageVector = if (apiKeyVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             contentDescription = apiKeyToggleDescription,
                         )
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (draft.protocol.isVertexAi) {
+            // 这两家给了免费额度，提示一句省得用户以为必须先去充钱。
+            if (sourceType == ProviderSourceTypes.KILO) {
+                Text(
+                    text = stringResource(R.string.provider_kilo_free_hint),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (sourceType == ProviderSourceTypes.POLLINATIONS) {
+                Text(
+                    text = stringResource(R.string.provider_pollinations_free_hint),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (isGeminiVertex) {
                 Spacer(modifier = Modifier.height(12.dp))
                 TextField(
                     state = vertexProjectState,
@@ -191,12 +196,51 @@ internal fun ProviderConnectionFields(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            if (provider is AnthropicProviderSetting) {
+                Spacer(modifier = Modifier.height(12.dp))
+                TextField(
+                    state = anthropicVersionState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    label = "anthropic-version",
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (sourceType == ProviderSourceTypes.OPENROUTER) {
+            ProviderBrowserKeyControls(
+                state = loginState,
+                enabled = enabled,
+                browserError = browserError,
+                onLogin = onBrowserKeyLogin,
+                onOpenBrowser = onOpenBrowser,
+                onCancel = onCancel,
+            )
+        }
+        if (sourceType == ProviderSourceTypes.MODELSCOPE) {
+            ProviderTokenPageControls(
+                enabled = enabled,
+                browserError = browserError,
+                onOpen = onOpenTokenPage,
+            )
+        }
+        if (provider !is AnthropicProviderSetting && provider !is GeminiProviderSetting) {
+            GlassSpinnerPreference(
+                title = stringResource(R.string.ui_endpoint_mode_3c8546),
+                items = listOf(DropdownItem(text = "Chat Completions API"), DropdownItem(text = "Responses API")),
+                selectedIndex = if (draft.endpointMode == OpenAiEndpointMode.RESPONSES) 1 else 0,
+                enabled = enabled,
+                summary = endpointModeSummary,
+                onSelectedIndexChange = { index ->
+                    onDraftChange(draft.copy(endpointMode = if (index == 1) OpenAiEndpointMode.RESPONSES else OpenAiEndpointMode.CHAT_COMPLETIONS))
+                },
+            )
         }
     }
-    if (draft.protocol.supportsHostedWebSearch) {
+    if (showWebSearchSwitch) {
         SwitchPreference(
-            title = if (draft.protocol.isGemini) "Google Search" else stringResource(R.string.ui_server_side_web_search_ddb8e0),
-            summary = if (draft.protocol.isGemini) null
+            title = if (provider is GeminiProviderSetting) "Google Search" else stringResource(R.string.ui_server_side_web_search_ddb8e0),
+            summary = if (provider is GeminiProviderSetting) null
             else stringResource(R.string.ui_allows_the_model_to_call_web_searches_provided_by_th_2f752f),
             checked = draft.hostedWebSearchEnabled,
             enabled = enabled,
@@ -204,15 +248,3 @@ internal fun ProviderConnectionFields(
         )
     }
 }
-
-@Composable
-private fun protocolSummaryText(protocol: ApiProtocol): String = stringResource(
-    when (protocol) {
-        ApiProtocol.OPENAI_RESPONSES -> R.string.provider_i18n_protocol_responses_summary
-        ApiProtocol.ANTHROPIC_MESSAGES -> R.string.provider_i18n_protocol_messages_summary
-        ApiProtocol.OPENAI_CHAT_COMPLETIONS -> R.string.provider_i18n_protocol_chat_summary
-        ApiProtocol.GEMINI_INTERACTIONS -> R.string.provider_i18n_protocol_gemini_summary
-        ApiProtocol.GEMINI_GENERATE_CONTENT -> R.string.provider_i18n_protocol_gemini_generate_summary
-        ApiProtocol.GEMINI_VERTEX_AI -> R.string.provider_i18n_protocol_vertex_summary
-    },
-)

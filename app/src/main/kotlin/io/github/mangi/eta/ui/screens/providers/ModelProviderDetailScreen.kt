@@ -61,7 +61,6 @@ import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
-import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.navigation.NewProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -91,7 +90,6 @@ import androidx.compose.runtime.setValue
 internal fun ModelProviderDetailScreen(
     providerId: String? = null,
     newType: NewProviderType? = null,
-    onNavigate: (AppRoute) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -103,23 +101,22 @@ internal fun ModelProviderDetailScreen(
     }
     val draft = remember(newType) {
         when (newType) {
-            NewProviderType.Custom,
-            NewProviderType.Anthropic -> AnthropicProviderSetting(
-                id = "",
-                name = "",
-                baseUrl = "",
-            )
             NewProviderType.OpenAiCompatible -> CustomProviderSetting(
                 id = "",
                 name = "",
                 baseUrl = "",
                 endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
             )
+            NewProviderType.Anthropic -> AnthropicProviderSetting(
+                id = "",
+                name = "",
+                baseUrl = "https://api.anthropic.com",
+            )
             NewProviderType.Gemini -> GeminiProviderSetting(
                 id = "",
                 name = "",
                 endpointMode = GeminiEndpointMode.AI_STUDIO,
-                baseUrl = "",
+                baseUrl = GeminiProviderSetting.DEFAULT_BASE_URL,
             )
             null -> null
         }
@@ -262,7 +259,6 @@ internal fun ModelProviderDetailScreen(
                             contentSidePadding = sidePadding,
                             contentTopPadding = topPadding,
                             listState = modelsListState,
-                            onNavigate = onNavigate,
                         )
                     }
                 }
@@ -287,7 +283,7 @@ private fun ProviderConfigTab(
 ) {
     val context = LocalContext.current
     var headersExpanded by rememberSaveable { mutableStateOf(false) }
-    var customBodyExpanded by rememberSaveable { mutableStateOf(false) }
+    var customBodyExpanded by rememberSaveable { mutableStateOf(draft.customBodyJson.isNotEmpty()) }
     var status by remember { mutableStateOf<String?>(null) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -416,7 +412,6 @@ private fun ProviderConfigTab(
             ProviderSection(title = stringResource(R.string.ui_connection_configuration_7d057b)) {
                 ProviderConnectionFields(
                     provider = provider,
-                    isNew = isNew,
                     draft = draft,
                     onDraftChange = onDraftChange,
                     loginState = loginState,
@@ -434,6 +429,14 @@ private fun ProviderConfigTab(
                     },
                     onDisconnect = loginStore::disconnect,
                     onCancel = loginStore::cancel,
+                    onBrowserKeyLogin = {
+                        loginStore.loginForApiKey(draft.toProvider(provider)) { key ->
+                            onDraftChange(draft.copy(apiKey = key))
+                        }
+                    },
+                    onOpenTokenPage = {
+                        browserError = openProviderAccountLink(context, "https://www.modelscope.cn/my/myaccesstoken")
+                    },
                 )
                 BasicComponent(
                     title = stringResource(R.string.ui_test_connection_10b7d8),
@@ -453,9 +456,10 @@ private fun ProviderConfigTab(
 
         providerCustomBodyEditor(
             customBodyJson = draft.customBodyJson,
+            onCustomBodyJsonChange = { onDraftChange(draft.copy(customBodyJson = it)) },
             expanded = customBodyExpanded,
             onExpandedChange = { customBodyExpanded = it },
-            onCustomBodyJsonChange = { onDraftChange(draft.copy(customBodyJson = it)) },
+            enabled = !isWorking && !loginState.isBusy,
         )
 
         item(key = "preferences_and_prompt") {
@@ -570,12 +574,6 @@ private fun ProviderConfigTab(
             isWorking = true
             try {
                 ProviderRepository.resetBuiltIn(provider.id)
-                ProviderRepository.providerById(provider.id)?.let { reset ->
-                    val resetName = BuiltinProviders.defaultNameRes(reset.id, reset.name)
-                        ?.let(context::getString)
-                        ?: reset.name
-                    onDraftChange(ProviderConfigDraft.from(reset).copy(name = resetName))
-                }
                 RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
                 status = context.getString(R.string.page_reset_a0cc65)
                 showResetDialog = false

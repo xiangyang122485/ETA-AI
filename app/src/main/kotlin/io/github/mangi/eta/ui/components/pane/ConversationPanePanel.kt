@@ -1,15 +1,25 @@
 package io.github.mangi.eta.ui.components.pane
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +29,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,44 +37,47 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,51 +86,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.fastRoundToInt
-import androidx.navigationevent.NavigationEventInfo
-import androidx.navigationevent.compose.NavigationBackHandler
-import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
-import io.github.mangi.eta.ui.model.ProactiveDispatchUi
 import io.github.mangi.eta.ui.model.ProjectSummaryUi
-import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
-import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.AddFolder
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Bookmark
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Download
-import top.yukonga.miuix.kmp.icon.symbol.Edit
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.MoveFile
-import top.yukonga.miuix.kmp.icon.symbol.MultiSelect
-import top.yukonga.miuix.kmp.icon.symbol.Processor
-import top.yukonga.miuix.kmp.icon.symbol.RemoveCircle
-import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.icon.symbol.Clock
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
-import io.github.mangi.eta.ui.components.rememberSymbolVector
+import top.yukonga.miuix.kmp.icon.glass.ChevronForward
+import top.yukonga.miuix.kmp.icon.glass.GridView
+import top.yukonga.miuix.kmp.icon.glass.ClockOutline
+import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.icon.glass.Download
+import top.yukonga.miuix.kmp.icon.glass.Edit
+import top.yukonga.miuix.kmp.icon.glass.More
+import top.yukonga.miuix.kmp.icon.glass.Pin
+import top.yukonga.miuix.kmp.icon.glass.Processor
+import top.yukonga.miuix.kmp.icon.glass.Search
+import top.yukonga.miuix.kmp.icon.glass.ChevronForward
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -132,25 +130,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 @Stable
-private class PaneBarInsets(
-    initialTop: Dp = 0.dp,
-    initialBottom: Dp = 0.dp,
-) {
-    var top by mutableStateOf(initialTop)
-    var bottom by mutableStateOf(initialBottom)
-
-    companion object {
-        // 路由切换短暂离场重建后保留最近一次测得的顶/底栏高度，避免列表内边距与底栏模糊首帧归零跳变。
-        val Saver: Saver<PaneBarInsets, Any> = listSaver(
-            save = { listOf(it.top.value, it.bottom.value) },
-            restore = { saved ->
-                PaneBarInsets(
-                    initialTop = saved.getOrElse(0) { 0f }.dp,
-                    initialBottom = saved.getOrElse(1) { 0f }.dp,
-                )
-            },
-        )
-    }
+private class PaneBarInsets {
+    var top by mutableStateOf(0.dp)
+    var bottom by mutableStateOf(0.dp)
 }
 
 @Composable
@@ -159,167 +141,73 @@ internal fun ConversationPanePanel(
     width: Dp,
     listState: LazyListState,
     isRevealed: Boolean,
+    activeModelLabel: String?,
     hasPermissionAttention: Boolean,
     onSearchChange: (String) -> Unit,
     onNewConversation: () -> Unit,
+    onInviteRole: () -> Unit = {},
     onConversationSelected: (String) -> Unit,
     onConversationTogglePin: (ConversationSummaryUi) -> Unit,
     onConversationRename: (ConversationSummaryUi) -> Unit,
     onConversationExport: (ConversationSummaryUi) -> Unit,
-    onConversationCopyId: (ConversationSummaryUi) -> Unit = {},
     onConversationDelete: (ConversationSummaryUi) -> Unit,
+    onConversationQuickDelete: (ConversationSummaryUi) -> Unit = onConversationDelete,
     onConversationsDelete: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
     onCreateProject: () -> Unit = {},
     onProjectNewConversation: (String) -> Unit = {},
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
-    onOpenWorkspaceFiles: () -> Unit = {},
-    onOpenTerminal: () -> Unit = {},
+    onOpenProjectFiles: (String) -> Unit = {},
+    onOpenProjectTerminal: (String) -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
     onConversationsMoveToProject: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit,
     onOpenModelProviders: () -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenSkills: () -> Unit,
     onOpenScheduledTasks: () -> Unit = {},
+    onOpenMcpConnectors: () -> Unit,
+    onOpenKnowledge: () -> Unit,
+    onOpenCharacters: () -> Unit,
     onOpenPermissions: () -> Unit,
-    onRequestCloseDrawer: () -> Unit = {},
     showEdgeBorder: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     // state.conversations 已由 AgentAppState 按标题、预览与消息内容过滤。
     val query = state.searchQuery.trim()
     val isSearching = query.isNotBlank()
-    val pinnedConversations = remember(state.conversations) {
-        state.conversations.filter { it.isPinned }
+    // 非搜索模式下项目内对话收纳在项目文件夹下，其余（含置顶、角色）沿用本地分节。
+    val drawerConversations = remember(state.conversations, isSearching) {
+        if (isSearching) state.conversations else state.conversations.filter { it.projectId == null }
     }
-    val historyConversations = remember(state.conversations, isSearching) {
-        if (isSearching) {
-            state.conversations.filterNot { it.isPinned }
-        } else {
-            // 非搜索模式下，项目内对话直接收纳在对应可折叠项目文件夹下，历史对话只展示独立对话。
-            state.conversations.filter { !it.isPinned && it.projectId == null }
-        }
-    }
+    val groups = remember(drawerConversations) { drawerConversations.groupForDrawer() }
     val conversationsByProjectId = remember(state.conversations) {
         state.conversations
             .filter { it.projectId != null }
             .groupBy { requireNotNull(it.projectId) }
     }
-    val containerColor = conversationPaneContainerColor()
-    val paneBackdrop = rememberGlassBackdrop(containerColor)
-    val barInsets = rememberSaveable(saver = PaneBarInsets.Saver) { PaneBarInsets() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val blurFadeDistancePx = with(LocalDensity.current) { 24.dp.toPx() }.coerceAtLeast(1f)
-    // 仅在列表实际滚离顶/底边时连续淡入渐进模糊，静止在边界时保持紧致间距且不被外延模糊误伤。
-    val topBlurAlphaProvider: () -> Float = {
-        if (listState.firstVisibleItemIndex > 0) 1f
-        else (listState.firstVisibleItemScrollOffset / blurFadeDistancePx).coerceIn(0f, 1f)
-    }
-    val bottomBlurAlphaProvider: () -> Float = {
-        val layoutInfo = listState.layoutInfo
-        val lastItem = layoutInfo.visibleItemsInfo.lastOrNull()
-        val total = layoutInfo.totalItemsCount
-        when {
-            lastItem == null || total == 0 -> 0f
-            lastItem.index < total - 1 -> 1f
-            else -> {
-                val contentBottom = lastItem.offset + lastItem.size + layoutInfo.afterContentPadding
-                ((contentBottom - layoutInfo.viewportEndOffset) / blurFadeDistancePx).coerceIn(0f, 1f)
-            }
+    var expandedProjectIds by remember { mutableStateOf(setOfNotNull(state.activeProjectId)) }
+    var showAllProjectIds by remember { mutableStateOf(emptySet<String>()) }
+    var batchSelectedIds by remember { mutableStateOf(emptySet<String>()) }
+    val selectionMode = batchSelectedIds.isNotEmpty()
+    LaunchedEffect(state.conversations) {
+        if (batchSelectedIds.isNotEmpty()) {
+            val aliveIds = state.conversations.mapTo(mutableSetOf()) { it.id }
+            val pruned = batchSelectedIds.intersect(aliveIds)
+            if (pruned != batchSelectedIds) batchSelectedIds = pruned
         }
     }
-
-    var pinnedExpanded by rememberSaveable { mutableStateOf(true) }
-    var projectsExpanded by rememberSaveable { mutableStateOf(true) }
-    var expandedProjectIds by rememberSaveable { mutableStateOf(listOfNotNull(state.activeProjectId)) }
-    var showAllProjectIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(state.activeProjectId) {
         val activeId = state.activeProjectId ?: return@LaunchedEffect
         if (activeId !in expandedProjectIds) {
             expandedProjectIds = expandedProjectIds + activeId
         }
     }
-    var selectionMode by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    // 动画值仅通过 lambda 在布局/绘制阶段读取，避免进出多选期间整个 LazyColumn 逐帧重组。
-    val selectionProgressState = animateFloatAsState(
-        targetValue = if (selectionMode) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
-        label = "PaneSelectionProgress",
-    )
-    val isSelectionTransitionActive by remember {
-        derivedStateOf { selectionMode || selectionProgressState.value > 0.005f }
-    }
-    val selectionProgressProvider: () -> Float = { selectionProgressState.value }
-    val visibleConversationIds = remember(
-        pinnedConversations,
-        historyConversations,
-        conversationsByProjectId,
-        state.projects,
-        isSearching,
-        projectsExpanded,
-        expandedProjectIds,
-        showAllProjectIds,
-    ) {
-        linkedSetOf<String>().apply {
-            pinnedConversations.forEach { add(it.id) }
-            if (!isSearching && projectsExpanded) {
-                state.projects.forEach { project ->
-                    if (project.id in expandedProjectIds) {
-                        val list = conversationsByProjectId[project.id].orEmpty()
-                        val visible = if (project.id in showAllProjectIds) list else list.take(PROJECT_COLLAPSED_PREVIEW_LIMIT)
-                        visible.forEach { add(it.id) }
-                    }
-                }
-            }
-            historyConversations.forEach { add(it.id) }
-        }
-    }
-    LaunchedEffect(isRevealed) {
-        if (!isRevealed && selectionMode) {
-            selectionMode = false
-        }
-    }
-    // 等退场弹簧完全落定后再清空已选集合，避免退场首帧触发 Checkbox 内部取消勾选跳变。
-    LaunchedEffect(isSelectionTransitionActive) {
-        if (!isSelectionTransitionActive && selectedIds.isNotEmpty()) {
-            selectedIds = emptySet()
-        }
-    }
-    LaunchedEffect(visibleConversationIds, selectionMode) {
-        if (!selectionMode) return@LaunchedEffect
-        val kept = selectedIds.intersect(visibleConversationIds)
-        if (kept != selectedIds) selectedIds = kept
-        if (visibleConversationIds.isEmpty()) {
-            selectionMode = false
-        }
-    }
-    val exitSelectionMode: () -> Unit = {
-        selectionMode = false
-    }
-    val allSelected = visibleConversationIds.isNotEmpty() && selectedIds.size == visibleConversationIds.size
-    val toggleSelectAll: () -> Unit = {
-        selectedIds = if (allSelected) emptySet() else visibleConversationIds
-    }
-    val requestBatchMove: () -> Unit = {
-        val targets = state.conversations.filter { it.id in selectedIds }
-        if (targets.isNotEmpty()) {
-            onConversationsMoveToProject(targets, exitSelectionMode)
-        }
-    }
-    val requestBatchDelete: () -> Unit = {
-        val targets = state.conversations.filter { it.id in selectedIds }
-        if (targets.isNotEmpty()) {
-            onConversationsDelete(targets, exitSelectionMode)
-        }
-    }
-    val selectionBackState = rememberNavigationEventState(NavigationEventInfo.None)
-    NavigationBackHandler(
-        state = selectionBackState,
-        isBackEnabled = isRevealed && selectionMode,
-        onBackCompleted = exitSelectionMode,
-    )
-
+    val containerColor = conversationPaneContainerColor()
+    val paneBackdrop = rememberGlassBackdrop(containerColor)
+    val barInsets = remember { PaneBarInsets() }
+    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) keyboard?.hide()
     }
@@ -340,7 +228,8 @@ internal fun ConversationPanePanel(
             .background(containerColor),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 测量顶栏与底栏真实高度（含安全区与 IME）同步给滚动画布；模糊层随滚动距离动态淡入，无需多垫外延空白。
+            // 测量顶栏与底栏真实高度（含安全区与 IME），同步给滚动画布的 contentPadding，
+            // 使列表自然穿梭于顶底浮层之下并分别被各自 backdrop 采样，同时避免 Subcompose 重组开销。
             Layout(
                 modifier = Modifier.fillMaxSize(),
                 content = {
@@ -356,277 +245,124 @@ internal fun ConversationPanePanel(
                                 .fillMaxSize()
                                 .clipToBounds()
                                 .windowInsetsPadding(
-                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Left),
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
                                 )
                                 .then(listScrollModifier),
                             contentPadding = PaddingValues(
-                                top = barInsets.top + 4.dp,
-                                bottom = barInsets.bottom + 4.dp,
+                                top = barInsets.top + 10.dp,
+                                bottom = barInsets.bottom + 10.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(ConversationPanelMetrics.RowGap),
                             flingBehavior = flingBehavior,
                             overscrollEffect = null,
                         ) {
                             if (!isSearching) {
-                                // 多选期间保留快捷入口占位并柔和降权，避免 LazyColumn 首项删插引发滚动锚点跳动。
-                                item(key = "pane_shortcuts") {
-                                    PaneShortcutsSection(
-                                        enabled = !selectionMode,
-                                        selectionProgress = selectionProgressProvider,
+                                item(key = "pane_workbench") {
+                                    PaneWorkbenchSection(
+                                        activeModelLabel = activeModelLabel,
                                         onOpenModelProviders = onOpenModelProviders,
                                         onOpenScheduledTasks = onOpenScheduledTasks,
+                                        onOpenMcpConnectors = onOpenMcpConnectors,
+                                        onOpenKnowledge = onOpenKnowledge,
                                     )
-                                }
-                            }
-
-                            val visibleProactiveInbox = if (!isSearching) {
-                                state.proactiveDispatches.take(3)
-                            } else {
-                                emptyList()
-                            }
-
-                            if (visibleProactiveInbox.isNotEmpty()) {
-                                item(key = "section-proactive-inbox") {
-                                    PaneSectionHeader(
-                                        label = stringResource(R.string.mind_inbox_section_title),
-                                        isFirstSection = true,
-                                        hasShortcutsAbove = true,
-                                        collapsible = false,
-                                        expanded = true,
-                                        dimmedBySelection = selectionProgressProvider,
-                                        onToggleExpand = {},
-                                    )
-                                }
-                                items(
-                                    items = visibleProactiveInbox,
-                                    key = { "proactive-${it.id}" },
-                                ) { dispatch ->
-                                    ProactiveInboxRow(
-                                        item = dispatch,
-                                        enabled = !selectionMode,
-                                        selectionProgress = selectionProgressProvider,
-                                        onClick = {
-                                            state.onOpenProactiveDispatch(dispatch)
-                                            onRequestCloseDrawer()
-                                        },
-                                        onDismiss = {
-                                            state.onDismissProactiveDispatch(dispatch.id)
-                                        },
-                                    )
-                                }
-                            }
-
-                            if (pinnedConversations.isNotEmpty()) {
-                                val showPinnedItems = pinnedExpanded || selectionMode
-                                item(key = "section-pinned") {
-                                    PaneSectionHeader(
-                                        label = stringResource(R.string.conversation_section_pinned),
-                                        isFirstSection = visibleProactiveInbox.isEmpty(),
-                                        hasShortcutsAbove = !isSearching,
-                                        collapsible = !selectionMode,
-                                        expanded = showPinnedItems,
-                                        onToggleExpand = { pinnedExpanded = !pinnedExpanded },
-                                    )
-                                }
-                                if (showPinnedItems) {
-                                    items(
-                                        items = pinnedConversations,
-                                        key = { it.id },
-                                    ) { conversation ->
-                                        val isChecked = conversation.id in selectedIds
-                                        ConversationHistoryRow(
-                                            conversation = conversation,
-                                            isCurrentConversation = conversation.id == state.selectedConversationId,
-                                            showProjectBadge = isSearching || conversation.projectName != null,
-                                            selectionMode = selectionMode,
-                                            keepSelectionSlot = isSelectionTransitionActive,
-                                            selectionProgress = selectionProgressProvider,
-                                            checked = isChecked,
-                                            backdrop = paneBackdrop,
-                                            onClick = {
-                                                if (selectionMode) {
-                                                    selectedIds = if (isChecked) {
-                                                        selectedIds - conversation.id
-                                                    } else {
-                                                        selectedIds + conversation.id
-                                                    }
-                                                } else {
-                                                    onConversationSelected(conversation.id)
-                                                }
-                                            },
-                                            onTogglePin = { onConversationTogglePin(conversation) },
-                                            onRename = { onConversationRename(conversation) },
-                                            onMoveToProject = { onConversationMoveToProject(conversation) },
-                                            onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
-                                            onExport = { onConversationExport(conversation) },
-                                            onCopyId = { onConversationCopyId(conversation) },
-                                            onEnterSelectionMode = {
-                                                selectionMode = true
-                                                selectedIds = setOf(conversation.id)
-                                            },
-                                            onDelete = { onConversationDelete(conversation) },
-                                        )
-                                    }
                                 }
                             }
 
                             if (!isSearching) {
                                 item(key = "section-projects") {
-                                    PaneSectionHeader(
-                                        label = stringResource(R.string.project_section_title),
-                                        isFirstSection = pinnedConversations.isEmpty() && visibleProactiveInbox.isEmpty(),
-                                        hasShortcutsAbove = true,
-                                        collapsible = !selectionMode,
-                                        expanded = projectsExpanded,
-                                        dimmedBySelection = selectionProgressProvider,
-                                        onToggleExpand = { projectsExpanded = !projectsExpanded },
-                                        trailingAction = if (state.projects.isNotEmpty()) {
-                                            {
-                                                val createLabel = stringResource(R.string.project_create)
-                                                Box(
-                                                    modifier = Modifier.size(20.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .requiredSize(32.dp)
-                                                            .clip(CircleShape)
-                                                            .clickable(
-                                                                enabled = !selectionMode,
-                                                                role = Role.Button,
-                                                                onClickLabel = createLabel,
-                                                                onClick = onCreateProject,
-                                                            ),
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Icon(
-                                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
-                                                            contentDescription = createLabel,
-                                                            modifier = Modifier.size(18.dp),
-                                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        } else null,
-                                    )
+                                    ProjectSectionHeader(onCreateProject = onCreateProject)
                                 }
-                                if (projectsExpanded) {
-                                    if (state.projects.isEmpty()) {
-                                        item(key = "project_create_row") {
-                                            PaneCreateProjectRow(
-                                                enabled = !selectionMode,
-                                                selectionProgress = selectionProgressProvider,
-                                                onClick = onCreateProject,
+                                if (state.projects.isEmpty()) {
+                                    item(key = "project_create_row") {
+                                        PaneCreateProjectRow(onClick = onCreateProject)
+                                    }
+                                } else {
+                                    state.projects.forEach { project ->
+                                        val isProjectExpanded = project.id in expandedProjectIds
+                                        val isDraftActive = state.selectedConversationId == null &&
+                                            state.activeProjectId == project.id
+                                        val allProjectChats = conversationsByProjectId[project.id].orEmpty()
+                                        item(key = "project-${project.id}") {
+                                            PaneProjectRow(
+                                                project = project,
+                                                expanded = isProjectExpanded,
+                                                isDraftActive = isDraftActive,
+                                                backdrop = paneBackdrop,
+                                                onToggleExpand = {
+                                                    expandedProjectIds = if (isProjectExpanded) {
+                                                        expandedProjectIds - project.id
+                                                    } else {
+                                                        expandedProjectIds + project.id
+                                                    }
+                                                },
+                                                onNewConversation = {
+                                                    if (project.id !in expandedProjectIds) {
+                                                        expandedProjectIds = expandedProjectIds + project.id
+                                                    }
+                                                    onProjectNewConversation(project.id)
+                                                },
+                                                onEdit = { onProjectEdit(project.id) },
+                                                onOpenFiles = { onOpenProjectFiles(project.id) },
+                                                onOpenTerminal = { onOpenProjectTerminal(project.id) },
+                                                onDelete = { onProjectDelete(project.id) },
                                             )
                                         }
-                                    } else {
-                                        state.projects.forEach { project ->
-                                            val isProjectExpanded = project.id in expandedProjectIds
-                                            val isDraftActive = state.selectedConversationId == null &&
-                                                state.activeProjectId == project.id
-                                            val isActiveProject = state.activeProjectId == project.id
-                                            val allProjectChats = conversationsByProjectId[project.id].orEmpty()
-                                            item(key = "project-${project.id}") {
-                                                PaneProjectRow(
-                                                    project = project,
-                                                    expanded = isProjectExpanded,
-                                                    isDraftActive = !selectionMode && isDraftActive,
-                                                    isActiveProject = !selectionMode && isActiveProject,
-                                                    enabled = !selectionMode,
-                                                    selectionProgress = selectionProgressProvider,
-                                                    backdrop = paneBackdrop,
-                                                    onToggleExpand = {
-                                                        expandedProjectIds = if (isProjectExpanded) {
-                                                            expandedProjectIds - project.id
-                                                        } else {
-                                                            expandedProjectIds + project.id
-                                                        }
-                                                    },
-                                                    onNewConversation = {
-                                                        if (project.id !in expandedProjectIds) {
-                                                            expandedProjectIds = expandedProjectIds + project.id
-                                                        }
-                                                        onProjectNewConversation(project.id)
-                                                    },
-                                                    onEdit = { onProjectEdit(project.id) },
-                                                    onOpenFiles = onOpenWorkspaceFiles,
-                                                    onOpenTerminal = onOpenTerminal,
-                                                    onDelete = { onProjectDelete(project.id) },
-                                                )
-                                            }
-                                            if (isProjectExpanded) {
-                                                if (allProjectChats.isEmpty()) {
-                                                    item(key = "project-empty-${project.id}") {
-                                                        PaneProjectEmptyRow(
-                                                            enabled = !selectionMode,
-                                                            selectionProgress = selectionProgressProvider,
-                                                            onClick = { onProjectNewConversation(project.id) },
-                                                        )
-                                                    }
+                                        if (isProjectExpanded) {
+                                            if (allProjectChats.isEmpty()) {
+                                                item(key = "project-empty-${project.id}") {
+                                                    PaneProjectEmptyRow(
+                                                        onClick = { onProjectNewConversation(project.id) },
+                                                    )
+                                                }
+                                            } else {
+                                                val showingAll = project.id in showAllProjectIds
+                                                val visibleChats = if (showingAll) {
+                                                    allProjectChats
                                                 } else {
-                                                    val showingAll = project.id in showAllProjectIds
-                                                    val visibleChats = if (showingAll) {
-                                                        allProjectChats
-                                                    } else {
-                                                        allProjectChats.take(PROJECT_COLLAPSED_PREVIEW_LIMIT)
-                                                    }
-                                                    items(
-                                                        items = visibleChats,
-                                                        key = { "project-${project.id}-${it.id}" },
-                                                    ) { conversation ->
-                                                        val isChecked = conversation.id in selectedIds
-                                                        ConversationHistoryRow(
-                                                            conversation = conversation,
-                                                            isCurrentConversation = conversation.id == state.selectedConversationId,
-                                                            showProjectBadge = false,
-                                                            leadingIndent = ProjectChildIndent,
-                                                            selectionMode = selectionMode,
-                                                            keepSelectionSlot = isSelectionTransitionActive,
-                                                            selectionProgress = selectionProgressProvider,
-                                                            checked = isChecked,
-                                                            backdrop = paneBackdrop,
+                                                    allProjectChats.take(PROJECT_COLLAPSED_PREVIEW_LIMIT)
+                                                }
+                                                items(
+                                                    items = visibleChats,
+                                                    key = { "project-${project.id}-${it.id}" },
+                                                ) { conversation ->
+                                                    ConversationHistoryRow(
+                                                        conversation = conversation,
+                                                        selected = conversation.id == state.selectedConversationId,
+                                                        backdrop = paneBackdrop,
+                                                        leadingIndent = ProjectChildIndent,
+                                                        onClick = { onConversationSelected(conversation.id) },
+                                                        onTogglePin = { onConversationTogglePin(conversation) },
+                                                        onRename = { onConversationRename(conversation) },
+                                                        onExport = { onConversationExport(conversation) },
+                                                        onDelete = { onConversationDelete(conversation) },
+                                                        selectionMode = selectionMode,
+selectedForBatch = conversation.id in batchSelectedIds,
+onToggleSelect = {
+    batchSelectedIds = if (conversation.id in batchSelectedIds) {
+        batchSelectedIds - conversation.id
+    } else {
+        batchSelectedIds + conversation.id
+    }
+},
+onStartSelect = { batchSelectedIds = setOf(conversation.id) },
+                                                        onMoveToProject = { onConversationMoveToProject(conversation) },
+                                                        onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
+                                                    )
+                                                }
+                                                val hiddenCount = allProjectChats.size - PROJECT_COLLAPSED_PREVIEW_LIMIT
+                                                if (hiddenCount > 0) {
+                                                    item(key = "project-more-${project.id}") {
+                                                        PaneProjectMoreRow(
+                                                            showingAll = showingAll,
+                                                            hiddenCount = hiddenCount,
                                                             onClick = {
-                                                                if (selectionMode) {
-                                                                    selectedIds = if (isChecked) {
-                                                                        selectedIds - conversation.id
-                                                                    } else {
-                                                                        selectedIds + conversation.id
-                                                                    }
+                                                                showAllProjectIds = if (showingAll) {
+                                                                    showAllProjectIds - project.id
                                                                 } else {
-                                                                    onConversationSelected(conversation.id)
+                                                                    showAllProjectIds + project.id
                                                                 }
                                                             },
-                                                            onTogglePin = { onConversationTogglePin(conversation) },
-                                                            onRename = { onConversationRename(conversation) },
-                                                            onMoveToProject = { onConversationMoveToProject(conversation) },
-                                                            onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
-                                                            onExport = { onConversationExport(conversation) },
-                                                            onCopyId = { onConversationCopyId(conversation) },
-                                                            onEnterSelectionMode = {
-                                                                selectionMode = true
-                                                                selectedIds = setOf(conversation.id)
-                                                            },
-                                                            onDelete = { onConversationDelete(conversation) },
                                                         )
-                                                    }
-                                                    val hiddenCount = allProjectChats.size - PROJECT_COLLAPSED_PREVIEW_LIMIT
-                                                    if (hiddenCount > 0) {
-                                                        item(key = "project-more-${project.id}") {
-                                                            PaneProjectMoreRow(
-                                                                showingAll = showingAll,
-                                                                hiddenCount = hiddenCount,
-                                                                enabled = !selectionMode,
-                                                                selectionProgress = selectionProgressProvider,
-                                                                onClick = {
-                                                                    showAllProjectIds = if (showingAll) {
-                                                                        showAllProjectIds - project.id
-                                                                    } else {
-                                                                        showAllProjectIds + project.id
-                                                                    }
-                                                                },
-                                                            )
-                                                        }
                                                     }
                                                 }
                                             }
@@ -635,56 +371,45 @@ internal fun ConversationPanePanel(
                                 }
                             }
 
-                            if (historyConversations.isNotEmpty()) {
-                                item(key = "section-history") {
-                                    PaneSectionHeader(
-                                        label = stringResource(R.string.conversation_section_history),
-                                        isFirstSection = isSearching && pinnedConversations.isEmpty(),
-                                        hasShortcutsAbove = !isSearching,
-                                        collapsible = false,
-                                        expanded = true,
-                                        onToggleExpand = {},
-                                    )
+                            if (drawerConversations.isNotEmpty()) {
+                                groups.forEachIndexed { groupIndex, group ->
+                                    item(key = "section-${group.section}") {
+                                        ConversationSectionHeader(
+                                            group = group,
+                                            isFirstSection = groupIndex == 0,
+                                            hasWorkbenchAbove = !isSearching,
+                                        )
+                                    }
+                                    items(
+                                        items = group.items,
+                                        key = { it.id },
+                                    ) { conversation ->
+                                        ConversationHistoryRow(
+                                            conversation = conversation,
+                                            selected = conversation.id == state.selectedConversationId,
+                                            backdrop = paneBackdrop,
+                                            showProjectBadge = isSearching,
+                                            onClick = { onConversationSelected(conversation.id) },
+                                            onTogglePin = { onConversationTogglePin(conversation) },
+                                            onRename = { onConversationRename(conversation) },
+                                            onExport = { onConversationExport(conversation) },
+                                            onDelete = { onConversationDelete(conversation) },
+                                            selectionMode = selectionMode,
+selectedForBatch = conversation.id in batchSelectedIds,
+onToggleSelect = {
+    batchSelectedIds = if (conversation.id in batchSelectedIds) {
+        batchSelectedIds - conversation.id
+    } else {
+        batchSelectedIds + conversation.id
+    }
+},
+onStartSelect = { batchSelectedIds = setOf(conversation.id) },
+                                            onMoveToProject = { onConversationMoveToProject(conversation) },
+                                            onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
+                                        )
+                                    }
                                 }
-                                items(
-                                    items = historyConversations,
-                                    key = { it.id },
-                                ) { conversation ->
-                                    val isChecked = conversation.id in selectedIds
-                                    ConversationHistoryRow(
-                                        conversation = conversation,
-                                        isCurrentConversation = conversation.id == state.selectedConversationId,
-                                        showProjectBadge = isSearching,
-                                        selectionMode = selectionMode,
-                                        keepSelectionSlot = isSelectionTransitionActive,
-                                        selectionProgress = selectionProgressProvider,
-                                        checked = isChecked,
-                                        backdrop = paneBackdrop,
-                                        onClick = {
-                                            if (selectionMode) {
-                                                selectedIds = if (isChecked) {
-                                                    selectedIds - conversation.id
-                                                } else {
-                                                    selectedIds + conversation.id
-                                                }
-                                            } else {
-                                                onConversationSelected(conversation.id)
-                                            }
-                                        },
-                                        onTogglePin = { onConversationTogglePin(conversation) },
-                                        onRename = { onConversationRename(conversation) },
-                                        onMoveToProject = { onConversationMoveToProject(conversation) },
-                                        onRemoveFromProject = { onConversationRemoveFromProject(conversation) },
-                                        onExport = { onConversationExport(conversation) },
-                                        onCopyId = { onConversationCopyId(conversation) },
-                                        onEnterSelectionMode = {
-                                            selectionMode = true
-                                            selectedIds = setOf(conversation.id)
-                                        },
-                                        onDelete = { onConversationDelete(conversation) },
-                                    )
-                                }
-                            } else if (pinnedConversations.isEmpty() && (isSearching || state.projects.isEmpty())) {
+                            } else if (isSearching || state.projects.isEmpty()) {
                                 item(key = "pane_empty_conversations") {
                                     EmptyConversations(isSearching = isSearching)
                                 }
@@ -695,32 +420,31 @@ internal fun ConversationPanePanel(
                         containerColor = containerColor,
                         backdrop = paneBackdrop,
                         onNewConversation = onNewConversation,
-                        backdropAlpha = topBlurAlphaProvider,
-                        selectionMode = selectionMode,
-                        keepBothBarsMounted = isSelectionTransitionActive,
-                        selectionProgress = selectionProgressProvider,
-                        selectedCount = selectedIds.size,
-                        allSelected = allSelected,
-                        onCancelSelection = exitSelectionMode,
-                        onToggleSelectAll = toggleSelectAll,
+                        onInviteRole = onInviteRole,
                     )
-                    ConversationPaneBottomDock(
-                        query = state.searchQuery,
-                        isRevealed = isRevealed,
-                        hasPermissionAttention = hasPermissionAttention,
-                        containerColor = containerColor,
-                        backdrop = paneBackdrop,
-                        onSearchChange = onSearchChange,
-                        onOpenPermissions = onOpenPermissions,
-                        onOpenSettings = onOpenSettings,
-                        backdropAlpha = bottomBlurAlphaProvider,
-                        selectionMode = selectionMode,
-                        keepBothBarsMounted = isSelectionTransitionActive,
-                        selectionProgress = selectionProgressProvider,
-                        selectedCount = selectedIds.size,
-                        onBatchMove = requestBatchMove,
-                        onBatchDelete = requestBatchDelete,
-                    )
+                    if (selectionMode) {
+                        PaneSelectionBar(
+                            count = batchSelectedIds.size,
+                            onCancel = { batchSelectedIds = emptySet() },
+                            onDelete = {
+                                val items = state.conversations.filter { it.id in batchSelectedIds }
+                                if (items.isNotEmpty()) {
+                                    onConversationsDelete(items) { batchSelectedIds = emptySet() }
+                                }
+                            },
+                        )
+                    } else {
+                        ConversationPaneBottomDock(
+                            query = state.searchQuery,
+                            isRevealed = isRevealed,
+                            hasPermissionAttention = hasPermissionAttention,
+                            containerColor = containerColor,
+                            backdrop = paneBackdrop,
+                            onSearchChange = onSearchChange,
+                            onOpenPermissions = onOpenPermissions,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    }
                 },
             ) { measurables, constraints ->
                 val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
@@ -738,8 +462,8 @@ internal fun ConversationPanePanel(
                 }
             }
 
+            // 侧栏物理右侧细微收边，保证浅/深/纯黑模式下与右侧聊天舞台始终保持利落边界。
             if (showEdgeBorder) {
-                // 侧栏物理右侧细微收边，保证浅/深/纯黑模式下与右侧聊天舞台始终保持利落边界。
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -752,352 +476,231 @@ internal fun ConversationPanePanel(
     }
 }
 
-private data class PaneShortcutEntry(
-    val icon: VariableSymbol,
+private data class WorkbenchEntry(
+    val icon: ImageVector,
     val title: String,
+    val trailingValue: String? = null,
     val onClick: () -> Unit,
 )
 
 @Composable
-private fun PaneShortcutsSection(
-    enabled: Boolean,
-    selectionProgress: () -> Float,
+private fun PaneWorkbenchSection(
+    activeModelLabel: String?,
     onOpenModelProviders: () -> Unit,
-    onOpenScheduledTasks: () -> Unit,
+    onOpenScheduledTasks: () -> Unit = {},
+    onOpenMcpConnectors: () -> Unit,
+    onOpenKnowledge: () -> Unit,
 ) {
-    val colors = MiuixTheme.colorScheme
+    val modelSummary = activeModelLabel?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.conversation_model_unconfigured)
     val entries = listOf(
-        PaneShortcutEntry(
-            icon = MiuixIcons.Symbol.Processor,
+        WorkbenchEntry(
+            icon = MiuixIcons.Glass.Processor,
             title = stringResource(R.string.conversation_dock_models),
+            trailingValue = modelSummary,
             onClick = onOpenModelProviders,
         ),
-        PaneShortcutEntry(
-            icon = MiuixIcons.Symbol.Clock,
+        WorkbenchEntry(
+            icon = ConversationPaneIcons.Schedule,
             title = stringResource(R.string.route_scheduled_tasks),
             onClick = onOpenScheduledTasks,
+        ),
+        WorkbenchEntry(
+            icon = ConversationPaneIcons.Connectors,
+            title = stringResource(R.string.conversation_dock_connectors),
+            onClick = onOpenMcpConnectors,
+        ),
+        WorkbenchEntry(
+            icon = ConversationPaneIcons.Knowledge,
+            title = stringResource(R.string.route_knowledge),
+            onClick = onOpenKnowledge,
         ),
     )
 
     val cardColor = conversationPaneCardColor()
-    val dividerColor = colors.dividerLine.copy(alpha = 0.45f)
-    val dividerStartPadding = ConversationPanelMetrics.RowHorizontalPadding +
-        ConversationPanelMetrics.ShortcutIconSize +
-        ConversationPanelMetrics.ShortcutIconGap
+    val dividerIndent = ConversationPanelMetrics.WorkbenchRowHorizontalPadding +
+        ConversationPanelMetrics.WorkbenchIconSize +
+        ConversationPanelMetrics.WorkbenchIconGap
 
-    // 顶部固定功能入口收拢为一张 Miuix 圆角分组卡片，与下方动态对话树清晰分层。
-    Column(
+    val colors = MiuixTheme.colorScheme
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .graphicsLayer {
-                alpha = 1f - 0.58f * selectionProgress()
-            }
-            .squircleSurface(
-                color = cardColor,
-                cornerRadius = ConversationPanelMetrics.ShortcutCardCornerRadius,
-            ),
+            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding),
+        colors = CardDefaults.defaultColors(color = cardColor),
     ) {
         entries.forEachIndexed { index, entry ->
-            val interactionSource = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(ConversationPanelMetrics.ShortcutRowHeight)
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClick = entry.onClick,
-                    )
-                    .padding(horizontal = ConversationPanelMetrics.RowHorizontalPadding),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(entry.icon),
-                    contentDescription = null,
-                    modifier = Modifier.size(ConversationPanelMetrics.ShortcutIconSize),
-                    tint = colors.onSurface.copy(alpha = 0.88f),
-                )
-                Spacer(Modifier.width(ConversationPanelMetrics.ShortcutIconGap))
-                Text(
-                    text = entry.title,
-                    style = MiuixTheme.textStyles.body1.copy(fontSize = 15.5.sp),
-                    fontWeight = FontWeight.Normal,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = colors.onSurfaceVariantActions,
-                )
-            }
+            WorkbenchRow(entry = entry)
             if (index < entries.lastIndex) {
                 HorizontalDivider(
                     modifier = Modifier.padding(
-                        start = dividerStartPadding,
-                        end = ConversationPanelMetrics.RowHorizontalPadding,
+                        start = dividerIndent,
+                        end = ConversationPanelMetrics.WorkbenchRowHorizontalPadding,
                     ),
                     thickness = 0.5.dp,
-                    color = dividerColor,
+                    color = colors.dividerLine.copy(alpha = 0.45f),
                 )
             }
         }
     }
 }
 
-private const val PROJECT_COLLAPSED_PREVIEW_LIMIT = 5
-// 子对话左缩进对齐上方项目文件夹名的文字首边缘（Folder 22dp + 间距 13dp）。
-private val ProjectChildIndent = ConversationPanelMetrics.ShortcutIconSize + ConversationPanelMetrics.ShortcutIconGap
-
 @Composable
-private fun ProactiveInboxRow(
-    item: ProactiveDispatchUi,
-    enabled: Boolean,
-    selectionProgress: () -> Float,
-    onClick: () -> Unit,
-    onDismiss: () -> Unit,
-) {
+private fun WorkbenchRow(entry: WorkbenchEntry) {
     val colors = MiuixTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (isPressed && enabled) {
-            if (isDark) 0.06f else 0.045f
-        } else {
-            0f
-        },
-        animationSpec = tween(durationMillis = if (isPressed) 60 else 90),
-        label = "ProactiveInboxRowPress",
-    )
-    val rowBg = resolvePaneRowBackground(
-        activeColor = Color.Transparent,
-        highlightAlpha = 0f,
-        pressColor = if (isDark) Color.White else Color.Black,
-        pressAlpha = pressAlpha,
-    )
-    val dismissLabel = stringResource(R.string.mind_inbox_dismiss_desc)
-
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .graphicsLayer { alpha = 1f - 0.52f * selectionProgress() },
+            .defaultMinSize(minHeight = ConversationPanelMetrics.WorkbenchRowMinHeight)
+            .clickable(role = Role.Button, onClick = entry.onClick)
+            .padding(
+                horizontal = ConversationPanelMetrics.WorkbenchRowHorizontalPadding,
+                vertical = 11.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = ConversationPanelMetrics.RowMinHeight)
-                .squircleSurface(
-                    color = rowBg,
-                    cornerRadius = ConversationPanelMetrics.RowCornerRadius,
-                )
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick,
-                )
-                .padding(
-                    start = ConversationPanelMetrics.RowHorizontalPadding,
-                    end = 6.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
+        Icon(
+            imageVector = entry.icon,
+            contentDescription = null,
+            modifier = Modifier.size(ConversationPanelMetrics.WorkbenchIconSize),
+            tint = colors.onSurface.copy(alpha = 0.85f),
+        )
+        Spacer(Modifier.width(ConversationPanelMetrics.WorkbenchIconGap))
+        Text(
+            text = entry.title,
+            style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+            color = colors.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!entry.trailingValue.isNullOrEmpty()) {
+            Text(
+                text = entry.trailingValue,
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.onSurfaceVariantSummary,
                 modifier = Modifier
-                    .size(ConversationPanelMetrics.ActiveDotSize)
-                    .clip(CircleShape)
-                    .background(colors.primary),
+                    .widthIn(max = 136.dp)
+                    .padding(start = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = ConversationPanelMetrics.RowVerticalPadding),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.preview.isNotBlank()) {
-                    Text(
-                        text = item.preview,
-                        style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
-                        color = colors.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClickLabel = dismissLabel,
-                        onClick = onDismiss,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
-                    contentDescription = dismissLabel,
-                    modifier = Modifier.size(14.dp),
-                    tint = colors.onSurfaceVariantActions,
-                )
-            }
         }
+        Icon(
+            imageVector = MiuixIcons.Glass.ChevronForward,
+            contentDescription = null,
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .size(15.dp),
+            tint = colors.onSurfaceVariantActions,
+        )
     }
 }
 
 @Composable
-private fun PaneSectionHeader(
-    label: String,
+private fun ConversationSectionHeader(
+    group: ConversationDrawerGroup,
     isFirstSection: Boolean,
-    hasShortcutsAbove: Boolean,
-    collapsible: Boolean = false,
-    expanded: Boolean = true,
-    dimmedBySelection: (() -> Float)? = null,
-    onToggleExpand: () -> Unit = {},
-    trailingAction: (@Composable () -> Unit)? = null,
+    hasWorkbenchAbove: Boolean,
 ) {
+    val label = group.localizedLabel()
     val topPadding = when {
-        isFirstSection && hasShortcutsAbove -> ConversationPanelMetrics.FirstSectionTopPadding
-        isFirstSection -> 4.dp
+        isFirstSection && hasWorkbenchAbove -> ConversationPanelMetrics.FirstSectionTopPadding
+        isFirstSection -> 8.dp
         else -> ConversationPanelMetrics.SectionTopPadding
     }
     val horizontalInset = ConversationPanelMetrics.PaneHorizontalPadding +
         ConversationPanelMetrics.RowHorizontalPadding
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 0f else -90f,
-        animationSpec = spring(dampingRatio = 0.9f, stiffness = 460f),
-        label = "SectionChevronRotation",
-    )
-    val headerColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
 
-    Row(
+    Text(
+        text = label,
+        style = MiuixTheme.textStyles.footnote1,
+        fontWeight = FontWeight.Medium,
+        color = MiuixTheme.colorScheme.onBackgroundVariant,
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (dimmedBySelection != null) {
-                    Modifier.graphicsLayer { alpha = 1f - 0.52f * dimmedBySelection() }
-                } else {
-                    Modifier
-                },
-            )
             .padding(
                 start = horizontalInset,
                 top = topPadding,
                 end = horizontalInset,
                 bottom = ConversationPanelMetrics.SectionBottomPadding,
             )
-            .height(20.dp)
+            .semantics { heading() },
+    )
+}
+
+private const val PROJECT_COLLAPSED_PREVIEW_LIMIT = 5
+private val ProjectChildIndent =
+    ConversationPanelMetrics.WorkbenchIconSize + ConversationPanelMetrics.WorkbenchIconGap
+
+@Composable
+private fun ProjectSectionHeader(onCreateProject: () -> Unit) {
+    val horizontalInset = ConversationPanelMetrics.PaneHorizontalPadding +
+        ConversationPanelMetrics.RowHorizontalPadding
+    val createLabel = stringResource(R.string.project_create)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = horizontalInset,
+                top = ConversationPanelMetrics.SectionTopPadding,
+                end = horizontalInset,
+                bottom = ConversationPanelMetrics.SectionBottomPadding,
+            )
             .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        Text(
+            text = stringResource(R.string.project_section_title),
+            style = MiuixTheme.textStyles.footnote1,
+            fontWeight = FontWeight.Medium,
+            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
             modifier = Modifier
-                .then(
-                    if (collapsible) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClick = onToggleExpand,
-                        )
-                    } else {
-                        Modifier
-                    },
-                ),
-            verticalAlignment = Alignment.CenterVertically,
+                .size(28.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = createLabel, onClick = onCreateProject),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = label,
-                style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp),
-                fontWeight = FontWeight.Medium,
-                color = headerColor,
+            Icon(
+                imageVector = Icons.Rounded.CreateNewFolder,
+                contentDescription = createLabel,
+                modifier = Modifier.size(20.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            if (collapsible) {
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .size(13.dp)
-                        .graphicsLayer { rotationZ = chevronRotation },
-                    tint = headerColor.copy(alpha = headerColor.alpha * 0.85f),
-                )
-            }
-        }
-        if (trailingAction != null) {
-            Spacer(Modifier.weight(1f))
-            trailingAction()
         }
     }
 }
 
 @Composable
-private fun PaneCreateProjectRow(
-    enabled: Boolean,
-    selectionProgress: () -> Float,
-    onClick: () -> Unit,
-) {
+private fun PaneCreateProjectRow(onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .graphicsLayer { alpha = 1f - 0.52f * selectionProgress() },
+            .heightIn(min = ConversationPanelMetrics.RowMinHeight)
+            .squircleSurface(color = Color.Transparent, cornerRadius = ConversationPanelMetrics.RowCornerRadius)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = ConversationPanelMetrics.RowHorizontalPadding),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = ConversationPanelMetrics.RowMinHeight)
-                .squircleSurface(color = Color.Transparent, cornerRadius = ConversationPanelMetrics.RowCornerRadius)
-                .glassPress(interactionSource, enabled = enabled)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick,
-                )
-                .padding(horizontal = ConversationPanelMetrics.RowHorizontalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
-                contentDescription = null,
-                modifier = Modifier.size(ConversationPanelMetrics.ShortcutIconSize),
-                tint = colors.onSurface.copy(alpha = 0.82f),
-            )
-            Spacer(Modifier.width(ConversationPanelMetrics.ShortcutIconGap))
-            Text(
-                text = stringResource(R.string.project_create),
-                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.5.sp),
-                fontWeight = FontWeight.Normal,
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.CreateNewFolder,
+            contentDescription = null,
+            modifier = Modifier.size(ConversationPanelMetrics.WorkbenchIconSize),
+            tint = colors.onSurface.copy(alpha = 0.82f),
+        )
+        Spacer(Modifier.width(ConversationPanelMetrics.WorkbenchIconGap))
+        Text(
+            text = stringResource(R.string.project_create),
+            style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+            color = colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1107,9 +710,6 @@ private fun PaneProjectRow(
     project: ProjectSummaryUi,
     expanded: Boolean,
     isDraftActive: Boolean,
-    isActiveProject: Boolean,
-    enabled: Boolean,
-    selectionProgress: () -> Float,
     backdrop: Backdrop?,
     onToggleExpand: () -> Unit,
     onNewConversation: () -> Unit,
@@ -1121,44 +721,15 @@ private fun PaneProjectRow(
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
     val hapticFeedback = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
     val moreAnchor = rememberGlassPopupAnchor()
     var showMenu by remember { mutableStateOf(false) }
     var rowBounds by remember { mutableStateOf(Rect.Zero) }
-    val showMoreButton = expanded || isActiveProject
-    val selectedRowColor = if (isDark) Color.White.copy(alpha = 0.09f) else conversationPaneCardColor()
-    val highlightAlpha by animateFloatAsState(
-        targetValue = if (isDraftActive) 1f else 0f,
-        animationSpec = tween(140),
-        label = "PaneProjectRowHighlight",
-    )
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (isPressed && enabled) {
-            if (isDark) 0.06f else 0.045f
-        } else {
-            0f
-        },
-        animationSpec = tween(durationMillis = if (isPressed) 60 else 90),
-        label = "PaneProjectRowPress",
-    )
-    val bg = resolvePaneRowBackground(
-        activeColor = selectedRowColor,
-        highlightAlpha = highlightAlpha,
-        pressColor = if (isDark) Color.White else Color.Black,
-        pressAlpha = if (isPressed || !isDraftActive) pressAlpha else 0f,
-    )
-    // 展开态下将文件夹标题 softly 降权，让下方缩进展开的子对话成为清晰焦点。
-    val labelColor = when {
-        isDraftActive -> colors.onSurface
-        expanded -> colors.onSurfaceVariantSummary
-        else -> colors.onSurface
+    val rowBackground = when {
+        isDraftActive -> colors.tertiaryContainer.copy(alpha = if (isDark) 0.72f else 0.90f)
+        else -> Color.Transparent
     }
-    val folderTint = when {
-        isDraftActive -> colors.primary
-        expanded -> colors.onSurfaceVariantSummary.let { it.copy(alpha = it.alpha * 0.85f) }
-        else -> colors.onSurface.copy(alpha = 0.82f)
-    }
+    val labelColor = if (expanded && !isDraftActive) colors.onSurfaceVariantSummary else colors.onSurface
+    val folderTint = if (isDraftActive) colors.primary else colors.onSurface.copy(alpha = 0.82f)
     val actionTint = colors.onSurfaceVariantActions
     val moreLabel = stringResource(R.string.action_more)
     val newChatLabel = stringResource(R.string.project_new_chat_desc, project.name)
@@ -1166,85 +737,73 @@ private fun PaneProjectRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .graphicsLayer { alpha = 1f - 0.52f * selectionProgress() },
+            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ConversationPanelMetrics.RowMinHeight)
                 .onGloballyPositioned { rowBounds = it.boundsInWindow() }
-                .squircleSurface(color = bg, cornerRadius = ConversationPanelMetrics.RowCornerRadius)
+                .squircleSurface(color = rowBackground, cornerRadius = ConversationPanelMetrics.RowCornerRadius)
                 .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    enabled = enabled,
                     onClick = onToggleExpand,
                     onLongClick = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                         showMenu = true
                     },
                 )
-                .padding(start = ConversationPanelMetrics.RowHorizontalPadding, end = 6.dp),
+                .padding(
+                    start = ConversationPanelMetrics.RowHorizontalPadding,
+                    end = 6.dp,
+                    top = ConversationPanelMetrics.RowVerticalPadding,
+                    bottom = ConversationPanelMetrics.RowVerticalPadding,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                imageVector = Icons.Rounded.Folder,
                 contentDescription = null,
-                modifier = Modifier.size(ConversationPanelMetrics.ShortcutIconSize),
+                modifier = Modifier.size(ConversationPanelMetrics.WorkbenchIconSize),
                 tint = folderTint,
             )
-            Spacer(Modifier.width(ConversationPanelMetrics.ShortcutIconGap))
+            Spacer(Modifier.width(ConversationPanelMetrics.WorkbenchIconGap))
             Text(
                 text = project.name,
-                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.5.sp),
-                fontWeight = if (isDraftActive) FontWeight.Medium else FontWeight.Normal,
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+                fontWeight = if (isDraftActive) FontWeight.SemiBold else FontWeight.Normal,
                 color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (showMoreButton) {
-                Box(
+            Box(
+                modifier = Modifier
+                    .glassPopupAnchor(anchor = moreAnchor, cornerRadius = 14.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = moreLabel) { showMenu = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.More,
+                    contentDescription = moreLabel,
                     modifier = Modifier
-                        .glassPopupAnchor(anchor = moreAnchor, cornerRadius = 14.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            enabled = enabled,
-                            role = Role.Button,
-                            onClickLabel = moreLabel,
-                            onClick = { showMenu = true },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
-                        contentDescription = moreLabel,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .glassPopupAnchorContent(moreAnchor),
-                        tint = actionTint,
-                    )
-                }
+                        .size(20.dp)
+                        .glassPopupAnchorContent(moreAnchor),
+                    tint = actionTint,
+                )
             }
-            Spacer(Modifier.width(2.dp))
             Box(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .clickable(
-                        enabled = enabled,
-                        role = Role.Button,
-                        onClickLabel = newChatLabel,
-                        onClick = onNewConversation,
-                    ),
+                    .clickable(role = Role.Button, onClickLabel = newChatLabel, onClick = onNewConversation),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                    imageVector = Icons.Rounded.Add,
                     contentDescription = newChatLabel,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                     tint = actionTint,
                 )
             }
@@ -1254,7 +813,7 @@ private fun PaneProjectRow(
         val menuContent: @Composable ColumnScope.() -> Unit = {
             GlassPopupItem(
                 text = stringResource(R.string.project_edit),
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Edit),
+                icon = MiuixIcons.Glass.Edit,
                 onClick = {
                     showMenu = false
                     onEdit()
@@ -1263,7 +822,7 @@ private fun PaneProjectRow(
             if (!project.workingDirLabel.isNullOrBlank()) {
                 GlassPopupItem(
                     text = stringResource(R.string.project_hub_open_files),
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Folder),
+                    icon = Icons.Rounded.Folder,
                     onClick = {
                         showMenu = false
                         onOpenFiles()
@@ -1271,7 +830,7 @@ private fun PaneProjectRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.project_hub_open_terminal),
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Computer),
+                    icon = Icons.Rounded.Computer,
                     onClick = {
                         showMenu = false
                         onOpenTerminal()
@@ -1287,7 +846,7 @@ private fun PaneProjectRow(
             )
             GlassPopupItem(
                 text = stringResource(R.string.project_delete),
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
+                icon = MiuixIcons.Glass.Delete,
                 contentColor = colors.error,
                 onClick = {
                     showMenu = false
@@ -1296,7 +855,7 @@ private fun PaneProjectRow(
             )
         }
         TopLayer {
-            if (showMoreButton && enabled) {
+            if (expanded) {
                 GlassTransformPopup(
                     show = showMenu,
                     onDismissRequest = { showMenu = false },
@@ -1304,17 +863,17 @@ private fun PaneProjectRow(
                     backdrop = overlayBackdrop,
                     anchorContent = {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                            imageVector = MiuixIcons.Glass.More,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                             tint = actionTint,
                         )
                     },
                     content = menuContent,
                 )
             } else {
-                GlassDropdownPopup(
-                    show = showMenu && enabled,
+                GlassPopup(
+                    show = showMenu,
                     onDismissRequest = { showMenu = false },
                     anchorBounds = rowBounds,
                     backdrop = overlayBackdrop,
@@ -1326,19 +885,15 @@ private fun PaneProjectRow(
 }
 
 @Composable
-private fun PaneProjectEmptyRow(
-    enabled: Boolean,
-    selectionProgress: () -> Float,
-    onClick: () -> Unit,
-) {
+private fun PaneProjectEmptyRow(onClick: () -> Unit) {
+    val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .graphicsLayer { alpha = 1f - 0.52f * selectionProgress() }
-            .heightIn(min = 38.dp)
+            .heightIn(min = 36.dp)
             .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(
                 start = ConversationPanelMetrics.RowHorizontalPadding + ProjectChildIndent,
                 end = ConversationPanelMetrics.RowHorizontalPadding,
@@ -1347,11 +902,10 @@ private fun PaneProjectEmptyRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val emptySummaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
         Text(
             text = stringResource(R.string.project_empty_chats),
             style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp),
-            color = emptySummaryColor.copy(alpha = emptySummaryColor.alpha * 0.75f),
+            color = summaryColor.copy(alpha = 0.75f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1362,18 +916,15 @@ private fun PaneProjectEmptyRow(
 private fun PaneProjectMoreRow(
     showingAll: Boolean,
     hiddenCount: Int,
-    enabled: Boolean,
-    selectionProgress: () -> Float,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
-            .graphicsLayer { alpha = 1f - 0.52f * selectionProgress() }
-            .heightIn(min = 36.dp)
+            .heightIn(min = 34.dp)
             .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(
                 start = ConversationPanelMetrics.RowHorizontalPadding + ProjectChildIndent,
                 end = ConversationPanelMetrics.RowHorizontalPadding,
@@ -1388,10 +939,7 @@ private fun PaneProjectMoreRow(
             } else {
                 stringResource(R.string.project_show_more, hiddenCount)
             },
-            style = MiuixTheme.textStyles.footnote1.copy(
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-            ),
+            style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             maxLines = 1,
         )
@@ -1402,62 +950,56 @@ private fun PaneProjectMoreRow(
 @Composable
 private fun ConversationHistoryRow(
     conversation: ConversationSummaryUi,
-    isCurrentConversation: Boolean,
-    showProjectBadge: Boolean,
-    leadingIndent: Dp = 0.dp,
-    selectionMode: Boolean,
-    keepSelectionSlot: Boolean,
-    selectionProgress: () -> Float,
-    checked: Boolean,
+    selected: Boolean,
     backdrop: Backdrop?,
+    showProjectBadge: Boolean = false,
+    leadingIndent: Dp = 0.dp,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onRename: () -> Unit,
-    onMoveToProject: () -> Unit,
-    onRemoveFromProject: () -> Unit,
     onExport: () -> Unit,
-    onCopyId: () -> Unit,
-    onEnterSelectionMode: () -> Unit,
     onDelete: () -> Unit,
+    selectionMode: Boolean = false,
+    selectedForBatch: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onStartSelect: (() -> Unit)? = null,
+    onMoveToProject: (() -> Unit)? = null,
+    onRemoveFromProject: (() -> Unit)? = null,
 ) {
     var showActionMenu by remember { mutableStateOf(false) }
     var rowBounds by remember { mutableStateOf(Rect.Zero) }
     val hapticFeedback = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
     val moreAnchor = rememberGlassPopupAnchor()
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
-    val selected = !selectionMode && isCurrentConversation
-    val isHighlighted = if (selectionMode) checked else selected
-
-    // 同色相透明度过渡：避免浅色纯白块与 Color.Transparent（透明黑 #00000000）在 Oklab 插值时经由深灰/黑灰闪现。
-    val activeColor = when {
-        selectionMode -> colors.primary.copy(alpha = if (isDark) 0.16f else 0.09f)
-        isDark -> Color.White.copy(alpha = 0.09f)
-        else -> conversationPaneCardColor()
+    val scope = rememberCoroutineScope()
+    val deleteController = LocalDeleteParticleController.current
+    val dissolveKey = "conversation:${conversation.id}"
+    val dissolveState = remember(deleteController, dissolveKey) { deleteController.dissolveState(dissolveKey) }
+    DisposableEffect(deleteController, dissolveKey, dissolveState) {
+        onDispose { deleteController.releaseDissolveState(dissolveKey, dissolveState) }
     }
-    val highlightAlpha by animateFloatAsState(
-        targetValue = if (isHighlighted) 1f else 0f,
-        animationSpec = tween(140),
-        label = "PaneRowHighlight",
-    )
-    // 仅按住期间给出轻量按压态；松手切入选中态时立刻归零，避免 MiuixIndication 的 200ms 延迟释放暗层盖在纯白浮块上。
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (isPressed) {
-            if (isDark) 0.06f else 0.045f
-        } else {
-            0f
-        },
-        animationSpec = tween(durationMillis = if (isPressed) 60 else 90),
-        label = "PaneRowPress",
-    )
-    val rowBackground = resolvePaneRowBackground(
-        activeColor = activeColor,
-        highlightAlpha = highlightAlpha,
-        pressColor = if (isDark) Color.White else Color.Black,
-        pressAlpha = if (isPressed || !selected) pressAlpha else 0f,
-    )
+    val dissolveClipPath = remember { Path() }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var rowWidthPx by remember { mutableIntStateOf(0) }
+    val deleteThresholdPx = rowWidthPx * 0.26f
+    val maxSwipePx = (rowWidthPx * 0.44f).coerceAtLeast(1f)
+    val settleBack: () -> Unit = {
+        scope.launch {
+            animate(
+                initialValue = dragOffset,
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = 480f),
+            ) { value, _ -> dragOffset = value }
+            dragOffset = 0f
+        }
+    }
+
+    val rowBackground = if (selected) {
+        colors.tertiaryContainer.copy(alpha = if (isDark) 0.72f else 0.90f)
+    } else {
+        Color.Transparent
+    }
     val rowModifier = Modifier.squircleSurface(
         color = rowBackground,
         cornerRadius = ConversationPanelMetrics.RowCornerRadius,
@@ -1475,19 +1017,115 @@ private fun ConversationHistoryRow(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding),
+            .padding(horizontal = ConversationPanelMetrics.PaneHorizontalPadding)
+            .onSizeChanged { rowWidthPx = it.width }
+            .clip(RoundedCornerShape(ConversationPanelMetrics.RowCornerRadius)),
     ) {
-        // 纵向内边距只放在文本列上，保证 Checkbox(26dp) 与更多按钮(28dp) 进出时行高恒定为 46dp，彻底消除列表抖动。
+        // 左滑到底松手即触发既有删除确认弹窗；静止时底板完全透明。
+        val swipeProgress = if (deleteThresholdPx > 0f) {
+            (-dragOffset / deleteThresholdPx).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val deleteLabel = stringResource(R.string.action_delete)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color(0xFF3E86FF).copy(alpha = swipeProgress)),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(end = 16.dp)
+                    .graphicsLayer {
+                        alpha = swipeProgress
+                        scaleX = 0.84f + 0.16f * swipeProgress
+                        scaleY = 0.84f + 0.16f * swipeProgress
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = Color.White,
+                )
+                Text(
+                    text = deleteLabel,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = ConversationPanelMetrics.RowMinHeight)
-                .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+                .onGloballyPositioned {
+                    rowBounds = it.boundsInWindow()
+                    if (rowBounds.width > 0f && rowBounds.height > 0f) {
+                        deleteController.registerAnchor("conversation:${conversation.id}", rowBounds)
+                    }
+                }
+                .graphicsLayer { translationX = dragOffset }
+                .drawWithContent {
+                    val dissolve = dissolveState.value
+                    if (dissolve > 0f) {
+                        val raw = (dissolve / 0.43f).coerceIn(0f, 1f)
+                        val cleared = raw * raw * (3f - 2f * raw)
+                        val keep = 1f - cleared
+                        if (keep > 0.004f) {
+                            val w = size.width
+                            val h = size.height
+                            val edgeY = h * keep
+                            val amp = (h * 0.10f * (0.30f + 0.70f * keep)).coerceAtMost(edgeY * 0.82f)
+                            val phase = dissolve * 23f
+                            val path = dissolveClipPath.apply {
+                                reset()
+                                moveTo(0f, 0f)
+                                lineTo(w, 0f)
+                                lineTo(w, (edgeY + kotlin.math.sin(phase + 2.1f) * amp * 0.6f).coerceIn(0f, h))
+                                val steps = 14
+                                for (i in steps downTo 0) {
+                                    val fx = w * i / steps
+                                    val u = fx / w
+                                    val wave = kotlin.math.sin(u * 9.5f + phase) * amp +
+                                        kotlin.math.sin(u * 21f - phase * 1.4f + 0.8f) * amp * 0.45f
+                                    lineTo(fx, (edgeY + wave).coerceIn(0f, h))
+                                }
+                                close()
+                            }
+                            clipPath(path) { this@drawWithContent.drawContent() }
+                        }
+                    } else {
+                        drawContent()
+                    }
+                }
+                .pointerInput(conversation.id, selectionMode) {
+                    if (selectionMode) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            val next = (dragOffset + dragAmount).coerceIn(-maxSwipePx, 0f)
+                            dragOffset = next
+                            if (next < 0f) change.consume()
+                        },
+                        onDragEnd = {
+                            if (deleteThresholdPx > 0f && -dragOffset >= deleteThresholdPx) {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDelete()
+                            }
+                            settleBack()
+                        },
+                        onDragCancel = { settleBack() },
+                    )
+                }
                 .then(rowModifier)
                 .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
+                    onClick = {
+                        if (selectionMode) onToggleSelect?.invoke() else onClick()
+                    },
                     onLongClick = if (selectionMode) {
                         null
                     } else {
@@ -1499,63 +1137,58 @@ private fun ConversationHistoryRow(
                 )
                 .padding(
                     start = ConversationPanelMetrics.RowHorizontalPadding + leadingIndent,
-                    end = if (isCurrentConversation) 8.dp else ConversationPanelMetrics.RowHorizontalPadding,
+                    end = if (selected) 8.dp else ConversationPanelMetrics.RowHorizontalPadding,
+                    top = ConversationPanelMetrics.RowVerticalPadding,
+                    bottom = ConversationPanelMetrics.RowVerticalPadding,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (keepSelectionSlot) {
-                Box(
-                    modifier = Modifier.layout { measurable, constraints ->
-                        val p = selectionProgress().coerceIn(0f, 1f)
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                        val slotWidth = ((placeable.width + 11.dp.roundToPx()) * p).fastRoundToInt()
-                        layout(slotWidth, placeable.height) {
-                            placeable.placeRelativeWithLayer(0, 0) {
-                                alpha = p
-                                val scale = 0.72f + 0.28f * p
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                        }
-                    },
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = null,
+            if (selectionMode) {
+                BatchSelectionMark(selected = selectedForBatch)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (conversation.isRoleConversation) {
+                val roleEmoji = conversation.roleEmoji
+                if (roleEmoji != null && conversation.characterAvatarPath == null) {
+                    Box(
+                        modifier = Modifier
+                            .size(ConversationPanelMetrics.CharacterAvatarSize)
+                            .clip(CircleShape)
+                            .background(colors.surfaceContainerHigh, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = roleEmoji,
+                            style = MiuixTheme.textStyles.footnote1.copy(fontSize = 13.sp),
+                        )
+                    }
+                } else {
+                    CharacterAvatar(
+                        name = conversation.roleDisplayName ?: conversation.title,
+                        avatarPath = conversation.characterAvatarPath,
+                        size = ConversationPanelMetrics.CharacterAvatarSize,
+                        shape = CircleShape,
+                        borderWidth = 0.5.dp,
+                        borderColor = avatarBorderColor,
                     )
                 }
-            }
-
-            if (conversation.characterName != null) {
-                CharacterAvatar(
-                    name = conversation.characterName,
-                    avatarPath = conversation.characterAvatarPath,
-                    size = ConversationPanelMetrics.CharacterAvatarSize,
-                    shape = CircleShape,
-                    borderWidth = 0.5.dp,
-                    borderColor = avatarBorderColor,
-                )
                 Spacer(Modifier.width(ConversationPanelMetrics.CharacterAvatarGap))
             }
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = ConversationPanelMetrics.RowVerticalPadding),
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 val title = conversation.title.ifBlank { conversation.preview }
                 Text(
                     text = title,
                     color = titleColor,
-                    style = MiuixTheme.textStyles.body1.copy(fontSize = 15.5.sp),
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    style = MiuixTheme.textStyles.body1.copy(fontSize = 15.sp),
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 // 标题与角色名相同（如尚未发起首轮对话的角色会话）时不再重复第二行。
                 val subtitle = listOfNotNull(
-                    conversation.characterName?.takeIf { it != title },
-                    conversation.projectName?.takeIf { showProjectBadge },
+                    conversation.roleDisplayName?.takeIf { it != title },
+                    conversation.projectName?.takeIf { showProjectBadge && it != title && it != conversation.roleDisplayName },
                 ).joinToString(" · ")
                 if (subtitle.isNotEmpty()) {
                     Text(
@@ -1579,6 +1212,17 @@ private fun ConversationHistoryRow(
                 }
             }
 
+            // 列表不再按日期分节，改为行尾时间，保留"今天/昨天"的时序判断。
+            if (!selected && !conversation.isActiveRun && !selectionMode) {
+                Text(
+                    text = conversation.timeLabel,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontSize = 11.sp),
+                    color = summaryColor.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+
             if (conversation.isActiveRun) {
                 Box(
                     modifier = Modifier
@@ -1587,26 +1231,22 @@ private fun ConversationHistoryRow(
                         .clip(CircleShape)
                         .background(accentColor),
                 )
+            } else if (conversation.isPinned) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.Pin,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .size(16.dp),
+                    tint = summaryColor.copy(alpha = 0.72f),
+                )
             }
 
-            if (isCurrentConversation) {
+            if (selected) {
                 val moreLabel = stringResource(R.string.action_more)
                 Box(
                     modifier = Modifier
-                        .then(if (selectionMode) Modifier.clearAndSetSemantics {} else Modifier)
-                        .layout { measurable, constraints ->
-                            val p = (1f - selectionProgress()).coerceIn(0f, 1f)
-                            val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                            val slotWidth = ((placeable.width + 4.dp.roundToPx()) * p).fastRoundToInt()
-                            layout(slotWidth, placeable.height) {
-                                placeable.placeRelativeWithLayer(slotWidth - placeable.width, 0) {
-                                    alpha = p
-                                    val scale = 0.75f + 0.25f * p
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                            }
-                        }
+                        .padding(start = 4.dp)
                         .glassPopupAnchor(
                             anchor = moreAnchor,
                             cornerRadius = 14.dp,
@@ -1614,7 +1254,6 @@ private fun ConversationHistoryRow(
                         .size(28.dp)
                         .clip(CircleShape)
                         .clickable(
-                            enabled = !selectionMode,
                             role = Role.Button,
                             onClickLabel = moreLabel,
                         ) {
@@ -1623,7 +1262,7 @@ private fun ConversationHistoryRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                        imageVector = MiuixIcons.Glass.More,
                         contentDescription = moreLabel,
                         modifier = Modifier
                             .size(20.dp)
@@ -1634,6 +1273,20 @@ private fun ConversationHistoryRow(
             }
         }
 
+
+        // 将选中指示条放在左内边距留白区，普通与角色会话共用同一套选中反馈语言与左对齐节奏。
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 5.5.dp)
+                    .width(2.5.dp)
+                    .height(16.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
+        }
+
         val pinText = stringResource(
             if (conversation.isPinned) {
                 R.string.action_unpin_conversation
@@ -1642,17 +1295,45 @@ private fun ConversationHistoryRow(
             },
         )
         val renameText = stringResource(R.string.action_rename)
-        val moveText = stringResource(R.string.project_move_action)
-        val removeFromProjectText = stringResource(R.string.project_remove_action)
         val exportText = stringResource(R.string.action_export)
-        val copyIdText = stringResource(R.string.action_copy_conversation_id)
-        val multiSelectText = stringResource(R.string.action_multi_select)
         val deleteText = stringResource(R.string.action_delete)
+        val moveToProjectText = stringResource(R.string.project_move_action)
+        val removeFromProjectText = stringResource(R.string.project_remove_action)
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: backdrop
         val menuContent: @Composable ColumnScope.() -> Unit = {
+            if (onMoveToProject != null) {
+                GlassPopupItem(
+                    text = moveToProjectText,
+                    icon = Icons.Rounded.Folder,
+                    onClick = {
+                        showActionMenu = false
+                        onMoveToProject()
+                    },
+                )
+            }
+            if (conversation.projectId != null && onRemoveFromProject != null) {
+                GlassPopupItem(
+                    text = removeFromProjectText,
+                    icon = Icons.Rounded.Clear,
+                    onClick = {
+                        showActionMenu = false
+                        onRemoveFromProject()
+                    },
+                )
+            }
+            if (onStartSelect != null && !selectionMode) {
+                GlassPopupItem(
+                    text = stringResource(R.string.pane_select_conversations),
+                    icon = MiuixIcons.Glass.GridView,
+                    onClick = {
+                        showActionMenu = false
+                        onStartSelect()
+                    },
+                )
+            }
             GlassPopupItem(
                 text = pinText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Bookmark),
+                icon = MiuixIcons.Glass.Pin,
                 onClick = {
                     showActionMenu = false
                     onTogglePin()
@@ -1660,52 +1341,18 @@ private fun ConversationHistoryRow(
             )
             GlassPopupItem(
                 text = renameText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Edit),
+                icon = MiuixIcons.Glass.Edit,
                 onClick = {
                     showActionMenu = false
                     onRename()
                 },
             )
             GlassPopupItem(
-                text = moveText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.MoveFile),
-                onClick = {
-                    showActionMenu = false
-                    onMoveToProject()
-                },
-            )
-            if (conversation.projectId != null) {
-                GlassPopupItem(
-                    text = removeFromProjectText,
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.RemoveCircle),
-                    onClick = {
-                        showActionMenu = false
-                        onRemoveFromProject()
-                    },
-                )
-            }
-            GlassPopupItem(
-                text = copyIdText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Copy),
-                onClick = {
-                    showActionMenu = false
-                    onCopyId()
-                },
-            )
-            GlassPopupItem(
                 text = exportText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Download),
+                icon = MiuixIcons.Glass.Download,
                 onClick = {
                     showActionMenu = false
                     onExport()
-                },
-            )
-            GlassPopupItem(
-                text = multiSelectText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.MultiSelect),
-                onClick = {
-                    showActionMenu = false
-                    onEnterSelectionMode()
                 },
             )
             HorizontalDivider(
@@ -1717,7 +1364,7 @@ private fun ConversationHistoryRow(
             )
             GlassPopupItem(
                 text = deleteText,
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
+                icon = MiuixIcons.Glass.Delete,
                 contentColor = MiuixTheme.colorScheme.error,
                 onClick = {
                     showActionMenu = false
@@ -1726,7 +1373,7 @@ private fun ConversationHistoryRow(
             )
         }
         TopLayer {
-            if (selected && !selectionMode) {
+            if (selected) {
                 GlassTransformPopup(
                     show = showActionMenu,
                     onDismissRequest = { showActionMenu = false },
@@ -1734,7 +1381,7 @@ private fun ConversationHistoryRow(
                     backdrop = overlayBackdrop,
                     anchorContent = {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                            imageVector = MiuixIcons.Glass.More,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),
                             tint = summaryColor,
@@ -1743,8 +1390,8 @@ private fun ConversationHistoryRow(
                     content = menuContent,
                 )
             } else {
-                GlassDropdownPopup(
-                    show = showActionMenu && !selectionMode,
+                GlassPopup(
+                    show = showActionMenu,
                     onDismissRequest = { showActionMenu = false },
                     anchorBounds = rowBounds,
                     backdrop = overlayBackdrop,
@@ -1756,9 +1403,89 @@ private fun ConversationHistoryRow(
 }
 
 @Composable
+private fun BatchSelectionMark(selected: Boolean) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .then(
+                if (selected) {
+                    Modifier.background(colors.primary)
+                } else {
+                    Modifier.border(1.5.dp, colors.onSurfaceVariantSummary.copy(alpha = 0.65f), CircleShape)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = colors.onPrimary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PaneSelectionBar(
+    count: Int,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .squircleSurface(color = conversationPaneCardColor(), cornerRadius = 22.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.action_cancel),
+                style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp),
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onCancel)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, enabled = count > 0, onClick = onDelete)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = colors.error,
+                )
+                Text(
+                    text = stringResource(R.string.pane_selection_delete_count, count),
+                    style = MiuixTheme.textStyles.body1.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                    color = colors.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyConversations(isSearching: Boolean) {
     val primaryTextColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val secondaryTextColor = primaryTextColor.copy(alpha = primaryTextColor.alpha * 0.78f)
     val badgeBg = conversationPaneCardColor()
 
     Column(
@@ -1776,21 +1503,12 @@ private fun EmptyConversations(isSearching: Boolean) {
                 .squircleSurface(color = badgeBg, cornerRadius = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (isSearching) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = secondaryTextColor,
-                )
-            } else {
-                Icon(
-                    imageVector = ConversationPaneIcons.BrandEta,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = secondaryTextColor,
-                )
-            }
+            Icon(
+                imageVector = if (isSearching) MiuixIcons.Glass.Search else ConversationPaneIcons.BrandEta,
+                contentDescription = null,
+                modifier = Modifier.size(if (isSearching) 24.dp else 20.dp),
+                tint = primaryTextColor.copy(alpha = 0.72f),
+            )
         }
         Spacer(Modifier.height(12.dp))
         Text(
@@ -1806,7 +1524,7 @@ private fun EmptyConversations(isSearching: Boolean) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = stringResource(R.string.conversation_empty_hint),
-                color = secondaryTextColor,
+                color = primaryTextColor.copy(alpha = 0.75f),
                 style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
                 textAlign = TextAlign.Center,
             )
@@ -1814,17 +1532,34 @@ private fun EmptyConversations(isSearching: Boolean) {
     }
 }
 
-internal fun resolvePaneRowBackground(
-    activeColor: Color,
-    highlightAlpha: Float,
-    pressColor: Color,
-    pressAlpha: Float,
-): Color {
-    val base = activeColor.copy(alpha = activeColor.alpha * highlightAlpha.coerceIn(0f, 1f))
-    val overlayAlpha = pressAlpha.coerceIn(0f, 1f)
-    return when {
-        overlayAlpha <= 0.001f -> base
-        base.alpha <= 0.001f -> pressColor.copy(alpha = overlayAlpha)
-        else -> pressColor.copy(alpha = overlayAlpha).compositeOver(base)
+internal data class ConversationDrawerGroup(
+    val section: ConversationDrawerSection,
+    val items: List<ConversationSummaryUi>,
+)
+
+internal sealed interface ConversationDrawerSection {
+    data object Pinned : ConversationDrawerSection
+    data object Roles : ConversationDrawerSection
+    data object Main : ConversationDrawerSection
+}
+
+@Composable
+private fun ConversationDrawerGroup.localizedLabel(): String = when (section) {
+    ConversationDrawerSection.Pinned -> stringResource(R.string.conversation_section_pinned)
+    ConversationDrawerSection.Roles -> stringResource(R.string.conversation_section_roles)
+    ConversationDrawerSection.Main -> stringResource(R.string.conversation_section_main)
+}
+
+// 置顶优先；角色对话与主对话按类型分节，避免两类会话混在同一条时间流里。
+internal fun List<ConversationSummaryUi>.groupForDrawer(): List<ConversationDrawerGroup> {
+    if (isEmpty()) return emptyList()
+    val pinned = filter { it.isPinned }
+    val unpinned = filterNot { it.isPinned }
+    val roles = unpinned.filter { it.isRoleConversation }
+    val main = unpinned.filterNot { it.isRoleConversation }
+    return buildList {
+        if (pinned.isNotEmpty()) add(ConversationDrawerGroup(ConversationDrawerSection.Pinned, pinned))
+        if (roles.isNotEmpty()) add(ConversationDrawerGroup(ConversationDrawerSection.Roles, roles))
+        if (main.isNotEmpty()) add(ConversationDrawerGroup(ConversationDrawerSection.Main, main))
     }
 }

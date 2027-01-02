@@ -1,5 +1,10 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.EndpointKind
@@ -7,9 +12,6 @@ import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 class SkillInstallModelToolGateTest {
     @Test
@@ -23,10 +25,9 @@ class SkillInstallModelToolGateTest {
         ).forEach { prompt ->
             val provider = CapturingProvider()
             complete(prompt, provider)
-            assertTrue(prompt, AgentToolLoadout.GATEWAY_TOOL_NAME in provider.toolNames)
-            assertTrue(prompt, provider.systemText.contains("skills_list_curated"))
-            assertTrue(prompt, provider.systemText.contains("skills_inspect_github"))
-            assertTrue(prompt, provider.systemText.contains("skills_install_from_github"))
+            assertTrue(prompt, "skills_list_curated" in provider.toolNames)
+            assertTrue(prompt, "skills_inspect_github" in provider.toolNames)
+            assertTrue(prompt, "skills_install_from_github" in provider.toolNames)
         }
     }
 
@@ -52,20 +53,32 @@ class SkillInstallModelToolGateTest {
         override val id: String = "capturing"
         override val capabilities = ProviderCapabilities(
             endpoint = EndpointKind.CHAT_COMPLETIONS,
+            streamingText = false,
+            streamingToolCalls = false,
+            imageInput = false,
             toolResultImages = false,
+            strictTools = false,
+            parallelToolCalls = false,
         )
         var toolNames: Set<String> = emptySet()
-        var systemText: String = ""
 
         override fun complete(
             request: ProviderRequest,
             runController: AgentRunController,
             onEvent: (ProviderEvent) -> Unit,
         ): ProviderResponse {
-            toolNames = request.tools.mapTo(mutableSetOf()) { it.name }
-            systemText = request.messages.filterIsInstance<AgentMessage.System>()
-                .joinToString("\n") { it.content }
-            return ProviderResponse(AgentMessage.assistant(content = "完成", rawStopReason = "stop"))
+            toolNames = request.tools.toolNames()
+            return ProviderResponse(
+                JSONObject()
+                    .put("role", "assistant")
+                    .put("content", "完成")
+                    .put("finish_reason", "stop"),
+            )
         }
+
+        private fun JSONArray.toolNames(): Set<String> =
+            (0 until length()).mapTo(mutableSetOf()) { index ->
+                getJSONObject(index).getJSONObject("function").getString("name")
+            }
     }
 }

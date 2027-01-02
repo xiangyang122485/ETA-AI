@@ -62,10 +62,6 @@ internal class McpRunSnapshot(
 ) {
     private val byModelName = tools.associateBy(McpRunTool::modelName)
 
-    /** 兼容上游 4.0.7 目录模式判断：本快照有工具进入目录时即为目录模式。 */
-    val usesCatalogMode: Boolean
-        get() = directoryServerIds.isNotEmpty()
-
     private fun isToolAvailable(tool: McpRunTool): Boolean =
         tool.pluginBinding == null || EtaKernel.isPluginMcpBindingActive(tool.pluginBinding)
 
@@ -76,14 +72,6 @@ internal class McpRunSnapshot(
      */
     private val directoryServerIds: Set<String>
         get() = computeDirectoryServerIds(tools.filter(::isToolAvailable))
-
-    fun serverSummaries(): List<Pair<String, Int>> {
-        val counts = LinkedHashMap<String, Int>()
-        tools.forEach { tool ->
-            counts[tool.server.name] = (counts[tool.server.name] ?: 0) + 1
-        }
-        return counts.entries.map { it.key to it.value }
-    }
 
     fun resolve(modelName: String): McpRunTool? = byModelName[modelName]?.takeIf(::isToolAvailable)
 
@@ -601,9 +589,6 @@ internal class McpRunSnapshot(
 
     companion object {
         val EMPTY = McpRunSnapshot(emptyList())
-
-        internal fun parseSchemaObject(rawSchema: String): JSONObject =
-            runCatching { JSONObject(rawSchema) }.getOrElse { JSONObject().put("type", "object") }
 
         private fun discoverPluginServer(
             binding: EtaKernel.PluginMcpServerBinding,
@@ -1548,16 +1533,4 @@ internal class RoutingToolExecutor(
         runCatching { mcp.close() }
         (local as? AutoCloseable)?.let { runCatching { it.close() } }
     }
-}
-
-
-internal fun String.takeUtf8Bytes(maxBytes: Int): String {
-    if (toByteArray().size <= maxBytes) return this
-    var low = 0
-    var high = length
-    while (low < high) {
-        val middle = (low + high + 1) / 2
-        if (substring(0, middle).toByteArray().size <= maxBytes) low = middle else high = middle - 1
-    }
-    return substring(0, low)
 }

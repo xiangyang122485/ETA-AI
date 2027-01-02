@@ -39,6 +39,7 @@ class EntrySurfaceGuardTest {
         )
 
         assertNotNull(guard)
+        // 守护排除的是"本 App 自己"，debug 变体带 .dev 后缀，所以只能跟 APPLICATION_ID 比。
         assertEquals(BuildConfig.APPLICATION_ID, guard?.targetPackageName)
         assertTrue(guard?.dismissOnce() == true)
         assertTrue(guard?.dismissOnce() == true)

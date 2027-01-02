@@ -1,111 +1,70 @@
 package io.github.mangi.eta.ui.screens.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLengthReject
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
-import io.github.mangi.eta.data.model.MAX_APPEARANCE_DENSITY_SCALE
-import io.github.mangi.eta.data.model.MIN_APPEARANCE_DENSITY_SCALE
-import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.EtapThemeContribution
+import io.github.mangi.eta.plugin.EtapStartupAnimationContribution
+import io.github.mangi.eta.plugin.ExtensionPoints
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
-import io.github.mangi.eta.ui.app.LocalResolvedDarkMode
-import io.github.mangi.eta.ui.app.rememberAppearanceThemeColors
-import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import io.github.mangi.eta.data.model.MAX_INTERFACE_SCALE
+import io.github.mangi.eta.data.model.MAX_TEXT_SCALE
+import io.github.mangi.eta.data.model.MIN_INTERFACE_SCALE
+import io.github.mangi.eta.data.model.MIN_TEXT_SCALE
+import io.github.mangi.eta.data.model.normalizeInterfaceScale
+import io.github.mangi.eta.data.model.normalizeTextScale
+import io.github.mangi.eta.data.repository.ChatBackgroundRepository
+import io.github.mangi.eta.ui.components.DialogActions
+import top.yukonga.miuix.kmp.basic.SliderDefaults
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SliderPreference
+import top.yukonga.miuix.kmp.window.WindowDialog
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.Slider
-import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.squircle.squircleBorder
-import top.yukonga.miuix.kmp.squircle.squircleClip
-import top.yukonga.miuix.kmp.theme.Colors
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-
-private const val MIN_DENSITY_PERCENT = (MIN_APPEARANCE_DENSITY_SCALE * 100f)
-private const val MAX_DENSITY_PERCENT = (MAX_APPEARANCE_DENSITY_SCALE * 100f)
-private val DENSITY_KEY_POINTS = listOf(80f, 90f, 100f, 110f)
-private val DEFAULT_ILLUSTRATION_GRADIENT = listOf(Color(0xFF406EFF), Color(0xFF55B9FA))
-private val PREVIEW_WIDE_MIN_WIDTH = 560.dp
 
 @Composable
 internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
     val appearance = LocalAppearanceSettings.current
-    val isDark = LocalResolvedDarkMode.current
-    val isBlurSupported = isRuntimeShaderSupported()
     val coroutineScope = rememberCoroutineScope()
-
-    var densityScaleDraft by remember {
-        mutableFloatStateOf((appearance.densityScale * 100f).roundToInt().toFloat())
-    }
-    var showDensityScaleDialog by remember { mutableStateOf(false) }
-    val densityScaleTextState = rememberTextFieldState()
-
-    LaunchedEffect(appearance.densityScale) {
-        densityScaleDraft = (appearance.densityScale * 100f).roundToInt().toFloat()
-    }
 
     fun update(transform: (AppearanceSettings) -> AppearanceSettings) {
         coroutineScope.launch {
@@ -113,21 +72,68 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    fun commitDensityScale(percent: Float) {
-        val clampedPercent = percent.roundToInt().coerceIn(
-            MIN_DENSITY_PERCENT.roundToInt(),
-            MAX_DENSITY_PERCENT.roundToInt(),
+    val context = LocalContext.current
+    val pluginHost = remember { EtaKernel.pluginHost() }
+    val surfaceRevision by (pluginHost?.surfaceRevision ?: kotlinx.coroutines.flow.flowOf(0L)).collectAsState(initial = 0L)
+    val pluginThemes = remember(surfaceRevision) { pluginHost?.activeExtensionsWithOwner(ExtensionPoints.THEMES).orEmpty() }
+    val startupAnimations = remember(surfaceRevision) { pluginHost?.activeExtensionsWithOwner(ExtensionPoints.STARTUP_ANIMATIONS).orEmpty() }
+    var scaleDraft by remember(appearance.interfaceScale) {
+        mutableFloatStateOf(appearance.interfaceScale * 100f)
+    }
+    var textScaleDraft by remember(appearance.textScale) {
+        mutableFloatStateOf(appearance.textScale * 100f)
+    }
+    var scaleInput by remember { mutableStateOf("") }
+    var showScaleDialog by remember { mutableStateOf(false) }
+    val parsedScale = scaleInput.toIntOrNull()
+    var importingBackground by remember { mutableStateOf(false) }
+    val hasChatBackground = !appearance.chatBackgroundPath.isNullOrBlank()
+    val chatBackgroundFailed = stringResource(R.string.appearance_chat_background_failed)
+    val chatBackgroundPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importingBackground = true
+        coroutineScope.launch {
+            val path = ChatBackgroundRepository.importImage(context, uri)
+            importingBackground = false
+            if (path == null) {
+                Toast.makeText(context, chatBackgroundFailed, Toast.LENGTH_SHORT).show()
+            } else {
+                update { current -> current.copy(chatBackgroundPath = path) }
+            }
+        }
+    }
+
+    fun pickChatBackground() {
+        chatBackgroundPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
         )
-        val normalizedScale = normalizeAppearanceDensityScale(clampedPercent / 100f)
-        densityScaleDraft = (normalizedScale * 100f).roundToInt().toFloat()
-        update { current -> current.copy(densityScale = normalizedScale) }
     }
 
-    fun openDensityScaleDialog() {
-        densityScaleTextState.setTextAndPlaceCursorAtEnd(densityScaleDraft.roundToInt().toString())
-        showDensityScaleDialog = true
+    fun clearChatBackground() {
+        ChatBackgroundRepository.clear(context)
+        update { current -> current.copy(chatBackgroundPath = null) }
     }
 
+    fun commitScale(percent: Float) {
+        val scale = normalizeInterfaceScale(percent.roundToInt() / 100f)
+        scaleDraft = scale * 100f
+        update { current -> current.copy(interfaceScale = scale) }
+    }
+
+    fun commitTextScale(percent: Float) {
+        val scale = normalizeTextScale(percent.roundToInt() / 100f)
+        textScaleDraft = scale * 100f
+        update { current -> current.copy(textScale = scale) }
+    }
+
+    val themeModes = AppearanceThemeMode.entries
+    val themeModeLabels = listOf(
+        stringResource(R.string.appearance_theme_system),
+        stringResource(R.string.appearance_theme_light),
+        stringResource(R.string.appearance_theme_dark),
+    )
     val paletteStyles = AppearancePaletteStyle.entries
     val paletteLabels = listOf(
         stringResource(R.string.appearance_palette_tonal_spot),
@@ -157,69 +163,50 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
     ScaffoldPage(
         title = stringResource(R.string.appearance_title),
         onBack = onBack,
-        overlay = {
-            DensityScaleDialog(
-                show = showDensityScaleDialog,
-                textState = densityScaleTextState,
-                currentPercent = { densityScaleDraft },
-                onDismiss = { showDensityScaleDialog = false },
-                onConfirm = { percent ->
-                    commitDensityScale(percent)
-                    showDensityScaleDialog = false
-                },
-            )
-        },
     ) {
-        item(key = "appearance_preview") {
-            // 双栏设置右侧详情窗格在中等平板上可能窄于 560.dp，按实际容器宽度决定插画比例而非全局窗口宽度。
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val isWideContainer = maxWidth >= PREVIEW_WIDE_MIN_WIDTH
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 12.dp)
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ThemeModePreview(
-                        title = stringResource(R.string.appearance_theme_light),
-                        appearance = appearance,
-                        dark = false,
-                        wide = isWideContainer,
-                        isSelected = !isDark,
-                        onClick = { update { current -> current.copy(themeMode = AppearanceThemeMode.LIGHT) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ThemeModePreview(
-                        title = stringResource(R.string.appearance_theme_dark),
-                        appearance = appearance,
-                        dark = true,
-                        wide = isWideContainer,
-                        isSelected = isDark,
-                        onClick = { update { current -> current.copy(themeMode = AppearanceThemeMode.DARK) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-
         item(key = "appearance_color") {
             val backdrop = currentGlassOverlayBackdrop()
+            SmallTitle(text = stringResource(R.string.appearance_group_color))
             Card(
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 12.dp),
             ) {
-                SwitchPreference(
-                    title = stringResource(R.string.appearance_theme_system),
-                    checked = appearance.themeMode == AppearanceThemeMode.SYSTEM,
-                    onCheckedChange = { followSystem ->
-                        val nextMode = when {
-                            followSystem -> AppearanceThemeMode.SYSTEM
-                            isDark -> AppearanceThemeMode.DARK
-                            else -> AppearanceThemeMode.LIGHT
+                GlassDropdownPreference(
+                    title = stringResource(R.string.appearance_theme_mode),
+                    items = themeModeLabels,
+                    selectedIndex = appearance.themeMode.ordinal,
+                    backdrop = backdrop,
+                    onSelectedIndexChange = { index ->
+                        themeModes.getOrNull(index)?.let { mode ->
+                            update { current -> current.copy(themeMode = mode) }
                         }
-                        update { current -> current.copy(themeMode = nextMode) }
+                    },
+                )
+                val selectedThemeIndex = pluginThemes.indexOfFirst { (owner, theme) ->
+                    owner == appearance.selectedPluginThemeOwner && theme.id == appearance.selectedPluginThemeId
+                }.let { index -> if (index < 0) 0 else index + 1 }
+                GlassDropdownPreference(
+                    title = stringResource(R.string.appearance_plugin_theme),
+                    items = listOf(stringResource(R.string.appearance_plugin_theme_default)) + pluginThemes.map { it.second.label },
+                    selectedIndex = selectedThemeIndex,
+                    backdrop = backdrop,
+                    onSelectedIndexChange = { index ->
+                        val item = pluginThemes.getOrNull(index - 1)
+                        update { current -> current.copy(selectedPluginThemeOwner = item?.first, selectedPluginThemeId = item?.second?.id) }
+                    },
+                )
+                val selectedAnimationIndex = startupAnimations.indexOfFirst { (owner, animation) ->
+                    owner == appearance.selectedStartupAnimationOwner && animation.id == appearance.selectedStartupAnimationId
+                }.let { index -> if (index < 0) 0 else index + 1 }
+                GlassDropdownPreference(
+                    title = stringResource(R.string.appearance_startup_animation),
+                    items = listOf(stringResource(R.string.appearance_plugin_theme_default)) + startupAnimations.map { it.second.label },
+                    selectedIndex = selectedAnimationIndex,
+                    backdrop = backdrop,
+                    onSelectedIndexChange = { index ->
+                        val item = startupAnimations.getOrNull(index - 1)
+                        update { current -> current.copy(selectedStartupAnimationOwner = item?.first, selectedStartupAnimationId = item?.second?.id) }
                     },
                 )
                 SwitchPreference(
@@ -259,7 +246,6 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                         )
                         SwitchPreference(
                             title = stringResource(R.string.appearance_pure_black),
-                            summary = stringResource(R.string.appearance_pure_black_summary),
                             checked = appearance.pureBlackEnabled,
                             onCheckedChange = { enabled ->
                                 update { current -> current.copy(pureBlackEnabled = enabled) }
@@ -278,54 +264,7 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                     .padding(bottom = 12.dp),
             ) {
                 SwitchPreference(
-                    title = stringResource(R.string.appearance_blur),
-                    summary = stringResource(R.string.appearance_blur_summary),
-                    checked = appearance.progressiveBlurEnabled && isBlurSupported,
-                    enabled = isBlurSupported,
-                    onCheckedChange = { enabled ->
-                        update { current -> current.copy(progressiveBlurEnabled = enabled) }
-                    },
-                )
-                ArrowPreference(
-                    title = stringResource(R.string.appearance_density_scale),
-                    summary = stringResource(R.string.appearance_density_scale_summary),
-                    endActions = {
-                        Text(
-                            text = formatDensityScalePercent(densityScaleDraft),
-                            fontSize = MiuixTheme.textStyles.body2.fontSize,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        )
-                    },
-                    bottomAction = {
-                        // 拖动中只更新页内草稿，松手后再提交持久化，避免滑动期间高频触发全局密度重组。
-                        Slider(
-                            value = densityScaleDraft.coerceIn(MIN_DENSITY_PERCENT, MAX_DENSITY_PERCENT),
-                            onValueChange = { value -> densityScaleDraft = value },
-                            modifier = Modifier.fillMaxWidth(),
-                            valueRange = MIN_DENSITY_PERCENT..MAX_DENSITY_PERCENT,
-                            onValueChangeFinished = { commitDensityScale(densityScaleDraft) },
-                            showKeyPoints = true,
-                            keyPoints = DENSITY_KEY_POINTS,
-                            magnetThreshold = 0.01f,
-                            hapticEffect = SliderDefaults.SliderHapticEffect.Step,
-                        )
-                    },
-                    onClick = ::openDensityScaleDialog,
-                    holdDownState = showDensityScaleDialog,
-                )
-            }
-        }
-
-        item(key = "appearance_navigation") {
-            SmallTitle(text = stringResource(R.string.appearance_group_navigation))
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                SwitchPreference(
                     title = stringResource(R.string.appearance_swipe_dismiss),
-                    summary = stringResource(R.string.appearance_swipe_dismiss_summary),
                     checked = appearance.swipeDismissEnabled,
                     onCheckedChange = { enabled ->
                         update { current -> current.copy(swipeDismissEnabled = enabled) }
@@ -333,179 +272,117 @@ internal fun AppearanceSettingsScreen(onBack: () -> Unit) {
                 )
                 SwitchPreference(
                     title = stringResource(R.string.appearance_predictive_back),
-                    summary = stringResource(R.string.appearance_predictive_back_summary),
                     checked = appearance.predictiveBackEnabled,
                     onCheckedChange = { enabled ->
                         update { current -> current.copy(predictiveBackEnabled = enabled) }
                     },
                 )
+                if (isRuntimeShaderSupported()) {
+                    SwitchPreference(
+                        title = stringResource(R.string.appearance_progressive_blur),
+                        summary = stringResource(R.string.appearance_progressive_blur_summary),
+                        checked = appearance.progressiveBlurEnabled,
+                        onCheckedChange = { enabled ->
+                            update { current -> current.copy(progressiveBlurEnabled = enabled) }
+                        },
+                    )
+                }
+                SliderPreference(
+                    title = stringResource(R.string.appearance_interface_scale),
+                    summary = stringResource(R.string.appearance_interface_scale_summary),
+                    value = scaleDraft.coerceIn(
+                        MIN_INTERFACE_SCALE * 100f,
+                        MAX_INTERFACE_SCALE * 100f,
+                    ),
+                    onValueChange = { scaleDraft = it },
+                    valueRange = (MIN_INTERFACE_SCALE * 100f)..(MAX_INTERFACE_SCALE * 100f),
+                    onValueChangeFinished = { commitScale(scaleDraft) },
+                    valueText = "${scaleDraft.roundToInt()}%",
+                    showKeyPoints = true,
+                    keyPoints = listOf(80f, 90f, 100f, 110f),
+                    magnetThreshold = 0.01f,
+                    hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                    onClick = {
+                        scaleInput = scaleDraft.roundToInt().toString()
+                        showScaleDialog = true
+                    },
+                    holdDownState = showScaleDialog,
+                )
+            }
+        }
+
+        item(key = "appearance_personalize") {
+            SmallTitle(text = stringResource(R.string.appearance_group_personalize))
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                // 字号缩放与聊天背景都属于个人化，放在独立分组，不跟主题/配色混在一起。
+                SliderPreference(
+                    title = stringResource(R.string.appearance_text_scale),
+                    summary = stringResource(R.string.appearance_text_scale_summary),
+                    value = textScaleDraft.coerceIn(
+                        MIN_TEXT_SCALE * 100f,
+                        MAX_TEXT_SCALE * 100f,
+                    ),
+                    onValueChange = { textScaleDraft = it },
+                    valueRange = (MIN_TEXT_SCALE * 100f)..(MAX_TEXT_SCALE * 100f),
+                    onValueChangeFinished = { commitTextScale(textScaleDraft) },
+                    valueText = "${textScaleDraft.roundToInt()}%",
+                    showKeyPoints = true,
+                    keyPoints = listOf(100f),
+                    magnetThreshold = 0.01f,
+                    hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.appearance_chat_background),
+                    summary = stringResource(
+                        if (hasChatBackground) {
+                            R.string.appearance_chat_background_set
+                        } else {
+                            R.string.appearance_chat_background_empty
+                        },
+                    ),
+                    enabled = !importingBackground,
+                    onClick = { if (!importingBackground) pickChatBackground() },
+                )
+                if (hasChatBackground) {
+                    ArrowPreference(
+                        title = stringResource(R.string.appearance_chat_background_clear),
+                        onClick = { clearChatBackground() },
+                    )
+                }
             }
         }
     }
-}
 
-@Composable
-private fun DensityScaleDialog(
-    show: Boolean,
-    textState: TextFieldState,
-    currentPercent: () -> Float,
-    onDismiss: () -> Unit,
-    onConfirm: (Float) -> Unit,
-) {
-    GlassDialog(
-        show = show,
-        backdrop = currentGlassOverlayBackdrop(),
-        title = stringResource(R.string.appearance_density_scale),
-        summary = stringResource(R.string.appearance_density_scale_summary),
-        onDismissRequest = onDismiss,
+    WindowDialog(
+        show = showScaleDialog,
+        title = stringResource(R.string.appearance_interface_scale_dialog_title),
+        summary = stringResource(R.string.appearance_interface_scale_dialog_summary),
+        onDismissRequest = { showScaleDialog = false },
     ) {
-        GlassTextField(
-            state = textState,
-            modifier = Modifier.fillMaxWidth(),
-            inputTransformation = DigitsOnlyTransformation.maxLengthReject(3),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            trailingIcon = {
-                Text(
-                    text = "%",
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                )
-            },
-        )
-        Spacer(Modifier.height(12.dp))
-        DialogActions(
-            confirmText = stringResource(R.string.action_confirm),
-            onCancel = onDismiss,
-            onConfirm = {
-                val percent = textState.text.toString().toIntOrNull()?.toFloat() ?: currentPercent()
-                onConfirm(percent)
-            },
-        )
-    }
-}
-
-@Composable
-private fun ThemeModePreview(
-    title: String,
-    appearance: AppearanceSettings,
-    dark: Boolean,
-    wide: Boolean,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val primaryColor = MiuixTheme.colorScheme.primary
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) primaryColor else primaryColor.copy(alpha = 0f),
-        animationSpec = tween(durationMillis = 180),
-        label = "themePreviewBorder",
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (isSelected) primaryColor else MiuixTheme.colorScheme.onSurfaceSecondary,
-        animationSpec = tween(durationMillis = 180),
-        label = "themePreviewLabel",
-    )
-    Card(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            role = Role.RadioButton
-            selected = isSelected
-        },
-        cornerRadius = 26.dp,
-        insideMargin = PaddingValues(vertical = 6.dp),
-        colors = CardDefaults.defaultColors(color = Color.Transparent),
-        onClick = onClick,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .squircleBorder(
-                    width = 3.dp,
-                    color = borderColor,
-                    cornerRadius = 26.dp,
-                )
-                .padding(6.dp),
-        ) {
-            val monetColors = if (appearance.monetEnabled) {
-                rememberAppearanceThemeColors(appearance = appearance, isDark = dark)
-            } else {
-                null
-            }
-            ThemeModeIllustration(
-                dark = dark,
-                wide = wide,
-                monetColors = monetColors,
+        Column {
+            TextField(
+                value = scaleInput,
+                onValueChange = { value -> scaleInput = value.filter(Char::isDigit).take(3) },
+                label = stringResource(R.string.appearance_interface_scale_input_label),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+            )
+            DialogActions(
+                confirmText = stringResource(R.string.action_confirm),
+                confirmEnabled = parsedScale != null && parsedScale in 80..110,
+                onCancel = { showScaleDialog = false },
+                onConfirm = {
+                    parsedScale?.let { commitScale(it.toFloat()) }
+                    showScaleDialog = false
+                },
             )
         }
-        Text(
-            text = title,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            color = labelColor,
-            style = MiuixTheme.textStyles.body2,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-        )
     }
 }
-
-@Composable
-private fun ThemeModeIllustration(
-    dark: Boolean,
-    wide: Boolean,
-    monetColors: Colors?,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(if (wide) 2f else 1f)
-            .squircleClip(20.dp),
-    ) {
-        if (monetColors != null) {
-            drawRect(color = monetColors.background)
-        } else {
-            drawRect(brush = Brush.verticalGradient(DEFAULT_ILLUSTRATION_GRADIENT))
-        }
-        val illustrationWidth = size.width * if (wide) 0.7f else 1f
-        val start = (size.width - illustrationWidth) / 2f
-        val unitX = illustrationWidth / 680f
-        val unitY = size.height / 680f
-        val cornerUnit = minOf(unitX, unitY)
-        val defaultPanelColor = if (dark) Color.Black.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.2f)
-        val defaultLineColor = if (dark) Color.White.copy(alpha = 0.35f) else Color(0xFF285ABC).copy(alpha = 0.6f)
-        for (index in 0..1) {
-            val top = 148f + 208f * index
-            val containerColor = when {
-                monetColors == null -> defaultPanelColor
-                index == 0 -> monetColors.secondaryContainerVariant
-                else -> monetColors.surfaceContainer
-            }
-            val contentColor = when {
-                monetColors == null -> defaultLineColor
-                index == 0 -> monetColors.onSecondaryContainerVariant
-                else -> monetColors.onSurfaceContainer
-            }
-            drawRoundRect(
-                color = containerColor,
-                topLeft = Offset(start + 48f * unitX, top * unitY),
-                size = Size(584f * unitX, 176f * unitY),
-                cornerRadius = CornerRadius(44f * cornerUnit),
-            )
-            for ((offset, width) in listOf(52f to 460f, 100f to 312f)) {
-                drawRoundRect(
-                    color = contentColor,
-                    topLeft = Offset(start + 112f * unitX, (top + offset) * unitY),
-                    size = Size(width * unitX, 24f * unitY),
-                    cornerRadius = CornerRadius(12f * cornerUnit),
-                )
-            }
-        }
-    }
-}
-
-private val DigitsOnlyTransformation = InputTransformation {
-    if (!asCharSequence().all { it.isDigit() }) revertAllChanges()
-}
-
-private fun formatDensityScalePercent(value: Float): String = "${value.roundToInt()}%"

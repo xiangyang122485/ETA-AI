@@ -52,15 +52,17 @@ internal data class FileActivityPayload(
 
     val fileName: String
         get() {
-            val trimmed = path.trimEnd('/')
-            if (trimmed.isEmpty()) return if (path.startsWith('/')) "/" else ""
+            val normalized = path.replace('\\', '/')
+            val trimmed = normalized.trimEnd('/')
+            if (trimmed.isEmpty()) return if (normalized.startsWith('/')) "/" else ""
             val slash = trimmed.lastIndexOf('/')
             return if (slash >= 0) trimmed.substring(slash + 1) else trimmed
         }
 
     val parentDir: String
         get() {
-            val trimmed = path.trimEnd('/')
+            val normalized = path.replace('\\', '/')
+            val trimmed = normalized.trimEnd('/')
             val slash = trimmed.lastIndexOf('/')
             return if (slash <= 0) "" else trimmed.substring(0, slash)
         }
@@ -458,8 +460,13 @@ internal data class FileActivityPayload(
                         )
                     }
                     "edit_file" -> {
-                        val edits = runCatching { FileToolDispatcher.parseEdits(args) }.getOrDefault(emptyList())
-                        val preview = FileActivityDiff.computeBatchPreviewDiff(edits, maxOutputLines = MAX_INITIAL_LINES)
+                        val oldText = args.optString("old_text")
+                        val newText = args.optString("new_text")
+                        val preview = if (oldText.isNotEmpty()) {
+                            FileActivityDiff.computePreviewDiff(oldText, newText, maxOutputLines = MAX_INITIAL_LINES)
+                        } else {
+                            ComputedFileDiff(emptyList(), 0, 0, false)
+                        }
                         FileActivityPayload(
                             tool = toolName,
                             path = path,

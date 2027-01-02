@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,11 +25,6 @@ import io.github.mangi.eta.ui.model.PermissionStatusUi
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Error
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -59,7 +58,7 @@ fun PermissionHealthCard(
                     color = if (issueCount == 0) {
                         MiuixTheme.colorScheme.onSurfaceVariantActions
                     } else {
-                        StatusWarning
+                        MiuixTheme.colorScheme.primary
                     },
                 )
             }
@@ -93,27 +92,27 @@ fun PermissionHealthCard(
 @Composable
 private fun PermissionStatusIcon(status: PermissionStatusUi) {
     val tint = when (status) {
-        PermissionStatusUi.Available -> StatusSuccess
-        PermissionStatusUi.Warning -> StatusWarning
+        PermissionStatusUi.Available -> MiuixTheme.colorScheme.primary
+        PermissionStatusUi.Warning -> MiuixTheme.colorScheme.primary
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> MiuixTheme.colorScheme.onSurfaceVariantActions
     }
     when (status) {
         PermissionStatusUi.Available -> Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+            imageVector = Icons.Rounded.Check,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,
         )
         PermissionStatusUi.Warning -> Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Error),
+            imageVector = Icons.Rounded.Warning,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,
         )
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+            imageVector = Icons.Rounded.Close,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,

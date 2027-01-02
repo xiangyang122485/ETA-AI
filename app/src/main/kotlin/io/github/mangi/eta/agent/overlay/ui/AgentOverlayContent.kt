@@ -88,11 +88,10 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
@@ -142,18 +141,26 @@ internal fun AgentOverlayGlow(
     state: AgentOverlayState,
     corners: ScreenCornerRadii,
     virtualDisplay: VirtualDisplaySnapshot = VirtualDisplaySnapshot.Inactive,
+    /** 设备上存在代理屏（不止看 [VirtualDisplaySnapshot.active]）：有它时主屏一律不画流光。 */
+    agentDisplayInstalled: Boolean = false,
+    /**
+     * 落点换屏那一次重建要直接以终态出现：动画本身只改透明度，可它是从 0 播起的，
+     * 而搬屏会连 ComposeView 一起重建——于是用户看到"光带还没铺满主屏，先亮着顶部那个胶囊"，
+     * 一两秒后才绕满整屏。新开一轮才需要这段渐显。
+     */
+    entersInstantly: Boolean = false,
 ) {
     if (virtualDisplay.materializingToMain) {
         VirtualDisplayMaterializeOverlay(snapshot = virtualDisplay, corners = corners)
         return
     }
     // 后台虚拟屏激活时，物理屏幕属于用户，不绘制四边流光。
-    if (virtualDisplay.active) return
+    if (virtualDisplay.active || agentDisplayInstalled) return
     val phase = state.phase
     if (phase != AgentOverlayPhase.RUNNING && phase != AgentOverlayPhase.PAUSED) return
     val running = phase == AgentOverlayPhase.RUNNING
     val pausedAccent = overlayPhaseAccent(AgentOverlayPhase.PAUSED)
-    var shown by remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(entersInstantly) }
     LaunchedEffect(Unit) { shown = true }
     val revealState = animateFloatAsState(if (shown) 1f else 0f, tween(420), label = "edge_reveal")
 
@@ -469,7 +476,7 @@ internal fun AgentResultCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(if (isFailed) MiuixIcons.Symbol.Close else MiuixIcons.Symbol.Ok),
+                            imageVector = if (isFailed) Icons.Rounded.Close else Icons.Rounded.Check,
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = accent,
@@ -553,7 +560,7 @@ private fun ResultCardActions(
             cornerRadius = 22.dp,
         ) {
             Icon(
-                painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
+                imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                 contentDescription = stringResource(if (copied) R.string.copy_copied else R.string.ui_copy_4edd1d),
                 modifier = Modifier.size(18.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

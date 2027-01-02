@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.terminal.linux
 
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -11,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import io.github.mangi.eta.agent.terminal.TermuxPackageIndex
 
 internal data class VerifiedArtifact(
     val id: String,
@@ -34,11 +36,12 @@ internal class VerifiedArtifactDownloader(
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): Boolean {
         target.parentFile?.mkdirs()
-        if (verify(artifact, target)) return true
-        val candidates = (artifact.preferredUrls + artifact.url + artifact.fallbackUrls).distinct()
+        val source = TermuxPackageIndex.refreshed(artifact)
+        if (verify(source, target)) return true
+        val candidates = (source.preferredUrls + source.url + source.fallbackUrls).distinct()
         for ((attempt, url) in candidates.withIndex()) {
             target.delete()
-            if (downloadOnce(artifact, target, url, attempt + 1, onProgress)) return true
+            if (downloadOnce(source, target, url, attempt + 1, onProgress)) return true
         }
         target.delete()
         return false
@@ -51,7 +54,12 @@ internal class VerifiedArtifactDownloader(
         attempt: Int,
         onProgress: suspend (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): Boolean {
-        val request = Request.Builder().url(url).get().build()
+        // Tuna/USTC 的 Termux 镜像会拦掉 OkHttp 默认 UA（403），"名称/版本" 形式两边都放行。
+        val request = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).build()
+        AndroidAgentLogger.debug {
+            "Verified artifact attempt id=${artifact.id} attempt=$attempt url=$url " +
+                "size=${artifact.sizeBytes} sha=${artifact.sha256}"
+        }
         val valid = try {
             httpClient.newCall(request).execute().use responseUse@ { response ->
                 if (!response.isSuccessful) {
@@ -95,6 +103,10 @@ internal class VerifiedArtifactDownloader(
                     "Verified artifact action=download id=${artifact.id} attempt=$attempt " +
                         "outcome=${if (accepted) "succeeded" else "rejected"} bytes=$bytesRead",
                 )
+                AndroidAgentLogger.debug {
+                    "Verified artifact result id=${artifact.id} attempt=$attempt accepted=$accepted " +
+                        "bytes=$bytesRead expected=${artifact.sizeBytes} sha=$actualSha256 url=$url"
+                }
                 accepted
             }
         } catch (cancellation: CancellationException) {
@@ -127,6 +139,7 @@ internal class VerifiedArtifactDownloader(
 
     companion object {
         private const val PROGRESS_INTERVAL_BYTES = 256L * 1024L
+        internal val USER_AGENT = "Eta/" + BuildConfig.VERSION_NAME
 
         fun defaultHttpClient(): OkHttpClient =
             OkHttpClient.Builder()

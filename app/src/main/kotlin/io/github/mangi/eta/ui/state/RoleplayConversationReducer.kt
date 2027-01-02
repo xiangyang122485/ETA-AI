@@ -14,6 +14,9 @@ import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 
 internal object RoleplayConversationReducer {
+    /** 幂等标记只需要覆盖最近的恢复窗口，避免长会话无限增长。 */
+    private const val MAX_APPLIED_RUN_IDS = 200
+
     fun restorePendingRewrite(state: AgentChatUiState, runId: String, messageId: String?): AgentChatUiState =
         if (state.roleplay == null || messageId == null || runId in state.appliedRuntimeRunIds) state else state.copy(
             roleplayMessages = state.roleplayMessages.copy(
@@ -146,7 +149,7 @@ internal object RoleplayConversationReducer {
         return base.copy(
             messages = messages,
             roleplayMessages = base.roleplayMessages.copy(pendingRewrites = base.roleplayMessages.pendingRewrites - runId),
-            appliedRuntimeRunIds = base.appliedRuntimeRunIds + runId,
+            appliedRuntimeRunIds = (base.appliedRuntimeRunIds + runId).takeLast(MAX_APPLIED_RUN_IDS),
             isStreaming = false,
         )
     }

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -7,23 +8,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.agent.terminal.LinuxPackageInstallRecord
+import io.github.mangi.eta.ui.components.GlassSpinnerPreference
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -87,6 +93,54 @@ internal fun LinuxEnvironmentStatusCard(
 }
 
 @Composable
+internal fun LinuxPackageHistorySection(records: List<LinuxPackageInstallRecord>) {
+    if (records.isEmpty()) return
+    val context = LocalContext.current
+    val timeFormat = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT) }
+    val rows = records.map { record ->
+        val title = if (record.packages.isEmpty()) {
+            stringResource(R.string.linux_package_history_action_update)
+        } else {
+            val head = record.packages.take(3).joinToString(" ")
+            if (record.packages.size > 3) {
+                head + " " + stringResource(R.string.linux_package_history_more, record.packages.size - 3)
+            } else {
+                head
+            }
+        }
+        val summary = buildList {
+            add(timeFormat.format(Instant.ofEpochSecond(record.timestampSeconds).atZone(ZoneId.systemDefault())))
+            add(
+                if (record.exitCode == 0) {
+                    stringResource(R.string.linux_package_history_succeeded)
+                } else {
+                    stringResource(R.string.linux_package_history_failed, record.exitCode)
+                },
+            )
+            record.installedSizeKb?.takeIf { it > 0 }?.let { kb ->
+                add(Formatter.formatShortFileSize(context, kb * 1024))
+            }
+            record.source
+                .takeIf { it.isNotBlank() && it != "-" }
+                ?.let { add(stringResource(R.string.linux_package_history_source, mirrorHost(it))) }
+        }.joinToString(" · ")
+        title to summary
+    }
+    Card(
+        modifier = Modifier
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
+    ) {
+        rows.forEach { row ->
+            BasicComponent(title = row.first, summary = row.second)
+        }
+    }
+}
+
+private fun mirrorHost(source: String): String =
+    source.substringAfter("://").substringBefore('/').ifBlank { source }
+
+@Composable
 internal fun LinuxEnvironmentConfiguration(
     distribution: LinuxDistribution,
     backend: LinuxExecutionBackend,
@@ -102,47 +156,41 @@ internal fun LinuxEnvironmentConfiguration(
             .padding(horizontal = 12.dp)
             .padding(bottom = 12.dp),
     ) {
-        GlassDropdownPreference(
+        GlassSpinnerPreference(
             title = stringResource(R.string.linux_distribution_title),
-            backdrop = currentGlassOverlayBackdrop(),
-            entry = DropdownEntry(
-                distributions.map { item ->
-                    DropdownItem(
-                        text = item.displayName(),
-                        summary = stringResource(
-                            when (item) {
-                                LinuxDistribution.ALPINE -> R.string.linux_distribution_alpine_summary
-                                LinuxDistribution.DEBIAN -> R.string.linux_distribution_debian_summary
-                            },
-                        ),
-                        selected = item == distribution,
-                        onClick = { onDistributionSelected(item) },
-                    )
-                },
-            ),
+            items = distributions.map {
+                DropdownItem(
+                    text = it.displayName(),
+                    summary = stringResource(
+                        when (it) {
+                            LinuxDistribution.ALPINE -> R.string.linux_distribution_alpine_summary
+                            LinuxDistribution.DEBIAN -> R.string.linux_distribution_debian_summary
+                        },
+                    ),
+                )
+            },
+            selectedIndex = distributions.indexOf(distribution),
             enabled = enabled,
+            onSelectedIndexChange = { onDistributionSelected(distributions[it]) },
         )
         if (rootGranted || backend == LinuxExecutionBackend.CHROOT) {
-            GlassDropdownPreference(
+            GlassSpinnerPreference(
                 title = stringResource(R.string.capability_linux_backend),
-                backdrop = currentGlassOverlayBackdrop(),
-                entry = DropdownEntry(
-                    backends.map { item ->
-                        DropdownItem(
-                            text = item.displayName(),
-                            summary = stringResource(
-                                when (item) {
-                                    LinuxExecutionBackend.PROOT -> R.string.capability_linux_proot_summary
-                                    LinuxExecutionBackend.CHROOT -> R.string.capability_linux_chroot_summary
-                                },
-                            ),
-                            enabled = item == LinuxExecutionBackend.PROOT || rootGranted,
-                            selected = item == backend,
-                            onClick = { onBackendSelected(item) },
-                        )
-                    },
-                ),
+                items = backends.map {
+                    DropdownItem(
+                        text = it.displayName(),
+                        summary = stringResource(
+                            when (it) {
+                                LinuxExecutionBackend.PROOT -> R.string.capability_linux_proot_summary
+                                LinuxExecutionBackend.CHROOT -> R.string.capability_linux_chroot_summary
+                            },
+                        ),
+                        enabled = it == LinuxExecutionBackend.PROOT || rootGranted,
+                    )
+                },
+                selectedIndex = backends.indexOf(backend),
                 enabled = enabled,
+                onSelectedIndexChange = { onBackendSelected(backends[it]) },
             )
         } else {
             BasicComponent(

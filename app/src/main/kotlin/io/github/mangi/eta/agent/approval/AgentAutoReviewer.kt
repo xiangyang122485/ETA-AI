@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.approval
 
-import io.github.mangi.eta.agent.model.provider.legacyProviderMessagesToTyped
 import io.github.mangi.eta.agent.model.AgentToolParallelism
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
@@ -147,7 +146,7 @@ internal object AgentAutoReviewer {
                 ?: return AgentAutoReviewOutcome.Failed(
                     if (attempt == 0) "审查模型不可用、超时或请求失败" else "审查模型重试失败",
                 )
-            val content = response.assistantMessage.textContent
+            val content = response.assistantMessage.optString("content")
             when (val parsed = parseVerdicts(content, expectedCount, strict)) {
                 is AgentAutoReviewParse.Ok -> return AgentAutoReviewOutcome.Verdicts(parsed.verdicts)
                 is AgentAutoReviewParse.Error -> {
@@ -174,8 +173,8 @@ internal object AgentAutoReviewer {
                 provider.complete(
                     ProviderRequest(
                         config = config,
-                        messages = legacyProviderMessagesToTyped(messages),
-                        tools = emptyList(),
+                        messages = messages,
+                        tools = JSONArray(),
                         purpose = ProviderRequestPurpose.AUTO_REVIEW,
                     ),
                     controller,

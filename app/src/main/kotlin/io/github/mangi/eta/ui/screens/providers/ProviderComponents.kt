@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,17 +21,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.ProviderSetting
-import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.ui.components.providerBrandLogoRes as sharedProviderBrandLogoRes
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Router
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -86,23 +86,22 @@ internal fun providerBrandLogoRes(provider: ProviderSetting): Int? =
 internal fun providerBrandLogoRes(sourceType: String): Int? =
     sharedProviderBrandLogoRes(sourceType)
 
-/** 列表展示只对已识别的官方/内置来源显示品牌图标，避免第三方兼容网关套用协议原厂 Logo。 */
-@DrawableRes
-internal fun providerDisplayBrandLogoRes(provider: ProviderSetting): Int? =
-    ProviderSourceRegistry.resolveExplicitBrand(provider)?.let(::sharedProviderBrandLogoRes)
-
-/** 已知厂商使用品牌图标，未知来源统一使用中性网关图标。 */
+/** 已知厂商使用品牌图标，未知来源继续按协议类型使用通用图标。 */
 @Composable
 internal fun ProviderIcon(
     provider: ProviderSetting,
     modifier: Modifier = Modifier,
 ) {
-    val logo = providerDisplayBrandLogoRes(provider)
+    val logo = providerBrandLogoRes(provider)
     if (logo != null) {
         ProviderBrandImage(logo = logo, modifier = modifier)
         return
     }
 
+    val icon = when (provider) {
+        is CustomProviderSetting -> Icons.Rounded.Dns
+        else -> Icons.Rounded.Language
+    }
     Box(
         modifier = modifier
             .padding(end = 8.dp)
@@ -110,7 +109,7 @@ internal fun ProviderIcon(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Router),
+            imageVector = icon,
             contentDescription = null,
             modifier = Modifier.size(22.dp),
             tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

@@ -27,7 +27,7 @@ internal class TerminalDirectoryBrowser(
         val normalized = normalizeDirectory(path) ?: return Listing.Failure(Reason.UNREADABLE)
         val identity = identityFor(environment)
         preflight(environment, identity)?.let { return Listing.Failure(it) }
-        if (!environment.isLinux && identity == "user") {
+        if (!environment.isLinux && identity == ExecutionIdentity.USER) {
             val children = File(normalized).listFiles() ?: return Listing.Failure(Reason.UNREADABLE)
             return Listing.Success(normalized, children.filter { it.isDirectory }.map { it.name }.visibleSorted())
         }
@@ -43,7 +43,7 @@ internal class TerminalDirectoryBrowser(
         val normalized = normalizeDirectory(path) ?: return false
         val identity = identityFor(environment)
         if (preflight(environment, identity) == null) {
-            if (!environment.isLinux && identity == "user") {
+            if (!environment.isLinux && identity == ExecutionIdentity.USER) {
                 val directory = File(normalized)
                 return directory.isDirectory || directory.mkdirs()
             }
@@ -58,16 +58,16 @@ internal class TerminalDirectoryBrowser(
         supervisor.beginClosing()
     }
 
-    private fun identityFor(environment: TerminalEnvironment): String =
-        executionContext.identityFor(environment, rootAvailable())
+    private fun identityFor(environment: TerminalEnvironment): ExecutionIdentity =
+        executionContext.identityFor(environment)
 
-    private fun preflight(environment: TerminalEnvironment, identity: String): Reason? = when {
+    private fun preflight(environment: TerminalEnvironment, identity: ExecutionIdentity): Reason? = when {
         environment.isLinux && !executionContext.linuxReady -> Reason.LINUX_NOT_READY
-        identity == "root" && !rootAvailable() -> Reason.ROOT_REQUIRED
+        identity == ExecutionIdentity.ROOT && !rootAvailable() -> Reason.ROOT_REQUIRED
         else -> null
     }
 
-    private fun run(environment: TerminalEnvironment, identity: String, script: String): OneShotShellResult =
+    private fun run(environment: TerminalEnvironment, identity: ExecutionIdentity, script: String): OneShotShellResult =
         if (environment.isLinux) {
             runOneShotShell(
                 processSupervisor = supervisor,

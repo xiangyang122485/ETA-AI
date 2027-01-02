@@ -1,5 +1,6 @@
 package io.github.mangi.eta.data.provider
 
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -14,11 +15,9 @@ internal object GeminiModelCapabilities {
     private val lowToHigh = listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
     private val lowToXHigh = lowToHigh + ReasoningEffort.XHIGH
     private val minimalToHigh = listOf(ReasoningEffort.MINIMAL) + lowToHigh
-    private val minimalToXHigh = minimalToHigh + ReasoningEffort.XHIGH
-    private val validModelId = Regex("[a-z0-9][a-z0-9._-]*")
-    val configurableEfforts: List<ReasoningEffort> = minimalToXHigh
+    private val gemini4ModelId = Regex("gemini-4-[a-z0-9][a-z0-9.-]*")
+    val configurableEfforts: List<ReasoningEffort> = minimalToHigh + ReasoningEffort.XHIGH
     private val knownModels = mapOf(
-        "gemini-helium" to capabilities(minimalToXHigh, ReasoningEffort.HIGH, hostedSearch = true),
         "gemini-4-neon" to capabilities(lowToXHigh, ReasoningEffort.HIGH, hostedSearch = true),
         "gemini-4-hydrogen" to capabilities(lowToXHigh, ReasoningEffort.HIGH, hostedSearch = true),
         "gemini-4-carbon" to capabilities(lowToHigh, ReasoningEffort.MEDIUM, hostedSearch = true),
@@ -39,7 +38,10 @@ internal object GeminiModelCapabilities {
         false -> ModelReasoningCapabilities()
         true -> model.reasoningCapabilitiesOverride ?: ModelReasoningCapabilities()
         null -> if (model.reasoning == false) ModelReasoningCapabilities() else {
-            model.reasoningCapabilities ?: requestReasoningCapabilities(model.modelId)
+            model.reasoningCapabilities
+                ?: ModelMetadataCatalog.reasoningCapabilities(model.modelId)
+                ?: if (model.effectiveReasoning == true) ModelMetadataCatalog.defaultReasoningCapabilities()
+                else requestReasoningCapabilities(model.modelId)
         }
     }
 
@@ -68,21 +70,32 @@ internal object GeminiModelCapabilities {
                 defaultEnabled = true,
                 canDisable = true,
             )
-            model.effectiveReasoning == true -> ModelReasoningCapabilities(
-                defaultEnabled = true,
-                mandatory = true,
-            )
-            else -> null
+            else -> ModelMetadataCatalog.reasoningCapabilities(model.modelId)
+                ?: if (model.effectiveReasoning == true) {
+                    ModelMetadataCatalog.defaultReasoningCapabilities()
+                } else null
         }
+    }
+
+    fun resolveVertexReasoning(model: Model): ModelReasoningCapabilities {
+        val documented = requestReasoningCapabilities(model.modelId)
+        val allowed = when (model.reasoningOverride) {
+            false -> emptyList()
+            true -> documented.supportedEfforts.filter { it in model.reasoningCapabilitiesOverride?.supportedEfforts.orEmpty() }
+            null -> return documented
+        }
+        return documented.copy(supportedEfforts = allowed, defaultEffort = documented.defaultEffort?.takeIf { it in allowed })
     }
 
     // 未知模型只使用服务端默认值；不据此推断支持思考或必须思考。
     fun requestReasoningCapabilities(modelId: String): ModelReasoningCapabilities =
-        reasoningCapabilities(modelId) ?: ModelReasoningCapabilities()
+        reasoningCapabilities(modelId)
+            ?: ModelMetadataCatalog.reasoningCapabilities(modelId)
+            ?: ModelReasoningCapabilities()
 
     fun supportsHostedSearch(modelId: String): Boolean = knownModels[normalize(modelId)]?.hostedSearch == true
 
-    fun isValidModelId(modelId: String): Boolean = validModelId.matches(normalize(modelId))
+    fun isGemini4(modelId: String): Boolean = gemini4ModelId.matches(normalize(modelId))
 
     fun normalize(modelId: String): String = modelId.trim().lowercase()
         .removePrefix("publishers/google/models/").removePrefix("models/")

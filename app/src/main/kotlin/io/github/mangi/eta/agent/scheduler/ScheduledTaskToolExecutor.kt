@@ -180,7 +180,8 @@ internal class ScheduledTaskToolExecutor(
         val nowMs = System.currentTimeMillis()
         val hasSchedulePatch = args.has("trigger_kind") || args.has("hour") || args.has("minute") ||
             args.has("days_of_week") || args.has("interval_minutes") || args.has("delay_minutes") ||
-            args.has("trigger_at") || args.has("cron")
+            args.has("trigger_at") || args.has("cron") || args.has("event_key") ||
+            args.has("event_package") || args.has("event_keyword")
         val schedule = if (hasSchedulePatch) {
             val parsed = parseScheduleFromArgs(args, base = existing.schedule, nowMs = nowMs)
                 ?: return errorJson("INVALID_SCHEDULE", "排期参数无效")
@@ -309,6 +310,17 @@ internal class ScheduledTaskToolExecutor(
             daysOfWeek = daysOfWeek,
             intervalMinutes = intervalMinutes,
             cronExpression = cronExpression,
+            eventKey = if (args.has("event_key")) args.optString("event_key").trim() else base.eventKey,
+            eventPackage = if (args.has("event_package")) {
+                args.optString("event_package").trim()
+            } else {
+                base.eventPackage
+            },
+            eventKeyword = if (args.has("event_keyword")) {
+                args.optString("event_keyword").trim()
+            } else {
+                base.eventKeyword
+            },
         )
     }
 

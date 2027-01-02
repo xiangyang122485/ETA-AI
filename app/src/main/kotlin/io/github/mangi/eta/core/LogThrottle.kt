@@ -23,6 +23,21 @@ internal class LogThrottle(
                 previous
             }
         }
+        pruneIfNeeded()
         return accepted
+    }
+
+    /** key 可能来自用户输入或会话 id；超过上限时按最近一次接受时间淘汰最旧的。 */
+    private fun pruneIfNeeded() {
+        val overflow = lastAcceptedAt.size - MAX_KEYS
+        if (overflow <= 0) return
+        lastAcceptedAt.entries
+            .sortedBy { it.value }
+            .take(overflow)
+            .forEach { lastAcceptedAt.remove(it.key, it.value) }
+    }
+
+    private companion object {
+        const val MAX_KEYS = 512
     }
 }

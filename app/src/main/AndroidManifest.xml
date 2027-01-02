@@ -42,6 +42,9 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Agent 的应用发现与可见性自检需要完整应用列表，launcher queries 不能覆盖该能力。 -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
@@ -58,7 +61,6 @@
         tools:ignore="ProtectedPermissions" />
     <!-- 国产 ROM（vivo/OPPO 等）把“读取已安装应用列表”作为运行时权限；不声明会只返回桌面可见应用。 -->
     <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
-    <!-- Android 16/17 AppFunctions：授予默认数字助理角色或特权时用于原生发现与执行第三方应用函数。 -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 2026-11-22 与官方 3.4.4 的清单逐个对比过：官方声明的权限这里全都有，下面是官方没有、
          但本机工具在没有 ADB 特权通道时需要靠应用身份兜底的普通/危险权限。
@@ -98,16 +100,13 @@
 
     <uses-permission android:name="${applicationId}.permission.CONTROL_ACCESSIBILITY_PROTECTION" />
 
-    <permission
-        android:name="${applicationId}.permission.CONTROL_ASSISTANT_SELECTION"
-        android:protectionLevel="signature" />
-
-    <uses-permission android:name="${applicationId}.permission.CONTROL_ASSISTANT_SELECTION" />
-
     <queries>
         <!-- Termux 命令通道：Android 11+ 不声明就查不到安装状态。 -->
         <package android:name="com.termux" />
         <package android:name="com.google.android.googlequicksearchbox" />
+        <intent>
+            <action android:name="android.app.appfunctions.AppFunctionService" />
+        </intent>
         <!-- Health Connect 的提供方包名；Android 11+ 不声明就查不到它，getSdkStatus 会误报不可用。 -->
         <package android:name="com.google.android.apps.healthdata" />
         <!-- 原子笔记：便签本地接口的唤醒 authority 与端口都挂在它包名下，要先看得见它。 -->
@@ -129,9 +128,6 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.app.appfunctions.AppFunctionService" />
         </intent>
     </queries>
 
@@ -392,15 +388,6 @@
 
         <receiver
             android:name=".agent.mcp.server.McpServerActionReceiver"
-            android:exported="false" />
-
-        <service
-            android:name=".agent.mind.MindPulseJobService"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <receiver
-            android:name=".agent.mind.MindProactiveNotificationReceiver"
             android:exported="false" />
 
         <receiver

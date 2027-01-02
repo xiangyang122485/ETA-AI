@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -39,7 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -61,7 +59,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
-import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -112,7 +109,7 @@ internal fun TurnStatsPill(
     }
 
     val interactionSource = remember { MutableInteractionSource() }
-    val restingTint = MiuixTheme.colorScheme.onSurfaceVariantActions
+    val restingTint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f)
     val activeBg = if (open) {
         MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     } else {
@@ -148,38 +145,36 @@ internal fun TurnStatsPill(
         }
     }
     val statsBody: @Composable ColumnScope.() -> Unit = {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            StatsSectionHeader(
-                icon = ChatActionIcons.Gauge,
-                title = stringResource(R.string.stats_session_title),
-                value = formatTurnsAndSteps(turns = 1, steps = steps),
-            )
-            StatsSectionDivider()
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (llmMs > 0L) {
-                    StatsDetailRow(
-                        label = stringResource(R.string.stats_llm_time),
-                        value = statDurationText(llmMs),
-                    )
-                }
-                if (toolMs > 0L) {
-                    StatsDetailRow(
-                        label = stringResource(R.string.stats_tool_time),
-                        value = statDurationText(toolMs),
-                    )
-                }
-                if (avgTtftMs != null && avgTtftMs > 0L) {
-                    StatsDetailRow(
-                        label = stringResource(R.string.stats_avg_ttft),
-                        value = statDurationText(avgTtftMs),
-                    )
-                }
-                if (speedText != null) {
-                    StatsDetailRow(
-                        label = stringResource(R.string.stats_output_speed),
-                        value = speedText,
-                    )
-                }
+        StatsSectionHeader(
+            icon = ChatActionIcons.Gauge,
+            title = stringResource(R.string.stats_session_title),
+            value = formatTurnsAndSteps(turns = 1, steps = steps),
+        )
+        StatsSectionDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (llmMs > 0L) {
+                StatsDetailRow(
+                    label = stringResource(R.string.stats_llm_time),
+                    value = statDurationText(llmMs),
+                )
+            }
+            if (toolMs > 0L) {
+                StatsDetailRow(
+                    label = stringResource(R.string.stats_tool_time),
+                    value = statDurationText(toolMs),
+                )
+            }
+            if (avgTtftMs != null && avgTtftMs > 0L) {
+                StatsDetailRow(
+                    label = stringResource(R.string.stats_avg_ttft),
+                    value = statDurationText(avgTtftMs),
+                )
+            }
+            if (speedText != null) {
+                StatsDetailRow(
+                    label = stringResource(R.string.stats_output_speed),
+                    value = speedText,
+                )
             }
         }
     }
@@ -236,198 +231,205 @@ internal fun ContextUsageStatsPopoverPopup(
     show: Boolean = true,
     anchor: GlassPopupAnchor? = null,
     anchorContent: (@Composable () -> Unit)? = null,
-    gap: Dp = 0.dp,
-    maxHeight: Dp = GlassPopupDefaults.MaxHeight,
-    onMeasured: ((Size) -> Unit)? = null,
 ) {
     val stats = usage.sessionStats
-    val cacheHit = if (stats.promptTokens > 0L && stats.cachedTokens > 0L) {
+    val cacheHit = if (stats.promptTokens > 0 && stats.cachedTokens > 0) {
         formatCacheHitPercent(stats.cachedTokens, stats.promptTokens)
     } else {
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0L) {
+    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0) {
         "${formatTokensPerSecond(stats.decodeTokens.toDouble() / (stats.decodeMs.toDouble() / 1_000.0))} tok/s"
     } else {
         null
     }
 
-    // GlassTransformPopup 内部 GlassPopupColumn 仅采样前 8 个直接子节点的固有高度；
-    // 整张统计卡包成单一 Column，避免末尾「压缩上下文」按钮落到第 9 个子节点而被漏算裁切。
     val body: @Composable ColumnScope.() -> Unit = {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        StatsSectionHeader(
+            icon = ChatActionIcons.Database,
+            title = stringResource(if (stats.hasTokenUsage) R.string.stats_token_usage else R.string.ui_contextual_usage_d12810),
+            value = if (stats.hasTokenUsage) "${formatExactTokenCount(stats.totalTokens)} tok" else null,
+        )
+        StatsSectionDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (usage.contextTokens != null && usage.contextWindow != null && usage.contextWindow > 0) {
+                StatsDetailRow(
+                    label = stringResource(R.string.ui_contextual_usage_d12810),
+                    value = summaryText.replace(" tokens · ", " · "),
+                )
+            } else if (usage.contextTokens != null) {
+                // 供应商没给窗口、模型名也不在兜底表里：用量仍然可用，别让整块统计消失。
+                StatsDetailRow(
+                    label = stringResource(R.string.ui_contextual_usage_d12810),
+                    value = "${formatExactTokenCount(usage.contextTokens)} tok · 窗口未知",
+                )
+                Text(
+                    text = "可在模型编辑页填写上下文窗口；填好后占比与自动压缩才会生效。",
+                    style = MiuixTheme.textStyles.footnote1.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    ),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(
+                    text = detailText,
+                    style = MiuixTheme.textStyles.footnote1.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    ),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            if (stats.hasTokenUsage) {
+                if (stats.promptTokens > 0 || stats.outputTokens > 0) {
+                    if (cacheHit != null) {
+                        StatsDetailRow(label = stringResource(R.string.stats_cache_hit), value = "$cacheHit%")
+                    }
+                    StatsDetailRow(
+                        label = stringResource(R.string.stats_cache_miss),
+                        value = "${formatExactTokenCount(stats.uncachedInputTokens)} tok",
+                    )
+                    if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0) {
+                        StatsDetailRow(
+                            label = stringResource(R.string.stats_cache_write),
+                            value = "${formatExactTokenCount(stats.cacheWriteTokens)} tok",
+                        )
+                    }
+                    if (stats.cachedTokens > 0) {
+                        StatsDetailRow(
+                            label = stringResource(R.string.stats_cache_read),
+                            value = "${formatExactTokenCount(stats.cachedTokens)} tok",
+                        )
+                    }
+                    StatsOutputRow(
+                        outputTokens = stats.outputTokens,
+                        reasoningTokens = stats.reasoningTokens,
+                    )
+                }
+                if (stats.compactionCount > 0) {
+                    val lastIn = stats.lastCompactionPromptTokens ?: stats.compactionPromptTokens
+                    val lastCached = stats.lastCompactionCachedTokens ?: stats.compactionCachedTokens
+                    val lastHit = formatCacheHitPercent(lastCached, lastIn)
+                    val label = when {
+                        stats.compactionCount == 1 && stats.lastCompactionArchiveId.isNotBlank() ->
+                            stringResource(R.string.stats_last_compaction_id, stats.lastCompactionArchiveId)
+                        stats.compactionCount == 1 -> stringResource(R.string.stats_last_compaction)
+                        else -> pluralStringResource(
+                            R.plurals.stats_compaction_requests,
+                            stats.compactionCount,
+                            stats.compactionCount,
+                        )
+                    }
+                    val lastHitLabel = lastHit?.let { stringResource(R.string.stats_hit_percent, it) }
+                    val detailValue = buildString {
+                        append("${formatExactTokenCount(lastIn)} tok")
+                        lastHitLabel?.let { append(" · "); append(it) }
+                    }
+                    StatsDetailRow(label = label, value = detailValue)
+                    if (stats.compactionCount > 1) {
+                        StatsDetailRow(
+                            label = stringResource(R.string.stats_compaction_total),
+                            value = "${formatExactTokenCount(stats.compactionPromptTokens + stats.compactionOutputTokens)} tok",
+                        )
+                    }
+                    stats.lastCompactionPaybackTurns?.let { paybackTurns ->
+                        val paybackValue = if (stats.lastCompactionPaidBack) {
+                            pluralStringResource(
+                                R.plurals.stats_payback_done,
+                                stats.lastCompactionTurnsAfter,
+                                stats.lastCompactionTurnsAfter,
+                            )
+                        } else {
+                            stringResource(
+                                R.string.stats_payback_needed,
+                                paybackTurns,
+                                stats.lastCompactionTurnsAfter,
+                            )
+                        }
+                        StatsDetailRow(label = stringResource(R.string.stats_compaction_payback), value = paybackValue)
+                    }
+                }
+                if (stats.subagentCount > 0) {
+                    val subLabel = if (stats.subagentCount == 1) {
+                        stringResource(R.string.stats_subagent_single)
+                    } else {
+                        pluralStringResource(
+                            R.plurals.stats_subagent_count,
+                            stats.subagentCount,
+                            stats.subagentCount,
+                        )
+                    }
+                    val subHit = formatCacheHitPercent(stats.subagentCachedTokens, stats.subagentPromptTokens)
+                    val subHitLabel = subHit?.let { stringResource(R.string.stats_hit_percent, it) }
+                    val subValue = buildString {
+                        append("${formatExactTokenCount(stats.subagentPromptTokens)} tok")
+                        subHitLabel?.let { append(" · "); append(it) }
+                    }
+                    StatsDetailRow(label = subLabel, value = subValue)
+                }
+                if (stats.ttlOrPrefixMissTokens > 5_000) {
+                    StatsDetailRow(
+                        label = stringResource(R.string.stats_non_incremental_miss),
+                        value = "${formatExactTokenCount(stats.ttlOrPrefixMissTokens)} tok",
+                    )
+                }
+            }
+        }
+
+        if (stats.hasPerformanceStats) {
+            Spacer(Modifier.height(14.dp))
             StatsSectionHeader(
-                icon = ChatActionIcons.Database,
-                title = stringResource(if (stats.hasTokenUsage) R.string.stats_token_usage else R.string.ui_contextual_usage_d12810),
-                value = if (stats.hasTokenUsage) "${formatExactTokenCount(stats.totalTokens)} tok" else null,
+                icon = ChatActionIcons.Gauge,
+                title = stringResource(R.string.stats_session_title),
+                value = formatTurnsAndSteps(turns = stats.turns, steps = stats.steps),
             )
             StatsSectionDivider()
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (usage.contextTokens != null && usage.contextWindow != null && usage.contextWindow > 0) {
+                if (stats.llmMs > 0L) {
                     StatsDetailRow(
-                        label = stringResource(R.string.ui_contextual_usage_d12810),
-                        value = summaryText.replace(" tokens · ", " · "),
-                    )
-                } else {
-                    Text(
-                        text = detailText,
-                        style = MiuixTheme.textStyles.footnote1.copy(
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                        ),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        label = stringResource(R.string.stats_llm_time),
+                        value = statDurationText(stats.llmMs),
                     )
                 }
-                if (stats.hasTokenUsage) {
-                    if (stats.promptTokens > 0L || stats.outputTokens > 0L) {
-                        if (cacheHit != null) {
-                            StatsDetailRow(label = stringResource(R.string.stats_cache_hit), value = "$cacheHit%")
-                        }
-                        StatsDetailRow(
-                            label = stringResource(R.string.stats_cache_miss),
-                            value = "${formatExactTokenCount(stats.uncachedInputTokens)} tok",
-                        )
-                        if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0L) {
-                            StatsDetailRow(
-                                label = stringResource(R.string.stats_cache_write),
-                                value = "${formatExactTokenCount(stats.cacheWriteTokens)} tok",
-                            )
-                        }
-                        if (stats.cachedTokens > 0L) {
-                            StatsDetailRow(
-                                label = stringResource(R.string.stats_cache_read),
-                                value = "${formatExactTokenCount(stats.cachedTokens)} tok",
-                            )
-                        }
-                        StatsOutputRow(
-                            outputTokens = stats.outputTokens,
-                            reasoningTokens = stats.reasoningTokens,
-                        )
-                    }
-                    if (stats.compactionCount > 0) {
-                        val lastIn = stats.lastCompactionPromptTokens ?: stats.compactionPromptTokens
-                        val lastCached = stats.lastCompactionCachedTokens ?: stats.compactionCachedTokens
-                        val lastHit = formatCacheHitPercent(lastCached, lastIn)
-                        val label = when {
-                            stats.compactionCount == 1 && stats.lastCompactionArchiveId.isNotBlank() ->
-                                stringResource(R.string.stats_last_compaction_id, stats.lastCompactionArchiveId)
-                            stats.compactionCount == 1 -> stringResource(R.string.stats_last_compaction)
-                            else -> pluralStringResource(
-                                R.plurals.stats_compaction_requests,
-                                stats.compactionCount,
-                                stats.compactionCount,
-                            )
-                        }
-                        val lastHitLabel = lastHit?.let { stringResource(R.string.stats_hit_percent, it) }
-                        val detailValue = buildString {
-                            append("${formatExactTokenCount(lastIn)} tok")
-                            lastHitLabel?.let { append(" · "); append(it) }
-                        }
-                        StatsDetailRow(label = label, value = detailValue)
-                        if (stats.compactionCount > 1) {
-                            StatsDetailRow(
-                                label = stringResource(R.string.stats_compaction_total),
-                                value = "${formatExactTokenCount(stats.compactionPromptTokens + stats.compactionOutputTokens)} tok",
-                            )
-                        }
-                        stats.lastCompactionPaybackTurns?.let { paybackTurns ->
-                            val paybackValue = if (stats.lastCompactionPaidBack) {
-                                pluralStringResource(
-                                    R.plurals.stats_payback_done,
-                                    stats.lastCompactionTurnsAfter,
-                                    stats.lastCompactionTurnsAfter,
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.stats_payback_needed,
-                                    paybackTurns,
-                                    stats.lastCompactionTurnsAfter,
-                                )
-                            }
-                            StatsDetailRow(label = stringResource(R.string.stats_compaction_payback), value = paybackValue)
-                        }
-                    }
-                    if (stats.subagentCount > 0) {
-                        val subLabel = if (stats.subagentCount == 1) {
-                            stringResource(R.string.stats_subagent_single)
-                        } else {
-                            pluralStringResource(
-                                R.plurals.stats_subagent_count,
-                                stats.subagentCount,
-                                stats.subagentCount,
-                            )
-                        }
-                        val subHit = formatCacheHitPercent(stats.subagentCachedTokens, stats.subagentPromptTokens)
-                        val subHitLabel = subHit?.let { stringResource(R.string.stats_hit_percent, it) }
-                        val subValue = buildString {
-                            append("${formatExactTokenCount(stats.subagentPromptTokens)} tok")
-                            subHitLabel?.let { append(" · "); append(it) }
-                        }
-                        StatsDetailRow(label = subLabel, value = subValue)
-                    }
-                    if (stats.ttlOrPrefixMissTokens > 5_000L) {
-                        StatsDetailRow(
-                            label = stringResource(R.string.stats_non_incremental_miss),
-                            value = "${formatExactTokenCount(stats.ttlOrPrefixMissTokens)} tok",
-                        )
-                    }
+                if (stats.toolMs > 0L) {
+                    StatsDetailRow(
+                        label = stringResource(R.string.stats_tool_time),
+                        value = statDurationText(stats.toolMs),
+                    )
+                }
+                if (avgTtftMs != null && avgTtftMs > 0L) {
+                    StatsDetailRow(
+                        label = stringResource(R.string.stats_avg_ttft),
+                        value = statDurationText(avgTtftMs),
+                    )
+                }
+                if (sessionSpeed != null) {
+                    StatsDetailRow(
+                        label = stringResource(R.string.stats_output_speed),
+                        value = sessionSpeed,
+                    )
                 }
             }
+        }
 
-            if (stats.hasPerformanceStats) {
-                Spacer(Modifier.height(14.dp))
-                StatsSectionHeader(
-                    icon = ChatActionIcons.Gauge,
-                    title = stringResource(R.string.stats_session_title),
-                    value = formatTurnsAndSteps(turns = stats.turns, steps = stats.steps),
-                )
-                StatsSectionDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (stats.llmMs > 0L) {
-                        StatsDetailRow(
-                            label = stringResource(R.string.stats_llm_time),
-                            value = statDurationText(stats.llmMs),
-                        )
-                    }
-                    if (stats.toolMs > 0L) {
-                        StatsDetailRow(
-                            label = stringResource(R.string.stats_tool_time),
-                            value = statDurationText(stats.toolMs),
-                        )
-                    }
-                    if (avgTtftMs != null && avgTtftMs > 0L) {
-                        StatsDetailRow(
-                            label = stringResource(R.string.stats_avg_ttft),
-                            value = statDurationText(avgTtftMs),
-                        )
-                    }
-                    if (sessionSpeed != null) {
-                        StatsDetailRow(
-                            label = stringResource(R.string.stats_output_speed),
-                            value = sessionSpeed,
-                        )
-                    }
-                }
-            }
-
-            if (canCompact) {
-                Spacer(Modifier.height(12.dp))
-                val compactLabel = stringResource(R.string.context_compact_action)
-                TextButton(
-                    text = compactLabel,
-                    onClick = {
-                        onDismissRequest()
-                        onCompact()
-                    },
-                    minWidth = 0.dp,
-                    minHeight = 34.dp,
-                    cornerRadius = 17.dp,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        if (canCompact) {
+            Spacer(Modifier.height(12.dp))
+            val compactLabel = stringResource(R.string.context_compact_action)
+            TextButton(
+                text = compactLabel,
+                onClick = {
+                    onDismissRequest()
+                    onCompact()
+                },
+                minWidth = 0.dp,
+                minHeight = 34.dp,
+                cornerRadius = 17.dp,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                insideMargin = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
@@ -438,15 +440,9 @@ internal fun ContextUsageStatsPopoverPopup(
                 onDismissRequest = onDismissRequest,
                 anchor = anchor,
                 backdrop = overlayBackdrop,
-                gap = gap,
-                sizing = GlassPopupSizing(
-                    minWidth = 256.dp,
-                    maxWidth = 328.dp,
-                    maxHeight = maxHeight,
-                ),
+                sizing = GlassPopupSizing(minWidth = 256.dp, maxWidth = 328.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                onMeasured = onMeasured,
                 anchorContent = anchorContent,
                 content = body,
             )
@@ -614,7 +610,7 @@ private fun StatsOutputRow(
             color = labelColor,
         )
         Spacer(Modifier.width(16.dp))
-        val reasoningSuffix = if (reasoningTokens > 0L) {
+        val reasoningSuffix = if (reasoningTokens > 0) {
             stringResource(R.string.stats_output_reasoning_suffix, formatExactTokenCount(reasoningTokens))
         } else {
             null
@@ -740,6 +736,3 @@ internal fun formatCacheHitPercent(cachedTokens: Long, promptTokens: Long): Stri
     val oneDecimal = (ratio * 10.0).toInt() / 10.0
     return if (oneDecimal < 100.0) "%.1f".format(Locale.US, oneDecimal) else "99.9"
 }
-
-internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String? =
-    formatCacheHitPercent(cachedTokens.toLong(), promptTokens.toLong())

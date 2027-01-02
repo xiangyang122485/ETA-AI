@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.commandStatus
 import io.github.mangi.eta.agent.terminal.DetachedTaskStatus
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 import io.github.mangi.eta.agent.terminal.DetachedTaskSupervisor
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
@@ -12,7 +13,6 @@ import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.UserTerminalController
 import io.github.mangi.eta.agent.terminal.isLinux
-import io.github.mangi.eta.agent.terminal.terminalEnvironment
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.ui.components.ansiPlainText
@@ -26,6 +26,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.ui.app.TerminalSessionLease
+import io.github.mangi.eta.agent.terminal.terminalEnvironment
+import io.github.mangi.eta.agent.terminal.TerminalEnvironmentOption
+import io.github.mangi.eta.agent.terminal.terminalEnvironmentOptions
+import io.github.mangi.eta.agent.terminal.resolveTerminalProfile
+import io.github.mangi.eta.agent.terminal.terminalProfileIdFor
+import io.github.mangi.eta.plugin.EtaKernel
 
 @Immutable
 internal data class TerminalBlockUi(
@@ -37,7 +43,6 @@ internal data class TerminalBlockUi(
     val exitCode: Int? = null,
     val running: Boolean = false,
     val truncated: Boolean = false,
-    val revision: Long = 0L,
 )
 
 @Immutable
@@ -56,12 +61,53 @@ internal data class DaemonTaskUi(
 internal data class TerminalSessionUi(
     val id: String,
     val environment: TerminalEnvironment,
+    val profileId: String = environment.wireName,
     val cwd: String,
     val running: Boolean = false,
     val alive: Boolean = true,
     /** 从项目进入终端时创建的会话所属项目；再次从该项目进入时优先复用。 */
     val projectId: String? = null,
 )
+
+/**
+ * 一块输出的显示窗口：前 [headBudget] 个字符算页首，之后的先进页尾窗口，页尾窗口只留最后
+ * [tailBudget] 个字符，被页尾挤出去的那段计入 [droppedChars]。
+ *
+ * 只留页首的话，长命令的末尾进不了面板——而失败信息一般写在末尾——命令还在跑时面板也再无变化。
+ * 头尾都留，接缝处由调用方给出被省略的字符数。
+ */
+internal class TerminalOutputWindow(
+    private val headBudget: Int,
+    private val tailBudget: Int,
+) {
+    private val head = StringBuilder()
+    private val tail = StringBuilder()
+
+    var droppedChars: Int = 0
+        private set
+
+    fun append(text: String) {
+        val headRoom = headBudget - head.length
+        if (headRoom >= text.length) {
+            head.append(text)
+            return
+        }
+        if (headRoom > 0) head.append(text, 0, headRoom)
+        tail.append(text, headRoom, text.length)
+        val overflow = tail.length - tailBudget
+        if (overflow > 0) {
+            tail.delete(0, overflow)
+            droppedChars += overflow
+        }
+    }
+
+    /** 没有字符被省略时不出现 [gapLine]。 */
+    fun render(gapLine: String): String = when {
+        tail.isEmpty() -> head.toString()
+        droppedChars == 0 -> head.toString() + tail
+        else -> head.toString() + "\n" + gapLine + "\n" + tail
+    }
+}
 
 @Immutable
 internal data class UserTerminalUiState(
@@ -71,10 +117,12 @@ internal data class UserTerminalUiState(
     val blocks: List<TerminalBlockUi> = emptyList(),
     /** 环境 tab 的选择；与当前会话环境一致，无会话时表示新建会话的目标环境。 */
     val environment: TerminalEnvironment = TerminalEnvironment.ANDROID,
+    val profileId: String = TerminalEnvironment.ANDROID.wireName,
     val cwd: String = "",
     val running: Boolean = false,
     val linuxReady: Boolean = false,
-    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.ALPINE,
+    val linuxEnvironment: TerminalEnvironment = TerminalEnvironment.DEBIAN,
+    val environmentOptions: List<TerminalEnvironmentOption> = emptyList(),
     val daemonTasks: List<DaemonTaskUi> = emptyList(),
     val failMessage: String? = null,
 )
@@ -87,9 +135,13 @@ internal class UserTerminalStore(
     context: Context,
     private val scope: CoroutineScope,
 ) {
-    internal companion object {
+    private companion object {
         const val MAX_BLOCKS = 200
         const val MAX_BLOCK_OUTPUT_CHARS = 64_000
+
+        /** 页首与页尾各留多少：一块输出的显示上限由这两段分担，末尾那份占大头。 */
+        const val MAX_BLOCK_HEAD_CHARS = MAX_BLOCK_OUTPUT_CHARS / 4
+        const val MAX_BLOCK_TAIL_CHARS = MAX_BLOCK_OUTPUT_CHARS - MAX_BLOCK_HEAD_CHARS
         const val FLUSH_INTERVAL_MS = 120L
     }
 
@@ -97,10 +149,8 @@ internal class UserTerminalStore(
     private val sessionLeases = ConcurrentHashMap<String, TerminalSessionLease>()
     private val controller = UserTerminalController(
         logger = AndroidAgentLogger,
-        linuxRootfsPathProvider = { environment ->
-            environment.linuxDistribution?.let { distribution ->
-                LinuxEnvironmentPaths.rootfsDir(appContext, distribution).absolutePath
-            }
+        linuxRootfsPathProvider = { environment, profileId ->
+            LinuxEnvironmentPaths.rootfsDir(appContext, environment, profileId)?.absolutePath
         },
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
         onSessionExit = { sessionId ->
@@ -111,25 +161,32 @@ internal class UserTerminalStore(
     private val daemonSupervisor = DetachedTaskSupervisor(
         logger = AndroidAgentLogger,
         recordsFile = DetachedTaskSupervisor.defaultRecordsFile(appContext),
-        linuxRootfsPathProvider = { environment ->
-            environment.linuxDistribution?.let { distribution ->
-                LinuxEnvironmentPaths.rootfsDir(appContext, distribution).absolutePath
-            }
+        linuxRootfsPathProvider = { environment, profileId ->
+            LinuxEnvironmentPaths.rootfsDir(appContext, environment, profileId)?.absolutePath
         },
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
     )
     private val initialLinuxEnvironment =
         LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
+    private val initialLinuxProfileId = terminalProfileIdFor(initialLinuxEnvironment)
+    private val initialEnvironment = if (isReady(initialLinuxEnvironment, initialLinuxProfileId)) {
+        initialLinuxEnvironment
+    } else {
+        TerminalEnvironment.ANDROID
+    }
+    private val initialProfileId = terminalProfileIdFor(initialEnvironment)
 
     private val _uiState = MutableStateFlow(
         UserTerminalUiState(
-            environment = if (isReady(initialLinuxEnvironment)) {
-                initialLinuxEnvironment
-            } else {
-                TerminalEnvironment.ANDROID
-            },
+            environment = initialEnvironment,
+            profileId = initialProfileId,
             linuxEnvironment = initialLinuxEnvironment,
-            linuxReady = isReady(initialLinuxEnvironment),
+            linuxReady = isReady(initialEnvironment, initialProfileId),
+            environmentOptions = environmentOptions(
+                initialLinuxEnvironment,
+                initialEnvironment,
+                initialProfileId,
+            ),
         )
     )
     val uiState: StateFlow<UserTerminalUiState> = _uiState.asStateFlow()
@@ -142,28 +199,60 @@ internal class UserTerminalStore(
     private val sessionBuffers = mutableMapOf<String, SessionOutput>()
 
     fun refreshLinuxReady() {
-        val selected = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
-        val ready = isReady(selected)
-        _uiState.update {
-            it.copy(
-                linuxEnvironment = selected,
-                environment = if (it.environment.isLinux) selected else it.environment,
-                linuxReady = ready,
+        val selectedLinux = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
+        _uiState.update { state ->
+            val active = if (state.activeSessionId == null && state.environment.isLinux) {
+                resolveTerminalProfile(state.profileId)
+                    ?.takeIf {
+                        it.profile.supportsBlockTerminal &&
+                            (it.environment == TerminalEnvironment.CUSTOM_LINUX || it.environment == selectedLinux)
+                    }
+            } else null
+            val environment = if (state.activeSessionId == null && state.environment.isLinux) {
+                active?.environment ?: selectedLinux
+            } else {
+                state.environment
+            }
+            val profileId = if (state.activeSessionId == null && state.environment.isLinux) {
+                active?.profileId ?: terminalProfileIdFor(environment)
+            } else {
+                state.profileId
+            }
+            state.copy(
+                linuxEnvironment = selectedLinux,
+                environment = environment,
+                profileId = profileId,
+                linuxReady = isReady(environment, profileId),
+                environmentOptions = environmentOptions(
+                    selectedLinux,
+                    environment,
+                    profileId,
+                ),
             )
         }
     }
 
+    private fun environmentOptions(
+        linuxEnvironment: TerminalEnvironment = _uiState.value.linuxEnvironment,
+        selectedEnvironment: TerminalEnvironment = _uiState.value.environment,
+        selectedProfileId: String = _uiState.value.profileId,
+    ): List<TerminalEnvironmentOption> = terminalEnvironmentOptions(
+        profiles = EtaKernel.terminalProfileBindings(),
+        linuxEnvironment = linuxEnvironment,
+        selectedEnvironment = selectedEnvironment,
+        selectedProfileId = selectedProfileId,
+        supportsConsole = false,
+        profileAvailable = { binding ->
+            binding.profile.kind != io.github.mangi.eta.plugin.TerminalProfileKind.LINUX_ROOTFS ||
+                LinuxEnvironmentPaths.rootfsReady(appContext, binding)
+        },
+    )
+
     fun refreshDaemonTasks() {
         scope.launch {
             val statuses = withContext(Dispatchers.IO) { daemonSupervisor.list() }
-            val sorted = statuses
-                .map(::toDaemonTaskUi)
-                .sortedWith(
-                    compareByDescending<DaemonTaskUi> { it.running }
-                        .thenByDescending { it.startedAt },
-                )
             _uiState.update { state ->
-                state.copy(daemonTasks = sorted)
+                state.copy(daemonTasks = statuses.map(::toDaemonTaskUi))
             }
         }
     }
@@ -171,13 +260,6 @@ internal class UserTerminalStore(
     fun stopDaemonTask(id: String) {
         scope.launch {
             withContext(Dispatchers.IO) { daemonSupervisor.stop(id) }
-            refreshDaemonTasks()
-        }
-    }
-
-    fun clearFinishedDaemonTasks() {
-        scope.launch {
-            withContext(Dispatchers.IO) { daemonSupervisor.clearFinished() }
             refreshDaemonTasks()
         }
     }
@@ -212,20 +294,30 @@ internal class UserTerminalStore(
 
     /** 以当前环境新建会话并切换过去。 */
     fun newSession() {
-        val environment = _uiState.value.environment
+        val profileId = _uiState.value.profileId
         scope.launch {
-            openSessionInternal(environment)
+            openSessionInternal(profileId)
         }
     }
 
     /** 切换当前会话；块列表、cwd 与运行态随之换绑。 */
     fun switchSession(sessionId: String) {
         val session = _uiState.value.sessions.find { it.id == sessionId } ?: return
+        if (session.alive && !controller.sessionAlive(sessionId)) {
+            updateSessionEntry(sessionId) { it.copy(alive = false, running = false) }
+            return
+        }
         _uiState.update { state ->
             state.copy(
                 activeSessionId = sessionId,
                 blocks = sessionBlocks[sessionId].orEmpty(),
                 environment = session.environment,
+                profileId = session.profileId,
+                linuxReady = isReady(session.environment, session.profileId),
+                environmentOptions = environmentOptions(
+                    selectedEnvironment = session.environment,
+                    selectedProfileId = session.profileId,
+                ),
                 cwd = session.cwd,
                 running = session.running,
             )
@@ -252,6 +344,15 @@ internal class UserTerminalStore(
                         cwd = next?.cwd ?: "",
                         running = next?.running == true,
                         environment = next?.environment ?: state.environment,
+                        profileId = next?.profileId ?: state.profileId,
+                        linuxReady = isReady(
+                            next?.environment ?: state.environment,
+                            next?.profileId ?: state.profileId,
+                        ),
+                        environmentOptions = environmentOptions(
+                            selectedEnvironment = next?.environment ?: state.environment,
+                            selectedProfileId = next?.profileId ?: state.profileId,
+                        ),
                     )
                 }
             }
@@ -265,7 +366,7 @@ internal class UserTerminalStore(
             withContext(Dispatchers.IO) { controller.stopSession(sessionId) }
             sessionLeases.remove(sessionId)?.release()
             val opened = withContext(Dispatchers.IO) {
-                openLeasedSession(entry.environment, entry.cwd)
+                openLeasedSession(entry.profileId, entry.cwd)
             }
             when (opened) {
                 is UserTerminalController.OpenResult.Failed -> {
@@ -289,9 +390,9 @@ internal class UserTerminalStore(
         if (command.length > 16_000) return
         val state = _uiState.value
         if (state.running) return
-        val environment = state.environment
+        val profileId = state.profileId
         scope.launch {
-            val sessionId = ensureSession(state, environment) ?: return@launch
+            val sessionId = ensureSession(state, profileId) ?: return@launch
             val cwdAtStart = _uiState.value.sessions.find { it.id == sessionId }?.cwd.orEmpty()
             val id = ++blockId
             appendBlock(
@@ -320,14 +421,9 @@ internal class UserTerminalStore(
         val sessionId = _uiState.value.activeSessionId ?: return
         if (!_uiState.value.running) return
         scope.launch(Dispatchers.IO) { controller.writeInput(sessionId, text + "\n") }
-        updateSessionBlocks(sessionId) { blocks ->
-            blocks.map { block ->
-                if (block.running) {
-                    appendTerminalBlockOutput(block, "\u001B[2m" + text + "\u001B[0m\n")
-                } else {
-                    block
-                }
-            }
+        val runningBlockId = sessionBlocks[sessionId]?.lastOrNull { it.running }?.id
+        if (runningBlockId != null) {
+            pushWindow(sessionId, runningBlockId, "\u001B[2m" + text + "\u001B[0m\n")
         }
     }
 
@@ -339,20 +435,39 @@ internal class UserTerminalStore(
     }
 
     /** 切换环境 tab：只改目标环境；有该环境的存活会话则切过去，否则进入空态待新建。 */
-    fun switchEnvironment(environment: TerminalEnvironment) {
+    fun switchEnvironment(profileId: String) {
         val state = _uiState.value
-        if (state.environment == environment && state.activeSessionId != null) return
+        val currentOptions = environmentOptions(selectedProfileId = state.profileId)
+        val option = currentOptions.firstOrNull { it.profileId == profileId && it.available }
+        val selected = resolveTerminalProfile(profileId)
+        val usingAndroidDefault = selected == null && profileId == TerminalEnvironment.ANDROID.wireName && option?.available == true
+        if ((option == null || !option.available) ||
+            (selected == null && !usingAndroidDefault) ||
+            (selected != null && !selected.profile.supportsBlockTerminal)
+        ) {
+            _uiState.update { it.copy(environmentOptions = currentOptions) }
+            return
+        }
+        if (state.profileId == profileId && state.activeSessionId != null) return
         val target = projectTarget
         val reusable = state.sessions.lastOrNull {
-            it.environment == environment && it.alive && (target == null || it.projectId == target.projectId)
+            it.profileId == profileId && it.alive &&
+                (target == null || it.projectId == target.projectId) && controller.sessionAlive(it.id)
         }
         if (reusable != null) {
             switchSession(reusable.id)
         } else {
+            val selectedEnvironment = selected?.environment ?: TerminalEnvironment.ANDROID
+            val selectedProfileId = selected?.profileId ?: TerminalEnvironment.ANDROID.wireName
             _uiState.update {
                 it.copy(
-                    environment = environment,
-                    linuxReady = isReady(environment),
+                    environment = selectedEnvironment,
+                    profileId = selectedProfileId,
+                    environmentOptions = environmentOptions(
+                        selectedEnvironment = selectedEnvironment,
+                        selectedProfileId = selectedProfileId,
+                    ),
+                    linuxReady = isReady(selectedEnvironment, selectedProfileId),
                     activeSessionId = null,
                     blocks = emptyList(),
                     cwd = "",
@@ -368,15 +483,26 @@ internal class UserTerminalStore(
         sessionLeases.clear()
     }
 
-    private fun openLeasedSession(environment: TerminalEnvironment, cwd: String? = null): UserTerminalController.OpenResult {
-        val rootfs = environment.linuxDistribution?.let { LinuxEnvironmentPaths.rootfsDir(appContext, it).absolutePath }
-        val identity = TerminalRuntime.defaultIdentity(environment, rootfs)
-        val lease = if (identity == "user") {
+    private fun openLeasedSession(profileId: String, cwd: String? = null): UserTerminalController.OpenResult {
+        val resolved = resolveTerminalProfile(profileId)?.takeIf { it.profile.supportsBlockTerminal }
+        if (resolved == null && profileId != TerminalEnvironment.ANDROID.wireName) {
+            return UserTerminalController.OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
+        }
+        val environment = resolved?.environment ?: TerminalEnvironment.ANDROID
+        val rootfs = resolved?.let { LinuxEnvironmentPaths.rootfsDir(appContext, it.binding)?.absolutePath }
+        val identity = TerminalRuntime.localIdentity(environment, rootfs)
+        val lease = if (identity == ExecutionIdentity.USER) {
             TerminalSessionLease.acquire(appContext) { sessionId -> scope.launch { closeSession(sessionId) } }
                 ?: return UserTerminalController.OpenResult.Failed("BACKGROUND_START_NOT_ALLOWED", appContext.getString(R.string.capability_background_failed))
         } else null
         val result = try {
-            controller.openSession(environment, cwd = cwd, identity = identity)
+            controller.openSession(
+                environment = environment,
+                cwd = cwd,
+                identity = identity,
+                profileId = resolved?.profileId ?: TerminalEnvironment.ANDROID.wireName,
+                terminalProfileId = resolved?.profileId,
+            )
         } catch (failure: Throwable) {
             lease?.release()
             throw failure
@@ -400,16 +526,16 @@ internal class UserTerminalStore(
      */
     private suspend fun ensureSession(
         state: UserTerminalUiState,
-        environment: TerminalEnvironment,
+        profileId: String,
     ): String? {
         val activeId = state.activeSessionId
         val active = state.sessions.find { it.id == activeId }
-        if (active != null && active.environment == environment) {
+        if (active != null && active.profileId == profileId) {
             val alive = withContext(Dispatchers.IO) { controller.sessionAlive(active.id) }
             if (alive) return active.id
             // 已退出：原环境原 cwd 重开，块保留。
             val reopened = withContext(Dispatchers.IO) {
-                openLeasedSession(active.environment, active.cwd)
+                openLeasedSession(active.profileId, active.cwd)
             }
             return when (reopened) {
                 is UserTerminalController.OpenResult.Failed -> {
@@ -427,26 +553,25 @@ internal class UserTerminalStore(
                 }
             }
         }
-        val target = projectTarget
         val reusable = state.sessions.lastOrNull {
-            it.environment == environment && it.alive && (target == null || it.projectId == target.projectId)
+            it.profileId == profileId && it.alive && controller.sessionAlive(it.id)
         }
         if (reusable != null) {
             switchSession(reusable.id)
             return reusable.id
         }
-        return openSessionInternal(environment)
+        return openSessionInternal(profileId)
     }
 
     /** 新建会话并设为当前；失败时在当前块列表追加原因。返回新 sessionId。 */
-    private suspend fun openSessionInternal(environment: TerminalEnvironment): String? {
+    private suspend fun openSessionInternal(profileId: String): String? {
         _uiState.update { it.copy(failMessage = null) }
         val target = projectTarget
         val opened = withContext(Dispatchers.IO) {
-            val projectCwd = target?.cwdFor(environment)
-            val inProject = projectCwd?.let { openLeasedSession(environment, it) }
+            val projectCwd = target?.cwdFor(resolveTerminalProfile(profileId)?.environment ?: TerminalEnvironment.ANDROID)
+            val inProject = projectCwd?.let { openLeasedSession(profileId, it) }
             // 项目目录尚未创建或当前身份无权进入时，退回环境默认目录，不让终端无法打开。
-            inProject?.takeIf { it is UserTerminalController.OpenResult.Ready } ?: openLeasedSession(environment)
+            inProject?.takeIf { it is UserTerminalController.OpenResult.Ready } ?: openLeasedSession(profileId)
         }
         return when (opened) {
             is UserTerminalController.OpenResult.Failed -> {
@@ -459,6 +584,7 @@ internal class UserTerminalStore(
                 val session = TerminalSessionUi(
                     id = opened.sessionId,
                     environment = opened.environment,
+                    profileId = opened.profileId,
                     cwd = opened.cwd,
                     projectId = target?.projectId,
                 )
@@ -469,6 +595,12 @@ internal class UserTerminalStore(
                         activeSessionId = opened.sessionId,
                         blocks = emptyList(),
                         environment = opened.environment,
+                        profileId = opened.profileId,
+                        linuxReady = isReady(opened.environment, opened.profileId),
+                        environmentOptions = environmentOptions(
+                            selectedEnvironment = opened.environment,
+                            selectedProfileId = opened.profileId,
+                        ),
                         cwd = opened.cwd,
                         running = false,
                     )
@@ -484,15 +616,16 @@ internal class UserTerminalStore(
         val inheritedBlocks = sessionBlocks.remove(oldId).orEmpty()
         sessionBlocks[opened.sessionId] = inheritedBlocks
         sessionBuffers.remove(oldId)
+        val inheritedProjectId = _uiState.value.sessions.find { it.id == oldId }?.projectId
         _uiState.update { state ->
             val sessions = state.sessions.map { session ->
                 if (session.id == oldId) {
-                    session.copy(
+                    TerminalSessionUi(
                         id = opened.sessionId,
                         environment = opened.environment,
+                        profileId = opened.profileId,
                         cwd = opened.cwd,
-                        running = false,
-                        alive = true,
+                        projectId = inheritedProjectId,
                     )
                 } else {
                     session
@@ -503,6 +636,13 @@ internal class UserTerminalStore(
                     sessions = sessions,
                     activeSessionId = opened.sessionId,
                     blocks = inheritedBlocks,
+                    environment = opened.environment,
+                    profileId = opened.profileId,
+                    linuxReady = isReady(opened.environment, opened.profileId),
+                    environmentOptions = environmentOptions(
+                        selectedEnvironment = opened.environment,
+                        selectedProfileId = opened.profileId,
+                    ),
                     cwd = opened.cwd,
                     running = false,
                 )
@@ -529,12 +669,27 @@ internal class UserTerminalStore(
             if (buffer.text.isEmpty()) null else buffer.text.toString().also { buffer.text.setLength(0) }
         } ?: return
         buffer.lastFlushMs = System.currentTimeMillis()
+        pushWindow(sessionId, blockId, chunk)
+    }
+
+    /**
+     * 新到的一段文本并进那块的头尾窗口，再整块刷新。
+     *
+     * 窗口是这块显示内容的唯一来源，连键入回显也走它，否则下一次整块刷新会把回显覆盖掉。
+     */
+    private fun pushWindow(sessionId: String, blockId: Long, text: String) {
+        val buffer = sessionBuffers[sessionId] ?: return
+        val view = synchronized(buffer.lock) {
+            buffer.window.append(text)
+            val dropped = buffer.window.droppedChars
+            buffer.window.render(appContext.getString(R.string.terminal_output_gap, dropped)) to dropped
+        }
         updateSessionBlocks(sessionId) { blocks ->
             blocks.map { block ->
                 if (block.id != blockId) {
                     block
                 } else {
-                    appendTerminalBlockOutput(block, chunk)
+                    block.copy(output = view.first, truncated = view.second > 0)
                 }
             }
         }
@@ -603,18 +758,17 @@ internal class UserTerminalStore(
         }
     }
 
-    private fun isReady(environment: TerminalEnvironment): Boolean =
-        environment.linuxDistribution?.let { distribution ->
-            LinuxEnvironmentPaths.rootfsReady(
-                LinuxEnvironmentPaths.rootfsDir(appContext, distribution).absolutePath,
-            )
-        } ?: false
+    private fun isReady(environment: TerminalEnvironment, profileId: String): Boolean {
+        if (!environment.isLinux) return false
+        val profile = resolveTerminalProfile(profileId)?.takeIf { it.environment == environment } ?: return false
+        return LinuxEnvironmentPaths.rootfsReady(appContext, profile.binding)
+    }
 
     private fun toDaemonTaskUi(status: DetachedTaskStatus) = DaemonTaskUi(
         id = status.task.id,
         command = status.task.command,
         environment = status.task.environment,
-        identity = status.task.identity,
+        identity = status.task.identity.wireName,
         running = status.running,
         startedAt = status.task.startedAt,
         description = status.task.description,
@@ -625,6 +779,7 @@ internal class UserTerminalStore(
         val lock = Any()
         val text = StringBuilder()
         var lastFlushMs = 0L
+        val window = TerminalOutputWindow(MAX_BLOCK_HEAD_CHARS, MAX_BLOCK_TAIL_CHARS)
     }
 }
 
@@ -633,63 +788,5 @@ internal val TerminalEnvironment.displayName: String
         TerminalEnvironment.ANDROID -> "Android"
         TerminalEnvironment.ALPINE -> "Alpine"
         TerminalEnvironment.DEBIAN -> "Debian"
-        TerminalEnvironment.CUSTOM_LINUX -> "Custom Linux"
+        TerminalEnvironment.CUSTOM_LINUX -> "Linux"
     }
-
-/**
- * 向块输出追加分片并推进版本号：超过字符上限时丢弃较早的头部、保留尾部最新输出，
- * 避免长日志在 64,000 字符后停滞。切分优先落在换行边界，否则避开代理对和 ANSI CSI 序列中间。
- */
-internal fun appendTerminalBlockOutput(
-    block: TerminalBlockUi,
-    chunk: String,
-    maxChars: Int = UserTerminalStore.MAX_BLOCK_OUTPUT_CHARS,
-): TerminalBlockUi {
-    if (chunk.isEmpty()) return block
-    require(maxChars > 0) { "maxChars 必须为正" }
-    val combined = block.output + chunk
-    if (combined.length <= maxChars) {
-        return block.copy(
-            output = combined,
-            revision = block.revision + 1,
-        )
-    }
-    var start = combined.length - maxChars
-    if (start > 0 && combined[start - 1] != '\n') {
-        val nextNewline = combined.indexOf('\n', start)
-        val maxLineAlignSkip = minOf(maxChars / 2, 1024)
-        if (nextNewline in start until (combined.length - 1) && (nextNewline - start) <= maxLineAlignSkip) {
-            start = nextNewline + 1
-        }
-    }
-    start = advancePastSplitAnsiCsi(combined, start)
-    if (start < combined.length - 1 && combined[start].isLowSurrogate()) {
-        start++
-    }
-    return block.copy(
-        output = combined.substring(start),
-        truncated = true,
-        revision = block.revision + 1,
-    )
-}
-
-/** 截断点恰好落在 ESC [ ... <final> 中间时，前进到该控制序列之后，避免残留可见的 `[31m` 片段。 */
-private fun advancePastSplitAnsiCsi(text: String, start: Int): Int {
-    if (start <= 0 || start >= text.length) return start
-    val scanLimit = (start - 32).coerceAtLeast(0)
-    for (index in (start - 1) downTo scanLimit) {
-        val ch = text[index]
-        if (ch == '\u001B' && index + 1 < text.length && text[index + 1] == '[') {
-            var end = index + 2
-            while (end < text.length && text[end] !in '@'..'~') end++
-            return if (end < text.length && end >= start) end + 1 else start
-        }
-        if (ch == '[' && index > 0 && text[index - 1] == '\u001B') {
-            var end = index + 1
-            while (end < text.length && text[end] !in '@'..'~') end++
-            return if (end < text.length && end >= start) end + 1 else start
-        }
-        if (ch !in '0'..'?' && ch !in ' '..'/') return start
-    }
-    return start
-}

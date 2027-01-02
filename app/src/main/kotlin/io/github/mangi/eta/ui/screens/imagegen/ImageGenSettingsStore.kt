@@ -14,6 +14,9 @@ import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import io.github.mangi.eta.agent.imagegen.ImageGenClient
 import io.github.mangi.eta.agent.imagegen.ImageGenException
 import io.github.mangi.eta.agent.imagegen.ImageGenRequest
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderEngine
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderKeys
+import io.github.mangi.eta.agent.multimodal.MultimodalProviderOption
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
@@ -23,13 +26,14 @@ import io.github.mangi.eta.data.model.ImageGenSettings
 import io.github.mangi.eta.data.repository.ImageGenCredentialsUnavailable
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.data.repository.LinkedImageProviderOption
+import io.github.mangi.eta.plugin.MultimodalProviderException
+import io.github.mangi.eta.plugin.MultimodalProviderKind
+import io.github.mangi.eta.plugin.MultimodalProviderRequest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,6 +46,8 @@ internal class ImageGenSettingsStore(
     var credentials by mutableStateOf(ImageGenCredentials())
         private set
     var linkedProviders by mutableStateOf<Map<ImageGenBackend, List<LinkedImageProviderOption>>>(emptyMap())
+        private set
+    var providerOptions by mutableStateOf<List<MultimodalProviderOption>>(emptyList())
         private set
     var loading by mutableStateOf(true)
         private set
@@ -62,8 +68,6 @@ internal class ImageGenSettingsStore(
 
     private var activeTestController: AgentRunController? = null
     private var activeTestJob: Job? = null
-    private var autoSaveJob: Job? = null
-    private var hasPendingAutoSave = false
 
     init {
         reload()
@@ -84,6 +88,9 @@ internal class ImageGenSettingsStore(
                 linkedProviders = ImageGenBackend.entries.associateWith { backend ->
                     ImageGenSettingsRepository.availableLinkedProviders(backend)
                 }
+                providerOptions = withContext(Dispatchers.IO) {
+                    MultimodalProviderEngine.pluginOptions(MultimodalProviderKind.IMAGE)
+                }
                 refreshGalleryStats()
             } finally {
                 loading = false
@@ -102,61 +109,16 @@ internal class ImageGenSettingsStore(
         }
     }
 
-    fun edit(next: ImageGenSettings, saveImmediately: Boolean = false) {
+    fun edit(next: ImageGenSettings) {
         settings = next
         statusMessage = null
         errorMessage = null
-        scheduleAutoSave(immediate = saveImmediately)
     }
 
-    fun editCredentials(next: ImageGenCredentials, saveImmediately: Boolean = false) {
+    fun editCredentials(next: ImageGenCredentials) {
         credentials = next
         statusMessage = null
         errorMessage = null
-        scheduleAutoSave(immediate = saveImmediately)
-    }
-
-    private fun scheduleAutoSave(immediate: Boolean) {
-        hasPendingAutoSave = true
-        autoSaveJob?.cancel()
-        if (immediate) {
-            autoSaveJob = scope.launch {
-                persistDraft(silent = true)
-            }
-        } else {
-            autoSaveJob = scope.launch {
-                delay(AUTO_SAVE_DEBOUNCE_MS)
-                persistDraft(silent = true)
-            }
-        }
-    }
-
-    fun flushPendingSave() {
-        if (!hasPendingAutoSave) return
-        autoSaveJob?.cancel()
-        autoSaveJob = null
-        val draftSettings = settings
-        val draftCredentials = credentials
-        hasPendingAutoSave = false
-        // 页面销毁时 composable scope 已取消，使用独立作用域完成最后一次落盘避免丢配置。
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
-                    context = context.applicationContext,
-                    settingsOverride = draftSettings,
-                    credentialsOverride = draftCredentials,
-                )
-                val normalized = draftSettings.copy(defaultResolution = resolved.effectiveDefaultResolution)
-                if (draftSettings.enabled) {
-                    if (resolved.apiKey.isBlank() || resolved.model.isBlank()) return@launch
-                    if (ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl) != null) return@launch
-                }
-                ImageGenSettingsRepository.saveCredentials(context.applicationContext, draftCredentials)
-                ImageGenSettingsRepository.save(normalized)
-            } catch (throwable: Throwable) {
-                if (throwable is CancellationException) throw throwable
-            }
-        }
     }
 
     fun cancelActiveTest() {
@@ -199,54 +161,59 @@ internal class ImageGenSettingsStore(
 
     fun save() {
         if (saving) return
-        autoSaveJob?.cancel()
-        scope.launch {
-            persistDraft(silent = false)
-        }
-    }
-
-    private suspend fun persistDraft(silent: Boolean) {
         val draftSettings = settings
         val draftCredentials = credentials
-        hasPendingAutoSave = false
-        saving = true
-        if (!silent) {
+        scope.launch {
+            saving = true
             statusMessage = null
             errorMessage = null
-        }
-        try {
-            val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
-                context = context,
-                settingsOverride = draftSettings,
-                credentialsOverride = draftCredentials,
-            )
-            val normalizedSettings = draftSettings.copy(
-                defaultResolution = resolved.effectiveDefaultResolution,
-            )
-            if (draftSettings.enabled) {
-                if (resolved.apiKey.isBlank()) {
-                    if (!silent) {
+            try {
+                if (draftSettings.providerId.isNotBlank()) {
+                    if (draftSettings.enabled && !MultimodalProviderEngine.isAvailable(
+                            MultimodalProviderKind.IMAGE,
+                            draftSettings.providerId,
+                        )
+                    ) {
+                        errorMessage = context.getString(R.string.multimodal_provider_unavailable)
+                        return@launch
+                    }
+                    ImageGenSettingsRepository.saveCredentials(context, draftCredentials)
+                    ImageGenSettingsRepository.save(draftSettings)
+                    settings = draftSettings
+                    statusMessage = context.getString(
+                        if (draftSettings.enabled) {
+                            R.string.imagegen_status_saved_enabled
+                        } else {
+                            R.string.imagegen_status_saved
+                        },
+                    )
+                    return@launch
+                }
+                val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
+                    context = context,
+                    settingsOverride = draftSettings,
+                    credentialsOverride = draftCredentials,
+                )
+                val normalizedSettings = draftSettings.copy(
+                    defaultResolution = resolved.effectiveDefaultResolution,
+                )
+                if (draftSettings.enabled) {
+                    if (resolved.apiKey.isBlank()) {
                         errorMessage = context.getString(R.string.imagegen_error_enable_requires_api_key)
+                        return@launch
                     }
-                    return
-                }
-                if (resolved.model.isBlank()) {
-                    if (!silent) {
+                    if (resolved.model.isBlank()) {
                         errorMessage = context.getString(R.string.imagegen_error_model_id_empty)
+                        return@launch
                     }
-                    return
+                    ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl)?.let { err ->
+                        errorMessage = err
+                        return@launch
+                    }
                 }
-                ImageGenSettingsRepository.validateEndpointUrl(resolved.baseUrl)?.let { err ->
-                    if (!silent) errorMessage = err
-                    return
-                }
-            }
-            ImageGenSettingsRepository.saveCredentials(context, draftCredentials)
-            ImageGenSettingsRepository.save(normalizedSettings)
-            if (settings == draftSettings) {
+                ImageGenSettingsRepository.saveCredentials(context, draftCredentials)
+                ImageGenSettingsRepository.save(normalizedSettings)
                 settings = normalizedSettings
-            }
-            if (!silent) {
                 statusMessage = context.getString(
                     if (normalizedSettings.enabled) {
                         R.string.imagegen_status_saved_enabled
@@ -254,14 +221,11 @@ internal class ImageGenSettingsStore(
                         R.string.imagegen_status_saved
                     },
                 )
-            }
-        } catch (throwable: Throwable) {
-            if (throwable is CancellationException) throw throwable
-            if (!silent) {
+            } catch (throwable: Throwable) {
                 errorMessage = throwable.message ?: context.getString(R.string.imagegen_error_save_failed)
+            } finally {
+                saving = false
             }
-        } finally {
-            saving = false
         }
     }
 
@@ -277,6 +241,42 @@ internal class ImageGenSettingsStore(
             errorMessage = null
             testPreviewRecord = null
             try {
+                if (draftSettings.providerId.isNotBlank()) {
+                    val providerKey = draftSettings.providerId
+                    val ownerId = MultimodalProviderKeys.parsePlugin(providerKey)?.first
+                    val record = withContext(Dispatchers.IO) {
+                        val outputs = MultimodalProviderEngine.invoke(
+                            kind = MultimodalProviderKind.IMAGE,
+                            providerKey = providerKey,
+                            request = MultimodalProviderRequest(
+                                kind = MultimodalProviderKind.IMAGE,
+                                prompt = "A cute minimal flat illustration of a happy orange cat wearing a blue scarf, clean white background",
+                                aspectRatio = ImageGenAspectRatio.RATIO_1_1.wireValue,
+                                resolution = draftSettings.defaultResolution.wireValue,
+                                count = 1,
+                                runController = controller,
+                            ),
+                            runController = controller,
+                        )
+                        controller.throwIfCancelled()
+                        val first = outputs.first()
+                        val bytes = first.bytes ?: first.tempFile?.readBytes()
+                        runCatching { first.tempFile?.delete() }
+                        if (bytes == null) throw MultimodalProviderException("IMAGE_GEN_EMPTY_RESULT", "服务商没有返回图片内容")
+                        GeneratedImageStore.saveGeneratedImage(
+                            context = context,
+                            bytes = bytes,
+                            mimeType = first.mimeType,
+                            prompt = context.getString(R.string.imagegen_test_saved_prompt),
+                            model = first.model.ifBlank { "plugin" },
+                            backend = "plugin:${ownerId.orEmpty()}",
+                        )
+                    }
+                    testPreviewRecord = record
+                    statusMessage = context.getString(R.string.imagegen_status_test_success, record.width, record.height)
+                    refreshGalleryStats()
+                    return@launch
+                }
                 val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
                     context = context,
                     settingsOverride = draftSettings,
@@ -320,6 +320,8 @@ internal class ImageGenSettingsStore(
                 // 页面离开或主动取消时不报错。
             } catch (_: CancellationException) {
                 controller.cancel()
+            } catch (e: MultimodalProviderException) {
+                errorMessage = e.message
             } catch (e: ImageGenException) {
                 errorMessage = e.message
             } catch (throwable: Throwable) {
@@ -360,8 +362,6 @@ internal fun ImageGenBackend.shortName(): String = stringResource(
         ImageGenBackend.SILICONFLOW -> R.string.imagegen_backend_short_siliconflow
     },
 )
-
-private const val AUTO_SAVE_DEBOUNCE_MS = 450L
 
 internal fun formatImageStorageSize(bytes: Long): String = when {
     bytes <= 0L -> "0 B"

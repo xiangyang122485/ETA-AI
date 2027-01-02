@@ -13,15 +13,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.libxposed.service.XposedService
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.adb.AdbAccess
+import io.github.mangi.eta.agent.adb.AdbAccessState
+import io.github.mangi.eta.agent.adb.AdbAccessStatus
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccessStatus
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 
 internal data class DeviceCapabilitiesUi(
     val root: RootAccessState,
+    val adb: AdbAccessState,
     // 服务回调只反映 Binder 连接，不能用于判断管理器中的模块开关或 Hook 生效状态。
     val xposedConnected: Boolean,
     val tools: AgentToolCapabilities,
@@ -33,6 +38,7 @@ internal data class DeviceCapabilitiesUi(
 internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
     val context = LocalContext.current.applicationContext
     val root by RootAccess.state.collectAsStateWithLifecycle()
+    val adb by AdbAccess.state.collectAsState()
     var xposedConnected by remember { mutableStateOf(EtaApp.serviceInstance != null) }
     var tools by remember { mutableStateOf(AgentToolCapabilities.capture(context)) }
     val owner = LocalLifecycleOwner.current
@@ -44,7 +50,7 @@ internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
         }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                RootAccess.refresh(context)
+                RootAccess.refreshOnForeground(context)
                 tools = AgentToolCapabilities.capture(context)
             }
         }
@@ -55,7 +61,7 @@ internal fun rememberDeviceCapabilities(): DeviceCapabilitiesUi {
             owner.lifecycle.removeObserver(observer)
         }
     }
-    return DeviceCapabilitiesUi(root, xposedConnected, tools.copy(rootAvailable = root.isGranted))
+    return DeviceCapabilitiesUi(root, adb, xposedConnected, tools.copy(rootAvailable = root.isGranted))
 }
 
 internal fun RootAccessState.description(context: Context): String = context.getString(
@@ -67,3 +73,26 @@ internal fun RootAccessState.description(context: Context): String = context.get
         else -> R.string.capability_root_not_granted
     },
 )
+
+/** adb 的连接状态是异步的，页面只描述"现在能不能用"，重连由执行命令时自己触发。 */
+internal fun AdbAccessState.description(context: Context): String = when {
+    !enabled -> context.getString(R.string.capability_adb_disabled)
+    status == AdbAccessStatus.CONNECTED -> context.getString(
+        R.string.capability_adb_connected,
+        deviceLabel.ifBlank { endpoint },
+        principal,
+    )
+    status == AdbAccessStatus.FAILED -> context.getString(R.string.capability_adb_failed, detail)
+    status == AdbAccessStatus.PAIR_FAILED -> context.getString(R.string.capability_adb_pair_failed, detail)
+    else -> context.getString(
+        when (status) {
+            AdbAccessStatus.SEARCHING -> R.string.capability_adb_searching
+            AdbAccessStatus.PAIRING -> R.string.capability_adb_pairing
+            AdbAccessStatus.NEEDS_PAIRING -> R.string.capability_adb_needs_pairing
+            AdbAccessStatus.CONNECTING -> R.string.capability_adb_connecting
+            AdbAccessStatus.UNAVAILABLE -> R.string.capability_adb_unavailable
+            AdbAccessStatus.NEEDS_AUTHORIZE -> R.string.capability_adb_needs_authorize
+            else -> R.string.capability_adb_disconnected
+        },
+    )
+}

@@ -10,7 +10,9 @@ import io.github.mangi.eta.agent.voice.tts.SpeechAudioOutput
 
 internal class SpeechPcmOutput : SpeechAudioOutput {
     private var track: AudioTrack? = AudioTrack.Builder()
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+        // USAGE_ASSISTANT 走 STREAM_ASSISTANT，vivo 上该流默认音量为 0 且用户不可见，表现为
+        // 播放头在走却完全无声；朗读统一走媒体流，与系统 TTS/其他应用一致。
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())

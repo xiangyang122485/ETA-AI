@@ -1,16 +1,6 @@
 package io.github.mangi.eta.ui.screens.terminal
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,39 +14,34 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
-import io.github.mangi.eta.ui.state.displayName
+import io.github.mangi.eta.agent.terminal.TerminalEnvironmentOption
 import io.github.mangi.eta.ui.components.StatusSuccess
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
-import top.yukonga.miuix.kmp.icon.symbol.Layers
-import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.squircle.squircleBackground
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 终端两种视图互相切换的目标；工具栏只显示目标模式的图标，避免文字按钮挤占空间。 */
@@ -68,9 +53,9 @@ internal enum class TerminalModeTarget { CONSOLE, BLOCKS }
  */
 @Composable
 internal fun TerminalToolbar(
-    environment: TerminalEnvironment,
-    linuxEnvironment: TerminalEnvironment,
-    onSwitchEnvironment: (TerminalEnvironment) -> Unit,
+    profileId: String,
+    environmentOptions: List<TerminalEnvironmentOption>,
+    onSwitchEnvironment: (String) -> Unit,
     sessionCount: Int,
     daemonRunning: Boolean,
     onOpenSessions: () -> Unit,
@@ -87,8 +72,8 @@ internal fun TerminalToolbar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         EnvironmentSegments(
-            options = listOf(TerminalEnvironment.ANDROID, linuxEnvironment),
-            selected = environment,
+            options = environmentOptions,
+            selectedProfileId = profileId,
             onSelect = onSwitchEnvironment,
         )
         Spacer(modifier = Modifier.weight(1f))
@@ -97,20 +82,20 @@ internal fun TerminalToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ToolbarIcon(
-                icon = MiuixIcons.Symbol.Layers,
+                icon = Icons.Rounded.Layers,
                 contentDescription = stringResource(R.string.terminal_sessions),
                 badge = sessionCount.takeIf { it > 1 }?.toString(),
                 onClick = onOpenSessions,
             )
             ToolbarIcon(
-                icon = MiuixIcons.Symbol.DigitalStatistics,
+                icon = Icons.Rounded.Insights,
                 contentDescription = stringResource(R.string.terminal_daemon_tasks),
                 dot = daemonRunning,
                 onClick = onOpenTasks,
             )
             if (modeTarget != null) {
                 ToolbarIcon(
-                    icon = if (modeTarget == TerminalModeTarget.CONSOLE) MiuixIcons.Symbol.Computer else MiuixIcons.Symbol.ListView,
+                    icon = if (modeTarget == TerminalModeTarget.CONSOLE) Icons.Rounded.Terminal else Icons.Rounded.ViewAgenda,
                     contentDescription = stringResource(
                         if (modeTarget == TerminalModeTarget.CONSOLE) R.string.terminal_console_mode else R.string.terminal_block_mode,
                     ),
@@ -123,90 +108,46 @@ internal fun TerminalToolbar(
 
 @Composable
 private fun EnvironmentSegments(
-    options: List<TerminalEnvironment>,
-    selected: TerminalEnvironment,
-    onSelect: (TerminalEnvironment) -> Unit,
+    options: List<TerminalEnvironmentOption>,
+    selectedProfileId: String,
+    onSelect: (String) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
-        label = "segmentIndicatorIndex",
-    )
-    Layout(
+    val context = LocalContext.current
+    Row(
         modifier = Modifier
             .squircleBackground(colors.surfaceContainer, 12.dp)
             .padding(3.dp),
-        content = {
-            // 0 号子项为弹性滑块胶囊，后续依次为各环境选项。
-            Box(modifier = Modifier.squircleBackground(colors.surface, 9.dp))
-            options.forEach { option ->
-                val isSelected = option == selected
-                val textColor by animateColorAsState(
-                    targetValue = if (isSelected) colors.onSurface else colors.onSurfaceVariantSummary,
-                    animationSpec = tween(160),
-                    label = "segmentTextColor",
-                )
-                Box(
-                    modifier = Modifier
-                        .semantics {
-                            role = Role.Tab
-                            this.selected = isSelected
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelect(option) },
-                        )
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = option.displayName,
-                        style = MiuixTheme.textStyles.footnote1,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = textColor,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        options.forEach { option ->
+            val isSelected = option.profileId == selectedProfileId
+            val background by animateColorAsState(
+                targetValue = if (isSelected) colors.surface else Color.Transparent,
+                label = "segmentBackground",
+            )
+            Box(
+                modifier = Modifier
+                    .squircleBackground(background, 9.dp)
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = isSelected
+                    }
+                    .clickable(
+                        enabled = option.available,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSelect(option.profileId) },
                     )
-                }
-            }
-        },
-    ) { measurables, constraints ->
-        val gapPx = 2.dp.roundToPx()
-        val tabConstraints = constraints.copy(minWidth = 0, minHeight = 0)
-        val tabPlaceables = measurables.drop(1).map { it.measure(tabConstraints) }
-        val height = tabPlaceables.maxOfOrNull { it.height } ?: 0
-        val offsets = IntArray(tabPlaceables.size)
-        var cursorX = 0
-        tabPlaceables.forEachIndexed { index, placeable ->
-            offsets[index] = cursorX
-            cursorX += placeable.width + if (index < tabPlaceables.lastIndex) gapPx else 0
-        }
-        val totalWidth = cursorX
-
-        val indicatorX: Int
-        val indicatorWidth: Int
-        if (tabPlaceables.isEmpty()) {
-            indicatorX = 0
-            indicatorWidth = 0
-        } else {
-            val clamped = animatedIndex.coerceIn(0f, tabPlaceables.lastIndex.toFloat())
-            val lower = clamped.toInt()
-            val upper = (lower + 1).coerceAtMost(tabPlaceables.lastIndex)
-            val fraction = clamped - lower
-            indicatorX = (offsets[lower] + (offsets[upper] - offsets[lower]) * fraction).roundToInt()
-            indicatorWidth = (
-                tabPlaceables[lower].width +
-                    (tabPlaceables[upper].width - tabPlaceables[lower].width) * fraction
-                ).roundToInt()
-        }
-        val indicatorPlaceable = measurables[0].measure(
-            Constraints.fixed(indicatorWidth.coerceAtLeast(0), height.coerceAtLeast(0)),
-        )
-        layout(totalWidth, height) {
-            indicatorPlaceable.placeRelative(indicatorX, 0)
-            tabPlaceables.forEachIndexed { index, placeable ->
-                placeable.placeRelative(offsets[index], (height - placeable.height) / 2)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (option.available) option.label else context.getString(R.string.terminal_environment_unavailable, option.label),
+                    style = MiuixTheme.textStyles.footnote1,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (option.available && isSelected) colors.onSurface else colors.onSurfaceVariantSummary,
+                )
             }
         }
     }
@@ -214,63 +155,40 @@ private fun EnvironmentSegments(
 
 @Composable
 private fun ToolbarIcon(
-    icon: VariableSymbol,
+    icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     badge: String? = null,
     dot: Boolean = false,
 ) {
-    var lastBadge by remember { mutableStateOf("") }
-    if (badge != null) lastBadge = badge
     IconButton(onClick = onClick, minWidth = 40.dp, minHeight = 40.dp) {
         Box {
-            AnimatedContent(
-                targetState = icon,
-                transitionSpec = {
-                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.84f, animationSpec = tween(160)))
-                        .togetherWith(fadeOut(tween(100)) + scaleOut(targetScale = 0.84f, animationSpec = tween(100)))
-                },
-                label = "toolbarIcon",
-            ) { currentIcon ->
-                Icon(
-                    painter = rememberSymbolPainter(currentIcon),
-                    contentDescription = contentDescription,
-                    modifier = Modifier.size(20.dp),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                )
-            }
-            AnimatedVisibility(
-                visible = badge != null,
-                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.72f, animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f)),
-                exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.72f, animationSpec = tween(100)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 6.dp, y = (-4).dp),
-            ) {
-                Box(
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            )
+            when {
+                badge != null -> Box(
                     modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 6.dp, y = (-4).dp)
                         .squircleBackground(MiuixTheme.colorScheme.primary, 6.dp)
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = lastBadge,
+                        text = badge,
                         style = MiuixTheme.textStyles.footnote2,
                         fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onPrimary,
                     )
                 }
-            }
-            AnimatedVisibility(
-                visible = badge == null && dot,
-                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.5f, animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f)),
-                exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.5f, animationSpec = tween(100)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 2.dp, y = (-1).dp),
-            ) {
-                Box(
+                dot -> Box(
                     modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-1).dp)
                         .size(6.dp)
                         .background(StatusSuccess, CircleShape),
                 )
@@ -292,14 +210,14 @@ internal fun StatusDot(color: Color, modifier: Modifier = Modifier) {
 /** 列表行尾的紧凑图标操作。 */
 @Composable
 internal fun RowIconAction(
-    icon: VariableSymbol,
+    icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     tint: Color = MiuixTheme.colorScheme.onSurfaceVariantActions,
 ) {
     IconButton(onClick = onClick, minWidth = 36.dp, minHeight = 36.dp) {
         Icon(
-            painter = rememberSymbolPainter(icon),
+            imageVector = icon,
             contentDescription = contentDescription,
             modifier = Modifier.size(19.dp),
             tint = tint,

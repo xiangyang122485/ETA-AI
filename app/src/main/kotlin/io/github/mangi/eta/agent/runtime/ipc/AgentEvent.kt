@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
 import io.github.mangi.eta.core.toSafeLogToken
-import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 
@@ -26,10 +25,6 @@ internal sealed interface AgentEvent {
         val reasonCode: String = "",
         val usage: AgentTokenUsage? = null,
         val archiveId: String = "",
-        val summaryText: String = "",
-        val coveredUserTurns: Int = 0,
-        /** 失败时携带受控错误文案（仅来自内部错误类型，不进入日志），自动压缩失败也可直接展示具体原因。 */
-        val errorDetail: String = "",
     ) : AgentEvent {
         val displayMessage: String get() = when (phase) {
             PHASE_STARTED -> RUNNING_DETAIL
@@ -37,7 +32,7 @@ internal sealed interface AgentEvent {
                 val archiveTag = archiveId.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
                 "上下文已压缩$archiveTag，用量将在下一次模型响应后更新。"
             }
-            else -> errorDetail.takeIf(String::isNotBlank) ?: "上下文压缩失败，原始上下文已保留。"
+            else -> "上下文压缩失败，原始上下文已保留。"
         }
         override fun toLogLine(): String = buildString {
             append("context_compaction phase=").append(phase.toSafeLogToken())
@@ -45,7 +40,6 @@ internal sealed interface AgentEvent {
             append(", after=").append(tokensAfter)
             append(", code=").append(reasonCode.toSafeLogToken())
             if (archiveId.isNotBlank()) append(", archive_id=").append(archiveId.toSafeLogToken())
-            if (coveredUserTurns > 0) append(", covered=").append(coveredUserTurns)
             usage?.let { u ->
                 append(", in=").append(u.inputTokens)
                 append(", cache=").append(u.cachedTokens)
@@ -57,7 +51,6 @@ internal sealed interface AgentEvent {
         companion object {
             const val PHASE_STARTED = "started"
             const val PHASE_COMPLETED = "completed"
-            const val PHASE_FAILED = "failed"
             /** 进行中的展示文案同时是 UI 判定运行态的依据，改动必须与 UI 侧同步。 */
             const val RUNNING_DETAIL = "正在压缩上下文…"
         }
@@ -143,12 +136,19 @@ internal sealed interface AgentEvent {
         val contentChars: Int,
         val replacementContent: String? = null,
         val elapsedMs: Long? = null,
-        val sources: List<CitationSource> = emptyList(),
     ) : AgentEvent {
         override fun toLogLine(): String =
             "assistant_block_end round=$round, kind=$kind, index=$index, " +
-                "name=${name.toSafeLogToken()}, chars=$contentChars" +
-                if (sources.isNotEmpty()) ", sources=${sources.size}" else ""
+                "name=${name.toSafeLogToken()}, chars=$contentChars"
+    }
+
+    data class SearchSuggestions(
+        val round: Int,
+        val index: Int,
+        val html: String,
+    ) : AgentEvent {
+        override fun toLogLine(): String =
+            "search_suggestions round=$round, index=$index, chars=${html.length}"
     }
 
     data class AssistantReceived(
@@ -175,11 +175,10 @@ internal sealed interface AgentEvent {
 
     data class UserSupplementReceived(
         val index: Int,
-        val text: String,
-        val displayInUi: Boolean = true,
+        val text: String
     ) : AgentEvent {
         override fun toLogLine(): String =
-            "user_supplement_received index=$index, chars=${text.length}, display_in_ui=$displayInUi"
+            "user_supplement_received index=$index, chars=${text.length}"
     }
 
     data class ToolStarted(
@@ -201,13 +200,22 @@ internal sealed interface AgentEvent {
         val resultSummary: String,
         val imageCount: Int,
         val imageBytes: Int,
+        /**
+         * 交给模型的那份工具结果有多长。
+         *
+         * 和 resultSummary 是两个数，也各管各的问题：摘要只是聊天行上那一句，
+         * 真机上出现过摘要 27 字、模型实际读到 10 万字的情况——拿摘要长度当"模型看到多少"会判错。
+         * 可选：旧版本 Runtime 不发送，缺省 null 表示这条通道不知道。
+         */
+        val resultChars: Int? = null,
         /** 可选：旧版本 Runtime 不发送，消费端缺省时回退到摘要文本判断。 */
         val success: Boolean? = null,
         val command: String? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
             "tool_finished round=$round, name=${name.toSafeLogToken()}, " +
-                "${resultSummary.toSafeResultLogFields()}, images=$imageCount, image_bytes=$imageBytes"
+                "${resultSummary.toSafeResultLogFields()}, payload_chars=${resultChars ?: "unknown"}, " +
+                "images=$imageCount, image_bytes=$imageBytes"
     }
 
     data class SubagentProgress(

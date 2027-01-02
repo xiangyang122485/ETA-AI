@@ -8,9 +8,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
-import io.github.mangi.eta.agent.model.provider.ProviderHttp
 import io.github.mangi.eta.agent.model.provider.EndpointKind
-import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
@@ -24,7 +22,12 @@ internal object VertexGenerateContentProvider : AgentProviderClient {
     override val id: String = "vertex_generate_content"
     override val capabilities = ProviderCapabilities(
         endpoint = EndpointKind.VERTEX_GENERATE_CONTENT,
+        streamingText = true,
+        streamingToolCalls = true,
+        imageInput = true,
         toolResultImages = true,
+        strictTools = false,
+        parallelToolCalls = true,
     )
 
     override fun complete(
@@ -55,25 +58,26 @@ internal object VertexGenerateContentProvider : AgentProviderClient {
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         val client = AgentHttpClient.vertexClient(AgentHttpClient.modelClient(request.purpose))
-        runController.throwIfCancelled()
-        onEvent(ProviderEvent.RequestStarted)
-        return ProviderHttp.execute(
-            client = client,
-            providerId = config.providerId,
-            authMode = config.authMode,
-            request = httpRequest,
-            controller = runController,
-        ) { response ->
-            onEvent(ProviderEvent.ResponseHeaders(response.code))
-            if (!response.isSuccessful) {
-                throw AgentModelFailure.http(response.code, response.peekBody(16_384).string(), includeParameterDetails = true)
+        val call = client.newCall(httpRequest)
+        val binding = runController.register(call::cancel)
+        try {
+            runController.throwIfCancelled()
+            onEvent(ProviderEvent.RequestStarted)
+            call.execute().use { response ->
+                runController.throwIfCancelled()
+                onEvent(ProviderEvent.ResponseHeaders(response.code))
+                if (!response.isSuccessful) {
+                    throw AgentModelFailure.http(response.code, response.peekBody(16_384).string(), includeParameterDetails = true)
+                }
+                val assistant = VertexGenerateContentStream(onEvent).read(response.body.byteStream(), runController)
+                onEvent(ProviderEvent.Completed(assistant.optString("finish_reason")))
+                return ProviderResponse(assistant)
             }
-            val assistant = VertexGenerateContentStream(
-                onEvent = onEvent,
-                origin = ProtocolCompat.replayOrigin(EndpointKind.VERTEX_GENERATE_CONTENT, config),
-            ).read(response.body.byteStream(), runController)
-            onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
-            ProviderResponse(assistant)
+        } catch (failure: Exception) {
+            runController.throwIfCancelled()
+            throw failure
+        } finally {
+            binding.close()
         }
     }
 }

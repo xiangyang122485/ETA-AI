@@ -1,8 +1,6 @@
 package io.github.mangi.eta.ui.screens.device
 
-import top.yukonga.miuix.kmp.icon.symbol.MyDevice
 import androidx.compose.foundation.layout.Arrangement
-import top.yukonga.miuix.kmp.icon.MiuixIcons
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -129,7 +127,7 @@ internal fun HomeDeviceScreen(deviceId: String, onBack: () -> Unit) {
                 ListEmptyState(
                     title = stringResource(R.string.home_no_devices),
                     summary = stringResource(R.string.home_no_devices_summary),
-                    icon = MiuixIcons.Symbol.MyDevice,
+                    icon = Icons.Rounded.Home,
                 )
             }
             return@ScaffoldPage

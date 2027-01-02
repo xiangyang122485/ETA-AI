@@ -20,8 +20,6 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object VirtualScreenSettings : AppRoute
-    data object WebToolsSettings : AppRoute
-    data object LocalMagpie : AppRoute
 
     /** 代理那块屏现在长什么样——光效、悬浮球、点击涟漪、结果卡片都落在那上面。 */
     @Serializable
@@ -245,9 +243,7 @@ sealed interface AppRoute : NavKey {
     data class ModelProviderDetail(val providerId: String) : AppRoute
 
     @Serializable
-    data class ModelEditor(val providerId: String, val modelId: String? = null) : AppRoute
-
-    data class ModelProviderNew(val providerType: NewProviderType = NewProviderType.Custom) : AppRoute
+    data class ModelProviderNew(val providerType: NewProviderType) : AppRoute
 
     /** 设备空间：局域网内 Eta Bridge 主机列表、连接与管理。 */
     @Serializable
@@ -306,4 +302,4 @@ sealed interface AppRoute : NavKey {
 }
 
 @Serializable
-enum class NewProviderType { Custom, OpenAiCompatible, Anthropic, Gemini }
+enum class NewProviderType { OpenAiCompatible, Anthropic, Gemini }

@@ -15,19 +15,28 @@ import android.os.Process
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.core.DeviceLocalTime
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.tool.DeviceListPaging
+import io.github.mangi.eta.agent.tool.Bound
 
 internal class AgentPersonalContextTools(private val context: Context) {
-    private val notificationHistory by lazy { NotificationHistoryRepository(context) }
+    private val notificationHistorySource = lazy { NotificationHistoryRepository(context) }
+    private val notificationHistory by notificationHistorySource
+
+    /** 没读过通知历史时不为关闭而开库。 */
+    fun close() {
+        if (notificationHistorySource.isInitialized()) notificationHistorySource.value.close()
+    }
 
     fun execute(name: String, args: JSONObject): AgentModelClient.ToolResult? = when (name) {
-        "search_notification_history" -> text(searchNotificationHistory(args))
-        "recent_app_activity" -> text(recentAppActivity(args))
-        "app_usage_summary" -> text(appUsageSummary(args))
-        "get_current_location" -> text(currentLocation())
-        "get_device_environment" -> text(deviceEnvironment())
+        "search_notification_history" -> sensitive(searchNotificationHistory(args))
+        "recent_app_activity" -> sensitive(recentAppActivity(args))
+        "app_usage_summary" -> sensitive(appUsageSummary(args))
+        "get_current_location" -> sensitive(currentLocation())
+        "get_device_environment" -> sensitive(deviceEnvironment())
         else -> null
     }
 
@@ -38,78 +47,122 @@ internal class AgentPersonalContextTools(private val context: Context) {
                 "请先在权限健康页授予 Eta 通知使用权；授权后开始记录最近 7 天通知",
             )
         }
+        DeviceListPaging.rejectOutOfRange(
+            args,
+            Bound("offset", 0, DeviceListPaging.MAX_OFFSET),
+        )?.let { return error("INVALID_ARGUMENT", "$it；翻页请用上一页的 next_offset") }
+        val window = DeviceListPaging.window(args, defaultLimit = 20, maxLimit = 50)
         return notificationHistory.search(
             query = args.optString("query").trim(),
             packageName = args.optString("package_name").trim(),
             maxAgeHours = args.optInt("max_age_hours", 24).coerceIn(1, 168),
-            limit = args.optInt("limit", 20).coerceIn(1, 50),
+            limit = window.limit,
+            offset = window.offset,
         )
     }
 
     private fun recentAppActivity(args: JSONObject): String {
         if (!hasUsageAccess(context)) return usageAccessError()
+        DeviceListPaging.rejectOutOfRange(
+            args,
+            Bound("offset", 0, DeviceListPaging.MAX_OFFSET),
+        )?.let { return error("INVALID_ARGUMENT", "$it；翻页请用上一页的 next_offset") }
+        val window = DeviceListPaging.window(args, defaultLimit = 20, maxLimit = 50)
         val maxAgeHours = args.optInt("max_age_hours", 24).coerceIn(1, 168)
-        val limit = args.optInt("limit", 20).coerceIn(1, 50)
         val packageFilter = args.optString("package_name").trim()
         val end = System.currentTimeMillis()
         val events = context.getSystemService(UsageStatsManager::class.java)
             ?.queryEvents(end - maxAgeHours * HOUR_MS, end)
             ?: return error("APP_USAGE_UNAVAILABLE", "系统未返回应用活动记录")
-        val rows = ArrayDeque<JSONObject>()
+        val matched = ArrayList<AppActivity>()
         val event = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             if (event.eventType != UsageEvents.Event.ACTIVITY_RESUMED) continue
             if (packageFilter.isNotBlank() && event.packageName != packageFilter) continue
-            rows.addFirst(
-                JSONObject()
-                    .put("package_name", event.packageName)
-                    .put("app_name", appName(event.packageName))
-                    .put("activity", event.className)
-                    .put("resumed_at", event.timeStamp),
-            )
-            while (rows.size > limit) rows.removeLast()
+            matched += AppActivity(event.packageName, event.className, event.timeStamp)
         }
-        return ok("recent_app_activity")
-            .put("items", JSONArray(rows))
-            .put("count", rows.size)
+        val items =
+            JSONArray().also { array ->
+                matched
+                    .asReversed()
+                    .drop(window.offset)
+                    .take(window.limit)
+                    .forEach { row ->
+                        array.put(
+                            JSONObject()
+                                .put("package_name", row.packageName)
+                                .put("app_name", appName(row.packageName))
+                                .put("activity", row.activity)
+                                .put("resumed_at", row.resumedAt)
+                                .also { DeviceLocalTime.attachMillis(it, "resumed_at") },
+                        )
+                    }
+            }
+        return DeviceListPaging
+            .page("recent_app_activity", items, window, matched.size > window.offset + items.length())
+            .put("total", matched.size)
             .put("window_hours", maxAgeHours)
             .toString()
     }
 
     private fun appUsageSummary(args: JSONObject): String {
         if (!hasUsageAccess(context)) return usageAccessError()
+        DeviceListPaging.rejectOutOfRange(
+            args,
+            Bound("offset", 0, DeviceListPaging.MAX_OFFSET),
+        )?.let { return error("INVALID_ARGUMENT", "$it；翻页请用上一页的 next_offset") }
+        val window = DeviceListPaging.window(args, defaultLimit = 20, maxLimit = 50)
         val maxAgeHours = args.optInt("max_age_hours", 24).coerceIn(1, 168)
-        val limit = args.optInt("limit", 20).coerceIn(1, 50)
         val end = System.currentTimeMillis()
-        val stats = context.getSystemService(UsageStatsManager::class.java)
-            ?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - maxAgeHours * HOUR_MS, end)
-            .orEmpty()
-            .filter { it.totalTimeInForeground > 0L }
-            .groupBy { it.packageName }
-            .map { (packageName, entries) ->
-                JSONObject()
-                    .put("package_name", packageName)
-                    .put("app_name", appName(packageName))
-                    .put("foreground_ms", entries.sumOf { it.totalTimeInForeground })
-                    .put("last_used_at", entries.maxOf { it.lastTimeUsed })
+        val stats =
+            context.getSystemService(UsageStatsManager::class.java)
+                ?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - maxAgeHours * HOUR_MS, end)
+                .orEmpty()
+                .filter { it.totalTimeInForeground > 0L }
+                .groupBy { it.packageName }
+                .map { (packageName, entries) ->
+                    JSONObject()
+                        .put("package_name", packageName)
+                        .put("app_name", appName(packageName))
+                        .put("foreground_ms", entries.sumOf { it.totalTimeInForeground })
+                        .put("last_used_at", entries.maxOf { it.lastTimeUsed })
+                        .also { DeviceLocalTime.attachMillis(it, "last_used_at") }
+                }
+                .sortedByDescending { it.optLong("foreground_ms") }
+        val items =
+            JSONArray().also { array ->
+                stats.drop(window.offset).take(window.limit).forEach(array::put)
             }
-            .sortedByDescending { it.optLong("foreground_ms") }
-            .take(limit)
-        return ok("app_usage_summary")
-            .put("items", JSONArray(stats))
-            .put("count", stats.size)
+        return DeviceListPaging
+            .page("app_usage_summary", items, window, stats.size > window.offset + items.length())
+            .put("total", stats.size)
             .put("window_hours", maxAgeHours)
             .toString()
     }
 
+    private data class AppActivity(
+        val packageName: String,
+        val activity: String?,
+        val resumedAt: Long,
+    )
+
     private fun currentLocation(): String = when (val result = DeviceLocationProvider.latest(context)) {
-        is DeviceLocationProvider.Result.Available -> ok("get_current_location")
-            .put("latitude", result.latitude)
-            .put("longitude", result.longitude)
-            .put("accuracy_m", result.accuracyMeters)
-            .put("age_ms", result.ageMillis)
-            .toString()
+        is DeviceLocationProvider.Result.Available ->
+            ok("get_current_location")
+                .put("latitude", result.latitude)
+                .put("longitude", result.longitude)
+                .put("accuracy_m", result.accuracyMeters)
+                .put("age_ms", result.ageMillis)
+                // age_ms 只讲"距今多久"，要报"几点几分的位置"就得拿当下时刻去减；系统给的定位墙上
+                // 时间直接算成本地值。0 表示这个提供器没附时间，此时宁可不给也不造一个时刻。
+                .apply {
+                    if (result.fixEpochMillis > 0L) {
+                        put("fix_at", result.fixEpochMillis)
+                        DeviceLocalTime.attachMillis(this, "fix_at")
+                    }
+                }
+                .toString()
         is DeviceLocationProvider.Result.Unavailable -> error(
             "LOCATION_UNAVAILABLE",
             when (result.status) {
@@ -159,7 +212,7 @@ internal class AgentPersonalContextTools(private val context: Context) {
     private fun error(code: String, message: String): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
-    private fun text(content: String) = AgentModelClient.ToolResult(content = content)
+    private fun sensitive(content: String) = AgentModelClient.ToolResult(content = content, sensitive = true)
 
     companion object {
         const val HOUR_MS = 60L * 60 * 1_000

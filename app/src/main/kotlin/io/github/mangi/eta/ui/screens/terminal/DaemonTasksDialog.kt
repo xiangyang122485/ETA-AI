@@ -1,12 +1,5 @@
 package io.github.mangi.eta.ui.screens.terminal
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +10,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,12 +35,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.glass.GlassDialogButton
-import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Document
-import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -55,9 +45,7 @@ internal fun DaemonTasksDialog(
     onDismiss: () -> Unit,
     onStop: (String) -> Unit,
     onLoadLogs: suspend (String) -> String,
-    onClearFinished: () -> Unit = {},
 ) {
-    val hasFinished = tasks.any { !it.running }
     GlassDialog(
         show = show,
         backdrop = currentGlassOverlayBackdrop(),
@@ -77,58 +65,8 @@ internal fun DaemonTasksDialog(
         } else {
             LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                 items(items = tasks, key = { it.id }) { task ->
-                    Box(modifier = Modifier.animateItem()) {
-                        DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
-                    }
+                    DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
                 }
-            }
-        }
-        if (hasFinished) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                GlassDialogButton(
-                    onClick = onClearFinished,
-                    role = GlassDialogButtonRole.Normal,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = stringResource(R.string.terminal_daemon_clear_finished),
-                        style = MiuixTheme.textStyles.button,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                GlassDialogButton(
-                    onClick = onDismiss,
-                    role = GlassDialogButtonRole.Primary,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_close),
-                        style = MiuixTheme.textStyles.button,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        } else {
-            GlassDialogButton(
-                onClick = onDismiss,
-                role = GlassDialogButtonRole.Normal,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.action_close),
-                    style = MiuixTheme.textStyles.button,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
@@ -173,7 +111,7 @@ private fun DaemonTaskRow(
                 )
             }
             RowIconAction(
-                icon = MiuixIcons.Symbol.Document,
+                icon = Icons.AutoMirrored.Rounded.Article,
                 contentDescription = stringResource(
                     if (logsExpanded) R.string.terminal_daemon_hide_logs else R.string.terminal_daemon_view_logs,
                 ),
@@ -187,24 +125,14 @@ private fun DaemonTaskRow(
             )
             if (task.running) {
                 RowIconAction(
-                    icon = MiuixIcons.Symbol.Prohibit,
+                    icon = Icons.Rounded.Stop,
                     contentDescription = stringResource(R.string.terminal_stop),
                     tint = colors.error,
                     onClick = { onStop(task.id) },
                 )
-            } else {
-                RowIconAction(
-                    icon = MiuixIcons.Symbol.Close,
-                    contentDescription = stringResource(R.string.terminal_daemon_remove),
-                    onClick = { onStop(task.id) },
-                )
             }
         }
-        AnimatedVisibility(
-            visible = logsExpanded,
-            enter = expandVertically(animationSpec = tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(animationSpec = tween(140)) + fadeOut(tween(110)),
-        ) {
+        if (logsExpanded) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -232,7 +160,7 @@ private fun DaemonTaskRow(
 private fun daemonStatusColor(task: DaemonTaskUi) = when {
     task.running -> StatusSuccess
     task.status == "failed" || task.status == "timed_out" -> MiuixTheme.colorScheme.error
-    else -> MiuixTheme.colorScheme.onSurfaceVariantActions
+    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
 }
 
 @Composable

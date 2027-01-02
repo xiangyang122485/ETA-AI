@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,8 +26,6 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Error
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -41,9 +41,9 @@ internal fun AsrProvider.label(): String = stringResource(
         AsrProvider.SYSTEM_NATIVE -> R.string.speech_asr_system
         AsrProvider.SILICONFLOW -> R.string.speech_asr_siliconflow
         AsrProvider.CLOUDFLARE -> R.string.speech_asr_cloudflare
+        AsrProvider.GROQ -> R.string.speech_asr_groq
         AsrProvider.LOCAL_SENSEVOICE -> R.string.speech_asr_local_sensevoice
         AsrProvider.LOCAL_WHISPER -> R.string.speech_asr_local_whisper
-        AsrProvider.GROQ -> R.string.speech_asr_groq
         AsrProvider.LOCAL_MODEL -> R.string.speech_asr_local_model
     },
 )
@@ -98,7 +98,7 @@ internal fun SpeechNote(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun SpeechLoadingState(failure: String?) {
     if (failure != null) {
-        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error)
+        ListEmptyState(title = failure, icon = Icons.Rounded.ErrorOutline)
     } else {
         Box(
             modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),

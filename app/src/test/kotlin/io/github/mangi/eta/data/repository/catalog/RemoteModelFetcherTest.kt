@@ -248,15 +248,16 @@ class RemoteModelFetcherTest {
         val models = OfficialModelCatalog.enrich(
             provider = provider,
             models = RemoteModelFetcher.parseOpenAiModels(
-                """{"data":[{"id":"qwen4-max"},{"id":"deepseek-v4.1-flash-1214"}]}"""
+                """{"data":[{"id":"qwen3.7-plus"},{"id":"kimi-k2.7-code"},{"id":"kimi-k2.6"}]}"""
             )
         )
 
         val byId = models.associateBy { it.modelId }
-        assertTrue(byId.getValue("qwen4-max").supportsVision)
-        assertTrue(byId.getValue("deepseek-v4.1-flash-1214").supportsVision)
-        assertTrue(byId.getValue("deepseek-v4.1-flash-1214").supportsTools)
-        assertEquals("Qwen4 Max", byId.getValue("qwen4-max").displayName)
+        assertTrue(byId.getValue("qwen3.7-plus").supportsVision)
+        assertTrue(byId.getValue("kimi-k2.7-code").supportsVision)
+        assertTrue(byId.getValue("kimi-k2.6").supportsVision)
+        assertTrue(byId.getValue("kimi-k2.6").supportsTools)
+        assertEquals("Kimi K2.6", byId.getValue("kimi-k2.6").displayName)
     }
 
     @Test
@@ -268,10 +269,10 @@ class RemoteModelFetcherTest {
                 baseUrl = "https://api.xiaomimimo.com/v1",
                 sourceType = ProviderSourceTypes.MIMO,
             ),
-            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"mimo-v2.6-flash"},{"id":"mimo-v2.6-pro"}]}""")
+            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"mimo-v2.5"},{"id":"mimo-v2.5-pro"}]}""")
         ).associateBy { it.modelId }
-        assertTrue(mimoModels.getValue("mimo-v2.6-flash").supportsVision)
-        assertEquals(1_000_000, mimoModels.getValue("mimo-v2.6-pro").contextWindow)
+        assertTrue(mimoModels.getValue("mimo-v2.5").supportsVision)
+        assertEquals(1_000_000, mimoModels.getValue("mimo-v2.5-pro").contextWindow)
 
         val minimaxModels = OfficialModelCatalog.enrich(
             provider = OpenAiCompatibleProviderSetting(
@@ -280,11 +281,10 @@ class RemoteModelFetcherTest {
                 baseUrl = "https://api.minimaxi.com/v1",
                 sourceType = ProviderSourceTypes.MINIMAX,
             ),
-            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"MiniMax-M4"},{"id":"MiniMax-M3.1-Flash"}]}""")
+            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"MiniMax-M3"}]}""")
         ).associateBy { it.modelId }
-        assertTrue(minimaxModels.getValue("MiniMax-M4").supportsVision)
-        assertEquals(1_000_000, minimaxModels.getValue("MiniMax-M4").contextWindow)
-        assertTrue(minimaxModels.getValue("MiniMax-M3.1-Flash").supportsVision)
+        assertTrue(minimaxModels.getValue("MiniMax-M3").supportsVision)
+        assertEquals(1_000_000, minimaxModels.getValue("MiniMax-M3").contextWindow)
 
         val stepfunModels = OfficialModelCatalog.enrich(
             provider = OpenAiCompatibleProviderSetting(
@@ -293,9 +293,9 @@ class RemoteModelFetcherTest {
                 baseUrl = "https://api.stepfun.com/v1",
                 sourceType = ProviderSourceTypes.STEPFUN,
             ),
-            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"step-5-preview"}]}""")
+            models = RemoteModelFetcher.parseOpenAiModels("""{"data":[{"id":"step-3.7-flash"}]}""")
         ).associateBy { it.modelId }
-        assertTrue(stepfunModels.getValue("step-5-preview").supportsVision)
+        assertTrue(stepfunModels.getValue("step-3.7-flash").supportsVision)
         assertEquals(1, stepfunModels.size)
     }
 
@@ -337,7 +337,7 @@ class RemoteModelFetcherTest {
     @Test
     fun leavesMissingStandardModelMetadataAvailableForCatalogEnrichment() {
         val parsed = RemoteModelFetcher.parseOpenAiModels(
-            """{"data":[{"id":"qwen4-max","owned_by":"qwen"}]}"""
+            """{"data":[{"id":"kimi-k2.7-code","owned_by":"moonshot"}]}"""
         ).single()
 
         assertTrue(parsed.inputModalities.isEmpty())
@@ -623,125 +623,6 @@ class RemoteModelFetcherTest {
         assertEquals(32768, models.getValue("local-llama").contextWindow)
         assertEquals(65536, models.getValue("vllm-model").contextWindow)
         assertEquals(1048576, models.getValue("limited").contextWindow)
-    }
-
-    @Test
-    fun parsesGatewayReasoningLevelsAndMetadataAliasesFromOpenAiModels() {
-        val models = RemoteModelFetcher.parseOpenAiModels(
-            """{"data":[
-              {"id":"anthropic/claude-sonnet-5","display_name":"Claude Sonnet 5","context":200000,"output":64000,
-               "images":true,"reasoning":true,"reasoning_levels":["low","medium","high","max"]},
-              {"id":"group/daily","reasoning":true,
-               "supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},
-              {"id":"deepseek/deepseek-chat","reasoning":false,"reasoning_levels":["low","high"]},
-              {"id":"plain/non-thinking","reasoning":false,"reasoning_levels":[]}
-            ]}""",
-        ).associateBy { it.modelId }
-
-        val claude = models.getValue("anthropic/claude-sonnet-5")
-        assertEquals(200_000, claude.contextWindow)
-        assertEquals(64_000, claude.maxOutputTokens)
-        assertTrue(claude.supportsVision)
-        assertEquals(true, claude.reasoning)
-        assertEquals(
-            listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH, ReasoningEffort.MAX),
-            claude.reasoningCapabilities?.supportedEfforts,
-        )
-        assertEquals(true, claude.reasoningCapabilities?.canDisable)
-
-        val group = models.getValue("group/daily")
-        assertEquals(
-            listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH),
-            group.reasoningCapabilities?.supportedEfforts,
-        )
-
-        val disabled = models.getValue("deepseek/deepseek-chat")
-        assertEquals(false, disabled.reasoning)
-        assertEquals(null, disabled.reasoningCapabilities)
-
-        val plain = models.getValue("plain/non-thinking")
-        assertEquals(false, plain.reasoning)
-        assertEquals(null, plain.reasoningCapabilities)
-    }
-
-    @Test
-    fun parsesCapabilitiesReasoningObjectAndBooleanFromOpenAiModels() {
-        val models = RemoteModelFetcher.parseOpenAiModels(
-            """{"data":[
-              {"id":"deepseek-v4.1-flash",
-               "capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}}},
-              {"id":"mandatory-default",
-               "capabilities":{"reasoning":{"supported":true,"effort":["low","high"],"default":"high","mandatory":true}}},
-              {"id":"disabled-with-efforts",
-               "capabilities":{"reasoning":{"supported":false,"effort":["low","high"]}}},
-              {"id":"bool-true","capabilities":{"reasoning":true}},
-              {"id":"bool-false","capabilities":{"reasoning":false}},
-              {"id":"empty-object","capabilities":{"reasoning":{}}},
-              {"id":"top-level-disabled","reasoning":false,
-               "capabilities":{"reasoning":{"supported":true,"effort":["high"]}}}
-            ]}""",
-        ).associateBy { it.modelId }
-
-        val deepseek = models.getValue("deepseek-v4.1-flash")
-        assertEquals(true, deepseek.reasoning)
-        assertEquals(
-            listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
-            deepseek.reasoningCapabilities?.supportedEfforts,
-        )
-        assertEquals(true, deepseek.reasoningCapabilities?.canDisable)
-        assertEquals(
-            listOf(
-                ReasoningEffort.OFF,
-                ReasoningEffort.DEFAULT,
-                ReasoningEffort.LOW,
-                ReasoningEffort.HIGH,
-                ReasoningEffort.MAX,
-            ),
-            deepseek.reasoningCapabilities?.selectableEfforts,
-        )
-
-        val mandatory = models.getValue("mandatory-default")
-        assertEquals(true, mandatory.reasoning)
-        assertEquals(ReasoningEffort.HIGH, mandatory.reasoningCapabilities?.defaultEffort)
-        assertEquals(true, mandatory.reasoningCapabilities?.mandatory)
-        assertEquals(false, mandatory.reasoningCapabilities?.canDisable)
-        assertEquals(
-            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.HIGH),
-            mandatory.reasoningCapabilities?.selectableEfforts,
-        )
-
-        val disabledWithEfforts = models.getValue("disabled-with-efforts")
-        assertEquals(false, disabledWithEfforts.reasoning)
-        assertEquals(null, disabledWithEfforts.reasoningCapabilities)
-
-        val boolTrue = models.getValue("bool-true")
-        assertEquals(true, boolTrue.reasoning)
-        assertEquals(null, boolTrue.reasoningCapabilities)
-
-        val boolFalse = models.getValue("bool-false")
-        assertEquals(false, boolFalse.reasoning)
-        assertEquals(null, boolFalse.reasoningCapabilities)
-
-        val emptyObject = models.getValue("empty-object")
-        assertEquals(null, emptyObject.reasoning)
-        assertEquals(null, emptyObject.reasoningCapabilities)
-
-        val topLevelDisabled = models.getValue("top-level-disabled")
-        assertEquals(false, topLevelDisabled.reasoning)
-        assertEquals(null, topLevelDisabled.reasoningCapabilities)
-    }
-
-    @Test
-    fun anthropicModelsPreserveCapabilitiesReasoningWhenNativeFieldsAbsent() {
-        val model = RemoteModelFetcher.parseAnthropicModels(
-            """{"data":[{"id":"proxy-claude","capabilities":{"reasoning":{"supported":true,"effort":["low","max"]}}}]}""",
-        ).single()
-
-        assertEquals(true, model.reasoning)
-        assertEquals(
-            listOf(ReasoningEffort.LOW, ReasoningEffort.MAX),
-            model.reasoningCapabilities?.supportedEfforts,
-        )
     }
 
     private fun modelWithId(modelId: String): Model =

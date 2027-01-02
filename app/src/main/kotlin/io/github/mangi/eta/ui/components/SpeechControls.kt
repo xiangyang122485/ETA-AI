@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -86,6 +90,12 @@ import io.github.mangi.eta.agent.voice.ReadAloudPlaybackService
 import io.github.mangi.eta.agent.voice.asr.SpeechInputController
 import io.github.mangi.eta.agent.voice.tts.SpeechPlaybackController
 import io.github.mangi.eta.data.model.TtsProvider
+import io.github.mangi.eta.data.model.SpeechBroadcastType
+import io.github.mangi.eta.data.model.broadcastActive
+import io.github.mangi.eta.data.model.broadcastMaster
+import io.github.mangi.eta.agent.voice.tts.applyBroadcastOverrides
+import io.github.mangi.eta.agent.voice.tts.broadcastBody
+import io.github.mangi.eta.agent.voice.tts.supportsLiveBroadcast
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.MainActivity
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
@@ -104,13 +114,8 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Mic
-import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -503,13 +508,11 @@ internal fun SpeechDictationButton(
             label = "mic_glyph_transition",
         ) { targetGlyph ->
             Icon(
-                painter = rememberSymbolPainter(
-                    when (targetGlyph) {
-                        MicGlyphState.HOLD_CANCEL -> MiuixIcons.Symbol.Close
-                        MicGlyphState.TAP_FINISH -> MiuixIcons.Symbol.Ok
-                        MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> MiuixIcons.Symbol.Mic
-                    },
-                ),
+                imageVector = when (targetGlyph) {
+                    MicGlyphState.HOLD_CANCEL -> Icons.Rounded.Close
+                    MicGlyphState.TAP_FINISH -> Icons.Rounded.Check
+                    MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> Icons.Rounded.Mic
+                },
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = iconTint,
@@ -657,7 +660,7 @@ internal fun SpeechInputFeedback(
             } else if (isHold && state.phase == EtaSpeechPhase.RECOGNIZING) {
                 IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -671,9 +674,9 @@ internal fun SpeechInputFeedback(
                         onClick = { openSpeechSettings(context) },
                     )
                 }
-                IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
+                IconButton(onClick = controller::cancel, minWidth = 48.dp, minHeight = 48.dp) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -764,18 +767,57 @@ internal val LocalSpeechPlaybackEnabled = compositionLocalOf { false }
 internal fun SpeechAutoReadAloud(messages: List<AgentChatMessageUi>, isStreaming: Boolean) {
     val controller = LocalSpeechPlayback.current ?: return
     val settings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsStateWithLifecycle(initialValue = null)
-    val enabled = settings?.let { it.chatAutoSpeak && it.tts != TtsProvider.NONE } == true
+    val enabled = settings?.broadcastActive(SpeechBroadcastType.REPLY) == true
+    val liveReady = settings?.let {
+        it.broadcastActive(SpeechBroadcastType.INCREMENTAL) &&
+            it.applyBroadcastOverrides(SpeechBroadcastType.INCREMENTAL).supportsLiveBroadcast()
+    } == true
     var watchedId by remember { mutableStateOf<String?>(null) }
+    var liveId by remember { mutableStateOf<String?>(null) }
+    var liveHandledId by remember { mutableStateOf<String?>(null) }
     val currentMessages by rememberUpdatedState(messages)
     LaunchedEffect(messages) {
         messages.lastOrNull { it is AgentMessageUi && it.isStreaming }?.let { watchedId = it.id }
         // 被观察的回答不在当前列表里，说明已经切到别的会话。
         if (watchedId != null && messages.none { it.id == watchedId }) watchedId = null
     }
+    // 随生成播报：回答一开始流式生成就开一个增量会话，只读已完成的段落。
+    val streamingMessage = messages.lastOrNull { it is AgentMessageUi && it.isStreaming } as? AgentMessageUi
+    LaunchedEffect(streamingMessage?.id, liveReady) {
+        val id = streamingMessage?.id
+        when {
+            liveReady && id != null && liveId != id -> {
+                liveId?.let { controller.endLive() }
+                val config = settings ?: return@LaunchedEffect
+                liveId = id
+                liveHandledId = id
+                controller.beginLive(id, config.applyBroadcastOverrides(SpeechBroadcastType.INCREMENTAL))
+            }
+            !liveReady && liveId != null -> {
+                // 类型被关掉：停在已经读出的位置，结尾交给回复播报决定是否补读。
+                controller.endLive()
+                liveId = null
+                liveHandledId = null
+            }
+        }
+    }
+    LaunchedEffect(streamingMessage?.content) {
+        val message = streamingMessage
+        if (message != null && message.id == liveId) controller.feedLive(message.content)
+    }
     LaunchedEffect(isStreaming) {
         if (isStreaming) return@LaunchedEffect
+        liveId?.let {
+            controller.endLive()
+            liveId = null
+        }
         val watched = watchedId ?: return@LaunchedEffect
         watchedId = null
+        // 这一轮已经随生成读过了，不再从头补读。
+        if (liveHandledId == watched) {
+            liveHandledId = null
+            return@LaunchedEffect
+        }
         if (!enabled) return@LaunchedEffect
         val list = currentMessages
         if (list.none { it.id == watched }) return@LaunchedEffect
@@ -784,13 +826,21 @@ internal fun SpeechAutoReadAloud(messages: List<AgentChatMessageUi>, isStreaming
         val interrupted = list.drop(answerIndex + 1).any {
             it is SystemNoticeMessageUi && it.code in setOf(SystemNoticeCode.Stopped, SystemNoticeCode.RuntimeFailed)
         }
-        if (!interrupted && answer.content.isNotBlank()) controller.speak(answer.id, answer.content)
+        if (!interrupted && answer.content.isNotBlank()) {
+            val config = settings ?: return@LaunchedEffect
+            controller.speak(
+                answer.id,
+                config.broadcastBody(SpeechBroadcastType.REPLY, answer.content),
+                settings = config.applyBroadcastOverrides(SpeechBroadcastType.REPLY),
+            )
+        }
     }
-    // 关闭自动朗读视同“别再读了”，正在进行的朗读一并停止。
-    var wasEnabled by remember { mutableStateOf(enabled) }
-    LaunchedEffect(enabled) {
-        if (wasEnabled && !enabled) controller.stop()
-        wasEnabled = enabled
+    // 关掉播报总开关视同“别再读了”，正在进行的朗读一并停止。
+    val broadcastOn = settings?.let { it.broadcastMaster && it.tts != TtsProvider.NONE } == true
+    var wasBroadcastOn by remember { mutableStateOf(broadcastOn) }
+    LaunchedEffect(broadcastOn) {
+        if (wasBroadcastOn && !broadcastOn) controller.stop()
+        wasBroadcastOn = broadcastOn
     }
 }
 

@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.device
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
@@ -28,7 +29,6 @@ internal class RootShellDeviceController(
     private val logger: AgentLogger,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
-    private val supportsImageInput: () -> Boolean = { true },
 ) : AutoCloseable {
     private val processSupervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
 
@@ -117,7 +117,6 @@ internal class RootShellDeviceController(
         includeUiTree: Boolean,
         maxNodes: Int,
         displayId: Int = Display.DEFAULT_DISPLAY,
-        allowAutoScreenshotFallback: Boolean = false,
     ): Observation {
         val accessibility = AgentAccessibilityService.current()
         if (accessibility == null && !rootAvailable()) {
@@ -143,10 +142,30 @@ internal class RootShellDeviceController(
         } else {
             null
         }
-        val focus = ScreenObservationMetadata.focus(
-            window = accessibilityObservation?.window,
-            uiAutomatorPackageName = uiAutomatorDump?.nodes?.firstOrNull()?.packageName,
-        )
+        val focus = accessibilityObservation?.window
+            ?.let { ScreenObservationMetadata.focus(window = it, uiAutomatorPackageName = null) }
+            ?: if (isVirtual) {
+                val vd = VirtualDisplayController.snapshots.value
+                if (vd.active && vd.packageName.isNotBlank()) {
+                    JSONObject()
+                        .put("package", vd.packageName)
+                        .put("component", vd.packageName)
+                        .put("source", "virtual_display")
+                } else {
+                    // 上游那块屏的账本在本机（无 Root／LSPosed）永远是空的。空包名写进
+                    // `source=virtual_display` 会被模型读成「这块屏上有个没有包名的窗口」，
+                    // 而真实情况是两条通道都没报出前台包 —— 只能记 unavailable。
+                    JSONObject().put("source", "unavailable")
+                }
+            } else {
+                // 无障碍没有报出窗口时，优先用 uiautomator 读到的包名；它也没读到就退回
+                // dumpsys，把「读不到」与「前台没有应用」分开。
+                ScreenObservationMetadata.focus(
+                    window = null,
+                    uiAutomatorPackageName = uiAutomatorDump?.nodes?.firstOrNull()?.packageName,
+                ).takeIf { it.optString("package").isNotBlank() } ?: focusedWindow()
+            }
+        var treeFailure: String? = null
         val elementObservation = if (includeUiTree) {
             val accessibilitySnapshot = accessibilityObservation?.snapshot
             if (accessibilitySnapshot != null) {
@@ -173,6 +192,12 @@ internal class RootShellDeviceController(
                     treeSignature = uiTreeSignature(rootNodes),
                 )
             } else {
+                val dumpNote = uiAutomatorDump?.failureNote
+                treeFailure = when {
+                    isVirtual -> ScreenReadNotes.TREE_AGENT_DISPLAY
+                    dumpNote != null -> dumpNote
+                    else -> ScreenReadNotes.TREE_BACKEND_MISSING
+                }
                 null
             }
         } else {
@@ -193,22 +218,7 @@ internal class RootShellDeviceController(
                 }
             }
         }
-        val observedPkg = focus.optString("package")
-        val excludedPackages = screenshotExcludedPackages()
-        val hasSemanticText = nodes.any {
-            it.text.isNotBlank() || it.desc.isNotBlank() || it.hint.isNotBlank()
-        }
-        val autoScreenshotFallback = ScreenObservationMetadata.shouldAutoAttachScreenshot(
-            includeScreenshotRequested = includeScreenshot,
-            includeUiTree = includeUiTree,
-            uiNodeCount = nodes.size,
-            supportsImageInput = supportsImageInput(),
-            isExcludedPackage = observedPkg.isNotBlank() && observedPkg in excludedPackages,
-            allowAutoFallback = allowAutoScreenshotFallback,
-            hasSemanticText = hasSemanticText,
-        )
-        val shouldCaptureScreenshot = includeScreenshot || autoScreenshotFallback
-        val capture = if (shouldCaptureScreenshot) captureScreenshot(displayId) else ScreenCapture.notRequested()
+        val capture = if (includeScreenshot) captureScreenshot(displayId) else ScreenCapture.notRequested()
         val image = capture.image
         val coordinateSpace = if (image?.width != null && image.height != null) {
             CoordinateSpace(
@@ -220,13 +230,7 @@ internal class RootShellDeviceController(
         } else {
             null
         }
-        val baseTreeNote = ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null)
-        val finalTreeNote = if (autoScreenshotFallback && image != null) {
-            val reason = if (nodes.isEmpty()) "节点树无有效元素" else "节点树缺少可见文字语义"
-            "$baseTreeNote；$reason，已自动附带当前截图兜底，请结合截图与 normalized（0–999）坐标操作"
-        } else {
-            baseTreeNote
-        }
+        val nodeProjection = UiNodeModelJson.project(nodes.map { it.modelJson() })
         val json = JSONObject()
             .put("ok", true)
             .put("tool", "observe_screen")
@@ -249,7 +253,7 @@ internal class RootShellDeviceController(
                         } else if (elementObservation?.source == ElementSource.UIAUTOMATOR && nodes.isNotEmpty()) {
                             "节点来自 uiautomator，节点动作通过 Root Shell 执行"
                         } else {
-                            finalTreeNote
+                            ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null)
                         }
                     )
             )
@@ -291,9 +295,11 @@ internal class RootShellDeviceController(
             .put("window_id", elementObservation?.windowId ?: JSONObject.NULL)
             .put("node_limit", elementObservation?.maxNodes ?: 0)
             .put("ui_tree_status", uiTreeStatus)
-            .put("ui_tree_note", finalTreeNote)
-            .put("ui_tree_truncated", elementObservation?.truncated ?: false)
-            .put("ui_nodes", nodes.toJsonArray())
+            .put("ui_tree_note", ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null))
+            .put("ui_tree_truncated", (elementObservation?.truncated ?: false) || nodeProjection.omitted)
+            .put("ui_nodes", nodeProjection.nodes)
+            .put("ui_summary", nodeProjection.summary)
+            .apply { treeFailure?.let { put("tree_note", it) } }
             .put(
                 "screenshot",
                 if (image == null) {
@@ -301,7 +307,6 @@ internal class RootShellDeviceController(
                 } else {
                     capture.toJson()
                         .put("attached", true)
-                        .put("auto_fallback", autoScreenshotFallback)
                         .put("mime_type", image.mimeType)
                         .put("bytes", image.bytes)
                         .put("width", image.width)
@@ -315,10 +320,9 @@ internal class RootShellDeviceController(
         if (AgentAccessibilityService.current() == null && !rootAvailable()) return accessibilityUnavailable()
         validatePoint(x, y, displayId)
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val result = service.gestureTap(x.toFloat(), y.toFloat(), displayId = displayId)
             if (result.ok) {
-                waitForUiSettle("tap", service, settleAnchor)
+                waitForUiSettle("tap")
                 return nodeActionJson("tap", result)
             }
             if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
@@ -334,10 +338,9 @@ internal class RootShellDeviceController(
         validatePoint(x, y, displayId)
         val duration = durationMs.coerceIn(300, 3_000)
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val result = service.gestureTap(x.toFloat(), y.toFloat(), duration.toLong(), displayId = displayId)
             if (result.ok) {
-                waitForUiSettle("long_press", service, settleAnchor)
+                waitForUiSettle("long_press")
                 return nodeActionJson("long_press", result.copy(method = "GESTURE_LONG_PRESS"))
             }
             if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
@@ -361,7 +364,6 @@ internal class RootShellDeviceController(
         validatePoint(x2, y2, displayId)
         val duration = durationMs.coerceIn(100, 2_000)
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val result = service.gestureSwipe(
                 x1.toFloat(),
                 y1.toFloat(),
@@ -371,7 +373,7 @@ internal class RootShellDeviceController(
                 displayId = displayId,
             )
             if (result.ok) {
-                waitForUiSettle("swipe", service, settleAnchor)
+                waitForUiSettle("swipe")
                 return nodeActionJson("swipe", result)
             }
             if (!GestureFallbackPolicy.mayFallbackToRoot(result.code)) {
@@ -386,7 +388,6 @@ internal class RootShellDeviceController(
         direction: String,
         amount: String = "",
         displayId: Int = Display.DEFAULT_DISPLAY,
-        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
     ): String {
         val parsed = ScrollDirection.parse(direction)
             ?: return scrollErrorJson(
@@ -398,15 +399,7 @@ internal class RootShellDeviceController(
         val parsedAmount = ScrollAmount.parse(amount)
             ?: return scrollErrorJson("scroll", parsed, "INVALID_ARGUMENT", "amount 仅支持 small/page")
         AgentAccessibilityService.current()?.let { service ->
-            return scrollActionJson(
-                "scroll",
-                service.scrollCurrent(
-                    parsed,
-                    parsedAmount,
-                    displayId = displayId,
-                    onScrollDispatch = onScrollDispatch,
-                ),
-            )
+            return scrollActionJson("scroll", service.scrollCurrent(parsed, parsedAmount, displayId = displayId))
         }
         if (CanvasRoutingPolicy.isVirtualDisplay(displayId) || !rootAvailable()) return accessibilityUnavailable()
         val beforeNodes = dumpUiNodes(120)
@@ -425,24 +418,18 @@ internal class RootShellDeviceController(
             targetIndex = null,
             amount = parsedAmount,
             displayId = displayId,
-            onScrollDispatch = onScrollDispatch,
         )
     }
 
-    fun inputText(
-        text: String,
-        displayId: Int = Display.DEFAULT_DISPLAY,
-        settleAfter: Boolean = true,
-    ): String {
+    fun inputText(text: String, displayId: Int = Display.DEFAULT_DISPLAY): String {
         if (text.isEmpty()) return errorJson("INVALID_ARGUMENT", "text 不能为空")
         if (text.length > MAX_INPUT_TEXT_CHARS) {
             return errorJson("TEXT_TOO_LONG", "input_text 最多支持 $MAX_INPUT_TEXT_CHARS 个字符")
         }
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val result = service.inputTextFocused(text, displayId = displayId)
             if (result.ok) {
-                if (settleAfter) waitForUiSettle("input_text", service, settleAnchor)
+                waitForUiSettle("input_text")
                 return nodeActionJson("input_text", result)
             }
             return nodeActionJson("input_text", result)
@@ -458,17 +445,15 @@ internal class RootShellDeviceController(
         index: Int?,
         observation: ElementObservation?,
         displayId: Int = Display.DEFAULT_DISPLAY,
-        settleAfter: Boolean = true,
     ): String {
         if (text.length > MAX_REPLACE_TEXT_CHARS) {
             return errorJson("TEXT_TOO_LONG", "replace_text 最多支持 $MAX_REPLACE_TEXT_CHARS 个字符")
         }
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val snapshot = observation?.accessibilitySnapshot
             val result = service.setTextNode(snapshot, index, text, displayId = displayId)
             if (result.ok) {
-                if (settleAfter) waitForUiSettle("replace_text", service, settleAnchor)
+                waitForUiSettle("replace_text")
                 return nodeActionJson("replace_text", result)
             }
             return nodeActionJson("replace_text", result)
@@ -486,19 +471,14 @@ internal class RootShellDeviceController(
             json.put("tool", "clear_text").toString()
         }
 
-    fun tapElement(
-        observation: ElementObservation,
-        index: Int,
-        onDispatch: ((Rect) -> Unit)? = null,
-    ): String {
+    fun tapElement(observation: ElementObservation, index: Int): String {
         val snapshot = observation.accessibilitySnapshot
         if (snapshot != null) {
             val service = AgentAccessibilityService.current()
                 ?: return errorJson("ACCESSIBILITY_UNAVAILABLE", "无障碍服务已断开，请重新观察屏幕")
-            val settleAnchor = service.currentUiActivitySequence()
-            val result = service.clickNode(snapshot, index, onDispatch = onDispatch)
+            val result = service.clickNode(snapshot, index)
             if (result.ok) {
-                waitForUiSettle("tap", service, settleAnchor)
+                waitForUiSettle("tap")
                 return nodeActionJson("tap_element", result)
             }
             return nodeActionJson("tap_element", result)
@@ -507,7 +487,6 @@ internal class RootShellDeviceController(
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
         val node = resolved.node
-        onDispatch?.invoke(node.bounds)
         return tap(node.centerX, node.centerY).rewriteTool("tap_element")
     }
 
@@ -515,16 +494,14 @@ internal class RootShellDeviceController(
         observation: ElementObservation,
         index: Int,
         durationMs: Int,
-        onDispatch: ((bounds: Rect, visualHoldMs: Int) -> Unit)? = null,
     ): String {
         val snapshot = observation.accessibilitySnapshot
         if (snapshot != null) {
             val service = AgentAccessibilityService.current()
                 ?: return errorJson("ACCESSIBILITY_UNAVAILABLE", "无障碍服务已断开，请重新观察屏幕")
-            val settleAnchor = service.currentUiActivitySequence()
-            val result = service.longClickNode(snapshot, index, durationMs.toLong(), onDispatch = onDispatch)
+            val result = service.longClickNode(snapshot, index, durationMs.toLong())
             if (result.ok) {
-                waitForUiSettle("long_press", service, settleAnchor)
+                waitForUiSettle("long_press")
                 return nodeActionJson("long_press_element", result)
             }
             return nodeActionJson("long_press_element", result)
@@ -533,9 +510,7 @@ internal class RootShellDeviceController(
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
         val node = resolved.node
-        val clampedDuration = durationMs.coerceIn(300, 3_000)
-        onDispatch?.invoke(node.bounds, clampedDuration)
-        return longPress(node.centerX, node.centerY, clampedDuration).rewriteTool("long_press_element")
+        return longPress(node.centerX, node.centerY, durationMs).rewriteTool("long_press_element")
     }
 
     fun scrollElement(
@@ -543,7 +518,6 @@ internal class RootShellDeviceController(
         index: Int,
         direction: String,
         amount: String = "",
-        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
     ): String {
         val parsed = ScrollDirection.parse(direction)
             ?: return scrollErrorJson(
@@ -565,7 +539,7 @@ internal class RootShellDeviceController(
                 )
             return scrollActionJson(
                 tool = "scroll_element",
-                result = service.scrollNode(snapshot, index, parsed, parsedAmount, onScrollDispatch = onScrollDispatch),
+                result = service.scrollNode(snapshot, index, parsed, parsedAmount),
             )
         }
         if (!rootAvailable()) return rootRequired()
@@ -593,7 +567,6 @@ internal class RootShellDeviceController(
             maxNodes = observation.maxNodes,
             targetIndex = index,
             amount = parsedAmount,
-            onScrollDispatch = onScrollDispatch,
         )
     }
 
@@ -602,8 +575,6 @@ internal class RootShellDeviceController(
         displayId: Int = Display.DEFAULT_DISPLAY,
     ): String {
         val normalized = button.uppercase()
-        // 先校验按键名，否则无效值会落到末尾的 Root 检查，被误报为无障碍未连接
-        if (normalized !in PRESS_KEY_BUTTONS) return invalidPressKeyButton()
         if (normalized == "PASTE" && !rootAvailable()) return rootRequired()
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         AgentAccessibilityService.current()?.let { service ->
@@ -611,10 +582,9 @@ internal class RootShellDeviceController(
                 "BACK", "HOME", "RECENTS", "NOTIFICATIONS", "QUICK_SETTINGS" -> {
                     // 虚拟屏上若存在 Root，优先通过 input -d 定向发送按键，避免 GLOBAL_ACTION 误作用于物理主屏。
                     if (!isVirtual || !rootAvailable()) {
-                        val settleAnchor = service.currentUiActivitySequence()
                         val actionResult = service.globalActionResult(normalized)
                         if (actionResult.ok) {
-                            waitForUiSettle("press_key", service, settleAnchor)
+                            waitForUiSettle("press_key")
                             return okJson("press_key", "accessibility").let {
                                 JSONObject(it).put("button", normalized).toString()
                             }
@@ -628,10 +598,9 @@ internal class RootShellDeviceController(
                     }
                 }
                 "ENTER" -> {
-                    val settleAnchor = service.currentUiActivitySequence()
                     val result = service.imeEnter(displayId = displayId)
                     if (result.ok) {
-                        waitForUiSettle("press_key", service, settleAnchor)
+                        waitForUiSettle("press_key")
                         return nodeActionJson("press_key", result).let {
                             JSONObject(it).put("button", normalized).toString()
                         }
@@ -660,7 +629,7 @@ internal class RootShellDeviceController(
                 "cmd statusbar expand-settings",
                 "press_key",
             ).let { JSONObject(it).put("button", normalized).toString() }
-            else -> return invalidPressKeyButton()
+            else -> return errorJson("INVALID_ARGUMENT", "button 仅支持 BACK/HOME/ENTER/RECENTS/PASTE/NOTIFICATIONS/QUICK_SETTINGS")
         }
         return inputCommand("${inputCommandPrefix(displayId)} keyevent $keyCode", "press_key")
     }
@@ -684,9 +653,10 @@ internal class RootShellDeviceController(
     ): String {
         val needle = text.trim()
         if (needle.isBlank()) return errorJson("INVALID_ARGUMENT", "text 不能为空")
-        val timeout = timeoutMs.coerceIn(500, 60_000)
+        val timeout = timeoutMs.coerceIn(500, 180_000)
         val deadline = System.currentTimeMillis() + timeout
         var attempts = 0
+        var lastReadFailure: String? = null
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         while (System.currentTimeMillis() <= deadline) {
             attempts++
@@ -711,7 +681,7 @@ internal class RootShellDeviceController(
                 haystacks.any { value -> matches(value, needle, matchMode) }
             }
             if (match != null) {
-                val matchedNode = match.toJson()
+                val matchedNode = match.modelJson()
                 matchedNode.remove("index")
                 matchedNode.put("actionable", false)
                 return JSONObject()
@@ -719,6 +689,7 @@ internal class RootShellDeviceController(
                     .put("tool", "wait_for_text")
                     .put("attempts", attempts)
                     .put("matched_node", matchedNode)
+                    .put("note", "等待查询不会发布元素快照；如需节点动作，请重新调用 observe_screen")
                     .toString()
             }
             Thread.sleep(350)
@@ -729,6 +700,7 @@ internal class RootShellDeviceController(
             .put("code", "TIMEOUT")
             .put("message", "等待文本超时：$needle")
             .put("attempts", attempts)
+            .apply { lastReadFailure?.let { put("last_tree_read_error", it) } }
             .toString()
     }
 
@@ -739,10 +711,11 @@ internal class RootShellDeviceController(
     ): String {
         val target = packageName.trim()
         if (target.isBlank()) return errorJson("INVALID_ARGUMENT", "package_name 不能为空")
-        val timeout = timeoutMs.coerceIn(500, 60_000)
+        val timeout = timeoutMs.coerceIn(500, 180_000)
         val deadline = System.currentTimeMillis() + timeout
         var attempts = 0
         var lastPackage = ""
+        var lastFocusNote: String? = null
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         while (System.currentTimeMillis() <= deadline) {
             attempts++
@@ -759,6 +732,7 @@ internal class RootShellDeviceController(
             }
             if (!isVirtual) {
                 val focus = focusedWindow()
+                lastFocusNote = focus.optString("note").takeIf { it.isNotBlank() }
                 if (focus.optString("package") == target) {
                     return JSONObject()
                         .put("ok", true)
@@ -778,6 +752,7 @@ internal class RootShellDeviceController(
             .put("message", "等待应用前台超时：$target")
             .put("last_package", lastPackage)
             .put("attempts", attempts)
+            .apply { lastFocusNote?.let { put("last_focus_read_error", it) } }
             .toString()
     }
 
@@ -836,16 +811,14 @@ internal class RootShellDeviceController(
     fun pasteText(
         text: String,
         displayId: Int = Display.DEFAULT_DISPLAY,
-        settleAfter: Boolean = true,
     ): String {
         if (text.length > MAX_CLIPBOARD_TEXT_CHARS) {
             return errorJson("TEXT_TOO_LONG", "paste_text 最多支持 $MAX_CLIPBOARD_TEXT_CHARS 个字符")
         }
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val result = service.pasteText(text, displayId = displayId)
             if (result.ok) {
-                if (settleAfter) waitForUiSettle("input_text", service, settleAnchor)
+                waitForUiSettle("input_text")
                 return nodeActionJson("paste_text", result)
             }
             return nodeActionJson("paste_text", result)
@@ -864,10 +837,9 @@ internal class RootShellDeviceController(
             else -> return errorJson("INVALID_ARGUMENT", "panel 仅支持 notifications/quick_settings")
         }
         AgentAccessibilityService.current()?.let { service ->
-            val settleAnchor = service.currentUiActivitySequence()
             val actionResult = service.globalActionResult(accessibilityAction)
             if (actionResult.ok) {
-                waitForUiSettle("press_key", service, settleAnchor)
+                waitForUiSettle("press_key")
                 return okJson("open_system_panel", "accessibility").let {
                     JSONObject(it).put("panel", normalized).toString()
                 }
@@ -893,7 +865,7 @@ internal class RootShellDeviceController(
             if (vdBitmap != null) {
                 val image = try {
                     runCatching {
-                        AgentImageCodec.fromGuiScreenBitmap(vdBitmap, source = "screen")
+                        AgentImageCodec.fromScreenBitmap(vdBitmap, source = "screen")
                     }.getOrNull()
                 } finally {
                     vdBitmap.recycle()
@@ -914,7 +886,7 @@ internal class RootShellDeviceController(
             if (a11yBitmap != null) {
                 val image = try {
                     runCatching {
-                        AgentImageCodec.fromGuiScreenBitmap(a11yBitmap, source = "screen")
+                        AgentImageCodec.fromScreenBitmap(a11yBitmap, source = "screen")
                     }.getOrNull()
                 } finally {
                     a11yBitmap.recycle()
@@ -945,7 +917,7 @@ internal class RootShellDeviceController(
                 val capturedAt = SystemClock.elapsedRealtime()
                 val image = try {
                     runCatching {
-                        AgentImageCodec.fromGuiScreenBitmap(bitmap, source = "screen")
+                        AgentImageCodec.fromScreenBitmap(bitmap, source = "screen")
                     }.onFailure { throwable ->
                         logger.warn(
                             "Agent device action=encode_screenshot outcome=failed " +
@@ -1026,7 +998,7 @@ internal class RootShellDeviceController(
         }
         val encodeStartedAt = SystemClock.elapsedRealtime()
         val image = runCatching {
-            AgentImageCodec.fromGuiScreenBytes(result.output, source = "screen")
+            AgentImageCodec.fromScreenBytes(result.output, source = "screen")
         }.onFailure { throwable ->
             logger.warn(
                 "Agent device action=encode_screenshot outcome=failed source=root " +
@@ -1051,9 +1023,17 @@ internal class RootShellDeviceController(
     private data class UiNodeDump(
         val nodes: List<UiNode>,
         val outcome: ShellActionOutcomePolicy.Outcome,
+        val failureNote: String? = null,
     )
 
     private fun dumpUiNodes(maxNodes: Int): List<UiNode> = readUiNodeDump(maxNodes).nodes
+
+    /** 兼容 wait_for_text 读取路径：节点和「这次到底读到没读到」一起返回。 */
+    private fun dumpUiTree(maxNodes: Int): UiTreeRead {
+        if (!rootAvailable()) return UiTreeRead(emptyList(), ScreenReadNotes.TREE_BACKEND_MISSING)
+        val dump = readUiNodeDump(maxNodes)
+        return UiTreeRead(dump.nodes, dump.failureNote)
+    }
 
     private fun readUiNodeDump(maxNodes: Int): UiNodeDump {
         // 旧 uiautomator 观察的节点验证也会到达这里，服务重连后必须停止该通道。
@@ -1061,7 +1041,13 @@ internal class RootShellDeviceController(
             logger.debug { "Agent device action=dump_ui outcome=skipped code=ACCESSIBILITY_CONNECTED" }
             return UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
         }
-        if (!rootAvailable()) return UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
+        if (!rootAvailable()) {
+            return UiNodeDump(
+                emptyList(),
+                ShellActionOutcomePolicy.Outcome.FAILED,
+                ScreenReadNotes.TREE_BACKEND_MISSING,
+            )
+        }
         val result = runSuText(
             "uiautomator dump --compressed /data/local/tmp/eta_window.xml >/dev/null && " +
                 "cat /data/local/tmp/eta_window.xml && rm -f /data/local/tmp/eta_window.xml",
@@ -1075,7 +1061,11 @@ internal class RootShellDeviceController(
             val outcome = ShellActionOutcomePolicy.classify(result.exitCode)
                 .takeUnless { it == ShellActionOutcomePolicy.Outcome.SUCCEEDED }
                 ?: ShellActionOutcomePolicy.Outcome.FAILED
-            return UiNodeDump(emptyList(), outcome)
+            return UiNodeDump(
+                emptyList(),
+                outcome,
+                ScreenReadNotes.treeDumpFailed(result.exitCode, result.output.length),
+            )
         }
         return try {
             val parsed = parseUiNodes(result.output, maxNodes)
@@ -1086,12 +1076,23 @@ internal class RootShellDeviceController(
             UiNodeDump(parsed, ShellActionOutcomePolicy.Outcome.SUCCEEDED)
         } catch (_: org.xmlpull.v1.XmlPullParserException) {
             logger.warn("Agent device action=dump_ui outcome=failed source=root code=INVALID_XML")
-            UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
+            UiNodeDump(
+                emptyList(),
+                ShellActionOutcomePolicy.Outcome.FAILED,
+                ScreenReadNotes.treeDumpFailed(result.exitCode, result.output.length),
+            )
         } catch (_: IOException) {
             logger.warn("Agent device action=dump_ui outcome=failed source=root code=XML_READ_FAILED")
-            UiNodeDump(emptyList(), ShellActionOutcomePolicy.Outcome.FAILED)
+            UiNodeDump(
+                emptyList(),
+                ShellActionOutcomePolicy.Outcome.FAILED,
+                ScreenReadNotes.treeDumpFailed(result.exitCode, result.output.length),
+            )
         }
     }
+
+    /** 节点与「这次到底读到没读到」一起返回：调用方要用后者决定给模型的解释。 */
+    private class UiTreeRead(val nodes: List<UiNode>, val failure: String?)
 
     private fun parseUiNodes(xml: String, maxNodes: Int): List<UiNode> {
         val nodes = mutableListOf<UiNode>()
@@ -1138,14 +1139,18 @@ internal class RootShellDeviceController(
     }
 
     private fun focusedWindow(): JSONObject {
-        if (!rootAvailable()) return JSONObject().put("source", "unavailable")
+        if (!rootAvailable()) return FocusWindowRead.channelUnavailable()
         val result = runSuText("dumpsys window", timeoutSeconds = 8)
+        if (result.exitCode != 0 || result.output.isBlank()) {
+            logger.warn(
+                "Agent device action=focused_window outcome=failed source=root " +
+                    "exitCode=${result.exitCode} outputChars=${result.output.length}"
+            )
+            return FocusWindowRead.commandFailed("root", result.exitCode, result.output.length)
+        }
         val focused = FocusedWindowParser.parse(result.output)
-        return JSONObject()
-            .put("raw", focused?.rawLine?.take(240).orEmpty())
-            .put("component", focused?.component.orEmpty())
-            .put("package", focused?.packageName.orEmpty())
-            .put("user_id", focused?.userId ?: JSONObject.NULL)
+            ?: return FocusWindowRead.noFocusedWindowLine("root")
+        return FocusWindowRead.focused("root", focused.rawLine, focused.component, focused.packageName)
     }
 
     private fun screenSize(displayId: Int = Display.DEFAULT_DISPLAY): Pair<Int, Int> {
@@ -1181,7 +1186,6 @@ internal class RootShellDeviceController(
         targetIndex: Int?,
         amount: ScrollAmount = ScrollAmount.PAGE,
         displayId: Int = Display.DEFAULT_DISPLAY,
-        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
     ): String {
         val startedAt = SystemClock.elapsedRealtime()
         val gesture = direction.gestureWithin(bounds, amount)
@@ -1191,16 +1195,6 @@ internal class RootShellDeviceController(
                 "INVALID_NODE_BOUNDS",
                 "滚动区域过小或不在屏幕内",
             )
-        onScrollDispatch?.invoke(
-            AgentAccessibilityService.ScrollVisualHint(
-                startX = gesture.start.x,
-                startY = gesture.start.y,
-                endX = gesture.end.x,
-                endY = gesture.end.y,
-                durationMs = 300,
-                isNodeAction = false,
-            ),
-        )
         val result = runSuText(
             "${inputCommandPrefix(displayId)} swipe ${gesture.start.x} ${gesture.start.y} " +
                 "${gesture.end.x} ${gesture.end.y} 300",
@@ -1344,13 +1338,11 @@ internal class RootShellDeviceController(
 
     private fun inputCommand(command: String, tool: String): String {
         if (!rootAvailable()) return rootRequired()
-        val service = AgentAccessibilityService.current()
-        val settleAnchor = service?.currentUiActivitySequence()
         val result = runSuText(command, timeoutSeconds = 8)
         if (result.output == "ROOT_REQUIRED" && result.exitCode == -1) return rootRequired()
         return when (ShellActionOutcomePolicy.classify(result.exitCode)) {
             ShellActionOutcomePolicy.Outcome.SUCCEEDED -> {
-                waitForUiSettle(tool, service, settleAnchor)
+                waitForUiSettle(tool)
                 JSONObject()
                     .put("ok", true)
                     .put("tool", tool)
@@ -1365,15 +1357,7 @@ internal class RootShellDeviceController(
         }
     }
 
-    private fun waitForUiSettle(
-        tool: String,
-        accessibility: AgentAccessibilityService? = null,
-        settleAnchor: Long? = null,
-    ) {
-        if (accessibility != null && settleAnchor != null) {
-            accessibility.awaitUiSettle(settleAnchor, tool)
-            return
-        }
+    private fun waitForUiSettle(tool: String) {
         val delayMs = when (tool) {
             "tap", "long_press", "press_key" -> 350L
             "swipe" -> 650L
@@ -1393,33 +1377,28 @@ internal class RootShellDeviceController(
         }
     }
 
-    private fun List<UiNode>.toJsonArray(): JSONArray =
-        JSONArray().also { array ->
-            forEach { node -> array.put(node.toJson()) }
-        }
-
-    private fun UiNode.toJson(): JSONObject =
-        JSONObject()
-            .put("index", index)
-            .put("text", text)
-            .put("desc", desc)
-            .put("class", className)
-            .put("package", packageName)
-            .put("view_id", viewId)
-            .put("bounds", bounds.toShortString())
-            .put("center", JSONObject().put("x", centerX).put("y", centerY))
-            .put("clickable", clickable)
-            .put("long_clickable", longClickable)
-            .put("scrollable", scrollable)
-            .put("focused", focused)
-            .put("editable", editable)
-            .put("password", password)
-            .put("enabled", enabled)
-            .apply {
-                checked?.let { put("checked", it) }
-                if (selected) put("selected", true)
-                if (hint.isNotBlank()) put("hint", hint)
-            }
+    private fun UiNode.modelJson(includeBounds: Boolean = true): JSONObject =
+        UiNodeModelJson.build(
+            index = index,
+            text = text,
+            desc = desc,
+            className = className,
+            viewId = viewId,
+            bounds = bounds,
+            centerX = centerX,
+            centerY = centerY,
+            clickable = clickable,
+            longClickable = longClickable,
+            scrollable = scrollable,
+            focused = focused,
+            editable = editable,
+            password = password,
+            enabled = enabled,
+            checked = checked,
+            selected = selected,
+            hint = hint,
+            includeBounds = includeBounds,
+        )
 
     private fun XmlPullParser.attr(name: String): String =
         getAttributeValue(null, name).orEmpty()
@@ -1465,7 +1444,7 @@ internal class RootShellDeviceController(
         timeoutSeconds: Long,
         command: String,
     ): ProcessBytesResult {
-        val process = processSupervisor.startShellProcess("root", command, mergeStderr = false)
+        val process = processSupervisor.startShellProcess(ExecutionIdentity.ROOT, command, mergeStderr = false)
             ?: return ProcessBytesResult(-1, ByteArray(0), "GUI_PROCESS_UNAVAILABLE".toByteArray())
 
         val output = ByteArrayOutputCollector()
@@ -1527,9 +1506,6 @@ internal class RootShellDeviceController(
     )
 
     private fun rootRequired(): String = errorJson("ROOT_REQUIRED", "此操作需要设备 Root 权限")
-
-    private fun invalidPressKeyButton(): String =
-        errorJson("INVALID_ARGUMENT", "button 仅支持 ${PRESS_KEY_BUTTONS.joinToString("/")}")
 
     private fun scrollErrorJson(
         tool: String,
@@ -1739,6 +1715,5 @@ internal class RootShellDeviceController(
         private const val MAX_REPLACE_TEXT_CHARS = 4_000
         private const val MAX_CLIPBOARD_TEXT_CHARS = 20_000
         private val ROOT_OBSERVATION_IDS = AtomicLong(0)
-        private val PRESS_KEY_BUTTONS = setOf("BACK", "HOME", "ENTER", "RECENTS", "PASTE", "NOTIFICATIONS", "QUICK_SETTINGS")
     }
 }

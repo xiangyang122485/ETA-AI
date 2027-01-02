@@ -50,13 +50,13 @@ internal class SpeechOssUpload(
     }
 
     suspend fun retryPending(context: Context) {
-        val pending = synchronized(LOCK) { preferences.getStringSet("pending", emptySet())!!.toList() }
+        val pending = synchronized(LOCK) { preferences.getStringSet("pending", emptySet()).orEmpty().toList() }
         if (pending.isEmpty()) return
         retryPending(SpeechSettingsRepository.credentials(context))
     }
 
     suspend fun retryPending(secrets: SpeechCredentials) {
-        val pending = synchronized(LOCK) { preferences.getStringSet("pending", emptySet())!!.toList() }
+        val pending = synchronized(LOCK) { preferences.getStringSet("pending", emptySet()).orEmpty().toList() }
         for (entry in pending.take(20)) {
             if (synchronized(LOCK) { entry !in active }) cleanup(entry, secrets, removeOnSuccess = true)
         }
@@ -70,7 +70,7 @@ internal class SpeechOssUpload(
                 send(OssSpeechSigner.request(pending.config, secrets, pending.key, "DELETE"))
             }
             if (removeOnSuccess) synchronized(LOCK) {
-                val remaining = preferences.getStringSet("pending", emptySet())!!.toMutableSet().apply { remove(entry) }
+                val remaining = preferences.getStringSet("pending", emptySet()).orEmpty().toMutableSet().apply { remove(entry) }
                 check(preferences.edit().putStringSet("pending", remaining).commit())
             }
         } catch (error: Exception) {
@@ -80,7 +80,7 @@ internal class SpeechOssUpload(
     }
 
     private fun remember(entry: String) = synchronized(LOCK) {
-        val pending = preferences.getStringSet("pending", emptySet())!!.toMutableSet()
+        val pending = preferences.getStringSet("pending", emptySet()).orEmpty().toMutableSet()
         if (pending.size >= 100) {
             throw SpeechFailure(
                 SpeechErrorCode.STORAGE,

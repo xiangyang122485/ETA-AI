@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.voice.tts
 
+import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
@@ -20,7 +21,7 @@ import io.github.mangi.eta.agent.voice.audio.SpeechSseDecoder
 import io.github.mangi.eta.agent.voice.audio.doubaoHeaders
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
 
-internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: SpeechCredentials,
+internal suspend fun synthesizeSpeech(context: Context, settings: SpeechSettings, credentials: SpeechCredentials,
     text: String, onAudio: (ByteArray) -> Unit) = withTimeout(90_000) {
     when (settings.tts) {
         TtsProvider.GEMINI -> return@withTimeout synthesizeGemini(settings.geminiTts, credentials.geminiTts, text, onAudio)
@@ -29,6 +30,10 @@ internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: Spe
         TtsProvider.DEEPSEEK -> return@withTimeout synthesizeDeepSeek(settings.deepseekTts, credentials.deepseekTts, text, onAudio)
         TtsProvider.OPENAI_COMPATIBLE ->
             return@withTimeout synthesizeOpenAiCompatible(settings.openaiTts, credentials.openaiTts, text, onAudio)
+        TtsProvider.EDGE -> return@withTimeout synthesizeEdge(settings.edgeTts, text, onAudio)
+        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
+            return@withTimeout synthesizeLocal(context, settings, text, onAudio)
+        TtsProvider.SYSTEM -> throw SpeechFailure(SpeechErrorCode.CONFIGURATION, "系统朗读由系统语音引擎处理")
         TtsProvider.NONE -> throw SpeechFailure(
             SpeechErrorCode.CONFIGURATION,
             AppStrings.get(R.string.voice_i18n_tts_provider_not_selected, "请先选择语音播报服务"),
@@ -40,18 +45,12 @@ internal suspend fun synthesizeSpeech(settings: SpeechSettings, credentials: Spe
         )
     }
     val qwen = settings.tts == TtsProvider.QWEN
-    if (!qwen) {
-        val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
-        if (SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)) {
-            return@withTimeout synthesizeDoubaoV3(settings, credentials, text, onAudio)
-        }
-    }
     val request = if (qwen) {
         qwenTtsHttpRequest(settings, credentials.qwenTts, text)
     } else {
         doubaoTtsHttpRequest(settings, credentials.doubaoTts, text)
     }
-    SpeechHttp.read(request, onErrorResponse = if (qwen) null else ::parseDoubaoV2HttpError) { response ->
+    SpeechHttp.read(request) { response ->
         val decoder = SpeechAudioStreamDecoder(qwen, onAudio)
         val source = response.body.source()
         while (!source.exhausted() && !decoder.finished) {
@@ -89,16 +88,13 @@ internal fun qwenTtsHttpRequest(settings: SpeechSettings, key: String, text: Str
 
 internal fun doubaoTtsHttpRequest(settings: SpeechSettings, key: String, text: String): Request {
     val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
-    if (SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)) {
-        return doubaoV3HttpRequest(settings, key, text)
-    }
     val reqParams = JSONObject()
         .put("text", text)
         .put("speaker", settings.doubaoVoice.trim())
         .put("audio_params", JSONObject().put("format", "pcm").put("sample_rate", 24000))
     resolved.subModelId?.let { reqParams.put("model", it) }
     return Request.Builder()
-        .url(speechBaseUrl(settings.doubaoTts.resolvedTtsBaseUrl(isV3 = false)) + "/api/v3/tts/unidirectional")
+        .url(speechBaseUrl(settings.doubaoTts.baseUrl) + "/api/v3/tts/unidirectional")
         .doubaoHeaders(settings.doubaoTts, key, resolved.modelId)
         .post(
             JSONObject()
@@ -139,10 +135,17 @@ internal class SpeechAudioStreamDecoder(private val qwen: Boolean, onAudio: (Byt
             encoded = output.optJSONObject("audio")?.optString("data").orEmpty()
             finished = output.optString("finish_reason") == "stop"
         } else {
-            when (val code = message.getInt("code")) {
+            when (message.getInt("code")) {
                 0 -> Unit
                 20000000 -> finished = true
-                else -> throw doubaoV2CodeFailure(code)
+                else -> throw SpeechFailure(
+                    SpeechErrorCode.SERVER,
+                    AppStrings.get(
+                        R.string.voice_i18n_doubao_tts_failed_code,
+                        "豆包语音合成失败（%1\$d）",
+                        message.getInt("code"),
+                    ),
+                )
             }
             encoded = message.optString("data")
         }

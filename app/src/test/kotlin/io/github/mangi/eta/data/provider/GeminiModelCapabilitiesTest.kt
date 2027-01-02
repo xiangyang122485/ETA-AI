@@ -33,19 +33,15 @@ class GeminiModelCapabilitiesTest {
     }
 
     @Test
-    fun heliumIsTheOnlyAdditionToPreviousCatalogRevision() {
+    fun neonAndHydrogenAreTheOnlyAdditionsToPreviousCatalogRevision() {
         val provider = requireNotNull(BuiltinProviders.providerById(BuiltinProviders.GEMINI_ID))
         assertEquals(
-            listOf("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"),
+            listOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"),
             OfficialModelCatalog.modelsAddedSince(provider, 4).map { it.modelId },
         )
         assertEquals(
-            listOf("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"),
+            listOf("gemini-4-neon", "gemini-4-hydrogen"),
             OfficialModelCatalog.modelsAddedSince(provider, 5).map { it.modelId },
-        )
-        assertEquals(
-            listOf("gemini-helium"),
-            OfficialModelCatalog.modelsAddedSince(provider, 6).map { it.modelId },
         )
         assertEquals(
             listOf(
@@ -78,10 +74,12 @@ class GeminiModelCapabilitiesTest {
         val presets = OfficialModelCatalog.modelsForProvider(provider)
         assertEquals(
             listOf(
-                "gemini-4-carbon",
                 "gemini-4-neon",
                 "gemini-4-hydrogen",
-                "gemini-helium",
+                "gemini-4-carbon",
+                "gemini-3.8-flash",
+                "gemini-4-argon",
+                "gemini-3.5-flash-lite",
             ),
             presets.map { it.modelId },
         )
@@ -95,18 +93,6 @@ class GeminiModelCapabilitiesTest {
             assertEquals(ReasoningEffort.DEFAULT, capabilities.normalize(ReasoningEffort.OFF))
         }
         val byId = presets.associateBy { it.modelId }
-        val heliumCapabilities = byId.getValue("gemini-helium").reasoningCapabilities!!
-        assertEquals(
-            listOf(
-                ReasoningEffort.MINIMAL,
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
-                ReasoningEffort.XHIGH,
-            ),
-            heliumCapabilities.supportedEfforts,
-        )
-        assertEquals(ReasoningEffort.HIGH, heliumCapabilities.defaultEffort)
         for (id in listOf("gemini-4-neon", "gemini-4-hydrogen")) {
             val capabilities = byId.getValue(id).reasoningCapabilities!!
             assertEquals(
@@ -119,24 +105,14 @@ class GeminiModelCapabilitiesTest {
             listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH),
             byId.getValue("gemini-4-carbon").reasoningCapabilities!!.supportedEfforts,
         )
-        // 旧预设已从内置目录移除，但历史能力元数据仍保留兼容。
-        assertFalse("gemini-3.8-flash" in byId)
-        assertFalse("gemini-4-argon" in byId)
-        assertFalse("gemini-3.5-flash-lite" in byId)
-        assertEquals(
-            ReasoningEffort.MEDIUM,
-            requireNotNull(GeminiModelCapabilities.reasoningCapabilities("gemini-3.8-flash")).defaultEffort,
-        )
-        assertEquals(
-            ReasoningEffort.MINIMAL,
-            requireNotNull(GeminiModelCapabilities.reasoningCapabilities("gemini-3.5-flash-lite")).defaultEffort,
-        )
+        assertEquals(ReasoningEffort.MINIMAL, presets.last().reasoningCapabilities!!.defaultEffort)
+        assertEquals(ReasoningEffort.MINIMAL, presets.last().reasoningCapabilities!!.supportedEfforts.first())
     }
 
     @Test
     fun searchCapabilitiesRequireConfirmedModelIdentity() {
         for (id in listOf(
-            "gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon",
+            "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon",
             "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite",
             "gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-3-pro-preview",
         )) {
@@ -145,33 +121,6 @@ class GeminiModelCapabilitiesTest {
         for (id in listOf("gemini-4-unknown", "gemini-3.8-flash-tts", "gemini-3.8-live", "gemini-2.5-pro")) {
             assertFalse(GeminiModelCapabilities.supportsHostedSearch(id))
             assertNull(GeminiModelCapabilities.reasoningCapabilities(id))
-        }
-    }
-
-    @Test
-    fun isValidModelIdAcceptsFutureNamesAndRejectsUnsafePaths() {
-        for (id in listOf(
-            "gemini-helium",
-            "models/gemini-helium",
-            "publishers/google/models/gemini-helium",
-            "gemini-lithium",
-            "gemini-5-pro",
-            "gemini-4-neon",
-            "gemini-next_v1.0",
-            "gemini-2.5-flash",
-        )) {
-            assertTrue("Expected valid model ID: $id", GeminiModelCapabilities.isValidModelId(id))
-        }
-        for (id in listOf(
-            "",
-            "   ",
-            "../other/model",
-            "gemini/sub",
-            "gemini-helium?foo=1",
-            "-leading-dash",
-            "gemini helium",
-        )) {
-            assertFalse("Expected invalid model ID: $id", GeminiModelCapabilities.isValidModelId(id))
         }
     }
 }

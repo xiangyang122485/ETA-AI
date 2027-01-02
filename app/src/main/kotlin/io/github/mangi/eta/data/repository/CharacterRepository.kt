@@ -192,10 +192,13 @@ internal object CharacterRepository {
             profile.avatarPath, persona.name, persona.description)
     }
 
-    internal fun avatarBytes(path: String?): ByteArray? {
+    internal fun avatarBytes(path: String?, context: Context? = null): ByteArray? {
         if (path == null) return null
         val file = File(path)
-        val root = File(appContext().filesDir, "roleplay").canonicalFile
+        // Backup operations pass their own application context: the repository singleton can be
+        // rebound by another caller while parallel work is reading an avatar.
+        val rootContext = context?.applicationContext ?: appContext()
+        val root = File(rootContext.filesDir, "roleplay").canonicalFile
         require(file.canonicalPath.startsWith(root.path + File.separator)) {
             AppStrings.get(R.string.character_repo_invalid_avatar_path, "角色图片路径无效")
         }

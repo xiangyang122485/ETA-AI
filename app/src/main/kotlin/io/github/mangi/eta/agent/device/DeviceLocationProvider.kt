@@ -22,6 +22,8 @@ internal object DeviceLocationProvider {
             val longitude: Double,
             val accuracyMeters: Float?,
             val ageMillis: Long,
+            /** 定位点本身的墙上时间（UTC 毫秒，来自 Location.getTime）；部分提供器不给，此时为 0。 */
+            val fixEpochMillis: Long = 0L,
         ) : Result
 
         data class Unavailable(val status: String) : Result
@@ -72,6 +74,7 @@ internal object DeviceLocationProvider {
                     longitude = location.longitude,
                     accuracyMeters = location.accuracy.takeIf { location.hasAccuracy() },
                     ageMillis = ageMillis,
+                    fixEpochMillis = location.time,
                 )
             }
         }

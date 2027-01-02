@@ -1,10 +1,8 @@
 package io.github.mangi.eta.agent.terminal
 
 import io.github.mangi.eta.core.AgentLogger
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,58 +80,6 @@ class ConsoleSessionControllerTest {
             onExit = { },
         )
         assertTrue(result is ConsoleSessionController.OpenResult.Failed)
-    }
-
-    @Test
-    fun bootstrapCommandLoadsProfilesThenBashrcAndPassesPosixSyntaxCheck() {
-        val controller = ConsoleSessionController(logger = NoopLogger)
-        val bootstrap = controller.buildBootstrapCommand(defaultCwd = "/workspace", cwd = "/workspace/demo")
-
-        val etcProfile = bootstrap.indexOf(". /etc/profile")
-        val homeProfile = bootstrap.indexOf(". \"\$HOME/.profile\"")
-        val bashGuard = bootstrap.indexOf("BASH_VERSION")
-        val etcBashrc = bootstrap.indexOf(". /etc/bash.bashrc")
-        val homeBashrc = bootstrap.indexOf(". \"\$HOME/.bashrc\"")
-        assertTrue(etcProfile in 0 until homeProfile)
-        assertTrue(homeProfile < bashGuard)
-        assertTrue(bashGuard < etcBashrc)
-        assertTrue(etcBashrc < homeBashrc)
-        assertTrue(bootstrap.contains("cd '/workspace/demo' 2>/dev/null || cd '/workspace'"))
-        assertTrue(bootstrap.endsWith("&& clear\n"))
-
-        val syntax = ProcessBuilder("sh", "-n", "-c", bootstrap).redirectErrorStream(true).start()
-        val output = syntax.inputStream.bufferedReader().readText()
-        assertEquals(output, 0, syntax.waitFor())
-    }
-
-    @Test
-    fun openSpawnsPtyOnDedicatedWaiterThreadInsteadOfCallerPoolThread() {
-        val callerThreadName = Thread.currentThread().name
-        val spawnThreadName = AtomicReference<String?>()
-        val controller = ConsoleSessionController(
-            logger = NoopLogger,
-            processSupervisor = ShellProcessSupervisor(
-                ptyExecutable = {
-                    spawnThreadName.set(Thread.currentThread().name)
-                    null
-                },
-            ),
-        )
-        try {
-            val result = controller.open(
-                environment = TerminalEnvironment.ANDROID,
-                cols = 80,
-                rows = 24,
-                onOutput = { _, _ -> },
-                onExit = { },
-            )
-            assertTrue(result is ConsoleSessionController.OpenResult.Failed)
-            val actual = spawnThreadName.get().orEmpty()
-            assertNotEquals(callerThreadName, actual)
-            assertTrue("expected dedicated waiter thread, got: $actual", actual.startsWith("console-pty-waiter-"))
-        } finally {
-            controller.close()
-        }
     }
 
     private object NoopLogger : AgentLogger {

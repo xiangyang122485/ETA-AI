@@ -66,22 +66,13 @@ internal object AgentPendingResultRecovery {
                 )), false)
         }
 
-        val interruptedUsage = stateWithSupplements.messages
-            .filterIsInstance<SystemNoticeMessageUi>()
-            .lastOrNull { it.id == interruptedNoticeId(runId) }
-            ?.usage
         val messagesWithResult = stateWithSupplements.messages
             .filterNot { it is SystemNoticeMessageUi && it.id == interruptedNoticeId(runId) }
             .toMutableList()
             .also { messages ->
             val assistantIndex = AgentRunMessageProjector.resultTargetIndex(runId, messages, includeNotices = true)
             val resultId = AgentRunMessageProjector.resultFallbackId(runId, messages)
-            val existingMessage = messages.getOrNull(assistantIndex)
-            val existingAgent = existingMessage as? AgentMessageUi
-            val existingNotice = existingMessage as? SystemNoticeMessageUi
-            val preservedUsage = state.liveTurnUsage?.usage ?: existingAgent?.usage ?: existingNotice?.usage ?: interruptedUsage
-            val preservedSources = existingAgent?.sources.orEmpty()
-            val targetRound = existingAgent
+            val targetRound = (messages.getOrNull(assistantIndex) as? AgentMessageUi)
                 ?.id
                 ?.assistantRound(runId)
             val sameRoundBlocks = targetRound?.let { round ->
@@ -99,19 +90,15 @@ internal object AgentPendingResultRecovery {
                     },
                     isStreaming = false,
                     renderMarkdown = true,
-                    usage = preservedUsage,
-                    sources = preservedSources,
                 )
                 result.ok -> SystemNoticeMessageUi(
                     id = resultId,
                     code = SystemNoticeCode.EmptyResult,
-                    usage = preservedUsage,
                 )
                 else -> SystemNoticeMessageUi(
                     id = resultId,
                     code = SystemNoticeCode.RuntimeFailed,
                     detail = result.error,
-                    usage = preservedUsage,
                 )
             }
             if (assistantIndex >= 0) {
@@ -131,7 +118,6 @@ internal object AgentPendingResultRecovery {
                 history = history.state.history,
                 appliedRuntimeRunIds = history.state.appliedRuntimeRunIds,
                 isStreaming = false,
-                liveTurnUsage = null,
             ).let { RoleplayConversationReducer.linkRun(it, runId) },
             alreadyApplied = false,
         )
@@ -150,7 +136,7 @@ internal object AgentPendingResultRecovery {
         beforeLatestAssistant: Boolean = false,
     ): List<AgentChatMessageUi> {
         var updated = messages
-        supplements.filter { it.displayInUi }.sortedBy { it.index }.forEach { supplement ->
+        supplements.sortedBy { it.index }.forEach { supplement ->
             val id = supplementMessageId(runId, supplement.index)
             if (updated.any { it.id == id }) return@forEach
             val userMessage = UserMessageUi(id = id, content = supplement.text)

@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.terminal.files
 
 import io.github.mangi.eta.agent.tool.requiredText
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class FileToolExecutionResult(
@@ -17,6 +16,7 @@ internal object FileToolDispatcher {
         val operations = AgentFileOperations(backend)
         val path = if (args.has("path")) args.requiredText("path") else ""
         if ("://" in path) throw FileToolException("UNSUPPORTED_FILE_REFERENCE", "请使用已授权的文件系统路径；文档 URI 需先导入，导入路径对应副本")
+        val revision = args.optString("expected_revision").takeIf(String::isNotBlank)
         return when (name) {
             "stat_file" -> {
                 val raw = operations.statFile(args.requiredText("path"))
@@ -30,8 +30,9 @@ internal object FileToolDispatcher {
                     path = args.requiredText("path"),
                     offsetBytes = args.optLong("offset_bytes", 0),
                     maxBytes = args.optInt("max_bytes", 50_000),
-                    startLine = if (args.has("start_line") && !args.isNull("start_line")) args.getInt("start_line") else null,
+                    startLine = if (args.has("start_line")) args.getInt("start_line") else null,
                     maxLines = args.optInt("max_lines", 2_000),
+                    expectedRevision = revision,
                 )
                 FileToolExecutionResult(
                     content = raw,
@@ -40,27 +41,39 @@ internal object FileToolDispatcher {
             }
             "write_file" -> {
                 val content = args.requiredText("content")
-                val raw = operations.writeFile(args.requiredText("path"), content, args.optBoolean("append", false))
+                val raw = operations.writeFile(args.requiredText("path"), content, args.optBoolean("append", false), revision)
                 FileToolExecutionResult(
                     content = raw,
                     activityPayload = runCatching { FileActivityPayload.fromWriteResult(JSONObject(raw), content) }.getOrNull(),
                 )
             }
             "edit_file" -> {
-                val edits = parseEdits(args)
-                operations.editFileDetailed(
-                    path = args.requiredText("path"),
-                    edits = edits,
-                    replaceAll = args.optBoolean("replace_all", false),
-                )
+                val editsJson = args.optJSONArray("edits")
+                if (editsJson != null) {
+                    val edits = buildList {
+                        for (index in 0 until editsJson.length()) {
+                            val item = editsJson.optJSONObject(index)
+                                ?: throw FileToolException("INVALID_ARGUMENT", "edits[$index] 必须是对象")
+                            val oldText = item.optString("old_text")
+                            val newText = item.optString("new_text")
+                            if (oldText.isEmpty()) throw FileToolException("EMPTY_MATCH", "edits[$index].old_text 不能为空")
+                            add(TextEditOperation(oldText, newText, item.optBoolean("replace_all", false)))
+                        }
+                    }
+                    if (edits.isEmpty()) throw FileToolException("INVALID_ARGUMENT", "edits 不能为空")
+                    operations.editFileBatchDetailed(args.requiredText("path"), edits, revision)
+                } else {
+                    operations.editFileDetailed(
+                        path = args.requiredText("path"),
+                        oldText = args.requiredText("old_text"),
+                        newText = args.requiredText("new_text"),
+                        replaceAll = args.optBoolean("replace_all", false),
+                        expectedRevision = revision,
+                    )
+                }
             }
             "list_directory" -> {
-                val raw = operations.listDirectory(
-                    path = path,
-                    showHidden = args.optBoolean("show_hidden", false),
-                    limit = args.optInt("limit", 80),
-                    offset = args.optInt("offset", 0),
-                )
+                val raw = operations.listDirectory(path, args.optBoolean("show_hidden", false), args.optInt("limit", 80), args.optInt("offset", 0), revision)
                 FileToolExecutionResult(
                     content = raw,
                     activityPayload = runCatching { FileActivityPayload.fromListDirectoryResult(JSONObject(raw)) }.getOrNull(),
@@ -68,13 +81,7 @@ internal object FileToolDispatcher {
             }
             "glob_files" -> {
                 val pattern = args.requiredText("pattern")
-                val raw = operations.globFiles(
-                    path = path,
-                    pattern = pattern,
-                    limit = args.optInt("limit", 80),
-                    cursor = args.optString("cursor").takeIf(String::isNotEmpty),
-                    includeHidden = args.optBoolean("include_hidden", false),
-                )
+                val raw = operations.globFiles(path, pattern, args.optInt("limit", 80), args.optString("cursor").takeIf(String::isNotEmpty), args.optBoolean("include_hidden", false))
                 FileToolExecutionResult(
                     content = raw,
                     activityPayload = runCatching { FileActivityPayload.fromGlobResult(JSONObject(raw), pattern) }.getOrNull(),
@@ -83,15 +90,7 @@ internal object FileToolDispatcher {
             "grep_files" -> {
                 val query = args.requiredText("query")
                 val glob = args.optString("glob", "**/*")
-                val raw = operations.grepFiles(
-                    path = path,
-                    query = query,
-                    glob = glob,
-                    limit = args.optInt("limit", 50),
-                    cursor = args.optString("cursor").takeIf(String::isNotEmpty),
-                    includeHidden = args.optBoolean("include_hidden", false),
-                    caseSensitive = args.optBoolean("case_sensitive", true),
-                )
+                val raw = operations.grepFiles(path, query, glob, args.optInt("limit", 50), args.optString("cursor").takeIf(String::isNotEmpty), args.optBoolean("include_hidden", false), args.optBoolean("case_sensitive", true))
                 FileToolExecutionResult(
                     content = raw,
                     activityPayload = runCatching { FileActivityPayload.fromGrepResult(JSONObject(raw), query, glob) }.getOrNull(),
@@ -99,57 +98,5 @@ internal object FileToolDispatcher {
             }
             else -> throw FileToolException("UNKNOWN_TOOL", "未知文件工具")
         }
-    }
-
-    /** 解析批量 `edits` 数组或单条 `old_text`/`new_text`，兼容模型把数组序列化成字符串或使用驼峰键。 */
-    internal fun parseEdits(args: JSONObject): List<FileTextEdit> {
-        val result = mutableListOf<FileTextEdit>()
-        if (args.has("edits") && !args.isNull("edits")) {
-            when (val raw = args.get("edits")) {
-                is JSONArray -> appendEditsArray(raw, result)
-                is JSONObject -> result += parseEditObject(raw)
-                is String -> {
-                    val trimmed = raw.trim()
-                    if (trimmed.startsWith('[')) {
-                        val arr = runCatching { JSONArray(trimmed) }.getOrNull()
-                            ?: throw FileToolException("INVALID_ARGUMENT", "edits 必须是有效的替换对象数组")
-                        appendEditsArray(arr, result)
-                    } else if (trimmed.startsWith('{')) {
-                        val obj = runCatching { JSONObject(trimmed) }.getOrNull()
-                            ?: throw FileToolException("INVALID_ARGUMENT", "edits 必须是有效的替换对象数组")
-                        result += parseEditObject(obj)
-                    } else {
-                        throw FileToolException("INVALID_ARGUMENT", "edits 必须是有效的替换对象数组")
-                    }
-                }
-                else -> throw FileToolException("INVALID_ARGUMENT", "edits 必须是有效的替换对象数组")
-            }
-        }
-        val hasTopOld = args.has("old_text") || args.has("oldText")
-        val hasTopNew = args.has("new_text") || args.has("newText")
-        if (hasTopOld || hasTopNew) {
-            result += parseEditObject(args)
-        }
-        if (result.isEmpty()) {
-            throw FileToolException("EMPTY_MATCH", "请提供 edits 数组或 old_text/new_text")
-        }
-        return result
-    }
-
-    private fun appendEditsArray(array: JSONArray, out: MutableList<FileTextEdit>) {
-        for (index in 0 until array.length()) {
-            val item = array.optJSONObject(index)
-                ?: throw FileToolException("INVALID_ARGUMENT", "edits[$index] 必须是对象")
-            out += parseEditObject(item)
-        }
-    }
-
-    private fun parseEditObject(obj: JSONObject): FileTextEdit {
-        val oldKey = if (!obj.has("old_text") && obj.has("oldText")) "oldText" else "old_text"
-        val newKey = if (!obj.has("new_text") && obj.has("newText")) "newText" else "new_text"
-        return FileTextEdit(
-            oldText = obj.requiredText(oldKey),
-            newText = obj.requiredText(newKey),
-        )
     }
 }

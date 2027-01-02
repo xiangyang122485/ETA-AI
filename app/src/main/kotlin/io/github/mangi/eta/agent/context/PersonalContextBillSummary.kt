@@ -54,7 +54,7 @@ internal object PersonalContextBillSummary {
             .put("categories_truncated", ordered.size > MAX_CATEGORIES)
             .put("remaining_category_count", (ordered.size - MAX_CATEGORIES).coerceAtLeast(0))
             .put("other_categories", remainder.json())
-            .put("accounting_basis", "按索引中记录的原始金额和类型汇总；转账与未知类型单列，不推断退款净额或交易状态，不代表完整银行账本")
+            .put("accounting_basis", "按索引中记录的原始金额和类型汇总；转账与未知类型单列，不推断退款净额或交易状态，不代表完整银行记录")
     }
 
     private enum class Bucket(val key: String) {

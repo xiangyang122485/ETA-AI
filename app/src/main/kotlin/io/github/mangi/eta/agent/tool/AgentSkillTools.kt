@@ -30,6 +30,7 @@ internal class AgentSkillTools(
     private val skillResourceReader: SkillResourceReader?,
     private val githubSkillSource: PublicGitHubSkillSource?,
     private val skillPackageInstaller: SkillPackageInstaller?,
+    private val isAppInstalled: (String) -> Boolean,
     runAvailableSkillIds: Set<String>,
     pendingSkillConflict: PendingSkillConflictCapability?,
     private val isClosed: () -> Boolean,
@@ -54,7 +55,7 @@ internal class AgentSkillTools(
         val query = args.optString("query").trim().lowercase()
         val limit = args.optInt("limit", 50).coerceIn(1, 200)
         val entries = indexService.listInstalledSkills()
-            .filter { entry -> SkillCompatibilityChecker.evaluate(entry).available }
+            .filter { entry -> SkillCompatibilityChecker.evaluate(entry, isAppInstalled).available }
             .filter { entry -> isVisibleInCurrentRun(entry.id) }
             .filter { entry ->
                 if (query.isBlank()) true
@@ -101,7 +102,7 @@ internal class AgentSkillTools(
         val entry = indexService.findInstalledSkill(skillId)
             ?: return errorResult("NOT_FOUND", "未找到 skill：$skillId")
         if (!isVisibleInCurrentRun(entry.id)) return nextTurnRequired(entry.id)
-        val compat = SkillCompatibilityChecker.evaluate(entry)
+        val compat = SkillCompatibilityChecker.evaluate(entry, isAppInstalled)
         if (!compat.available) return errorResult("INCOMPATIBLE", compat.reason ?: "当前环境不可用")
         val resolved = loader.load(entry, "agent 主动读取 skill")
             ?: return errorResult("READ_FAILED", "读取 SKILL.md 失败：${entry.skillFilePath}")
@@ -141,7 +142,7 @@ internal class AgentSkillTools(
         val entry = indexService.findInstalledSkill(skillId)
             ?: return errorResult("NOT_FOUND", "未找到已启用 Skill：$skillId")
         if (!isVisibleInCurrentRun(entry.id)) return nextTurnRequired(entry.id)
-        val compatibility = SkillCompatibilityChecker.evaluate(entry)
+        val compatibility = SkillCompatibilityChecker.evaluate(entry, isAppInstalled)
         if (!compatibility.available) {
             return errorResult(
                 "INCOMPATIBLE",

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,9 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,26 +42,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.config.AgentSendMode
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.icon.symbol.Rocket
-import top.yukonga.miuix.kmp.icon.symbol.Send
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.color
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 private val QueueContainerCornerRadius = 16.dp
-private val QueueActionSize = 28.dp
+private val QueueMenuActionSize = 26.dp
 private val QueueExpandedMaxHeight = 148.dp
 private val WHITESPACE_REGEX = Regex("\\s+")
 
@@ -64,16 +72,21 @@ private val WHITESPACE_REGEX = Regex("\\s+")
  * 悬浮在输入栏正上方的排队消息胶囊。
  *
  * - 单条时保持单行极简形态；多条时默认展示队首预览与计数，点击计数可展开管理全部条目。
+ * - 发送方式为「系统默认」时，每条消息都可用「打断 / 引导 / 排队」逐条决定去向；
+ *   设置里固定了打断、引导或排队之后，三种逐条按钮不再展示，只保留 ⋮ 菜单的编辑与撤回。
  * - 点击任意排队消息正文即可将其撤回输入框继续修改，无需内嵌二次输入框。
  */
 @Composable
 internal fun AgentChatQueueStrip(
     queuedMessages: List<QueuedMessageUi>,
     isStreaming: Boolean,
-    onSteer: (String) -> Unit,
-    onRecall: (String) -> Unit,
+    onInterrupt: (String) -> Unit,
+    onGuide: (String) -> Unit,
+    onQueue: (String) -> Unit,
+    onEdit: (String) -> Unit,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
+    sendMode: AgentSendMode = Prefs.agentSendMode(),
 ) {
     if (queuedMessages.isEmpty()) return
 
@@ -88,6 +101,7 @@ internal fun AgentChatQueueStrip(
         label = "queue_chevron",
     )
     val first = queuedMessages.first()
+    val showModeActions = sendMode == AgentSendMode.SYSTEM
 
     Column(
         modifier = modifier
@@ -105,7 +119,7 @@ internal fun AgentChatQueueStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -141,7 +155,7 @@ internal fun AgentChatQueueStrip(
                 if (hasMultiple) {
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                        imageVector = Icons.Rounded.ExpandMore,
                         contentDescription = null,
                         modifier = Modifier
                             .size(14.dp)
@@ -152,16 +166,20 @@ internal fun AgentChatQueueStrip(
             }
 
             if (!expanded) {
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 QueuedMessagePreviewText(
                     item = first,
-                    onClick = { onRecall(first.id) },
+                    onClick = { onEdit(first.id) },
                     modifier = Modifier.weight(1f),
                 )
-                QueuedMessageItemActions(
+                QueueItemActions(
                     item = first,
                     isStreaming = isStreaming,
-                    onSteer = { onSteer(first.id) },
+                    showModeActions = showModeActions,
+                    onInterrupt = { onInterrupt(first.id) },
+                    onGuide = { onGuide(first.id) },
+                    onQueue = { onQueue(first.id) },
+                    onEdit = { onEdit(first.id) },
                     onRemove = { onRemove(first.id) },
                 )
             } else {
@@ -192,7 +210,7 @@ internal fun AgentChatQueueStrip(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                            .padding(start = 14.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -204,13 +222,17 @@ internal fun AgentChatQueueStrip(
                         Spacer(modifier = Modifier.width(8.dp))
                         QueuedMessagePreviewText(
                             item = item,
-                            onClick = { onRecall(item.id) },
+                            onClick = { onEdit(item.id) },
                             modifier = Modifier.weight(1f),
                         )
-                        QueuedMessageItemActions(
+                        QueueItemActions(
                             item = item,
                             isStreaming = isStreaming,
-                            onSteer = { onSteer(item.id) },
+                            showModeActions = showModeActions,
+                            onInterrupt = { onInterrupt(item.id) },
+                            onGuide = { onGuide(item.id) },
+                            onQueue = { onQueue(item.id) },
+                            onEdit = { onEdit(item.id) },
                             onRemove = { onRemove(item.id) },
                         )
                     }
@@ -262,38 +284,120 @@ private fun QueuedMessagePreviewText(
 }
 
 @Composable
-private fun QueuedMessageItemActions(
+private fun QueueItemActions(
     item: QueuedMessageUi,
     isStreaming: Boolean,
-    onSteer: () -> Unit,
+    showModeActions: Boolean,
+    onInterrupt: () -> Unit,
+    onGuide: () -> Unit,
+    onQueue: () -> Unit,
+    onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!item.immediateInterrupt) {
-            IconButton(
-                onClick = onSteer,
-                minWidth = QueueActionSize,
-                minHeight = QueueActionSize,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(if (isStreaming) MiuixIcons.Symbol.Rocket else MiuixIcons.Symbol.Send),
-                    contentDescription = stringResource(R.string.chat_queue_steer_now),
-                    modifier = Modifier.size(15.dp),
-                    tint = MiuixTheme.colorScheme.primary,
-                )
-            }
-        }
-        IconButton(
-            onClick = onRemove,
-            minWidth = QueueActionSize,
-            minHeight = QueueActionSize,
-        ) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
-                contentDescription = stringResource(R.string.chat_queue_remove),
-                modifier = Modifier.size(14.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+        if (showModeActions) {
+            val canGuide = isStreaming &&
+                item.content.isNotBlank() &&
+                item.pendingImages.isEmpty() &&
+                item.pendingFileReferences.isEmpty()
+            QueueModeAction(
+                text = stringResource(R.string.chat_queue_action_interrupt),
+                onClick = onInterrupt,
+                highlighted = item.immediateInterrupt,
+            )
+            QueueModeAction(
+                text = stringResource(R.string.chat_queue_action_guide),
+                onClick = onGuide,
+                enabled = canGuide,
+            )
+            QueueModeAction(
+                text = stringResource(R.string.chat_queue_action_queue),
+                onClick = onQueue,
+                highlighted = !item.immediateInterrupt,
             )
         }
+        Box {
+            val menuAnchor = rememberGlassPopupAnchor()
+            var menuOpen by remember { mutableStateOf(false) }
+            val menuIcon: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier.size(QueueMenuActionSize),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.chat_queue_more),
+                        modifier = Modifier.size(16.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .padding(start = 2.dp)
+                    .clickable { menuOpen = true }
+                    .glassPopupAnchor(anchor = menuAnchor, cornerRadius = 13.dp)
+                    .glassPopupAnchorContent(menuAnchor),
+            ) {
+                menuIcon()
+            }
+            val menuBackdrop = currentGlassOverlayBackdrop()
+            if (menuBackdrop != null) {
+                TopLayer {
+                    GlassTransformPopup(
+                        show = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        anchor = menuAnchor,
+                        backdrop = menuBackdrop,
+                        sizing = GlassPopupSizing(
+                            minWidth = 180.dp,
+                            maxWidth = 280.dp,
+                            safeMargin = 96.dp,
+                        ),
+                        horizontalAlignment = Alignment.End,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        anchorContent = menuIcon,
+                    ) {
+                        GlassPopupItem(
+                            text = stringResource(R.string.chat_queue_menu_edit),
+                            onClick = {
+                                menuOpen = false
+                                onEdit()
+                            },
+                        )
+                        GlassPopupItem(
+                            text = stringResource(R.string.chat_queue_menu_withdraw),
+                            onClick = {
+                                menuOpen = false
+                                onRemove()
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun QueueModeAction(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.footnote2,
+        fontWeight = FontWeight.Medium,
+        color = when {
+            !enabled -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+            highlighted -> MiuixTheme.colorScheme.primary
+            else -> MiuixTheme.colorScheme.onSurfaceVariantActions
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 5.dp, vertical = 4.dp),
+    )
 }

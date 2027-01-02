@@ -86,7 +86,7 @@ internal fun androidEnvironment(context: Context) = ExecutionEnvironmentContribu
     ),
     shellPayload = { request ->
         ShellProcessSupervisor().buildAndroidPayload(
-            identity = ExecutionIdentity.require(request.identity).wireName,
+            identity = ExecutionIdentity.require(request.identity),
             command = request.command,
             interactivePty = request.interactivePty,
         )

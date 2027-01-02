@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.virtualdisplay
 
 import android.view.Display
-import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy.CanvasTarget
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy.RequestedDisplay
 import org.junit.Assert.assertEquals
@@ -39,7 +38,7 @@ class CanvasRoutingPolicyTest {
     @Test
     fun systemUiAndEtaOwnPackageAlwaysStayOnMainDisplay() {
         listOf(
-            BuildConfig.APPLICATION_ID,
+            "io.github.mangi.eta",
             "com.android.systemui",
             "com.miui.home",
             "com.oppo.launcher",

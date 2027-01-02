@@ -6,7 +6,6 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
-import io.github.mangi.eta.agent.mind.ProactiveActionGate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,12 +19,12 @@ internal object BrowserSessionRegistry {
     private val entries = mutableMapOf<String, Entry>()
     private val clearingData = AtomicBoolean(false)
 
-    private class Entry(val session: AgentBrowserSession) {
+    private class Entry(val session: BrowserSession) {
         val runs = mutableMapOf<String, Int>()
         var removalRequested = false
     }
 
-    fun get(sessionKey: String): AgentBrowserSession = synchronized(lock) {
+    fun get(sessionKey: String): BrowserSession = synchronized(lock) {
         entry(sessionKey).session
     }
 
@@ -72,8 +71,6 @@ internal object BrowserSessionRegistry {
                     val cacheCleaner = WebView(context.applicationContext)
                     try { cacheCleaner.clearCache(true) } finally { cacheCleaner.destroy() }
                     WebStorage.getInstance().deleteAllData()
-                    BrowserWebViewController.clearIsolatedProfileData("eta_subagent")
-                    BrowserWebViewController.clearIsolatedProfileData(ProactiveActionGate.ISOLATED_BROWSER_PROFILE)
                     CookieManager.getInstance().removeAllCookies {
                         try {
                             CookieManager.getInstance().flush()
@@ -95,14 +92,7 @@ internal object BrowserSessionRegistry {
     private fun entry(sessionKey: String): Entry {
         require(sessionKey.isNotBlank())
         return entries.getOrPut(sessionKey) {
-            val isolatedProfile = if (sessionKey.startsWith("subagent:")) "eta_subagent" else null
-            Entry(
-                AgentBrowserSession(
-                    onIdle = ::collectRemovedPages,
-                    isDataClearing = clearingData::get,
-                    isolatedProfileName = isolatedProfile,
-                ),
-            )
+            Entry(AgentBrowserSession(sessionKey = sessionKey, onIdle = ::collectRemovedPages, isDataClearing = clearingData::get))
         }
     }
 

@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.virtualdisplay
 import android.view.Display
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
+import io.github.mangi.eta.agent.display.VirtualDisplayIdentity
 
 /**
  * 虚拟屏画布内的微距触控视觉反馈。
@@ -20,7 +21,6 @@ internal sealed interface VirtualTouchEffect {
         val normalizedX: Float,
         val normalizedY: Float,
         val longPress: Boolean = false,
-        val durationMs: Int = 600,
     ) : VirtualTouchEffect
 
     @Immutable
@@ -32,7 +32,6 @@ internal sealed interface VirtualTouchEffect {
         val endX: Float,
         val endY: Float,
         val durationMs: Int = 420,
-        val isScrollAction: Boolean = false,
     ) : VirtualTouchEffect
 }
 
@@ -47,6 +46,7 @@ internal data class VirtualDisplaySnapshot(
     val height: Int = 2400,
     val appName: String = "",
     val packageName: String = "",
+    val identity: VirtualDisplayIdentity? = null,
     /** 用户是否已在画廊视窗内开启手动触控接管。 */
     val userControlling: Boolean = false,
     /** 是否正在执行从虚拟屏到物理主屏的破壁全屏放大动画。 */

@@ -1,145 +1,171 @@
-# Eta
+# ETA AI
 
 [简体中文](README.md) | **English**
 
-[![GitHub Stars](https://img.shields.io/github/stars/Mangi-11/Eta?logo=github&label=Stars&color=1677FF)](https://github.com/Mangi-11/Eta/stargazers)
-[![Total GitHub Releases downloads](https://img.shields.io/github/downloads/Mangi-11/Eta/total?logo=github&label=Downloads&color=1677FF)](https://github.com/Mangi-11/Eta/releases)
-![minSdk 34](https://img.shields.io/badge/minSdk-34-3DDC84?logo=android&logoColor=white)
-![ColorOS & HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
-[![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
+> **This repository is a third-party fork of [Mangi-11/Eta](https://github.com/Mangi-11/Eta) and is not the official Eta repository or an official release.** Copyright in the original project belongs to its author and contributors; modifications in this fork are likewise released under GPL-3.0.
+>
+> This fork currently uses `versionName` `4.0.0.r1` and shares `applicationId = io.github.mangi.eta` (`.dev` for debug builds) with upstream. Back up your data and watch for package/signature conflicts if installing alongside the official app. This repository provides source code only and does not publish APK downloads; "Download APK / Releases" links below point to the upstream project.
 
-<a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin Daily" width="250" height="55"></a>
+![minSdk 31](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
+![Deep integrations for ColorOS and HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
+[![Fork of Mangi-11/Eta](https://img.shields.io/badge/Fork%20of-Mangi--11%2FEta-1677FF)](https://github.com/Mangi-11/Eta)
+[![GPL-3.0 License](https://img.shields.io/github/license/xiangyang122485/ETA-AI?color=1677FF)](LICENSE)
 
-**An AI assistant for the LLM era, and an Android-native harness.**
+## What This Fork Adds
 
-Built-in OEM assistants hold system entry points and on-device memory stores, but tie you to vendor models that lag behind frontier releases and hit commercial and app-ecosystem walls at every turn; third-party mobile agents and containerized desktop agents can access standard permissions like calendars, yet stay confined to an app sandbox cut off from Android internals. Written in Kotlin as an **Android-native harness** with its own `Agent Runtime` and `Agent Loop`, **Eta** calls Android system services, `AppFunctions`, and built-in app interfaces (alarms, notes, calendar) directly, wakes from the power button over any screen for Q&A or task execution, and drives cross-app workflows through its **GUI Agent** on the main screen or silently on a **background virtual display**.
+On top of Eta's system-level agent capabilities, this fork mainly adds and strengthens the **open ETAP plugin architecture**, plus source cleanup for public release:
 
-Beyond task execution, a phone is naturally an **always-with-you Personal Agent**. Notifications, texts, photos, and schedules already live on your device, and Eta opens this personal context alongside local long-term memory to the model you choose. On **ColorOS and HyperOS**, dedicated system-level integrations can remap the power button to Eta or Gemini, unlock Google Circle to Search, and access ColorOS **Xiaobu Memory** and **DMP** (the system data service that aggregates cross-app bills, flight and train itineraries, and parcel or food deliveries) alongside your flash-saved notes.
+- **ETAP external plugin system**: plugins are distributed as `.etap` ZIP packages and declare capabilities in `manifest.json`. They are disabled by default and require explicit user grants plus manual activation. Supports automatic disabling after crashes (`maxCrashes = 1`), local SHA-256 content pinning, update preflight checks, and rollback history.
+- **Multiple plugin installation sources**: local `.etap` import, a direct HTTPS link to a `.etap` file, a GitHub repository (the single `.etap` asset in its latest Release), npm packages (`npm:name` or `npm:name@exact-version`, verified against the registry's SHA-512 integrity), and a built-in plugin marketplace catalog.
+- **Isolated JS plugin runtime**: external ETAP plugins run in a V8 sandbox in an isolated process (not compiled-in Kotlin plugins, with no arbitrary Android API access). The host exposes extension points for agent tools, Skills, UI pages/features/themes/startup animations, MCP, static context, prompts and override presets, hooks/observer/workflow, scheduled and background events, provider adapters, execution environments/backends, TTS, and secret settings.
+- **Built-in connector catalog (MCP Connectors)**: ships a catalog of 193 connectors (including a custom entry), grouped into Office & Docs, Email, Developer Tools, Data & Cloud, Tasks & Teams, Design & Content, Business & Payments, Cloud Drives, Bots/IM, and Local Tools; supports OAuth browser sign-in (dynamic registration and PKCE loopback), pasted token/custom headers, Bearer, URL API keys, public endpoints, local stdio commands, cloud-drive account sign-in, manual setup, and custom HTTP/command. Email supports browser sign-in, password, app password, and authorization code; also supports web-login Cookie capture and built-in cloud-drive/bot/cloud-search adapters. Covers services such as Notion, Linear, Figma, Slack, GitHub, GitLab, Supabase, Vercel, Tencent Docs, Feishu, WeCom, DingTalk, Jinshuju, Amap/Baidu Maps, Gitee, Alipay, and more.
+- **ADB wireless execution identity (no Root required)**: enable "ADB wireless identity" under System Enhancements and Eta discovers the local `adbd` port and pairs via Wireless debugging (enter the 6-digit pairing code from Developer options), then runs commands as the adb shell user with access to system settings writes, system logs, and system accounting data; supports automatic reconnect and connection status, and can serve as the execution identity for features that require root or adb (such as the background virtual display). When disabled, no key is generated and no connection is initiated.
+- **`image_generation` capability and sample plugins**: adds the `image_generation` capability so plugin tools can declare and use networked image generation. Includes `samples/plugins/eta-pollinations-image` (Pollinations image example) and `samples/plugins/eta-text-checklist`.
+- **Plugin developer toolchain**: `tools/etap-devkit/etap.py` provides `init / validate / pack`; see [docs/ETAP_PLUGIN_DEVELOPMENT.md](docs/ETAP_PLUGIN_DEVELOPMENT.md) for the capability list and security/release checklist.
+- **Global token usage ledger & dashboard**: every assistant reply and context compaction records input/output/reasoning/cached tokens plus TTFT and decode latency. Settings → Model providers → Token usage shows today/total, a 7-day bar chart, per-model totals, and recent records; the database migrates automatically from 43 to 44.
+- **Refined task-list capsule**: the plan capsule above the chat shows the current step and progress, distinguishes running/completed/paused states, and keeps a completion summary.
+- **Doctor crash self-rescue**: Settings → Developer options → Doctor shows the latest app crash and plugin crash, reads and shares the diagnostic log, clears the log, and toggles plugin safe mode (stops all plugins immediately and keeps them unloaded after restart).
+- **Release cleanup**: unified the application ID to `io.github.mangi.eta` (`.dev` for debug), removed internal app identifiers, private paths, real device model names and other non-public artifacts, and completed third-party license notices.
 
-Bring your own API key (**BYOK**). Runs on **Android 14+** devices across phone brands without root; Root and LSPosed unlock deeper personal context and system-level enhancements on demand.
+## Core Capabilities Inherited from Upstream Eta
 
-[Download APK](https://github.com/Mangi-11/Eta/releases) · [Screenshots](#screenshots) · [Features](#features) · [Permissions](#permissions--device-support) · [Getting Started](#getting-started) · [Why I Built Eta](docs/WHY_ETA_EN.md)
+Beyond the fork changes above, this repository retains upstream Eta's main capabilities:
 
-## Screenshots
+- **System-level assistant and personal context**: notifications, SMS OTPs, calls, calendar, photo text/visual search, recording summaries, clipboard, health data, chat images, and ColorOS Xiaobu Memory / DMP aggregated search data.
+- **Native system and first-party actions**: calendar events, alarms and timers, notes, brightness/volume/DND/flashlight/Wi-Fi/Bluetooth/hotspot/NFC/app freezing controls; with Root/LSPosed, cross-app tasks can run on a trusted background virtual display with takeover support.
+- **Native digital assistant entry points**: set as the system default digital assistant to wake with screen context via a power-button long press; supports Android 16+ Live Updates/Fluid Cloud, power-button routing, and Google Circle to Search on compatible ROMs.
+- **Agent Runtime and mobile toolbox**: parallel Subagents, scheduled tasks, a mobile PTY terminal and Alpine/Debian Linux (PRoot/chroot), web search and built-in browser, AI image generation, long-term memory, Skills, and MCP.
+- **Models and interaction**: BYOK, OpenAI/Anthropic/Gemini/Vertex AI protocols, 12 built-in providers, Codex/Grok subscription sign-in, SillyTavern character cards and companionship, mid-run steering, conversation branching, LaTeX rendering, and a native Miuix UI with English/Simplified/Traditional Chinese localization.
 
-<table>
-  <tr>
-    <th width="33%"><sub>Power-Button Assistant</sub></th>
-    <th width="33%"><sub>Back&#8203;ground Virtual Display</sub></th>
-    <th width="33%"><sub>Virtual Display Preview &amp; Handoff</sub></th>
-  </tr>
-  <tr>
-    <td width="33%" align="center"><img src="docs/Screenshots/assistant_wake.jpg" alt="Power-Button Assistant"></td>
-    <td width="33%" align="center"><img src="docs/Screenshots/virtual_display_capsule.jpg" alt="Background Virtual Display"></td>
-    <td width="33%" align="center"><img src="docs/Screenshots/virtual_display_preview.jpg" alt="Virtual Display Preview &amp; Handoff"></td>
-  </tr>
-  <tr>
-    <th width="33%"><sub>On-Device Data &amp; Xiaobu Memory</sub></th>
-    <th width="33%"><sub>App&#8203;Functions (3rd-Party APIs)</sub></th>
-    <th width="33%"><sub>On-Device Vibe Coding</sub></th>
-  </tr>
-  <tr>
-    <td width="33%" align="center"><img src="docs/Screenshots/personal_context.jpg" alt="On-Device Data &amp; Xiaobu Memory"></td>
-    <td width="33%" align="center"><img src="docs/Screenshots/appfunctions.jpg" alt="AppFunctions (3rd-Party APIs)"></td>
-    <td width="33%" align="center"><img src="docs/Screenshots/vibe_coding.jpg" alt="On-Device Vibe Coding"></td>
-  </tr>
-  <tr>
-    <th width="33%"><sub>Touch PTY Terminal</sub></th>
-    <th width="33%"><sub>Roleplay &amp; Character Cards</sub></th>
-    <th width="33%"><sub>Breeno Takeover (Legacy)</sub></th>
-  </tr>
-  <tr>
-    <td width="33%" align="center"><img src="docs/Screenshots/terminal_tui.jpg" alt="Touch PTY Terminal"></td>
-    <td width="33%" align="center"><img src="docs/Screenshots/characters.jpg" alt="Roleplay &amp; Character Cards"></td>
-    <td width="33%" align="center"><img src="docs/Screenshots/chat_breeno_analysis.jpg" alt="Breeno Takeover (Legacy)"></td>
-  </tr>
-</table>
+---
 
-## Features
+> The detailed capability documentation below comes from upstream Eta and is kept here for convenience.
 
-### Personal Context & Proactive Memory
+**A system-level AI assistant and mobile agent for Android in the LLM era.**
 
-- Reads notifications, calendar events, live location, SMS verification codes, calls, clipboard, audio recordings, and health data on demand, with OCR and visual search across local photos and chat images.
-- Queries **Xiaobu Memory** and **ColorOS DMP** on ColorOS, exposing flash-saved Xiaohongshu, Douyin, and Bilibili post or video summaries alongside bills, flight and train itineraries, deliveries, notes, and saved places.
-- Maintains three transparent, editable local Markdown files (`FOCUS.md`, `MEMORY.md`, and `RAPPORT.md`), automatically reviewing recent notifications, schedule changes, and device memory in the background to surface timely reminders.
+**Eta** is an AI agent built for phones and mobile devices, combining the autonomous planning and execution of coding agents like [Codex](https://openai.com/codex/) with the cross-app GUI experience of [Doubao Phone Assistant](https://o.doubao.com/).
 
-### System Entry, Native APIs & GUI Agent
+Benchmarked against built-in OEM system assistants, Eta integrates deeply with Android system services, OEM ROMs, and on-device data—**aiming to deliver a true AI phone experience for the LLM era**:
 
-- Wakes over any app from the power button as Android's default digital assistant to answer questions about the screen or kick off on-device and cross-app tasks (evolved from an early Xposed takeover of Breeno and Super XiaoAI), with Android 16+ `Live Updates` (Fluid Cloud / Super Island) and multi-engine ASR / TTS.
-- Calls Android APIs and built-in app interfaces first for calendars, alarms, system notes, device toggles, and app freezing, and discovers or invokes third-party app APIs through Android 16+ `AppFunctions`.
-- Pairs accessibility trees with lossless screenshots in a **GUI Agent** that automates cross-app workflows on the main screen, or runs silently by default on a **trusted background virtual display** under Root or LSPosed with an edge-docked live preview and one-tap handoff for checkout or confirmation.
-- Optional LSPosed hooks on ColorOS and HyperOS remap long-pressing the power button to Eta or Gemini (preventing the ROM from resetting your default assistant), add accessibility keep-alive protection, and unlock Google Circle to Search.
+- **Comprehensive personal context**: taps directly into system data, OEM data, and **Xiaobu Memory** (including saved Xiaohongshu, Douyin, and Bilibili posts & video summaries) to retrieve notifications, SMS & OTPs, calls, photos (text & visual search), recording summaries, notes, health data, clipboard, chat images, bills, itineraries, delivery orders, and more.
+- **Native system & first-party actions**: calls Android APIs and native first-party interfaces to manage calendar events, alarms, timers, system notes, and device controls, while running cross-app tasks silently on a trusted background **virtual display**.
+- **Native digital assistant & system entry points**: set Eta as Android's default digital assistant to wake it with screen context from the power button (succeeding earlier Xposed hooks for Breeno and Super XiaoAI), with Android 16+ Live Updates / Fluid Cloud, plus power-button routing (Eta or Gemini) and Google Circle to Search on compatible ROMs.
+- **Full Agent Runtime & extensions**: implements its own Agent Runtime and Agent Loop, with parallel Subagents, scheduled tasks, a mobile PTY terminal & Linux environment, AI image generation, long-term memory, Skills, MCP, and Tavern character companionship.
 
-### Agent Runtime & Mobile Terminal
+Bring your own **API key (BYOK)** or sign in with a **Codex (ChatGPT) / Grok subscription**—you choose the model. Requires **Android 14+** across phone brands, with core features available without root; Root and LSPosed unlock the background virtual display, deep personal context, and ROM entry points.
 
-- Queues messages mid-run, accepts live `Steer` intervention, and branches conversations from any turn, with `/` slash commands and `@` context autocomplete (project files, past chats, MCP tools, and memory docs) in the composer.
-- Spawns isolated concurrent `Subagent`s (read-only sandboxing and `Prompt Cache`-preserving `fork`) and runs one-time, recurring, or Cron scheduled tasks.
-- Ships an Alpine / Debian Linux environment (rootless `PRoot` or root `su -mm` `chroot` with workspace directory tracking and one-tap `uv`, Node.js, OpenSSH, and APK analysis toolchains).
-- Includes a native touch **PTY terminal** powered by **libghostty-vt** to run modern TUI agents such as Claude Code, Codex, and OpenCode on the phone, or pair with root shell for `logcat` debugging and building Magisk modules.
+[Download APK](https://github.com/Mangi-11/Eta/releases) · [Use Cases](#what-you-can-ask-eta) · [Capabilities](#core-capabilities) · [Permissions](#permissions--device-support) · [Getting Started](#getting-started) · [Why I Built Eta](docs/WHY_ETA_EN.md)
 
-### Models, Bidirectional MCP & Extensions
+## What You Can Ask Eta
 
-- Speaks OpenAI (`Responses` and `Chat Completions`), Anthropic, and Gemini (including Vertex AI) protocols across 15 built-in providers, with `models.dev` import, a local Magpie gateway, and Codex / Grok subscription sign-in.
-- Installs `Skills` from GitHub or ZIP; connects to remote `Streamable HTTP` MCP servers (with OAuth 2.1) and hosts a local or LAN **`HTTP MCP Server`** (token auth and on-phone approval) so desktop Claude Code or Codex can access your phone's personal context and tools.
-- Provides a takeover-ready built-in browser and 6-backend image generation and editing; imports SillyTavern PNG / JSON character cards and worldbooks with full access to personal context and phone tools.
-- Built with Miuix, featuring native LaTeX math rendering and English, Simplified Chinese, and Traditional Chinese UI.
+- **Power-button screen Q&A & in-place actions** — *Long-press the power button to ask directly about what's on screen, or have Eta fill out forms, write and submit delivery reviews, and handle other tasks right in the current app.*
+- **On-device Android tinkering & Magisk modules** — *"Inspect my phone's current system properties and config files, write a Magisk module tailored to this device, package it, and flash it directly."*
+- **Device troubleshooting & live debugging** — *Hit a weird phone issue like battery drain, missing notifications, permission conflicts, or an app crash? Have Eta inspect system state, pull recent logcat logs, or analyze the APK to pinpoint and resolve it.*
+- **Vibe Coding right on your phone** — *Write code, build projects, clone repos, and run tests anywhere using a full Linux environment and Android's own root shell, or run Claude Code and Codex in the touch PTY terminal; when building Android apps or system modules, the agent can inspect live device state, system internals, and even decompile system components right on the device.*
+- **Tap into Xiaobu Memory & personal data** — *"Pull my saved Xiaohongshu guides, Douyin video summaries, bills, and flight orders from Xiaobu Memory, build next week's itinerary into my calendar, and set an alarm for departure morning."*
+- **Run cross-app tasks quietly in the background** — *Skip hunting through menus in unfamiliar or rarely used apps—for example, "Open my airline app, find seat selection, and pick a window seat while I keep watching my video; hand it over at the confirmation screen."*
+- **Scheduled briefings & parallel research** — *"Every morning at 8 AM, compile yesterday's notifications and today's schedule and alert me on changes—or spin up multiple Subagents to research in parallel."*
+- **Emotional companionship & character roleplay** — *Create your own character or import SillyTavern cards with worldbooks and isolated story memory; backed by your phone's personal context, your companion understands your daily life and can check your schedule, set alarms, or operate apps directly.*
+
+## See It in Action
+
+| Native Power-Button Wake | Background Virtual Display | Live Virtual Display Preview & Takeover |
+| :---: | :---: | :---: |
+| ![Native Power-Button Wake](docs/Screenshots/assistant_wake.jpg) | ![Background Virtual Display](docs/Screenshots/virtual_display_capsule.jpg) | ![Live Virtual Display Preview & Takeover](docs/Screenshots/virtual_display_preview.jpg) |
+
+| Comprehensive Personal Context | Mobile Vibe Coding | Touch PTY Terminal |
+| :---: | :---: | :---: |
+| ![Comprehensive Personal Context](docs/Screenshots/personal_context.jpg) | ![Mobile Vibe Coding](docs/Screenshots/vibe_coding.jpg) | ![Touch PTY Terminal](docs/Screenshots/terminal_tui.jpg) |
+
+| Settings | Breeno Takeover (Legacy) | Characters & Companionship |
+| :---: | :---: | :---: |
+| ![Settings](docs/Screenshots/settings.jpg) | ![Breeno Takeover (Legacy)](docs/Screenshots/chat_breeno_analysis.jpg) | ![Characters & Companionship](docs/Screenshots/characters.jpg) |
+
+## Core Capabilities
+
+### System-Level Assistant & Personal Context
+
+- **Comprehensive Personal Context**: Retrieves notification history, calendar, location, SMS & OTPs, contacts, call logs, photos (OCR text & visual search), recordings, clipboard, health summaries, and chat images. On ColorOS, Eta also connects directly to **Xiaobu Memory** and **ColorOS Aggregated Search Service (DMP)**—opening up your saved Xiaohongshu / Douyin / Bilibili posts and video summaries, voice notes, memory collections, bills, itineraries, delivery orders, notes, recording summaries, and saved places to any model you choose.
+- **Native System & 1st-Party Actions**: Calls Android and first-party app APIs directly to manage calendars, alarms, timers, system notes, and device controls (brightness, volume, DND, flashlight, Wi-Fi, Bluetooth, hotspot, NFC, app freezing, etc.).
+- **Native Digital Assistant & Entry Points**: Set Eta as Android's default digital assistant for power-button wake with screen context (succeeding earlier Xposed hooks for Breeno and Super XiaoAI); supports Android 16+ Live Updates / Fluid Cloud / Super Island, hold-to-talk ASR (Qwen / Doubao / MiMo / DeepSeek), and multi-engine TTS; compatible ROMs add power-button routing (Eta, Gemini, or OEM default, with automatic default-assistant syncing) and Google Circle to Search (handle long press / two-finger press).
+- **GUI & Background Virtual Display**: Combines accessibility and lossless screenshots for cross-app control; operates in place on the main screen, or defaults to a silent trusted background virtual display with Root or LSPosed, with a magnetic floating overlay offering live miniature preview, edge-tucking, and instant takeover or one-tap handoff to the main screen.
+
+### Autonomous Orchestration & Mobile Toolbox
+
+- **Parallel Subagents**: Dispatches multiple subtasks concurrently in isolated contexts—supporting read-only sandboxing, prompt-cache-preserving `fork` cloning, and cross-turn resumption—with an optional fast lightweight worker model for parallel research and coding, plus live inspection and individual stop controls in chat.
+- **Scheduled Tasks**: Supports one-time, recurring, and Cron background execution with change-only alerts or silent archiving—creatable and manageable directly in conversation.
+- **Mobile Terminal, Linux & Vibe Coding**: Delivers full desktop-grade Coding Agent capabilities—file editing, search, and shell execution—backed by a complete Alpine / Debian Linux environment (rootless PRoot or root chroot) so you can write code and build projects freely on your phone; also includes a PTY console independently redesigned and built for mobile touch devices that runs TUIs such as Claude Code and Codex, alongside background daemons and file management.
+- **Web Browser & AI Image Generation**: Web search plus a takeover-ready built-in browser; native text-to-image and image editing across 6 providers (Gemini, OpenAI, xAI, Doubao, Qwen, SiliconFlow) with chat cards and a gallery.
+
+### Models, Extensions & Daily UX
+
+- **Model Ecosystem**: Supports OpenAI (Chat Completions / Responses), Anthropic, and Gemini (including Google Cloud Vertex AI) protocols; includes 12 built-in providers, custom endpoints, `models.dev` catalog import, and **Codex (ChatGPT) / Grok subscription sign-in**.
+- **Emotional Companionship & Tavern Ecosystem**: Create custom characters and stay compatible with the SillyTavern ecosystem—supporting PNG / JSON character card import & export, user personas, embedded worldbooks, isolated story memory, and in-place editing/regeneration—while still accessing your phone's personal context and tools.
+- **Memory & Extensions**: Local `MEMORY.md` long-term memory, Skills from GitHub or ZIP, and remote Streamable HTTP MCP tools.
+- **Native Polish**: Mid-run queuing and steering, conversation branching, native LaTeX math rendering, a native **Miuix** UI, and English / Simplified / Traditional Chinese localization.
+
+## Where Eta Fits
+
+Most mobile AI tools today fall into two camps:
+
+- **Built-in OEM assistants** have native power-button entry points, first-party APIs, and private on-device data, but remain closed—locked to vendor models and predefined workflows.
+- **Third-party mobile agents** already do well with BYOK models, Linux sandboxes, Skills, and standard OS permissions, yet most remain standalone apps built on generic interfaces—rarely reaching deep into Android internals, OEM ecosystems, or system-level entry points.
+
+**Eta aims to bridge both worlds**: pairing open model choice and full autonomous agent capabilities (parallel Subagents, scheduled tasks, a touch PTY terminal & Linux, AI image generation, Skills, MCP, and Tavern character companionship) with deep Android and ROM integration—bringing a native digital assistant entry point, trusted background virtual display, comprehensive personal context, and root-level device control into one runtime.
+
+> Read the full story behind Eta, mobile AI ecosystem boundaries, and our long-term vision in **[Why I Built Eta](docs/WHY_ETA_EN.md)**.
 
 ## Permissions & Device Support
 
-Each tier builds on the one above it:
+- **Standard Device (No Root)**: Full chat & models, emotional companionship & Tavern character cards, AI image gen, Subagents, scheduled tasks, memory / Skills / MCP, web & browser, standard terminal & PRoot Linux, calendar / notifications / location / app usage, main-screen GUI, and Eta native digital assistant.
+- **Rooted Device**: Background virtual display, system controls & native 1st-party actions (alarm management / notes), app management, deep personal context (SMS / calls / photo content search / health / chat images), and root shell & chroot.
+- **LSPosed + Compatible ROM**: Background virtual display, ColorOS / HyperOS power-button routing (Eta or Gemini), direct Xiaobu Memory access, and Google Circle to Search (handle long press / two-finger press).
 
-| Tier | Requirements | Capabilities / Unlocked Features |
-| :--- | :--- | :--- |
-| **Standard Devices (No Root)** | Android 14+ (ARM64), any brand, standard OS permissions | Chat & all model providers, Proactive AI & Memory, Skills, bidirectional MCP, Subagents, scheduled tasks, browser, image generation, SillyTavern character cards, terminal & PRoot Linux, calendar / notifications / location / app usage, main-screen GUI Agent, and native digital assistant wake. |
-| **Rooted Devices** | Root access granted (Magisk / KernelSU) | Trusted background virtual display, root shell & `su -mm` Linux chroot, system toggles & app freezing, built-in app actions (alarms, system notes, and `AppFunctions` root fallback), deeper on-device data (SMS & OTPs, call logs, photo OCR & visual search, health, and chat images), ColorOS DMP aggregated search, and unencrypted Xiaobu Memory snapshots. |
-| **LSPosed + Compatible ROMs** | LSPosed module enabled with target scopes on ColorOS / HyperOS | Background virtual display enhancement, accessibility keep-alive protection, ColorOS / HyperOS power-button remapping to Eta or Gemini (with default-assistant lock), Google Circle to Search (gesture bar long press or two-finger press), and in-process access to encrypted Xiaobu Memory databases. |
+See [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) for full details.
 
 ## Getting Started
 
-1. Download and install the APK from [Releases](https://github.com/Mangi-11/Eta/releases), then open **Model providers** to configure and add a model.
-2. Grant the permissions you need in **Permissions** or system settings, and enable autostart and lock Eta in Recents.
-3. *(Optional)* Open **Linux tool environment** to install Alpine or Debian and optional toolchains.
-4. *(Optional, for Root / LSPosed devices)* Grant Root access to Eta, activate the Eta module in LSPosed Manager, select the required scopes, and reboot your phone.
+1. Download and install the APK from [Releases](https://github.com/Mangi-11/Eta/releases), then open **Model providers** to configure an API key (or sign in with Codex / Grok) and add a model.
+2. Open **Permissions** to grant the permissions you need, and enable autostart and lock Eta in Recents in your system settings.
+3. *(Optional)* Open **Linux tool environment** to install a Linux distribution and common tools.
+4. *(Optional, for Root / LSPosed devices)* Grant Root access to Eta, activate the Eta module in LSPosed Manager, select the required scopes, and reboot your device.
 
-> **Privacy note**: Task context, images, and tool outputs are sent to the model provider you configure. Conversations, memory volumes, and tool logs stay in private local app storage on your device, with Markdown export and full database backup and restore.
+> **Privacy note**: Task context, images, and tool outputs are sent to your configured model provider. Conversations and tool context stay in private local app storage, with Markdown export and full backup/restore supported.
 
 ## Documentation
 
-*(Documents below are in Chinese unless noted otherwise.)*
+*(Implementation docs below are in Chinese unless noted otherwise.)*
 
-- [Why I Built Eta](docs/WHY_ETA_EN.md): Project motivation, mobile AI ecosystem boundaries, and the Agentic OS vision *(English)*
-- [Native Terminal Components](docs/TERMINAL_NATIVE.md): Building bundled libghostty-vt, PTY, and PRoot native binaries
-- [Third-Party Notices](docs/THIRD_PARTY_NOTICES.md): Third-party libraries, fonts, icons, and open-source licenses
+- [Why I Built Eta](docs/WHY_ETA_EN.md) — Motivation, mobile AI ecosystem observations, and Agentic OS vision *(English)*
+- [Device Support & Permissions](docs/ROOTLESS_SUPPORT.md) — Rootless / Root / LSPosed scope and background limits
+- [Technical Implementation](docs/TECHNICAL.md) — Device tools, personal data retrieval, browser, terminal, and system integration
+- [Agent Runtime](docs/AGENT_RUNTIME.md) — Agent loop, providers, steering, file tools, and recovery
+- [Voice Setup](docs/VOICE.md) — Online speech recognition and synthesis configuration
+- [Characters](docs/CHARACTERS.md) — Tavern card compatibility, worldbooks, and story memory
+- [HyperOS System Entry](docs/HYPEROS_SYSTEM_ENTRY.md) — Power-button routing and Circle to Search on HyperOS
+- [Native Terminal Components](docs/TERMINAL_NATIVE.md) — Building bundled PTY and PRoot components
 
-## Sponsor
+## Pull Requests and Contributing
 
-Ongoing development and maintenance carry high token costs. If you find Eta useful, feel free to leave a tip.
+**This fork welcomes and accepts Pull Requests and Issues**, including feature improvements, bug fixes, connector/plugin examples, and documentation updates. Before opening a PR:
 
-<img src="docs/Screenshots/donate_wechat.png" alt="WeChat Reward QR Code" width="240">
+- Describe the purpose, affected modules, and your test results.
+- Never include API keys, access tokens, private keys, personal information, or private local paths.
+- Preserve original licenses and attribution for any third-party code or assets.
 
-## Star History
+The PR policy of upstream [Mangi-11/Eta](https://github.com/Mangi-11/Eta) applies to the original repository, not this fork. Please report bugs and suggest features via [Issues](https://github.com/xiangyang122485/ETA-AI/issues) in this repository.
 
-<p align="center">
-  <a href="https://www.star-history.com/#Mangi-11/Eta&amp;Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mangi-11/Eta&amp;type=Date&amp;theme=dark">
-      <img src="https://api.star-history.com/svg?repos=Mangi-11/Eta&amp;type=Date" alt="Eta Star History" width="800">
-    </picture>
-  </a>
-</p>
+## References and Acknowledgements
 
-## Credits & Acknowledgements
-
-- [Pi Coding Agent](https://github.com/earendil-works/pi): primary reference for Eta's Agent Runtime, including the agent loop, tool calling, steering, and transcript state management.
-- [OmniBot](https://github.com/omnimind-ai/OmniBot): early reference for the GUI Agent.
-- [Ghostty (libghostty-vt)](https://github.com/ghostty-org/ghostty): native VT parsing and terminal emulation engine powering the built-in terminal.
-- [libxposed API](https://github.com/libxposed/api): modern Xposed hooking API.
-- [Miuix](https://github.com/compose-miuix-ui/miuix): Compose UI component library.
+- [Pi Coding Agent](https://github.com/earendil-works/pi): the main reference for Eta's agent runtime, including the agent loop, tool calling, steering, and transcript state management.
+- [OmniBot](https://github.com/omnimind-ai/OmniBot): a reference project for AI agents on Android.
+- [libxposed API](https://github.com/libxposed/api): the modern Xposed API.
+- [Miuix](https://github.com/compose-miuix-ui/miuix): UI component library.
 
 ## License
 
 Copyright © 2026 [蛮吉 (Mangi-11)](https://github.com/Mangi-11)
 
-This project is open source under the GPL-3.0 license. See [LICENSE](LICENSE) for details.
+This project is open source under GPL-3.0; see [LICENSE](LICENSE) for details.
 
 <sub>Community: <a href="https://linux.do">LINUX DO</a></sub>

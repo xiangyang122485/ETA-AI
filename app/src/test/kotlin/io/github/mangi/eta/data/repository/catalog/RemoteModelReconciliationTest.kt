@@ -16,10 +16,7 @@ class RemoteModelReconciliationTest {
     @Test
     fun accountCatalogRemovesUnavailableAutomaticModelsAndPreservesMatchingLocalIdentity() {
         val kept = model("local-kept", "available", ModelSource.CATALOG).copy(
-            isEnabled = false,
-            contextWindowOverride = 64_000,
-            maxOutputTokens = 8_192,
-            maxOutputTokensOverride = 16_384,
+            isEnabled = false, contextWindowOverride = 64_000,
             customHeaders = listOf(CustomHeader("x-fixture", "fixture")),
             reasoningCapabilitiesOverride = ModelReasoningCapabilities(supportedEfforts = listOf(ReasoningEffort.LOW)),
         )
@@ -30,10 +27,7 @@ class RemoteModelReconciliationTest {
             model("local-manual", "manual", ModelSource.MANUAL),
         )
         val fetched = listOf(
-            model("remote-kept", "available", ModelSource.REMOTE).copy(
-                contextWindow = 128_000,
-                maxOutputTokens = 32_768,
-            ),
+            model("remote-kept", "available", ModelSource.REMOTE).copy(contextWindow = 128_000),
             model("remote-new", "new", ModelSource.REMOTE),
             model("remote-unpicked", "unpicked", ModelSource.REMOTE),
         )
@@ -49,9 +43,6 @@ class RemoteModelReconciliationTest {
         assertFalse(preserved.isEnabled)
         assertEquals(64_000, preserved.contextWindowOverride)
         assertEquals(128_000, preserved.contextWindow)
-        assertEquals(32_768, preserved.maxOutputTokens)
-        assertEquals(16_384, preserved.maxOutputTokensOverride)
-        assertEquals(16_384, preserved.effectiveMaxOutputTokens)
         assertEquals(kept.customHeaders, preserved.customHeaders)
         assertEquals(kept.reasoningCapabilitiesOverride, preserved.reasoningCapabilitiesOverride)
     }

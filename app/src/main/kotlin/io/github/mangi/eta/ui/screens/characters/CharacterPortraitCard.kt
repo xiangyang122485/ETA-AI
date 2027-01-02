@@ -16,6 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,14 +37,8 @@ import io.github.mangi.eta.agent.roleplay.CharacterProfile
 import io.github.mangi.eta.ui.components.CharacterAvatar
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Favorites
-import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
-import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 角色卡竖版比例与原版角色卡图一致（2:3），裁剪时保留人物上半身。 */
@@ -98,9 +97,7 @@ internal fun CharacterPortraitCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(
-                        if (card.favorite) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites,
-                    ),
+                    imageVector = if (card.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                     contentDescription = stringResource(
                         if (card.favorite) R.string.character_action_unfavorite else R.string.character_action_favorite,
                     ),
@@ -185,12 +182,7 @@ internal fun CharacterAddTile(
                     .background(colors.primary.copy(alpha = 0.1f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = colors.primary,
-                )
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(24.dp), tint = colors.primary)
             }
             Spacer(Modifier.height(12.dp))
             Text(stringResource(R.string.character_action_new), style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium, color = colors.onSurface)
@@ -209,12 +201,7 @@ internal fun CharacterAddTile(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Import),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = colors.onSurfaceVariantSummary,
-            )
+            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariantSummary)
             Spacer(Modifier.width(6.dp))
             Text(stringResource(R.string.character_action_import_card), style = MiuixTheme.textStyles.footnote1, color = colors.onSurfaceVariantSummary)
         }

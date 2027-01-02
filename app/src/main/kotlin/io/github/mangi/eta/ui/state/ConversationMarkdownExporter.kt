@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
+import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
@@ -40,6 +41,7 @@ internal object ConversationMarkdownExporter {
         val noticeModelRetry: String,
         val noticeRuntimeFailed: String,
         val noticeInterrupted: String,
+        val noticeResumed: String,
         val noticeContextCompaction: String = AppStrings.get(R.string.context_compaction, "上下文压缩"),
     ) {
         fun toolStatus(status: ToolActivityStatusUi): String = when (status) {
@@ -56,7 +58,7 @@ internal object ConversationMarkdownExporter {
             SystemNoticeCode.ModelRetry -> noticeModelRetry
             SystemNoticeCode.RuntimeFailed -> noticeRuntimeFailed
             SystemNoticeCode.Interrupted -> noticeInterrupted
-            SystemNoticeCode.Resumed -> noticeInterrupted
+            SystemNoticeCode.Resumed -> noticeResumed
         }
     }
 
@@ -64,15 +66,17 @@ internal object ConversationMarkdownExporter {
         title: String,
         messages: List<AgentChatMessageUi>,
         labels: Labels,
-    ): String {
-        val blocks = messages.mapNotNull { message -> message.toMarkdownBlock(labels) }
-        return buildString {
-            append("# ").append(title.replace('\n', ' ')).append('\n')
-            blocks.forEach { block ->
-                append('\n').append(block).append('\n')
-            }
-        }
+    ): String = buildString {
+        append(header(title))
+        messages.forEach { message -> block(message, labels)?.let(::append) }
     }
+
+    /** 文档头；流式导出与 [export] 共用，保证两者输出完全一致。 */
+    fun header(title: String): String = "# ${title.replace('\n', ' ')}\n"
+
+    /** 单条消息对应的 Markdown 片段（含前后空行）；无可导出内容时返回 null。 */
+    fun block(message: AgentChatMessageUi, labels: Labels): String? =
+        message.toMarkdownBlock(labels)?.let { content -> "\n$content\n" }
 
     fun defaultFileName(
         title: String,
@@ -115,12 +119,7 @@ internal object ConversationMarkdownExporter {
         is ToolActivityMessageUi -> buildList {
             add(labels.toolLineFormat.format(toolName, labels.toolStatus(status)))
             command?.takeIf { it.isNotBlank() }?.let { raw ->
-                val formatted = io.github.mangi.eta.agent.terminal.files.FileActivityPayload
-                    .decode(raw)?.toMarkdownBlock()
-                    ?: io.github.mangi.eta.agent.media.ToolImageActivityPayload
-                        .decode(raw)?.toMarkdownSummary()
-                    ?: raw
-                if (formatted.isNotBlank()) add(formatted)
+                add(FileActivityPayload.decode(raw)?.toMarkdownBlock() ?: raw)
             }
             argumentsSummary.takeIf { it.isNotBlank() }
                 ?.let { add(labels.argumentsFormat.format(it)) }
@@ -131,16 +130,10 @@ internal object ConversationMarkdownExporter {
         is ToolSummaryMessageUi -> listOf(labels.toolsLineFormat.format(tools.joinToString(", ")))
             .toBlockquote()
 
-        is SystemNoticeMessageUi -> if (
-            code == SystemNoticeCode.ModelRetry && retryInfo?.recovered == true
-        ) {
-            null
-        } else {
-            buildList {
-                add(labels.notice(code))
-                detail?.takeIf { it.isNotBlank() }?.let(::add)
-            }.toBlockquote()
-        }
+        is SystemNoticeMessageUi -> buildList {
+            add(labels.notice(code))
+            detail?.takeIf { it.isNotBlank() }?.let(::add)
+        }.toBlockquote()
 
         else -> null
     }

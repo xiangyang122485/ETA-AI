@@ -1,9 +1,9 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
-import io.github.mangi.eta.agent.model.AgentToolLoadout
+import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
-import io.github.mangi.eta.agent.model.catalog.AgentMindToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
@@ -11,7 +11,6 @@ import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.agent.tool.ToolExecutionDecision
-import java.util.Locale
 import org.json.JSONObject
 
 /**
@@ -47,14 +46,14 @@ internal object SubagentToolGuard {
 
     private val ROOT_EXCLUSIVE_TOOLS: Set<String> = buildSet {
         add("memory_write")
-        addAll(AgentMindToolCatalog.writeNames)
         addAll(CharacterMemoryTools.NAMES.filter { it.endsWith("_write") })
         add("skills_install_from_github")
         add("terminal_daemon")
         addAll(ScheduledTaskToolCatalog.manageNames)
         addAll(ScheduledTaskToolCatalog.selfRunNames)
         addAll(ImageGenToolCatalog.names)
-        add("show_image")
+        addAll(VideoGenToolCatalog.names)
+        addAll(AudioGenToolCatalog.names)
     }
 
     fun evaluate(
@@ -63,11 +62,6 @@ internal object SubagentToolGuard {
         readonly: Boolean,
     ): ToolExecutionDecision {
         val normalized = toolName.trim()
-        if (normalized == AgentToolLoadout.GATEWAY_TOOL_NAME) {
-            val unwrapped = AgentToolLoadout.unwrapCall(argumentsJson)
-                ?: return ToolExecutionDecision.Allow
-            return evaluate(unwrapped.first, unwrapped.second, readonly)
-        }
         if (normalized.isEmpty()) {
             return ToolExecutionDecision.Reject(
                 code = "UNKNOWN_TOOL",
@@ -75,7 +69,7 @@ internal object SubagentToolGuard {
             )
         }
         if (normalized == AgentSubagentToolCatalog.TOOL_NAME ||
-            normalized == AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME
+            normalized == AgentSubagentToolCatalog.PROFILE_TOOL_NAME
         ) {
             return ToolExecutionDecision.Reject(
                 code = "SUBAGENT_DEPTH_EXCEEDED",
@@ -129,7 +123,7 @@ internal object SubagentToolGuard {
         }
         if (normalized == "app_functions") {
             val action = runCatching {
-                JSONObject(argumentsJson.ifBlank { "{}" }).optString("action").trim().lowercase(Locale.ROOT)
+                JSONObject(argumentsJson.ifBlank { "{}" }).optString("action").trim().lowercase(java.util.Locale.ROOT)
             }.getOrDefault("")
             if (action != "list") {
                 return readonlyReject(

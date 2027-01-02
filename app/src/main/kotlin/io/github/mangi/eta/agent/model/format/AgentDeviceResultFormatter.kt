@@ -2,10 +2,11 @@ package io.github.mangi.eta.agent.model.format
 
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.DeviceDisturbLegend
+import io.github.mangi.eta.core.DeviceLocalTime
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
 import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONObject
@@ -32,6 +33,7 @@ internal object AgentDeviceResultFormatter {
             "media_control" -> return mediaControl(json)
             "network_info" -> return networkInfo(json)
             "device_status" -> return deviceStatus(json)
+            "capability_status" -> return "已读取权限与能力状态"
         }
         if (json.opt("verified") != true) return null
         return when (toolName) {
@@ -59,16 +61,18 @@ internal object AgentDeviceResultFormatter {
 
     private fun currentContext(json: JSONObject): String? {
         val datetime = json.opt("datetime") as? String ?: return null
-        val time = try {
-            OffsetDateTime.parse(datetime).format(CONTEXT_TIME_FORMAT)
-        } catch (_: DateTimeParseException) {
-            return null
-        }
+        // 两种写法都得认：本轮新结果是本家写法（空格分隔），会话库里已经存着的旧行还是偏移紧贴秒的紧凑 ISO。
+        // 只认一种就等于让历史里的折叠行突然没有摘要——那一行用户每轮都看得见。
+        val local = DeviceLocalTime.readHouse(datetime)
+            ?: runCatching { OffsetDateTime.parse(datetime) }.getOrNull()
+            ?: return null
+        val time = local.format(CONTEXT_TIME_FORMAT)
         val location = json.optJSONObject("location") ?: return time
         val status = when (location.optString("status")) {
             "permission_required" -> AppStrings.get(R.string.trace_dev_loc_perm, "位置未授权")
             "background_permission_required" -> AppStrings.get(R.string.trace_dev_loc_bg_perm, "后台位置未授权")
             "location_disabled" -> AppStrings.get(R.string.trace_dev_loc_disabled, "系统定位已关闭")
+            "sensitive_reads_disabled" -> "位置未读取（敏感读取已关闭）"
             "unavailable" -> AppStrings.get(R.string.trace_dev_loc_none, "暂无最近位置")
             else -> null
         }
@@ -79,7 +83,8 @@ internal object AgentDeviceResultFormatter {
             return "$time · ${AppStrings.get(R.string.trace_dev_loc_unavailable, "位置不可用")}"
         }
         val age = integer(location, "age_s")?.let { formatAge(it.toLong()) }
-        return "$time · ${formatRecentLocation(latitude, longitude, age)}"
+        // 摘要会作为 result_summary 落进会话库；经纬度只留在本轮工具结果里给模型，这里只报新鲜度。
+        return "$time · 最近位置" + if (age != null) "（$age）" else ""
     }
 
     private fun currentLocation(json: JSONObject): String? {
@@ -212,9 +217,16 @@ internal object AgentDeviceResultFormatter {
 
     private fun applicationState(json: JSONObject): String? {
         val action = json.optString("action")
+        if (action == "restrict_background" || action == "allow_background") {
+            if (json.optString("state_field") != "background_mode") return null
+            val after = backgroundMode(json.optString("after")) ?: return null
+            val before = backgroundMode(json.optString("before"))
+            return change("后台运行", before, after, isBoolean = true)
+        }
         val field = when (action) {
             "force_stop" -> "stopped"
             "freeze", "unfreeze" -> "enabled"
+            "suspend", "unsuspend" -> "suspended"
             else -> return null
         }
         if (json.optString("state_field") != field) return null
@@ -275,8 +287,34 @@ internal object AgentDeviceResultFormatter {
                     AppStrings.get(R.string.trace_dev_app_kept_frozen, "应用：保持冻结")
                 }
             }
+            "suspend" -> when {
+                before == true && after -> if (packageName != null) {
+                    "应用 $packageName：保持挂起"
+                } else {
+                    "应用：保持挂起"
+                }
+                after -> if (packageName != null) "已挂起应用 $packageName" else "已挂起应用"
+                else -> if (packageName != null) "应用 $packageName：未挂起" else "应用：未挂起"
+            }
+            "unsuspend" -> when {
+                before == false && !after -> if (packageName != null) {
+                    "应用 $packageName：保持未挂起"
+                } else {
+                    "应用：保持未挂起"
+                }
+                !after -> if (packageName != null) "已取消挂起应用 $packageName" else "已取消挂起应用"
+                else -> if (packageName != null) "应用 $packageName：保持挂起" else "应用：保持挂起"
+            }
             else -> null
         }
+    }
+
+    /** appops 的三个档位名是他看得懂的话，别把 ignore/allow/default 直接甩到界面上。 */
+    private fun backgroundMode(mode: String): String? = when (mode) {
+        "ignore" -> "限制后台"
+        "allow" -> "允许后台"
+        "default" -> "系统默认"
+        else -> null
     }
 
     private fun setting(json: JSONObject): String? {
@@ -307,11 +345,8 @@ internal object AgentDeviceResultFormatter {
             return timeout(before?.toLongOrNull()?.toDouble(), after.toLongOrNull()?.toDouble())
         }
         if (namespace == "global" && key == "zen_mode") {
-            return change(
-                AppStrings.get(R.string.trace_dev_dnd, "勿扰模式"),
-                dndMode(before?.toIntOrNull()),
-                dndMode(after.toIntOrNull()),
-            )
+            // 只报改没改：这一列是系统另一套内部编号（顺序与公开档位不同），在这里翻译就等于把结论压在一张没有公开常量的表上。
+            return if (before == after) "勿扰设置未变化" else "勿扰设置已修改"
         }
         // 任意设置值可能含认证信息或用户正文，摘要只保留是否变化。
         return if (before == after) {
@@ -422,13 +457,13 @@ internal object AgentDeviceResultFormatter {
         else -> null
     }
 
-    private fun dndMode(value: Int?): String? = when (value) {
-        0 -> AppStrings.get(R.string.trace_dev_state_off, "关闭")
-        1 -> AppStrings.get(R.string.trace_dev_dnd_priority, "优先事项")
-        2 -> AppStrings.get(R.string.trace_dev_dnd_silent, "全部静音")
-        3 -> AppStrings.get(R.string.trace_dev_dnd_alarms, "仅闹钟")
-        else -> null
-    }
+    /**
+     * 折叠行只翻译 [DeviceDisturbLegend] 认得的档位：`set_do_not_disturb` 的 before/after 现在是
+     * `currentInterruptionFilter`（本机 SDK 有公开常量）。系统列 `zen_mode` 的数字**不从这里过**——
+     * 它那一套编号在 android.jar 里查不到公开常量，只有本机逐档量出来的对照（写进 [DeviceDisturbLegend.legendNote] 给模型看），
+     * 拿它做判定就是把结论压在一张没有契约的表上；以前正是照记忆抄表把"仅闹钟"和"全部静音"抄反，用户就看到过反的结论。
+     */
+    private fun dndMode(value: Int?): String? = DeviceDisturbLegend.label(DeviceDisturbLegend.filterName(value))
 
     private fun number(json: JSONObject, key: String): Double? =
         (json.opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() }

@@ -29,8 +29,11 @@ internal interface ConversationDao : ChunkedTextDao {
     @Query("SELECT project_id FROM conversations WHERE id = :conversationId")
     suspend fun conversationProjectId(conversationId: String): String?
 
+    @Query("UPDATE conversations SET title = :title, updated_at = :updatedAt, is_pinned = :isPinned WHERE id = :conversationId")
+    suspend fun updateConversationTitle(conversationId: String, title: String, updatedAt: Long, isPinned: Boolean = false)
+
     @Query("UPDATE conversations SET title = :title, updated_at = :updatedAt, is_pinned = :isPinned, project_id = :projectId WHERE id = :conversationId")
-    suspend fun updateConversationTitle(
+    suspend fun updateConversationTitleWithProject(
         conversationId: String,
         title: String,
         updatedAt: Long,
@@ -96,6 +99,24 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query("SELECT roleplay_json FROM conversations WHERE id = :conversationId")
     suspend fun roleplayJsonRow(conversationId: String): String?
+
+    @Query("SELECT role_id FROM conversations WHERE id = :conversationId")
+    suspend fun roleId(conversationId: String): String?
+
+    @Query("SELECT workflow_states_json FROM conversations WHERE id = :conversationId")
+    suspend fun workflowStatesJson(conversationId: String): String?
+
+    @Query("UPDATE conversations SET workflow_states_json = :workflowStatesJson WHERE id = :conversationId")
+    suspend fun updateWorkflowStatesJson(conversationId: String, workflowStatesJson: String): Int
+
+    @Transaction
+    suspend fun mergeWorkflowStatesJson(conversationId: String, updatesJson: String): Int {
+        val current = workflowStatesJson(conversationId) ?: return 0
+        val merged = org.json.JSONObject(current)
+        val updates = org.json.JSONObject(updatesJson)
+        updates.keys().forEach { key -> merged.put(key, updates.get(key)) }
+        return updateWorkflowStatesJson(conversationId, merged.toString())
+    }
 
     @Transaction
     suspend fun roleplayJson(conversationId: String): String? = roleplayJsonRow(conversationId)?.let {
@@ -186,40 +207,6 @@ internal interface ConversationDao : ChunkedTextDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE conversation_id = :conversationId AND sort_index < :before)")
     suspend fun hasMessagesBefore(conversationId: String, before: Int): Boolean
-
-    @Query(
-        "SELECT id, sort_index, type, " +
-            "CASE " +
-            "WHEN type = 'system_notice' THEN content " +
-            "WHEN type = 'tool' AND tool_name = 'subagent' AND input_tokens IS NULL AND output_tokens IS NULL AND cached_tokens IS NULL THEN content " +
-            "ELSE '' " +
-            "END AS content, " +
-            "tool_name, " +
-            "CASE WHEN type = 'system_notice' THEN result_summary ELSE NULL END AS result_summary, " +
-            "CASE WHEN type = 'system_notice' AND content = 'context_compaction' THEN arguments_summary ELSE NULL END AS compaction_payload, " +
-            "context_tokens, input_tokens, output_tokens, reasoning_tokens, " +
-            "cached_tokens, cache_write_tokens, compaction_archive_id, " +
-            "step_count, llm_ms, tool_ms, ttft_ms, ttft_steps, decode_ms, decode_tokens " +
-            "FROM conversation_messages " +
-            "WHERE conversation_id = :conversationId AND sort_index > :after AND sort_index < :before " +
-            "AND (" +
-            "type = 'system_notice' " +
-            "OR (type = 'tool' AND tool_name = 'subagent') " +
-            "OR (type = 'assistant' AND (" +
-            "context_tokens IS NOT NULL OR input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR " +
-            "reasoning_tokens IS NOT NULL OR cached_tokens IS NOT NULL OR cache_write_tokens IS NOT NULL OR " +
-            "step_count IS NOT NULL OR llm_ms IS NOT NULL OR tool_ms IS NOT NULL OR " +
-            "ttft_ms IS NOT NULL OR decode_ms IS NOT NULL" +
-            "))" +
-            ") " +
-            "ORDER BY sort_index ASC LIMIT :limit",
-    )
-    suspend fun statsRowsPage(
-        conversationId: String,
-        after: Int,
-        before: Int,
-        limit: Int,
-    ): List<ConversationStatsRow>
 
     @Query("SELECT COALESCE(MAX(sort_index) + 1, 0) FROM conversation_messages WHERE conversation_id = :conversationId")
     suspend fun nextMessageIndex(conversationId: String): Int

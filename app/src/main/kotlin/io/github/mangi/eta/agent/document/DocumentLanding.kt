@@ -7,8 +7,6 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import org.json.JSONObject
 
-internal val String.wireName: String get() = this
-
 /**
  * 把已经组好的文档字节落到所选后端，并在同一处回读校验。
  *

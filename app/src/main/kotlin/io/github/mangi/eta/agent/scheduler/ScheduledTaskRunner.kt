@@ -67,20 +67,10 @@ private class AgentRuntimeClientTaskRuntime(private val context: Context) : Sche
     override fun run(
         request: AgentRuntimeWire.RunRequest,
         onEvent: (AgentEvent) -> Unit,
-    ): AgentRuntimeWire.RunResult = when (val outcome = AgentRuntimeClient(context, AndroidAgentLogger).run(request, onEvent)) {
-        is AgentRuntimeClient.RunOutcome.Completed -> outcome.result
-        AgentRuntimeClient.RunOutcome.Detached -> AgentRuntimeWire.RunResult(
-            runId = request.runId,
-            ok = false,
-            content = "",
-            error = "定时任务运行时连接已脱离",
-        )
-    }
+    ): AgentRuntimeWire.RunResult = AgentRuntimeClient(context, AndroidAgentLogger).run(request, onEvent)
 
-    override fun cancel(runId: String): Boolean = runCatching {
+    override fun cancel(runId: String): Boolean =
         AgentRuntimeClient(context, AndroidAgentLogger).cancelRun(runId)
-        true
-    }.getOrDefault(false)
 }
 
 /**
@@ -707,6 +697,7 @@ internal object ScheduledTaskRunner {
             memo = task.memo,
             scheduledForAt = scheduledForAt,
             startedAt = startedAt,
+            roleId = task.roleId,
         )
         val archivePayload = AgentExternalArchivePayload(
             userText = task.prompt,

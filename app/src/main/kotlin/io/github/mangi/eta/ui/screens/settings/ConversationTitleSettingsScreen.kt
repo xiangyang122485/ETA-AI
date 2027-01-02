@@ -22,6 +22,7 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.OptionalModelPickerContent
+import io.github.mangi.eta.ui.components.reasoningEffortLabel
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
@@ -81,13 +82,11 @@ internal fun ConversationTitleSettingsScreen(
     }
     val autoMinimalLabel = stringResource(R.string.conversation_title_settings_reasoning_auto_minimal)
     val providerDefaultLabel = stringResource(R.string.conversation_title_settings_reasoning_provider_default)
-    val effortLabels = remember(effortOptions, autoMinimalLabel, providerDefaultLabel) {
-        effortOptions.map { effort ->
-            when (effort) {
-                null -> autoMinimalLabel
-                ReasoningEffort.DEFAULT -> providerDefaultLabel
-                else -> effort.displayName
-            }
+    val effortLabels = effortOptions.map { effort ->
+        when (effort) {
+            null -> autoMinimalLabel
+            ReasoningEffort.DEFAULT -> providerDefaultLabel
+            else -> reasoningEffortLabel(effort)
         }
     }
     val selectedEffortIndex = remember(effortOptions, titleSettings.reasoningEffort) {

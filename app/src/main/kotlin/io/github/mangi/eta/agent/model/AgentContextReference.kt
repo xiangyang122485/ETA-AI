@@ -19,7 +19,7 @@ internal interface AgentContextReferenceAccess {
 }
 
 /** Untrusted, read-only reference data. Not a prompt, conversation message, or durable snapshot entry. */
-internal class AgentPluginContextReference private constructor(
+internal class AgentContextReference private constructor(
     val ownerId: String,
     val generation: Long,
     val sourceId: String,
@@ -34,7 +34,7 @@ internal class AgentPluginContextReference private constructor(
 
         fun acceptsId(id: String): Boolean = id.length in 2..64 && idPattern.matches(id)
 
-        fun prepare(binding: AgentContextReferenceAccess.Binding): AgentPluginContextReference? {
+        fun prepare(binding: AgentContextReferenceAccess.Binding): AgentContextReference? {
             val title = binding.title
             val text = binding.text
             if (title.length !in 1..MAX_TITLE_CHARS || text.length !in 1..MAX_TEXT_BYTES) return null
@@ -47,7 +47,7 @@ internal class AgentPluginContextReference private constructor(
             } catch (_: CharacterCodingException) {
                 return null
             }
-            return AgentPluginContextReference(binding.ownerId, binding.generation, binding.sourceId, title, text, binding.hostBinding)
+            return AgentContextReference(binding.ownerId, binding.generation, binding.sourceId, title, text, binding.hostBinding)
         }
     }
 }

@@ -4,25 +4,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.ExtensionPoints
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SettingsTextField
-import io.github.mangi.eta.ui.components.SpeechLifecycle
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import io.github.mangi.eta.ui.components.rememberSpeechPermission
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -30,28 +30,52 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.mangi.eta.ui.components.SpeechLifecycle
+import io.github.mangi.eta.ui.components.rememberSpeechPermission
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
-internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) {
+internal fun SpeechRecognitionScreen(
+    onBack: () -> Unit,
+    onOpenOss: () -> Unit,
+    onOpenModelMarket: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { SpeechSettingsStore(context, scope) }
     SpeechLifecycle { store.stop() }
     val settings = store.settings
+    val asrProviders = AsrProvider.entries.filterNot {
+        it == AsrProvider.LOCAL_SENSEVOICE || it == AsrProvider.LOCAL_WHISPER
+    }
     val capabilities = SpeechModelCatalog.asrCapabilities(settings.asr)
-    val asrLabels = AsrProvider.entries.map { it.label() }
+    val asrLabels = asrProviders.map { it.label() }
     val asrNoteRes = when (settings.asr) {
         AsrProvider.QWEN_REALTIME, AsrProvider.DOUBAO -> R.string.speech_asr_note_streaming
         AsrProvider.QWEN_FLASH -> R.string.speech_asr_note_flash
         AsrProvider.QWEN_FILE -> R.string.speech_asr_note_file
         AsrProvider.MIMO -> R.string.speech_asr_note_mimo
         AsrProvider.DEEPSEEK -> R.string.speech_asr_note_deepseek
+        AsrProvider.SYSTEM_NATIVE -> R.string.speech_asr_note_system
+        AsrProvider.SILICONFLOW -> R.string.speech_siliconflow_asr_note
+        AsrProvider.CLOUDFLARE -> R.string.speech_cloudflare_asr_note
+        AsrProvider.GROQ -> R.string.speech_groq_asr_note
+        AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> null
         AsrProvider.OPENAI_COMPATIBLE -> R.string.speech_asr_note_openai
         AsrProvider.SYSTEM_NATIVE -> R.string.speech_asr_note_system
         AsrProvider.SILICONFLOW -> R.string.speech_siliconflow_asr_note
         AsrProvider.CLOUDFLARE -> R.string.speech_cloudflare_asr_note
         AsrProvider.GROQ -> R.string.speech_groq_asr_note
         AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> R.string.speech_local_market
+    }
+    val showLanguage = when (settings.asr) {
+        AsrProvider.QWEN_REALTIME, AsrProvider.QWEN_FLASH, AsrProvider.QWEN_FILE,
+        AsrProvider.SYSTEM_NATIVE, AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER,
+        AsrProvider.LOCAL_MODEL -> true
+        AsrProvider.DOUBAO, AsrProvider.MIMO, AsrProvider.DEEPSEEK,
+        AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE, AsrProvider.GROQ,
+        AsrProvider.OPENAI_COMPATIBLE -> false
     }
 
     ScaffoldPage(
@@ -79,32 +103,23 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
                         GlassDropdownPreference(
                             title = stringResource(R.string.speech_service_and_model),
                             items = asrLabels,
-                            selectedIndex = settings.asr.ordinal,
+                            selectedIndex = asrProviders.indexOf(settings.asr)
+                                .takeIf { it >= 0 } ?: asrProviders.indexOf(AsrProvider.LOCAL_MODEL),
                             backdrop = currentGlassOverlayBackdrop(),
                             onSelectedIndexChange = { index ->
-                                AsrProvider.entries.getOrNull(index)?.let { store.edit(settings.copy(asr = it)) }
+                                asrProviders.getOrNull(index)?.let { store.edit(settings.copy(asr = it)) }
                             },
                         )
                         SpeechAsrModelRow(store)
                     }
-                    SpeechNote(stringResource(asrNoteRes))
+                    if (asrNoteRes != null) SpeechNote(stringResource(asrNoteRes))
                 }
+            }
+            item(key = "plugin") {
+                PluginAsrSection(store)
             }
             item(key = "connection") {
-                SpeechConnectionSection(store, synthesis = false)
-            }
-            if (capabilities.supportsQwenLanguage) {
-                item(key = "language") {
-                    SpeechGroupCard {
-                        SpeechFieldColumn {
-                            SettingsTextField(
-                                label = stringResource(R.string.speech_language_hint),
-                                value = settings.language,
-                                onChange = { store.edit(settings.copy(language = it.trim())) },
-                            )
-                        }
-                    }
-                }
+                SpeechConnectionSection(store, synthesis = false, onOpenModelMarket = onOpenModelMarket)
             }
             if (capabilities.supportsOpenAiLanguage) {
                 item(key = "openai_language") {
@@ -121,8 +136,21 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
                     }
                 }
             }
+            if (showLanguage || settings.asrPluginKey.isNotBlank()) {
+                item(key = "language") {
+                    SpeechGroupCard {
+                        SpeechFieldColumn {
+                            SettingsTextField(
+                                label = stringResource(R.string.speech_language_hint),
+                                value = settings.language,
+                                onChange = { store.edit(settings.copy(language = it.trim())) },
+                            )
+                        }
+                    }
+                }
+            }
             item(key = "result") {
-                SpeechResultSection(store, streaming = capabilities.streaming)
+                SpeechResultSection(store, streaming = capabilities.streaming && settings.asrPluginKey.isBlank())
             }
             if (capabilities.requiresOss) {
                 item(key = "oss") {
@@ -227,5 +255,57 @@ private fun SpeechRecognitionTestSection(store: SpeechSettingsStore) {
             )
         }
         SpeechNote(stringResource(R.string.speech_test_note))
+    }
+}
+
+private data class ActiveAsrPlugin(val key: String, val label: String)
+
+private fun activeAsrPlugins(): List<ActiveAsrPlugin> {
+    val host = EtaKernel.pluginHost() ?: return emptyList()
+    return host.activeExtensionsWithOwner(ExtensionPoints.ASR_PROVIDERS).map { (ownerId, contribution) ->
+        ActiveAsrPlugin(
+            key = "$ownerId/${contribution.id}",
+            label = "$ownerId · ${contribution.name}",
+        )
+    }
+}
+
+@Composable
+private fun PluginAsrSection(store: SpeechSettingsStore) {
+    val settings = store.settings
+    val host = remember { EtaKernel.pluginHost() }
+    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
+    val revision by revisionFlow.collectAsState()
+    val plugins = remember(host, revision) { activeAsrPlugins() }
+    val labels = buildList {
+        add(stringResource(R.string.speech_asr_plugin_none))
+        plugins.forEach { add(it.label) }
+    }
+    val selectedIndex = plugins.indexOfFirst { it.key == settings.asrPluginKey }
+        .let { if (it >= 0) it + 1 else 0 }
+    Column {
+        SpeechGroupCard(title = stringResource(R.string.speech_group_plugin)) {
+            GlassDropdownPreference(
+                title = stringResource(R.string.speech_asr_plugin),
+                items = labels,
+                selectedIndex = selectedIndex,
+                backdrop = currentGlassOverlayBackdrop(),
+                onSelectedIndexChange = { index ->
+                    if (index == 0) {
+                        store.edit(settings.copy(asrPluginKey = ""))
+                    } else {
+                        plugins.getOrNull(index - 1)?.let { plugin ->
+                            store.edit(settings.copy(asrPluginKey = plugin.key))
+                        }
+                    }
+                },
+            )
+        }
+        when {
+            plugins.isEmpty() -> SpeechNote(stringResource(R.string.speech_asr_plugin_empty))
+            settings.asrPluginKey.isNotBlank() && selectedIndex == 0 ->
+                SpeechNote(stringResource(R.string.speech_asr_plugin_missing))
+            selectedIndex > 0 -> SpeechNote(stringResource(R.string.speech_asr_plugin_note))
+        }
     }
 }

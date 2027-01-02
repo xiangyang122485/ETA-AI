@@ -149,11 +149,6 @@ internal class AppLaunchTools(
             },
             checkCancellation = checkCancellation,
         )
-        if (verification.confirmed) {
-            AgentAccessibilityService.current()?.let { service ->
-                service.awaitUiSettle(service.currentUiActivitySequence(), "launch_app")
-            }
-        }
         logger.info(
             "Agent local tool action=launch_app outcome=${verification.launchStatus} " +
                 "canvas=$finalCanvas reason=$canvasReason display=$finalDisplayId " +
@@ -189,18 +184,13 @@ internal class AppLaunchTools(
             true
         }
         setActiveDisplayId(Display.DEFAULT_DISPLAY)
-        val ok = !wasVirtual || presented
         return JSONObject()
-            .put("ok", ok)
+            .put("ok", true)
             .put("tool", "present_to_user")
             .put("canvas", CanvasRoutingPolicy.CanvasTarget.MAIN_DISPLAY.wireName)
             .put("display_id", Display.DEFAULT_DISPLAY)
             .put("presented", presented)
             .apply {
-                if (!ok) {
-                    put("code", "PRESENT_FAILED")
-                    put("message", "未能将后台虚拟屏中的应用移交到物理主屏")
-                }
                 if (vdSnapshot.appName.isNotBlank()) put("app_name", vdSnapshot.appName)
                 if (vdSnapshot.packageName.isNotBlank()) put("package_name", vdSnapshot.packageName)
                 if (reason.isNotBlank()) put("reason", reason)
@@ -240,7 +230,6 @@ internal class AppLaunchTools(
                 context = context,
                 intent = intent,
                 targetLabel = uri.host ?: uri.scheme.orEmpty(),
-                packageName = resolvedPkg.orEmpty(),
                 rootAvailable = rootAvailable,
                 checkCancellation = checkCancellation,
             )
@@ -267,9 +256,6 @@ internal class AppLaunchTools(
             "virtual_create_failed"
         } else {
             launchPlan.reason
-        }
-        AgentAccessibilityService.current()?.let { service ->
-            service.awaitUiSettle(service.currentUiActivitySequence(), "open_uri")
         }
         logger.info("Agent local tool action=open_uri outcome=started canvas=$finalCanvas reason=$canvasReason")
         return JSONObject()

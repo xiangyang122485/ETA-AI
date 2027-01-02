@@ -14,6 +14,8 @@ internal class RemoteModelCatalog(
     val models: List<Model>,
     val connection: ProviderSetting,
     val accountBinding: ProviderCredentialBinding?,
+    /** 服务商本次实际列出的模型标识（未经本机的对话能力筛选）；用于区分「已下线」与「本机判定为不适合对话」。 */
+    val listedModelIds: Set<String> = emptySet(),
 ) {
     fun matches(provider: ProviderSetting): Boolean =
         connection.id == provider.id && connection.authMode == provider.authMode &&

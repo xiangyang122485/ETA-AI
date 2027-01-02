@@ -1,7 +1,6 @@
 package io.github.mangi.eta.ui.components.chat
 
 import org.junit.Assert.assertFalse
-import io.github.mangi.eta.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -180,68 +179,5 @@ class AgentChatScrollPolicyTest {
                 lastVisibleIndex = 8,
             ),
         )
-    }
-
-    @Test
-    fun emptyChatGreetingDoesNotJumpWhenDeskContentHidesOrImeRises() {
-        val withDeskContent = computeEmptyChatVerticalPlacement(
-            viewportHeightPx = 1800,
-            verticalPaddingPx = 60,
-            headerHeightPx = 90,
-            activeDeskContentHeightPx = 420,
-        )
-        val deskContentHidden = computeEmptyChatVerticalPlacement(
-            viewportHeightPx = 1800,
-            verticalPaddingPx = 60,
-            headerHeightPx = 90,
-            activeDeskContentHeightPx = 0,
-        )
-        assertEquals(withDeskContent.headerTop, deskContentHidden.headerTop)
-
-        val viewportSamples = listOf(1800, 1600, 1300, 1100, 960, 840)
-        val headerTops = viewportSamples.map { height ->
-            computeEmptyChatVerticalPlacement(
-                viewportHeightPx = height,
-                verticalPaddingPx = 60,
-                headerHeightPx = 90,
-                activeDeskContentHeightPx = 0,
-            ).headerTop
-        }
-        assertEquals(headerTops.sortedDescending(), headerTops)
-        assertTrue(headerTops.first() > headerTops.last())
-    }
-
-    @Test
-    fun emptyChatShortViewportClampsAndExtendsScrollableHeight() {
-        val tightFit = computeEmptyChatVerticalPlacement(
-            viewportHeightPx = 560,
-            verticalPaddingPx = 36,
-            headerHeightPx = 90,
-            activeDeskContentHeightPx = 360,
-        )
-        assertEquals(560, tightFit.layoutHeight)
-        assertTrue(tightFit.headerTop >= 36)
-        assertTrue(tightFit.deskContentTop + 360 + 36 <= tightFit.layoutHeight)
-
-        val overflow = computeEmptyChatVerticalPlacement(
-            viewportHeightPx = 360,
-            verticalPaddingPx = 36,
-            headerHeightPx = 90,
-            activeDeskContentHeightPx = 360,
-        )
-        assertEquals(36, overflow.headerTop)
-        assertEquals(36 + 90 + 360 + 36, overflow.layoutHeight)
-    }
-
-    @Test
-    fun homeGreetingCoversAllDayHoursWithoutPunctuationMismatch() {
-        assertEquals(R.string.home_greeting_late_night, resolveHomeGreetingRes(2))
-        assertEquals(R.string.home_greeting_late_night, resolveHomeGreetingRes(5))
-        assertEquals(R.string.home_greeting_early_morning, resolveHomeGreetingRes(6))
-        assertEquals(R.string.home_greeting_morning, resolveHomeGreetingRes(10))
-        assertEquals(R.string.home_greeting_noon, resolveHomeGreetingRes(12))
-        assertEquals(R.string.home_greeting_afternoon, resolveHomeGreetingRes(15))
-        assertEquals(R.string.home_greeting_evening, resolveHomeGreetingRes(20))
-        assertEquals(R.string.home_greeting_late_night, resolveHomeGreetingRes(23))
     }
 }

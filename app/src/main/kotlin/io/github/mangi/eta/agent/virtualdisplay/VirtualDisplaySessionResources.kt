@@ -6,6 +6,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.os.HandlerThread
 import io.github.mangi.eta.agent.device.DeviceToolContract
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -104,7 +105,8 @@ internal class RootVirtualDisplayBridge private constructor(
                 val apkPath = appContext.applicationInfo.sourceDir
                 val command = "CLASSPATH=${DeviceToolContract.quote(apkPath)} app_process /system/bin " +
                     "io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain"
-                val started = supervisor.startShellProcess("root", command, mergeStderr = true) ?: return null
+                val started = supervisor.startShellProcess(ExecutionIdentity.ROOT, command, mergeStderr = true)
+                    ?: return null
                 process = started
                 val readyLatch = CountDownLatch(1)
                 val disconnected = AtomicBoolean(false)

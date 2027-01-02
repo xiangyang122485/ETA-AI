@@ -32,17 +32,6 @@ internal interface RuntimeRunDao : ChunkedTextDao {
     @Query("SELECT run_id, handoff_id, handoff_source, handoff_payload, dismiss_entry_surface, ok, operation, rewrite_target_message_id, created_at FROM runtime_results ORDER BY created_at ASC LIMIT :limit")
     suspend fun pendingResultHeaders(limit: Int): List<RuntimeResultHeader>
 
-    @Query(
-        "SELECT run_id, handoff_id, handoff_source, handoff_payload, dismiss_entry_surface, " +
-            "ok, operation, rewrite_target_message_id, created_at " +
-            "FROM runtime_results WHERE handoff_source = :source " +
-            "ORDER BY created_at ASC LIMIT :limit"
-    )
-    suspend fun pendingResultHeadersBySource(
-        source: String,
-        limit: Int = 8,
-    ): List<RuntimeResultHeader>
-
     @Query("SELECT * FROM runtime_results WHERE run_id = :runId AND handoff_payload = :owner")
     suspend fun ownedResultRow(runId: String, owner: String): RuntimeResultEntity?
 
@@ -115,14 +104,32 @@ internal interface RuntimeRunDao : ChunkedTextDao {
     }
 
     @Transaction
-    @Query("SELECT * FROM runtime_archive_runs ORDER BY created_at ASC")
-    suspend fun archivedRunRows(): List<RuntimeArchiveRunWithEvents>
+    @Query("SELECT * FROM runtime_archive_runs ORDER BY created_at DESC LIMIT :limit")
+    suspend fun archivedRunRowsNewest(limit: Int): List<RuntimeArchiveRunWithEvents>
 
     @Transaction
-    suspend fun archivedRuns(): List<RuntimeArchiveRunWithEvents> = archivedRunRows().map { stored ->
-        stored.copy(run = restoreArchivedRun(stored.run), events = stored.events.map { event ->
-            event.copy(eventJson = restoreText("runtime_archive_runs", event.archiveRunId, "event:${event.sortIndex}", event.eventJson))
-        })
+    suspend fun archivedRuns(limit: Int): List<RuntimeArchiveRunWithEvents> =
+        archivedRunRowsNewest(limit).asReversed().map { stored ->
+            stored.copy(run = restoreArchivedRun(stored.run), events = stored.events.map { event ->
+                event.copy(eventJson = restoreText("runtime_archive_runs", event.archiveRunId, "event:${event.sortIndex}", event.eventJson))
+            })
+        }
+
+    @Query(
+        "SELECT archive_run_id FROM runtime_archive_runs " +
+            "WHERE created_at < :cutoff OR archive_run_id NOT IN " +
+            "(SELECT archive_run_id FROM runtime_archive_runs ORDER BY created_at DESC LIMIT :keep)"
+    )
+    suspend fun staleArchivedRunIds(cutoff: Long, keep: Int): List<String>
+
+    /** 清理过期或超出保留条数的归档；主记录、事件与分块文本一并删除。 */
+    @Transaction
+    suspend fun pruneArchivedRuns(cutoff: Long, keep: Int) {
+        staleArchivedRunIds(cutoff, keep).forEach { archiveRunId ->
+            deleteArchivedEvents(archiveRunId)
+            deleteArchivedRunByArchiveId(archiveRunId)
+            deleteAllTextChunks("runtime_archive_runs", archiveRunId)
+        }
     }
 
     @Upsert

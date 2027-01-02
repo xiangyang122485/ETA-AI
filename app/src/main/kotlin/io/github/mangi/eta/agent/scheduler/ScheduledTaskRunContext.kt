@@ -28,6 +28,8 @@ internal data class ScheduledTaskRunContext(
     val memo: String,
     val scheduledForAt: Long?,
     val startedAt: Long,
+    /** 角色库角色 id；在 Runtime 侧解析成系统提示，缺角色时静默跳过。 */
+    val roleId: String? = null,
 ) {
     fun toAdapterPayload(): JSONObject = JSONObject()
         .put(KEY_MARKER, true)
@@ -48,6 +50,7 @@ internal data class ScheduledTaskRunContext(
         .put(KEY_STARTED_AT, startedAt)
         .also { json ->
             scheduledForAt?.let { json.put(KEY_SCHEDULED_FOR_AT, it) }
+            roleId?.takeIf { it.isNotBlank() }?.let { json.put(KEY_ROLE_ID, it) }
         }
 
     /** 构建注入模型系统提示的无人值守运行契约与任务小记事本。 */
@@ -62,7 +65,7 @@ internal data class ScheduledTaskRunContext(
                 }.orEmpty()
                 "因设备先前休眠/离线，当前为延迟补跑（原计划时间：$scheduledText）"
             }
-            else -> "由事件触发"
+            ScheduledTaskTriggerSource.EVENT -> "由系统事件（通知/充电/电量等）自动触发"
         }
         val deliveryDesc = when (deliveryMode) {
             ScheduledTaskDeliveryMode.ALWAYS ->
@@ -110,6 +113,7 @@ internal data class ScheduledTaskRunContext(
         private const val KEY_MEMO = "memo"
         private const val KEY_SCHEDULED_FOR_AT = "scheduled_for_at"
         private const val KEY_STARTED_AT = "started_at"
+        private const val KEY_ROLE_ID = "role_id"
 
         private val DATETIME_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (EEE)", Locale.SIMPLIFIED_CHINESE)
@@ -140,6 +144,7 @@ internal data class ScheduledTaskRunContext(
                     json.optLong(KEY_SCHEDULED_FOR_AT)
                 } else null,
                 startedAt = json.optLong(KEY_STARTED_AT, System.currentTimeMillis()),
+                roleId = json.optString(KEY_ROLE_ID).trim().takeUnless { it.isEmpty() },
             )
         }
     }

@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -8,6 +10,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentToolCatalogTest {
+    @Test
+    fun retiredRuntimeProbeCannotBePublishedOrColdEnabled() {
+        val name = "runtime_probe"
+        val tools = AgentToolCatalog.build(
+            terminalTools = true,
+            browserTools = true,
+            deviceSensitiveReadTools = true,
+            deviceSensitiveActionTools = true,
+            capabilities = AgentToolCapabilities(rootAvailable = true),
+        )
+        assertFalse(name in tools.toolNames())
+        assertFalse(name in AgentToolRequirements.toolNames)
+        assertFalse(name in ToolCatalogSplit.coldToolNames)
+        assertFalse(ToolCatalogSplit.enableSchema().toString().contains(name))
+
+        val activation = ToolCatalogSplit.ToolActivation()
+        val enableByName = JSONObject(ToolCatalogSplit.enableResultJson(activation, """{"names":["$name"]}"""))
+        assertEquals("NO_MATCHING_TOOLS", enableByName.getString("code"))
+        val enableByFamily = JSONObject(ToolCatalogSplit.enableResultJson(activation, """{"families":["debug_misc"]}"""))
+        assertTrue(enableByFamily.getBoolean("ok"))
+        assertFalse(activation.isEnabled(name))
+        assertFalse(name in ToolCatalogSplit.split(tools, activation).hot.toolNames())
+    }
+
     @Test
     fun featureFlagsProduceExactUniqueToolUnions() {
         val base = AgentToolCatalog.build(
@@ -76,9 +102,9 @@ class AgentToolCatalogTest {
 
             assertEquals("string", properties.getJSONObject("observation_id").getString("type"))
             assertTrue("observation_id must be required for $name", "observation_id" in parameters.requiredNames())
-            assertTrue(function.getString("description").contains("same recent"))
+            assertTrue(function.getString("description").contains("same latest observe_screen"))
             assertTrue(function.getString("description").contains("observe_screen"))
-            assertTrue(function.getString("description").contains("re-observe"))
+            assertTrue(function.getString("description").contains("observe again first"))
         }
     }
 
@@ -95,10 +121,10 @@ class AgentToolCatalogTest {
         assertEquals(60, properties.getJSONObject("max_nodes").getInt("default"))
         assertEquals(1, properties.getJSONObject("max_nodes").getInt("minimum"))
         assertEquals(120, properties.getJSONObject("max_nodes").getInt("maximum"))
-        assertTrue(function.getString("description").contains("no screenshot"))
+        assertTrue(function.getString("description").contains("By default returns only"))
         assertTrue(function.getString("description").contains("include_screenshot=true"))
-        assertTrue(function.getString("description").contains("keeping include_ui_tree=true"))
-        assertTrue(function.getString("description").contains("never mix a new screenshot with stale nodes"))
+        assertTrue(function.getString("description").contains("keep include_ui_tree=true"))
+        assertTrue(function.getString("description").contains("never mixing a new screenshot with old nodes"))
     }
 
     @Test
@@ -187,6 +213,59 @@ class AgentToolCatalogTest {
         )
     }
 
+    @Test
+    fun everyToolIsDeclaredOnce() {
+        val names = build().names()
+        assertEquals("目录里不能有重复工具名", names.size, build().length())
+        assertTrue("目录明显偏小，构建参数漏了能力", names.size >= 60)
+    }
+
+    @Test
+    fun everyToolCarriesADescriptionAndAnObjectSchema() {
+        val tools = build()
+        for (index in 0 until tools.length()) {
+            val function = tools.getJSONObject(index).getJSONObject("function")
+            val name = function.getString("name")
+            assertTrue("$name 缺少说明", function.optString("description").isNotBlank())
+            assertEquals("$name 的参数必须是 object", "object", function.getJSONObject("parameters").getString("type"))
+        }
+    }
+
+    @Test
+    fun catalogHasNoOnDemandLoadingEntry() {
+        // 撤掉分组后目录必须自带全部能力：load_tools 一旦回来，就说明有人把按需加载又接上了。
+        assertFalse("load_tools" in build().names())
+    }
+
+    @Test
+    fun disabledToolsAreFilteredByName() {
+        val all = build().names()
+        val filtered = build(disabled = setOf("terminal", "web_search")).names()
+        assertTrue("terminal" in all && "web_search" in all)
+        assertFalse("terminal" in filtered)
+        assertFalse("web_search" in filtered)
+        assertTrue("只该少这两条", filtered.size == all.size - 2)
+    }
+
+    private fun build(disabled: Set<String> = emptySet()): JSONArray = AgentToolCatalog.build(
+        terminalTools = true,
+        browserTools = true,
+        deviceDirectTools = true,
+        deviceSensitiveReadTools = true,
+        deviceSensitiveActionTools = true,
+        skillGitHubDiscovery = true,
+        skillGitHubInstall = true,
+        memoryTools = true,
+        knowledgeTools = true,
+        cloudDriveTools = true,
+        evolutionTools = true,
+        capabilities = AgentToolCapabilities(adbAvailable = true, cloudDrives = setOf("115")),
+        disabledTools = disabled,
+    )
+
+    private fun JSONArray.names(): Set<String> = (0 until length())
+        .mapTo(linkedSetOf()) { getJSONObject(it).getJSONObject("function").getString("name") }
+
     private fun JSONArray.toolNames(): List<String> =
         (0 until length()).map { index ->
             getJSONObject(index).getJSONObject("function").getString("name")
@@ -218,13 +297,26 @@ class AgentToolCatalogTest {
     )
 
     private companion object {
-        val BROWSER_TOOLS = setOf("browser_use", "web_search", "fetch_url")
+        val BROWSER_TOOLS = setOf(
+            "browser_use",
+            "web_search",
+            "fetch_url",
+            "browser_devtools",
+            "request_user_assistance",
+        )
         val TERMINAL_TOOLS = setOf(
             "read_image",
-            "show_image",
+            "read_media_frames",
+            "read_document",
+            "write_document",
+            "edit_document",
             "terminal",
             "terminal_job",
             "terminal_daemon",
+            "termux_run",
+            "linux_environment",
+            "frida",
+            "frida_instrument",
             "read_file",
             "edit_file",
             "stat_file",

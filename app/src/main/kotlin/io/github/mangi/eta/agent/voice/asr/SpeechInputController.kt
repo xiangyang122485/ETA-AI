@@ -4,10 +4,11 @@ import android.content.Context
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
-import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
+import io.github.mangi.eta.data.repository.speechCredentialsRequired
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import io.github.mangi.eta.agent.voice.ui.EtaSpeechPhase
@@ -26,8 +28,8 @@ import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
 import io.github.mangi.eta.agent.voice.audio.SpeechFailure
 import io.github.mangi.eta.agent.voice.audio.SpeechRecorder
 import io.github.mangi.eta.agent.voice.audio.collectSpeechAudio
-import io.github.mangi.eta.agent.voice.audio.speechFailure
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
+import io.github.mangi.eta.agent.voice.audio.speechFailure
 
 internal data class SpeechInputState(
     val phase: EtaSpeechPhase = EtaSpeechPhase.IDLE,
@@ -65,6 +67,13 @@ internal class SpeechInputController(
         ByteArray,
         (String) -> Unit,
     ) -> String = ::recognizeSpeechFile,
+    private val recognizeSystem: suspend (
+        Context,
+        SpeechSettings,
+        Boolean,
+        (String) -> Unit,
+        ((() -> Unit) -> Unit),
+    ) -> String = ::recognizeSystemSpeech,
     private val loadSettings: suspend () -> SpeechSettings = SpeechSettingsRepository::settings,
     private val loadCredentials: suspend () -> SpeechCredentials = { SpeechSettingsRepository.credentials(context) },
     private val onHoldResult: ((String) -> Unit)? = null,
@@ -78,6 +87,7 @@ internal class SpeechInputController(
     private var recorder: SpeechAudioCapture? = null
     private var lease: SpeechAudioLease? = null
     private var capturing = false
+    private var systemFinish: (() -> Unit)? = null
 
     /**
      * [holdToTalk] 表示用户按住说话：松手才结束，期间的停顿不会自动发送。
@@ -96,7 +106,11 @@ internal class SpeechInputController(
                 val rawConfig = settings ?: loadSettings()
                 if (!rawConfig.recognitionEnabled) return@launch
                 lease = SpeechAudioLease(context) { cancel() }.also { it.acquire(playback = false) }
-                val rawSecrets = credentials ?: loadCredentials()
+                val rawSecrets = credentials ?: if (speechCredentialsRequired(rawConfig)) {
+                    loadCredentials()
+                } else {
+                    SpeechCredentials()
+                }
                 val (config, secrets) = SpeechSettingsRepository.resolveDeepSeekFallback(rawConfig, rawSecrets)
                 validateSpeechSettings(config, secrets, synthesis = false)
                 val endpointSilenceMs = if (automaticEndpoint && !holdToTalk) config.autoSendSilenceMs else 0
@@ -158,7 +172,22 @@ internal class SpeechInputController(
                         Unit
                     }
                     try {
-                        if (SpeechModelCatalog.asrCapabilities(config.asr).streaming) {
+                        val pluginSelected = config.asrPluginKey.isNotBlank()
+                        if (!pluginSelected && config.asr == AsrProvider.SYSTEM_NATIVE) {
+                            beforeCapture()
+                            capturing = true
+                            try {
+                                mutableState.value = mutableState.value.copy(
+                                    phase = EtaSpeechPhase.LISTENING,
+                                    progress = AppStrings.get(R.string.voice_i18n_progress_listening_tap_done, "正在聆听，点击完成结束"),
+                                )
+                                recognizeSystem(context, config, holdToTalk,
+                                    { preview -> update { it.copy(preview = preview) } },
+                                    { finish -> if (generation == session) systemFinish = finish })
+                            } finally {
+                                releaseCapture()
+                            }
+                        } else if (!pluginSelected && (config.asr == AsrProvider.QWEN_REALTIME || config.asr == AsrProvider.DOUBAO)) {
                             recognizeStream(
                                 config,
                                 secrets,
@@ -241,6 +270,7 @@ internal class SpeechInputController(
         if (!mutableState.value.active || finishRequested) return
         finishRequested = true
         if (mutableState.value.phase == EtaSpeechPhase.STARTING) { cancel(); return }
+        systemFinish?.invoke()
         recorder?.finish()
         val progressText = if (mutableState.value.holdToTalk) {
             AppStrings.get(R.string.voice_i18n_progress_recognizing_and_sending, "正在识别并发送")
@@ -256,6 +286,7 @@ internal class SpeechInputController(
         // 先取消识别协程，避免关闭录音通道被当作正常录音完成而提交请求。
         job?.cancel(); job = null
         recorder?.cancel(); recorder = null
+        systemFinish = null
         releaseCapture()
         lease?.close(); lease = null
         mutableState.value = SpeechInputState()

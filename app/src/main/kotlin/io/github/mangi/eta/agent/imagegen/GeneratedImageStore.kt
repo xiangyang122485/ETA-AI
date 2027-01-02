@@ -10,10 +10,10 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.core.util.AtomicFile
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.media.ToolImageStore
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.agent.media.RemoteMediaCache
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -276,7 +276,7 @@ internal object GeneratedImageStore {
     }
 
     fun saveToSystemGallery(context: Context, source: String): Result<Uri> = runCatching {
-        val (bytes, mimeType) = decodeSourceBytes(source)
+        val (bytes, mimeType) = decodeSourceBytes(source, context)
             ?: error(AppStrings.get(R.string.imagegen_store_error_read_image_failed, "无法读取图片数据"))
         val ext = extensionForMime(mimeType)
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -332,11 +332,11 @@ internal object GeneratedImageStore {
         val rawPath = source.removePrefix("file://")
         if (!source.startsWith("data:", ignoreCase = true)) {
             val file = File(rawPath)
-            if (isManagedGeneratedFile(context, file) || ToolImageStore.isManagedToolImageFile(context, file)) {
+            if (isManagedGeneratedFile(context, file)) {
                 return file.canonicalFile to mimeForExtension(file.extension)
             }
         }
-        val (bytes, mimeType) = decodeSourceBytes(source) ?: return null
+        val (bytes, mimeType) = decodeSourceBytes(source, context) ?: return null
         val cacheDir = File(context.cacheDir, SHARED_CACHE_DIR).apply { mkdirs() }
         cacheDir.listFiles()
             ?.sortedByDescending { it.lastModified() }
@@ -348,9 +348,17 @@ internal object GeneratedImageStore {
         return tempFile to mimeType
     }
 
-    internal fun decodeSourceBytes(source: String): Pair<ByteArray, String>? {
+    internal fun decodeSourceBytes(
+        source: String,
+        context: Context? = null,
+        contentReader: ((String) -> Pair<ByteArray, String>?)? = null,
+    ): Pair<ByteArray, String>? {
         val trimmed = source.trim()
         if (trimmed.isEmpty()) return null
+        if (RemoteMediaCache.isRemote(trimmed)) {
+            val bytes = context?.let { RemoteMediaCache.fetchImageBytes(it, trimmed) } ?: return null
+            return bytes to normalizeMimeType("image/jpeg", bytes)
+        }
         if (trimmed.startsWith("data:", ignoreCase = true)) {
             val mime = trimmed.substringAfter("data:").substringBefore(';').trim()
                 .takeIf { it.startsWith("image/") } ?: "image/png"
@@ -360,10 +368,26 @@ internal object GeneratedImageStore {
                 .getOrNull() ?: return null
             return bytes to normalizeMimeType(mime, bytes)
         }
+        if (trimmed.startsWith("content://", ignoreCase = true)) {
+            val reader = contentReader ?: context?.applicationContext?.let { appContext ->
+                { raw: String -> readContentUriImage(appContext, raw) }
+            } ?: return null
+            return reader(trimmed)
+        }
         val file = File(trimmed.removePrefix("file://"))
         if (!file.isFile) return null
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         return bytes to normalizeMimeType(mimeForExtension(file.extension), bytes)
+    }
+
+    private fun readContentUriImage(context: Context, raw: String): Pair<ByteArray, String>? {
+        val uri = Uri.parse(raw)
+        val resolver = context.contentResolver
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            ?.takeIf { it.isNotEmpty() } ?: return null
+        val declared = runCatching { resolver.getType(uri) }.getOrNull()
+            ?.takeIf { it.startsWith("image/", ignoreCase = true) } ?: "image/png"
+        return bytes to normalizeMimeType(declared, bytes)
     }
 
     internal fun normalizeMimeType(mimeType: String, bytes: ByteArray): String {
@@ -385,10 +409,6 @@ internal object GeneratedImageStore {
         if (bytes.size >= 3 &&
             bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
         ) return "image/jpeg"
-        if (bytes.size >= 6 &&
-            bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
-            bytes[2] == 'F'.code.toByte()
-        ) return "image/gif"
         if (bytes.size >= 12 &&
             bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
             bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
@@ -401,14 +421,12 @@ internal object GeneratedImageStore {
     private fun extensionForMime(mimeType: String): String = when (mimeType.lowercase()) {
         "image/jpeg", "image/jpg" -> "jpg"
         "image/webp" -> "webp"
-        "image/gif" -> "gif"
         else -> "png"
     }
 
     private fun mimeForExtension(ext: String): String = when (ext.lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
-        "gif" -> "image/gif"
         else -> "image/png"
     }
 

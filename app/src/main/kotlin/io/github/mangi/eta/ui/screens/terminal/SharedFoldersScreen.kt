@@ -23,6 +23,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +46,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentPaths
+import io.github.mangi.eta.agent.terminal.LinuxDistribution
+import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
@@ -65,12 +73,6 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -84,7 +86,13 @@ internal fun SharedFoldersScreen(
         onDispose { shellSupervisor.beginClosing() }
     }
     val rootfsPaths = remember(context.applicationContext) {
-        SharedFolderMounts.environmentForbiddenRoots(context.applicationContext)
+        listOf(
+            AlpineEnvironmentPaths.rootfsDir(context.applicationContext).absolutePath,
+            LinuxEnvironmentPaths.rootfsDir(
+                context.applicationContext,
+                LinuxDistribution.DEBIAN,
+            ).absolutePath,
+        )
     }
 
     var mounts by remember { mutableStateOf(SharedFolderMounts.current()) }
@@ -153,7 +161,7 @@ internal fun SharedFoldersScreen(
             coroutineScope.launch(Dispatchers.IO) {
                 runOneShotShell(
                     processSupervisor = shellSupervisor,
-                    identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
+                    identity = TerminalRuntime.localIdentity(TerminalEnvironment.ANDROID),
                     command = "rmdir " +
                         shellQuote("${SharedFolderMounts.ANDROID_MOUNTS_ROOT}/${target.name}") +
                         " 2>/dev/null",
@@ -236,7 +244,7 @@ internal fun SharedFoldersScreen(
                         endActions = {
                             IconButton(onClick = { removeTarget = mount }) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                                    imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = stringResource(R.string.action_delete),
                                     modifier = Modifier.size(20.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -250,7 +258,7 @@ internal fun SharedFoldersScreen(
                     titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
                     startAction = {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                            imageVector = Icons.Rounded.Add,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.primary,
                             modifier = Modifier.padding(end = 8.dp),
@@ -274,7 +282,7 @@ internal fun SharedFoldersScreen(
                         endActions = {
                             IconButton(onClick = { notice = null }) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+                                    imageVector = Icons.Rounded.Close,
                                     contentDescription = stringResource(R.string.action_close),
                                     modifier = Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -366,7 +374,7 @@ private fun SharedFolderPickerBody(
         val result = withContext(Dispatchers.IO) {
             runOneShotShell(
                 processSupervisor = supervisor,
-                identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
+                identity = TerminalRuntime.localIdentity(TerminalEnvironment.ANDROID),
                 command = "cd ${shellQuote(path)} && find . -mindepth 1 -maxdepth 1 -type d",
                 timeoutSeconds = 15,
             )
@@ -513,7 +521,7 @@ private fun probeSources(
     }
     val result = runOneShotShell(
         processSupervisor = supervisor,
-        identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
+        identity = TerminalRuntime.localIdentity(TerminalEnvironment.ANDROID),
         command = script,
         timeoutSeconds = 15,
     )
@@ -536,7 +544,7 @@ private fun PickerRow(label: String, onClick: () -> Unit) {
             .padding(vertical = 10.dp, horizontal = 6.dp),
     ) {
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+            imageVector = Icons.Rounded.Folder,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
             tint = MiuixTheme.colorScheme.primary,

@@ -1,6 +1,5 @@
 package io.github.mangi.eta.plugin
 
-import io.github.mangi.eta.agent.model.provider.legacyProviderMessagesToTyped
 import android.content.Context
 import io.github.mangi.eta.agent.skill.SkillRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
@@ -156,19 +155,19 @@ internal class AndroidHostModelService : EtaHostModelService {
             val response = provider.complete(
                 ProviderRequest(
                     config = config,
-                    messages = legacyProviderMessagesToTyped(messages),
-                    tools = emptyList(),
+                    messages = messages,
+                    tools = JSONArray(),
                     purpose = ProviderRequestPurpose.EVOLUTION,
                 ),
                 controller,
             )
             val assistant = response.assistantMessage
-            val content = assistant.textContent
+            val content = assistant.optString("content")
             EtaHostModelResponse(
                 content = content,
                 model = config.model,
                 providerName = config.providerName.ifBlank { config.providerId },
-                finishReason = assistant.rawStopReason.ifBlank { assistant.stopReason.name },
+                finishReason = assistant.optString("finish_reason"),
             )
         }
         val thread = Thread(task, "eta-host-model-$ownerId").apply {

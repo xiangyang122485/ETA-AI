@@ -6,7 +6,6 @@ import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.document.wireName
 import io.github.mangi.eta.agent.document.DocumentDecodeException
 import io.github.mangi.eta.agent.document.DocumentEditLanding
 import io.github.mangi.eta.agent.document.DocumentEditPlan

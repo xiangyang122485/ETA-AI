@@ -9,14 +9,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 
 class GeminiToolSchemaTest {
     @Test
-    fun nativeRequestProjectsExclusiveUnionToolWithoutChangingItsArgumentContract() {
+    fun nativeRequestProjectsWebCatalogWithoutChangingItsExclusiveArgumentContract() {
         val catalog = JSONArray().also { array ->
             AgentWebToolCatalog.appendTo(array)
             array.put(
@@ -50,10 +49,10 @@ class GeminiToolSchemaTest {
                 providerType = ProviderTypes.GEMINI, systemPrompt = "",
                 reasoningEffort = ReasoningEffort.DEFAULT,
             ),
-            listOf(AgentMessage.userText("测试")), AgentToolDefinition.fromJsonArray(catalog),
+            JSONArray().put(AgentConversationCodec.userTextMessage("测试")), catalog,
         )
         val fetchProjected = request.getJSONArray("tools").getJSONObject(1).getJSONObject("parameters")
-        assertFalse(fetchProjected.has("oneOf"))
+        assertFalse("flat fetch_url 不应被伪装成 oneOf 合同", fetchProjected.has("oneOf"))
         val projected = request.getJSONArray("tools").getJSONObject(2).getJSONObject("parameters")
         assertEquals(original, catalog.toString())
         assertFalse(projected.getBoolean("additionalProperties"))

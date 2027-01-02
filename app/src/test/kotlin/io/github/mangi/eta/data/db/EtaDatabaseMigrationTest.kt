@@ -6,6 +6,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import io.github.mangi.eta.data.model.McpProcessHost
+import io.github.mangi.eta.data.model.McpTransportKind
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import java.util.UUID
@@ -22,7 +24,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class EtaDatabaseMigrationTest {
     @Test
-    fun migration6To23PreservesDataAndMovesCompleteConversationContext() {
+    fun migration6ToCurrentPreservesDataAndMovesCompleteConversationContext() {
         val context = RuntimeEnvironment.getApplication() as Context
         val databaseName = "migration-${UUID.randomUUID()}.db"
         createVersion6Database(context, databaseName)
@@ -72,6 +74,11 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_35_36,
                 EtaDatabase.MIGRATION_36_37,
                 EtaDatabase.MIGRATION_37_38,
+                EtaDatabase.MIGRATION_38_39,
+                EtaDatabase.MIGRATION_39_40,
+                EtaDatabase.MIGRATION_40_41,
+                EtaDatabase.MIGRATION_41_42,
+                EtaDatabase.MIGRATION_42_43,
             )
             .build()
         try {
@@ -81,7 +88,7 @@ class EtaDatabaseMigrationTest {
             assertEquals("", result.contextSnapshotJson)
             assertEquals("chat", result.operation)
             val archive = runBlocking(Dispatchers.IO) {
-                database.runtimeRunDao().archivedRuns().single().run
+                database.runtimeRunDao().archivedRuns(Int.MAX_VALUE).single().run
             }
             val conversations = runBlocking(Dispatchers.IO) {
                 database.conversationDao().conversations()
@@ -134,34 +141,19 @@ class EtaDatabaseMigrationTest {
             assertEquals("off", conversations.first { it.id == "conv-1" }.reasoningEffort)
             assertEquals(null, conversations.first { it.id == "conv-1" }.modelId)
             assertEquals(false, conversations.first { it.id == "conv-1" }.isPinned)
-            assertEquals(null, conversations.first { it.id == "conv-1" }.projectId)
-
-            // 验证 v32 项目表与删除项目后仅解绑会话（保留历史对话）。
+            assertEquals("{}", runBlocking(Dispatchers.IO) {
+                database.conversationDao().workflowStatesJson("conv-1")
+            })
             runBlocking(Dispatchers.IO) {
-                database.projectDao().upsert(
-                    ProjectEntity(
-                        id = "proj-1",
-                        name = "Eta 研发",
-                        instructions = "遵循仓库规范",
-                        workingDirKind = "workspace",
-                        workingDirPath = "eta",
-                        createdAt = 10L,
-                        updatedAt = 20L,
-                    ),
-                )
-                database.conversationDao().updateConversationProjects(listOf("conv-1"), "proj-1")
-                assertEquals("proj-1", database.conversationDao().conversationProjectId("conv-1"))
-                database.projectDao().deleteAndDetach("proj-1")
-                assertEquals(null, database.projectDao().projectById("proj-1"))
-                assertEquals(null, database.conversationDao().conversationProjectId("conv-1"))
-                assertEquals("conv-1", database.conversationDao().conversation("conv-1")?.id)
+                assertEquals(1, database.conversationDao().updateWorkflowStatesJson("conv-1", "{\"owner/workflow/1\":{\"turn\":2}}"))
+                assertEquals(1, database.conversationDao().mergeWorkflowStatesJson("conv-1", "{\"other/workflow/3\":{\"turn\":4}}"))
+                val merged = org.json.JSONObject(database.conversationDao().workflowStatesJson("conv-1")!!)
+                assertEquals(2, merged.getJSONObject("owner/workflow/1").getInt("turn"))
+                assertEquals(4, merged.getJSONObject("other/workflow/3").getInt("turn"))
             }
             assertEquals("default", conversations.first { it.id == "conv-enabled" }.reasoningEffort)
             assertEquals(null, runBlocking(Dispatchers.IO) { database.conversationDao().state() })
             assertEquals(listOf("built-in", "manual"), provider.models.map { it.modelId })
-            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokens })
-            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokensOverride })
-            assertEquals(listOf<String?>(null, null), provider.models.map { it.reasoningField })
             assertEquals(false, provider.hostedWebSearchEnabled)
             assertEquals(ProviderAuthModes.API_KEY, provider.authMode)
             assertEquals("fixture-existing-api-key", provider.apiKey)
@@ -169,6 +161,16 @@ class EtaDatabaseMigrationTest {
             assertEquals(emptyList<RuntimeInFlightRunWithEvents>(), inFlightRuns)
             assertEquals(listOf("mcp-1"), mcpServers.map { it.id })
             assertEquals(null, mcpServers.single().toolsExpireAt)
+            assertEquals(null, mcpServers.single().lastSyncError)
+            assertEquals(null, mcpServers.single().lastSyncErrorAt)
+            assertEquals(null, mcpServers.single().serverInstructions)
+            assertEquals("[]", mcpServers.single().customHeaderNamesJson)
+            assertEquals(emptyList<String>(), mcpServers.single().toDomain().customHeaderNames)
+            assertEquals(McpTransportKind.HTTP, mcpServers.single().toDomain().transport)
+            assertEquals("", mcpServers.single().toDomain().command)
+            // 裸列钉的是这条 ALTER 的默认值；读回那一条会被"不认识的值按原生处理"的兜底洗平，看不出默认值写错。
+            assertEquals(McpProcessHost.NATIVE, mcpServers.single().processHost)
+            assertEquals(McpProcessHost.NATIVE, mcpServers.single().toDomain().processHost)
             assertEquals(null, mcpServers.single().toolsTruncationReason)
 
             // 验证超大 MCP 工具目录通过分块表存储与恢复，且删除服务器后触发器自动清理分块。
@@ -191,186 +193,13 @@ class EtaDatabaseMigrationTest {
                 )
             }
 
-            // 验证 v36 subagent_sessions 超大文本分块持久化，以及会话删除时触发器联动清理会话与分块。
-            val hugeSubagentTranscript = "[{\"role\":\"user\",\"content\":\"${"t".repeat(36_000)}\"}]"
-            val hugeSubagentSteps = "[{\"id\":\"s1\",\"kind\":\"tool\",\"detail\":\"${"s".repeat(28_000)}\"}]"
-            runBlocking(Dispatchers.IO) {
-                database.conversationDao().insertConversationRow(
-                    ConversationEntity(
-                        id = "conv-subagent-test",
-                        title = "子智能体测试",
-                        thinkingEnabled = false,
-                        createdAt = 100L,
-                        updatedAt = 100L,
-                    ),
-                )
-                val subagentRowId = "conv:conv-subagent-test::sub_1"
-                database.subagentSessionDao().upsert(
-                    SubagentSessionEntity(
-                        id = subagentRowId,
-                        sessionScopeKey = "conv:conv-subagent-test",
-                        conversationId = "conv-subagent-test",
-                        subagentId = "sub_1",
-                        parentToolCallId = "call_sub_1",
-                        description = "扫描日志",
-                        prompt = "检查最近崩溃栈",
-                        readonlyMode = true,
-                        forkedContext = false,
-                        modelId = "model-fast",
-                        modelDisplayName = "Fast Model",
-                        status = "completed",
-                        stopReason = "completed",
-                        transcriptJson = hugeSubagentTranscript,
-                        stepsJson = hugeSubagentSteps,
-                        outputText = "完整汇报正文".repeat(3_500),
-                        errorText = null,
-                        usageJson = "{\"inputTokens\":1200}",
-                        totalToolSteps = 5,
-                        hasSensitiveReads = false,
-                        createdAt = 101L,
-                        updatedAt = 102L,
-                    ),
-                )
-                val restoredSession = database.subagentSessionDao()
-                    .findSession("conv:conv-subagent-test", "sub_1")!!
-                assertEquals(hugeSubagentTranscript, restoredSession.transcriptJson)
-                assertEquals(hugeSubagentSteps, restoredSession.stepsJson)
-                assertEquals(5, restoredSession.totalToolSteps)
-                val digests = database.subagentSessionDao().listDigests("conv:conv-subagent-test", 10)
-                assertEquals(listOf("sub_1"), digests.map { it.subagentId })
-
-                database.openHelper.writableDatabase.execSQL(
-                    "DELETE FROM conversations WHERE id = 'conv-subagent-test'",
-                )
-                assertEquals(
-                    null,
-                    database.subagentSessionDao().findSession("conv:conv-subagent-test", "sub_1"),
-                )
-                assertEquals(
-                    0,
-                    database.subagentSessionDao()
-                        .textChunks("subagent_sessions", subagentRowId, "transcript_json", 10, 0)
-                        .size,
-                )
-                assertEquals(
-                    0,
-                    database.subagentSessionDao()
-                        .textChunks("subagent_sessions", subagentRowId, "steps_json", 10, 0)
-                        .size,
-                )
-            }
-
-            // 验证 v38 三张心智表读写、备份恢复会话水位线快进，以及删除会话时水位线清理触发器。
-            runBlocking(Dispatchers.IO) {
-                val mindDao = database.mindDao()
-                mindDao.upsertDispatch(
-                    MindProactiveDispatchEntity(
-                        id = "dispatch-1",
-                        topicKey = "trip-plan",
-                        title = "行程时间重叠提醒",
-                        preview = "明早出发时间与现有评审安排存在重叠",
-                        originSummary = "日历与近期对话交叉核对",
-                        deliveryTier = "quiet_desk",
-                        status = "unread",
-                        archiveConversationKey = "mind:dispatch-1",
-                        conversationId = null,
-                        briefSlug = "trip-plan",
-                        pendingActionJson = null,
-                        notified = false,
-                        createdAt = 500L,
-                        updatedAt = 500L,
-                        resolvedAt = null,
-                    ),
-                )
-                assertEquals(listOf("dispatch-1"), mindDao.listUnreadDispatches().map { it.id })
-                assertEquals(
-                    "dispatch-1",
-                    mindDao.findByArchiveConversationKey("mind:dispatch-1")?.id,
-                )
-                mindDao.markDispatchOpened(
-                    id = "dispatch-1",
-                    conversationId = "conv-1",
-                    updatedAt = 510L,
-                )
-                assertEquals("opened", mindDao.getDispatch("dispatch-1")?.status)
-                assertEquals("conv-1", mindDao.findByConversationId("conv-1")?.conversationId)
-                assertEquals(1, mindDao.topicFeedbackForKey("trip-plan")?.openedCount)
-
-                mindDao.upsertTombstones(
-                    listOf(
-                        MindSuppressionTombstoneEntity(
-                            fingerprintSha256 = "hash-active",
-                            scope = MindSuppressionTombstoneEntity.SCOPE_TOPIC,
-                            createdAt = 500L,
-                            expiresAt = 1_000L,
-                        ),
-                        MindSuppressionTombstoneEntity(
-                            fingerprintSha256 = "hash-expired",
-                            scope = MindSuppressionTombstoneEntity.SCOPE_ITEM_TEXT,
-                            createdAt = 100L,
-                            expiresAt = 400L,
-                        ),
-                    ),
-                )
-                assertEquals(true, mindDao.isSuppressed("hash-active", nowMs = 500L))
-                assertEquals(false, mindDao.isSuppressed("hash-expired", nowMs = 500L))
-                assertEquals(1, mindDao.pruneExpiredTombstones(nowMs = 500L))
-                assertEquals(listOf("hash-active"), mindDao.activeTombstoneHashes(nowMs = 500L))
-
-                mindDao.upsertWatermark(
-                    MindIngestWatermarkEntity(
-                        sourceKey = "notif:global",
-                        sourceKind = MindIngestWatermarkEntity.KIND_NOTIFICATION_HISTORY,
-                        lastTimestampMs = 600L,
-                        updatedAt = 600L,
-                    ),
-                )
-                mindDao.fastForwardRestoredConversations(nowMs = 700L)
-                assertEquals(600L, mindDao.getWatermark("notif:global")?.lastTimestampMs)
-                val conv1Watermark = mindDao.getWatermark(MindIngestWatermarkEntity.conversationKey("conv-1"))!!
-                assertEquals("conv-1", conv1Watermark.conversationId)
-                assertEquals(0, conv1Watermark.lastSortIndex)
-                assertEquals("message-1", conv1Watermark.lastRecordId)
-                assertEquals(MindIngestWatermarkEntity.FAST_FORWARD_DIGEST, conv1Watermark.digestSha256)
-                assertEquals(700L, conv1Watermark.updatedAt)
-
-                val emptyConvWatermark = mindDao.getWatermark(
-                    MindIngestWatermarkEntity.conversationKey("conv-enabled"),
-                )!!
-                assertEquals(-1, emptyConvWatermark.lastSortIndex)
-                assertEquals("", emptyConvWatermark.lastRecordId)
-
-                database.conversationDao().insertConversationRow(
-                    ConversationEntity(
-                        id = "conv-mind-trigger",
-                        title = "心智水位线触发器测试",
-                        thinkingEnabled = false,
-                        createdAt = 800L,
-                        updatedAt = 800L,
-                    ),
-                )
-                mindDao.upsertWatermark(
-                    MindIngestWatermarkEntity(
-                        sourceKey = MindIngestWatermarkEntity.conversationKey("conv-mind-trigger"),
-                        sourceKind = MindIngestWatermarkEntity.KIND_CONVERSATION,
-                        conversationId = "conv-mind-trigger",
-                        lastTimestampMs = 800L,
-                        lastSortIndex = 2,
-                        lastRecordId = "msg-2",
-                        digestSha256 = "digest-trigger",
-                        updatedAt = 800L,
-                    ),
-                )
-                assertEquals(
-                    "msg-2",
-                    mindDao.getWatermark("conv:conv-mind-trigger")?.lastRecordId,
-                )
-                database.openHelper.writableDatabase.execSQL(
-                    "DELETE FROM conversations WHERE id = 'conv-mind-trigger'",
-                )
-                assertEquals(null, mindDao.getWatermark("conv:conv-mind-trigger"))
-            }
             assertEquals(null, provider.models.first().contextWindowOverride)
+            assertEquals(null, provider.models.first().maxOutputTokens)
+            assertEquals(null, provider.models.first().maxOutputTokensOverride)
+            assertEquals(null, provider.models.first().freeTier)
+            assertEquals(null, provider.models.first().reasoningField)
+            assertEquals(null, provider.models.first().apiProtocolOverride)
+            assertEquals(null, provider.models.first().baseUrlOverride)
             assertEquals(null, provider.models.first().reasoningOverride)
             assertEquals(null, provider.models.first().reasoningCapabilitiesOverride)
             assertEquals(

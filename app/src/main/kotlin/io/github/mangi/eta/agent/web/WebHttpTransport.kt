@@ -4,14 +4,12 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.net.InetAddress
 import java.net.ProtocolException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.CookieJar
-import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -37,16 +35,11 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
         .cookieJar(CookieJar.NO_COOKIES)
         .cache(null)
         .authenticator(okhttp3.Authenticator.NONE)
-        .dns { hostname ->
-            val resolved = Dns.SYSTEM.lookup(hostname)
-            threadOutboundGuard.get()?.validateResolvedAddresses(hostname, resolved)
-            resolved
-        }
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
-        .callTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(TOTAL_BUDGET_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
     private val closed = AtomicBoolean(false)
     private val activeCalls = ConcurrentHashMap.newKeySet<Call>()
@@ -76,10 +69,9 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
         var currentMethod = normalizedMethod
         var currentBody = if (normalizedMethod == "POST") body ?: byteArrayOf() else null
         val visited = hashSetOf<String>()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TOTAL_BUDGET_SECONDS)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             ensureActive()
-            threadOutboundGuard.get()?.validateUrl(url)
             if (!visited.add("$currentMethod:${url}")) throw WebRequestException("WEB_REDIRECT_LOOP", "网页重定向形成循环")
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) throw WebRequestException("WEB_TIMEOUT", "网页请求超时")
@@ -87,6 +79,7 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
             val requestBuilder = Request.Builder().url(url)
                 .header("User-Agent", DEFAULT_USER_AGENT)
                 .header("Accept", DEFAULT_ACCEPT)
+                .header("Accept-Language", DEFAULT_ACCEPT_LANGUAGE)
             headers.forEach { (rawName, rawValue) ->
                 val name = rawName.trim()
                 val value = rawValue.trim()
@@ -169,33 +162,28 @@ internal class WebHttpTransport(baseClient: OkHttpClient) : Closeable {
         activeCalls.forEach(Call::cancel)
     }
 
-    interface OutboundGuard {
-        fun validateUrl(url: HttpUrl)
-        fun validateResolvedAddresses(hostname: String, addresses: List<InetAddress>)
-    }
-
     companion object {
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-        private const val MAX_REDIRECTS = 5
-        private val threadOutboundGuard = ThreadLocal<OutboundGuard?>()
 
-        fun <T> withThreadOutboundGuard(guard: OutboundGuard, block: () -> T): T {
-            val previous = threadOutboundGuard.get()
-            threadOutboundGuard.set(guard)
-            return try {
-                block()
-            } finally {
-                if (previous != null) {
-                    threadOutboundGuard.set(previous)
-                } else {
-                    threadOutboundGuard.remove()
-                }
-            }
-        }
+        /**
+         * 一次抓取（含重定向链）的整段时间预算。
+         *
+         * 原来的 30 秒只够取一个快速响应的静态页：慢站、跨境线路、带附件下载的页面
+         * 常在 30 秒之后才开始回正文，正常任务会被误判成超时。模型本来就在等这一步的结果，
+         * 把等待换成失败没有任何收益。
+         */
+        private const val TOTAL_BUDGET_SECONDS = 90L
+
+        /** 单次读取等待：给服务器吐正文的时间，同样按"慢但会回来"的情形取。 */
+        private const val READ_TIMEOUT_SECONDS = 45L
+
+        private const val MAX_REDIRECTS = 5
         private const val DEFAULT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 (KHTML, like Gecko) Eta/1.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val DEFAULT_ACCEPT =
             "text/html,application/xhtml+xml,text/plain,text/markdown,application/json;q=0.9,*/*;q=0.1"
+        private const val DEFAULT_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9,en;q=0.8"
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
 
         fun validateUrl(raw: String): HttpUrl {

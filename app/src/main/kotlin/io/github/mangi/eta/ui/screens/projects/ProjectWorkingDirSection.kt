@@ -39,6 +39,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Remove
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.TerminalDirectoryBrowser
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
@@ -62,13 +67,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.AddFolder
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.icon.symbol.RemoveCircle
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class WorkingDirChoice {
@@ -137,7 +136,7 @@ internal fun ProjectWorkingDirSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
+                imageVector = Icons.Rounded.CreateNewFolder,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = colors.onSurfaceVariantSummary,
@@ -150,7 +149,7 @@ internal fun ProjectWorkingDirSection(
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
                 tint = colors.onSurfaceVariantActions,
@@ -290,7 +289,7 @@ internal fun ProjectWorkingDirSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.RemoveCircle),
+                imageVector = Icons.Rounded.Remove,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
                 tint = colors.onSurfaceVariantSummary,
@@ -315,7 +314,7 @@ internal fun ProjectWorkingDirSection(
             ProjectRepository.normalizeLinuxPath(linuxPathState.text.toString()) ?: TerminalRuntime.LINUX_WORKSPACE_PATH
         } else {
             SharedFolderMounts.normalizeSourcePath(androidPathState.text.toString())
-                ?: executionContext.androidWorkspaceFor(executionContext.identityFor(TerminalEnvironment.ANDROID, TerminalRuntime.rootAvailable))
+                ?: executionContext.androidWorkspaceFor(executionContext.identityFor(TerminalEnvironment.ANDROID))
         },
         shortcuts = if (linuxBrowsing) linuxShortcuts(executionContext) else androidShortcuts(executionContext),
         list = { path ->
@@ -359,7 +358,7 @@ private fun linuxShortcuts(executionContext: TerminalExecutionContext): List<Dir
 
 @Composable
 private fun androidShortcuts(executionContext: TerminalExecutionContext): List<DirectoryShortcut> = buildList {
-    val identity = executionContext.identityFor(TerminalEnvironment.ANDROID, TerminalRuntime.rootAvailable)
+    val identity = executionContext.identityFor(TerminalEnvironment.ANDROID)
     add(DirectoryShortcut(stringResource(R.string.directory_shortcut_workspace), executionContext.androidWorkspaceFor(identity)))
     add(DirectoryShortcut(stringResource(R.string.directory_shortcut_storage), SHARED_STORAGE))
     executionContext.sharedMounts.forEach { mount -> add(DirectoryShortcut(mount.name, mount.sourcePath)) }
@@ -416,7 +415,7 @@ private fun PathField(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                imageVector = Icons.Rounded.Folder,
                 contentDescription = browseDescription,
                 modifier = Modifier.size(20.dp),
                 tint = colors.onSurface,

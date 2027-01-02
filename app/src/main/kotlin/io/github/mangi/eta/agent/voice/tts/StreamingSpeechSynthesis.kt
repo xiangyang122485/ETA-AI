@@ -47,7 +47,10 @@ internal suspend fun streamSpeech(
             SpeechErrorCode.CONFIGURATION,
             AppStrings.get(R.string.voice_i18n_tts_provider_not_selected, "请先选择语音播报服务"),
         )
-        TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE ->
+        TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE,
+        TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.EDGE,
+        TtsProvider.LOCAL_MODEL,
+        ->
             throw SpeechFailure(
                 SpeechErrorCode.CONFIGURATION,
                 AppStrings.get(R.string.voice_i18n_tts_uses_segmented_streaming, "当前语音服务使用逐段流式合成"),
@@ -58,6 +61,7 @@ internal suspend fun streamSpeech(
         )
     }
 }
+
 
 internal fun qwenTtsStreamRequest(settings: SpeechSettings, key: String): Request {
     val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.QWEN))
@@ -129,15 +133,8 @@ private suspend fun streamQwen(
 
 internal fun doubaoTtsStreamRequest(settings: SpeechSettings, key: String): Request {
     val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
-    if (SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)) {
-        return doubaoV3StreamRequest(settings, key)
-    }
     return Request.Builder()
-        .url(
-            speechWebSocketUrl(
-                speechBaseUrl(settings.doubaoTts.resolvedTtsBaseUrl(isV3 = false)) + "/api/v3/tts/bidirection",
-            ),
-        )
+        .url(speechWebSocketUrl(speechBaseUrl(settings.doubaoTts.baseUrl) + "/api/v3/tts/bidirection"))
         .doubaoHeaders(settings.doubaoTts, key, resolved.modelId)
         .build()
 }
@@ -159,13 +156,8 @@ private suspend fun streamDoubao(
     chunks: List<String>,
     onAudio: (ByteArray) -> Unit,
 ) = coroutineScope {
-    val resolved = SpeechModelCatalog.resolveTts(settings.copy(tts = TtsProvider.DOUBAO))
-    if (SpeechModelCatalog.isDoubaoTtsV3(resolved.modelId)) {
-        streamDoubaoV3(settings, credentials, chunks, onAudio)
-        return@coroutineScope
-    }
     val request = doubaoTtsStreamRequest(settings, credentials.doubaoTts)
-    SpeechSocket(request, onErrorResponse = ::parseDoubaoV2HttpError).use { socket ->
+    SpeechSocket(request).use { socket ->
         socket.awaitReady()
         val sessionId = UUID.randomUUID().toString()
         val user = JSONObject().put("uid", UUID.randomUUID().toString())
@@ -184,7 +176,14 @@ private suspend fun streamDoubao(
             for (bytes in socket.messages) {
                 val frame = DoubaoTtsCodec.decode(bytes)
                 if (frame.errorCode != null) {
-                    throw doubaoV2CodeFailure(frame.errorCode)
+                    throw SpeechFailure(
+                        SpeechErrorCode.SERVER,
+                        AppStrings.get(
+                            R.string.voice_i18n_doubao_tts_failed_code,
+                            "豆包语音合成失败（%1\$d）",
+                            frame.errorCode,
+                        ),
+                    )
                 }
                 when (frame.event) {
                     DoubaoTtsCodec.CONNECTION_STARTED -> socket.binary(DoubaoTtsCodec.encode(

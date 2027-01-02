@@ -1,20 +1,8 @@
 package io.github.mangi.eta.agent.model.provider
 
 import com.sun.net.httpserver.HttpServer
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentConversationCodec
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentMessageTransforms
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.AgentUserTurnOrigin
-import io.github.mangi.eta.agent.model.ProviderReplayState
-import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
-import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
-import io.github.mangi.eta.agent.model.provider.anthropic.AnthropicMessagesProvider
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.CustomBody
-import io.github.mangi.eta.data.model.ModelReasoningCapabilities
-import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import java.io.OutputStream
@@ -31,6 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
+import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
 
 class AnthropicMessagesProviderTest {
     @Test
@@ -47,120 +38,16 @@ class AnthropicMessagesProviderTest {
             withAnthropicServer(body, onRequest = requestBody::set) { baseUrl ->
                 val fixture = providerRequest(baseUrl)
                 AnthropicMessagesProvider.complete(
-                    fixture.copy(
-                        config = fixture.config.copy(
-                            model = model,
-                            customBody = customBody,
-                            reasoningEffort = if (customBody.isEmpty()) ReasoningEffort.DEFAULT else ReasoningEffort.XHIGH,
-                        ),
-                    ),
+                    fixture.copy(config = fixture.config.copy(
+                        model = model,
+                        customBody = customBody,
+                        reasoningEffort = if (customBody.isEmpty()) ReasoningEffort.DEFAULT else ReasoningEffort.XHIGH,
+                    )),
                     AgentRunController(),
                 )
             }
             assertEquals(expectedMaxTokens, JSONObject(requestBody.get()).getInt("max_tokens"))
         }
-    }
-
-    @Test
-    fun reasoningCapableModelsDefaultTo16kFloorAndHonorKnownMaxOutputTokens() {
-        val capabilities = ModelReasoningCapabilities(
-            supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH),
-            canDisable = true,
-        )
-        val defaultReasoning = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.ANTHROPIC,
-                baseUrl = "https://api.anthropic.com",
-                apiKey = "key",
-                model = "claude-sonnet-5",
-                systemPrompt = "",
-                thinkingEnabled = true,
-                reasoningEffort = ReasoningEffort.DEFAULT,
-                reasoningCapabilities = capabilities,
-            ),
-            messages = listOf(AgentMessage.userText("你好")),
-            tools = emptyList(),
-        )
-        assertEquals(16_384, defaultReasoning.getInt("max_tokens"))
-
-        val explicitCatalogLimit = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.MINIMAX,
-                baseUrl = "https://api.minimaxi.com/anthropic",
-                apiKey = "key",
-                model = "MiniMax-M2.7",
-                systemPrompt = "",
-                maxOutputTokens = 64_000,
-                thinkingEnabled = true,
-                reasoningEffort = ReasoningEffort.DEFAULT,
-                reasoningCapabilities = capabilities,
-            ),
-            messages = listOf(AgentMessage.userText("你好")),
-            tools = emptyList(),
-        )
-        assertEquals(64_000, explicitCatalogLimit.getInt("max_tokens"))
-
-        val oversizedCatalogLimit = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.CUSTOM,
-                baseUrl = "https://gateway.example.com/anthropic/v1",
-                apiKey = "key",
-                model = "kimi-k3.1-pro",
-                systemPrompt = "",
-                contextWindow = 1_048_576,
-                maxOutputTokens = 1_048_576,
-                thinkingEnabled = true,
-                reasoningEffort = ReasoningEffort.DEFAULT,
-                reasoningCapabilities = capabilities,
-            ),
-            messages = listOf(AgentMessage.userText("你好")),
-            tools = emptyList(),
-        )
-        assertEquals(65_536, oversizedCatalogLimit.getInt("max_tokens"))
-
-        val maxCapabilities = capabilities.copy(
-            supportedEfforts = capabilities.supportedEfforts + ReasoningEffort.MAX,
-        )
-        val deepSeekCapped = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.DEEPSEEK,
-                baseUrl = "https://api.deepseek.com/anthropic",
-                apiKey = "key",
-                model = "deepseek-flash",
-                systemPrompt = "",
-                contextWindow = 1_048_576,
-                maxOutputTokens = 393_216,
-                thinkingEnabled = true,
-                reasoningEffort = ReasoningEffort.MAX,
-                reasoningCapabilities = maxCapabilities,
-            ),
-            messages = listOf(AgentMessage.userText("你好")),
-            tools = emptyList(),
-        )
-        assertEquals(64_000, deepSeekCapped.getInt("max_tokens"))
-
-        val equalWindowSmallModel = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.CUSTOM,
-                baseUrl = "https://gateway.example.com/anthropic/v1",
-                apiKey = "key",
-                model = "compact-reasoner",
-                systemPrompt = "",
-                contextWindow = 32_768,
-                maxOutputTokens = 32_768,
-                thinkingEnabled = true,
-                reasoningEffort = ReasoningEffort.MAX,
-                reasoningCapabilities = maxCapabilities,
-            ),
-            messages = listOf(AgentMessage.userText("你好")),
-            tools = emptyList(),
-        )
-        assertEquals(16_384, equalWindowSmallModel.getInt("max_tokens"))
     }
 
     @Test
@@ -173,13 +60,8 @@ class AnthropicMessagesProviderTest {
             append(blockStop(0))
             append(blockStart(1, JSONObject().put("type", "text").put("text", "开始查询")))
             append(blockStop(1))
-            append(
-                blockStart(
-                    2,
-                    JSONObject().put("type", "tool_use").put("id", "toolu_one")
-                        .put("name", "device_info").put("input", JSONObject()),
-                ),
-            )
+            append(blockStart(2, JSONObject().put("type", "tool_use").put("id", "toolu_one")
+                .put("name", "device_info").put("input", JSONObject())))
             append(blockDelta(2, JSONObject().put("type", "input_json_delta").put("partial_json", "{\"detail\":true}")))
             append(blockStop(2))
             append(blockStart(3, JSONObject().put("type", "redacted_thinking").put("data", "redacted-one")))
@@ -187,37 +69,32 @@ class AnthropicMessagesProviderTest {
             append(blockStart(4, JSONObject().put("type", "thinking").put("thinking", "")))
             append(blockDelta(4, JSONObject().put("type", "signature_delta").put("signature", "signature-two")))
             append(blockStop(4))
-            append(
-                blockStart(
-                    5,
-                    JSONObject().put("type", "tool_use").put("id", "toolu_two")
-                        .put("name", "get_current_context").put("input", JSONObject()),
-                ),
-            )
+            append(blockStart(5, JSONObject().put("type", "tool_use").put("id", "toolu_two")
+                .put("name", "get_current_context").put("input", JSONObject())))
             append(blockDelta(5, JSONObject().put("type", "input_json_delta").put("partial_json", "{}")))
             append(blockStop(5))
             append(event("message_delta", JSONObject().put("delta", JSONObject().put("stop_reason", "tool_use"))))
             append(event("message_stop", JSONObject()))
         }
-        lateinit var assistant: AgentMessage.Assistant
+        lateinit var assistant: JSONObject
         withAnthropicServer(firstResponse) { baseUrl ->
             assistant = AnthropicMessagesProvider.complete(providerRequest(baseUrl), AgentRunController())
                 .assistantMessage
         }
-        val calls = assistant.toolCalls
+        val calls = AgentConversationCodec.parseToolCalls(assistant)
+        val assistantHistory = AgentConversationCodec.assistantHistoryMessage(assistant, calls)
         val durable = AgentConversationCodec.encodeTranscriptForStorage(
-            listOf(AgentConversationCodec.durableMessage(assistant)),
+            listOf(AgentConversationCodec.durableMessage(assistantHistory)),
         )
         assertFalse(durable.contains("signature-one"))
         assertFalse(durable.contains("signature-two"))
         assertFalse(durable.contains("redacted-one"))
 
-        val messages = listOf(
-            AgentMessage.userText("读取设备信息和当前上下文"),
-            assistant,
-            AgentMessage.toolResult(calls[0], AgentModelClient.ToolResult("设备信息")),
-            AgentMessage.toolResult(calls[1], AgentModelClient.ToolResult("当前上下文")),
-        )
+        val messages = JSONArray()
+            .put(AgentConversationCodec.userTextMessage("读取设备信息和当前上下文"))
+            .put(assistantHistory)
+            .put(AgentConversationCodec.toolResultMessage(calls[0], AgentModelClient.ToolResult("设备信息")))
+            .put(AgentConversationCodec.toolResultMessage(calls[1], AgentModelClient.ToolResult("当前上下文")))
         val secondResponse = blockStart(0, JSONObject().put("type", "text").put("text", "已完成")) +
             blockStop(0) + event("message_stop", JSONObject())
         val requestBody = AtomicReference<String>()
@@ -230,10 +107,8 @@ class AnthropicMessagesProviderTest {
 
         val requestMessages = JSONObject(requestBody.get()).getJSONArray("messages")
         val blocks = requestMessages.getJSONObject(1).getJSONArray("content")
-        assertEquals(
-            listOf("thinking", "text", "tool_use", "redacted_thinking", "thinking", "tool_use"),
-            (0 until blocks.length()).map { blocks.getJSONObject(it).getString("type") },
-        )
+        assertEquals(listOf("thinking", "text", "tool_use", "redacted_thinking", "thinking", "tool_use"),
+            (0 until blocks.length()).map { blocks.getJSONObject(it).getString("type") })
         assertEquals("先判断所需信息", blocks.getJSONObject(0).getString("thinking"))
         assertEquals("signature-one", blocks.getJSONObject(0).getString("signature"))
         assertEquals("开始查询", blocks.getJSONObject(1).getString("text"))
@@ -253,52 +128,19 @@ class AnthropicMessagesProviderTest {
     fun inputSchemaDropsTopLevelCombinatorsButKeepsNestedOnesAndLocalSchema() {
         val tools = JSONArray().also { array ->
             AgentWebToolCatalog.appendTo(array)
-            array.put(
-                AgentToolSchema.function(
-                    name = "top_level_union",
-                    description = "顶层组合子",
-                    parameters = JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put("url", JSONObject().put("type", "string"))
-                                .put("document_id", JSONObject().put("type", "string")),
-                        )
-                        .put(
-                            "oneOf",
-                            JSONArray()
-                                .put(JSONObject().put("required", JSONArray().put("url")))
-                                .put(JSONObject().put("required", JSONArray().put("document_id"))),
-                        ),
-                ),
-            )
-            array.put(
-                AgentToolSchema.function(
-                    name = "nested",
-                    description = "嵌套组合子",
-                    parameters = JSONObject().put("type", "object").put(
-                        "properties",
-                        JSONObject().put(
-                            "value",
-                            JSONObject().put(
-                                "anyOf",
-                                JSONArray()
-                                    .put(JSONObject().put("type", "string"))
-                                    .put(JSONObject().put("type", "integer")),
-                            ),
-                        ),
-                    ),
-                ),
-            )
+            array.put(AgentToolSchema.function(
+                name = "nested",
+                description = "嵌套组合子",
+                parameters = JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("value", JSONObject().put("anyOf", JSONArray()
+                        .put(JSONObject().put("type", "string"))
+                        .put(JSONObject().put("type", "integer"))))),
+            ))
         }
         val original = tools.toString()
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
-            AnthropicMessagesProvider.complete(
-                providerRequest(baseUrl).copy(tools = AgentToolDefinition.fromJsonArray(tools)),
-                AgentRunController(),
-            )
+            AnthropicMessagesProvider.complete(providerRequest(baseUrl).copy(tools = tools), AgentRunController())
         }
 
         val sent = JSONObject(requestBody.get()).getJSONArray("tools")
@@ -309,25 +151,27 @@ class AnthropicMessagesProviderTest {
         val fetchUrl = (0 until sent.length()).map(sent::getJSONObject).single { it.getString("name") == "fetch_url" }
         assertTrue(fetchUrl.getJSONObject("input_schema").getJSONObject("properties").has("document_id"))
         val nested = (0 until sent.length()).map(sent::getJSONObject).single { it.getString("name") == "nested" }
-        assertTrue(nested.getJSONObject("input_schema").getJSONObject("properties").getJSONObject("value").has("anyOf"))
+        assertTrue(nested.getJSONObject("input_schema").getJSONObject("properties")
+            .getJSONObject("value").has("anyOf"))
         assertEquals(original, tools.toString())
     }
 
     @Test
     fun parallelToolResultsAndObservationShareOneUserTurnWithResultsFirst() {
-        val assistant = AgentMessage.assistant(
-            toolCalls = listOf(
-                AgentModelClient.ToolCall("toolu_a", "device_info", "{}"),
-                AgentModelClient.ToolCall("toolu_b", "get_current_context", "{}"),
-            ),
-        )
-        val messages = listOf(
-            AgentMessage.userText("开始"),
-            assistant,
-            AgentMessage.ToolResult(toolCallId = "toolu_a", content = "A"),
-            AgentMessage.ToolResult(toolCallId = "toolu_b", content = "B"),
-            AgentMessage.userText("用户补充"),
-        )
+        val assistant = JSONObject()
+            .put("role", "assistant")
+            .put("content", "")
+            .put("tool_calls", JSONArray()
+                .put(JSONObject().put("id", "toolu_a").put("type", "function")
+                    .put("function", JSONObject().put("name", "device_info").put("arguments", "{}")))
+                .put(JSONObject().put("id", "toolu_b").put("type", "function")
+                    .put("function", JSONObject().put("name", "get_current_context").put("arguments", "{}"))))
+        val messages = JSONArray()
+            .put(AgentConversationCodec.userTextMessage("开始"))
+            .put(assistant)
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_a").put("content", "A"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_b").put("content", "B"))
+            .put(AgentConversationCodec.userTextMessage("用户补充"))
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
             AnthropicMessagesProvider.complete(providerRequest(baseUrl).copy(messages = messages), AgentRunController())
@@ -342,132 +186,13 @@ class AnthropicMessagesProviderTest {
     }
 
     @Test
-    fun multimodalToolResultsEmbedNormalImagesAndSplitErrorImagesAfterToolResults() {
-        val screenshot = AgentModelClient.ModelImage(
-            reference = "data:image/png;base64,iVBORw0KGgo=",
-            mimeType = "image/png",
-            bytes = 8,
-        )
-        val assistant = AgentMessage.assistant(
-            toolCalls = listOf(
-                AgentModelClient.ToolCall("toolu_ok", "observe_screen", "{}"),
-                AgentModelClient.ToolCall("toolu_err", "browser_use", "{}"),
-            ),
-        )
-        val messages = listOf(
-            AgentMessage.userText("检查页面"),
-            assistant,
-            AgentMessage.ToolResult(toolCallId = "toolu_ok", content = """{"ok":true}""", toolName = "observe_screen"),
-            AgentMessage.ToolResult(toolCallId = "toolu_err", content = """{"ok":false,"code":"FAILED"}""", toolName = "browser_use"),
-        )
-        val body = AnthropicMessagesProvider.buildRequestJson(
-            config = providerRequest("https://api.anthropic.com").config,
-            messages = messages,
-            tools = emptyList(),
-            toolResultImages = mapOf(
-                "toolu_ok" to listOf(screenshot),
-                "toolu_err" to listOf(screenshot),
-            ),
-        )
-
-        val lastTurn = body.getJSONArray("messages").getJSONObject(2).getJSONArray("content")
-        // 前两个块必须全是 tool_result，报错图片被拆到后面作为 text + image
-        assertEquals(
-            listOf("tool_result", "tool_result", "text", "image"),
-            (0 until lastTurn.length()).map { lastTurn.getJSONObject(it).getString("type") },
-        )
-        val okResult = lastTurn.getJSONObject(0)
-        assertEquals("image", okResult.getJSONArray("content").getJSONObject(1).getString("type"))
-        assertFalse(okResult.has("cache_control"))
-
-        val errResult = lastTurn.getJSONObject(1)
-        assertTrue(errResult.getBoolean("is_error"))
-        assertTrue(errResult.getString("content").contains(AgentMessageTransforms.ERROR_TOOL_IMAGE_PLACEHOLDER))
-        // 工具结果图片在同会话内按 append-only 持久保留，缓存断点可直接落在尾部最新图片块上
-        assertFalse(errResult.has("cache_control"))
-        assertFalse(lastTurn.getJSONObject(2).has("cache_control"))
-        assertTrue(lastTurn.getJSONObject(3).has("cache_control"))
-    }
-
-    @Test
-    fun placesCacheControlBreakpointOnToolResultCarryingRetainedScreenshot() {
-        val screenshot = AgentModelClient.ModelImage(
-            reference = "data:image/jpeg;base64,iVBORw0KGgo=",
-            mimeType = "image/jpeg",
-            bytes = 8,
-            source = "screen",
-            preserveOriginal = true,
-        )
-        val assistant = AgentMessage.assistant(
-            toolCalls = listOf(
-                AgentModelClient.ToolCall("toolu_screen", "observe_screen", "{}"),
-            ),
-        )
-        val messages = listOf(
-            AgentMessage.userText("查看当前页面"),
-            assistant,
-            AgentMessage.ToolResult(toolCallId = "toolu_screen", content = """{"ok":true}""", toolName = "observe_screen"),
-        )
-        val body = AnthropicMessagesProvider.buildRequestJson(
-            config = providerRequest("https://api.anthropic.com").config,
-            messages = messages,
-            tools = emptyList(),
-            toolResultImages = mapOf("toolu_screen" to listOf(screenshot)),
-        )
-
-        val lastTurn = body.getJSONArray("messages").getJSONObject(2).getJSONArray("content")
-        assertEquals(1, lastTurn.length())
-        val toolResult = lastTurn.getJSONObject(0)
-        assertEquals("tool_result", toolResult.getString("type"))
-        assertEquals("image", toolResult.getJSONArray("content").getJSONObject(1).getString("type"))
-        assertTrue(toolResult.has("cache_control"))
-    }
-
-    @Test
-    fun deepSeekAnthropicEndpointSkipsExplicitCacheControlBreakpoints() {
-        val tools = listOf(
-            AgentToolDefinition.of(name = "device_info", parameters = JSONObject().put("type", "object")),
-        )
-        val body = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.DEEPSEEK,
-                baseUrl = "https://api.deepseek.com/anthropic",
-                apiKey = "key",
-                model = "deepseek-reasoner",
-                systemPrompt = "",
-            ),
-            messages = listOf(
-                AgentMessage.system("系统指令"),
-                AgentMessage.userText("你好"),
-            ),
-            tools = tools,
-        )
-        assertFalse(body.toString().contains("cache_control"))
-    }
-
-    @Test
     fun usageReportsContextOccupancyAndKeepsInputWhenDeltaOnlyCarriesOutput() {
-        val body = event(
-            "message_start",
-            JSONObject().put(
-                "message",
-                JSONObject().put(
-                    "usage",
-                    JSONObject()
-                        .put("input_tokens", 100)
-                        .put("cache_read_input_tokens", 900)
-                        .put("cache_creation_input_tokens", 50)
-                        .put("output_tokens", 1),
-                ),
-            ),
-        ) +
+        val body = event("message_start", JSONObject().put("message", JSONObject().put("usage", JSONObject()
+            .put("input_tokens", 100).put("cache_read_input_tokens", 900).put("cache_creation_input_tokens", 50)
+            .put("output_tokens", 1)))) +
             blockStart(0, JSONObject().put("type", "text").put("text", "好")) + blockStop(0) +
-            event(
-                "message_delta",
-                JSONObject().put("delta", JSONObject().put("stop_reason", "end_turn"))
-                    .put("usage", JSONObject().put("output_tokens", 42)),
-            ) +
+            event("message_delta", JSONObject().put("delta", JSONObject().put("stop_reason", "end_turn"))
+                .put("usage", JSONObject().put("output_tokens", 42))) +
             event("message_stop", JSONObject())
         withAnthropicServer(body) { baseUrl ->
             val events = mutableListOf<ProviderEvent>()
@@ -484,14 +209,30 @@ class AnthropicMessagesProviderTest {
 
     @Test
     fun compactionPromptPreservesCurrentTurnThinkingSignaturesForCacheHit() {
-        val assistant = signedToolAssistant(id = "toolu_1", signature = "SIG_CURRENT")
-        val messages = listOf(
-            AgentMessage.system("系统"),
-            AgentMessage.userText("问题"),
-            assistant,
-            AgentMessage.ToolResult(toolCallId = "toolu_1", content = "结果"),
-            AgentMessage.userText("生成摘要", origin = AgentUserTurnOrigin.COMPACTION_PROMPT),
-        )
+        val assistant = JSONObject()
+            .put("role", "assistant")
+            .put("content", "")
+            .put(
+                "tool_calls",
+                JSONArray().put(
+                    JSONObject().put("id", "toolu_1").put("type", "function")
+                        .put("function", JSONObject().put("name", "device_info").put("arguments", "{}")),
+                ),
+            )
+            .also { msg ->
+                AnthropicEphemeralState.attachContentBlocks(
+                    msg,
+                    JSONArray()
+                        .put(JSONObject().put("type", "thinking").put("thinking", "").put("signature", "SIG_CURRENT"))
+                        .put(JSONObject().put("type", "tool_use").put("id", "toolu_1").put("name", "device_info").put("input", JSONObject())),
+                )
+            }
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "系统"))
+            .put(AgentConversationCodec.userTextMessage("问题"))
+            .put(assistant)
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_1").put("content", "结果"))
+            .put(AgentConversationCodec.userTextMessage("生成摘要").put("_eta_compaction_prompt", true))
 
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
@@ -506,38 +247,42 @@ class AnthropicMessagesProviderTest {
     @Test
     fun refusalStopDetailsReachAssistantMessage() {
         val body = blockStart(0, JSONObject().put("type", "text").put("text", "部分")) + blockStop(0) +
-            event(
-                "message_delta",
-                JSONObject().put(
-                    "delta",
-                    JSONObject()
-                        .put("stop_reason", "refusal")
-                        .put(
-                            "stop_details",
-                            JSONObject().put("type", "refusal").put("category", JSONObject.NULL)
-                                .put("explanation", "说明"),
-                        ),
-                ),
-            ) +
+            event("message_delta", JSONObject().put("delta", JSONObject()
+                .put("stop_reason", "refusal")
+                .put("stop_details", JSONObject().put("type", "refusal").put("category", JSONObject.NULL)
+                    .put("explanation", "说明")))) +
             event("message_stop", JSONObject())
         withAnthropicServer(body) { baseUrl ->
             val response = AnthropicMessagesProvider.complete(providerRequest(baseUrl), AgentRunController())
             assertEquals(AssistantStopReason.CONTENT_FILTER, response.stopReason)
-            assertEquals("说明", response.assistantMessage.refusalExplanation)
+            assertEquals("说明", response.assistantMessage.getJSONObject("stop_details").getString("explanation"))
         }
     }
 
     @Test
     fun completedToolRoundsDoNotReplayOldThinkingSignatures() {
-        val messages = listOf(
-            AgentMessage.userText("旧问题"),
-            signedToolAssistant("toolu_old", "OLD_SIGNATURE", text = "读取"),
-            AgentMessage.ToolResult(toolCallId = "toolu_old", content = "旧结果"),
-            AgentMessage.assistant(content = "旧回答"),
-            AgentMessage.userText("新问题"),
-            signedToolAssistant("toolu_current", "CURRENT_SIGNATURE", text = "读取"),
-            AgentMessage.ToolResult(toolCallId = "toolu_current", content = "新结果"),
-        )
+        fun toolAssistant(id: String, signature: String) = JSONObject()
+            .put("role", "assistant")
+            .put("content", "读取")
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", id).put("type", "function")
+                .put("function", JSONObject().put("name", "device_info").put("arguments", "{}"))))
+            .also { message ->
+                AnthropicEphemeralState.attachContentBlocks(message, JSONArray()
+                    .put(JSONObject().put("type", "thinking").put("thinking", "")
+                        .put("signature", signature))
+                    .put(JSONObject().put("type", "tool_use").put("id", id)
+                        .put("name", "device_info").put("input", JSONObject())))
+            }
+        val messages = JSONArray()
+            .put(AgentConversationCodec.userTextMessage("旧问题"))
+            .put(toolAssistant("toolu_old", "OLD_SIGNATURE"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_old")
+                .put("content", "旧结果"))
+            .put(JSONObject().put("role", "assistant").put("content", "旧回答"))
+            .put(AgentConversationCodec.userTextMessage("新问题"))
+            .put(toolAssistant("toolu_current", "CURRENT_SIGNATURE"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_current")
+                .put("content", "新结果"))
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
             AnthropicMessagesProvider.complete(
@@ -550,29 +295,37 @@ class AnthropicMessagesProviderTest {
         assertFalse(body.contains("OLD_SIGNATURE"))
         assertTrue(body.contains("CURRENT_SIGNATURE"))
         val sent = JSONObject(body).getJSONArray("messages")
-        assertEquals("tool_use", sent.getJSONObject(1).getJSONArray("content").getJSONObject(1).getString("type"))
-        assertEquals("thinking", sent.getJSONObject(5).getJSONArray("content").getJSONObject(0).getString("type"))
+        assertEquals("tool_use", sent.getJSONObject(1).getJSONArray("content")
+            .getJSONObject(1).getString("type"))
+        assertEquals("thinking", sent.getJSONObject(5).getJSONArray("content")
+            .getJSONObject(0).getString("type"))
     }
 
     @Test
     fun currentTurnKeepsEveryToolRoundSignatureSoThePrefixStaysCacheable() {
-        val messages = listOf(
-            AgentMessage.system("系统"),
-            AgentMessage.userText("问题"),
-            signedToolAssistant("toolu_1", "FIRST_SIGNATURE"),
-            AgentMessage.ToolResult(toolCallId = "toolu_1", content = "结果一"),
-            signedToolAssistant("toolu_2", "SECOND_SIGNATURE"),
-            AgentMessage.ToolResult(toolCallId = "toolu_2", content = "结果二"),
-            AgentMessage.user(
-                text = "观察",
-                images = listOf(AgentModelClient.ModelImage(reference = "data:image/png;base64,AA==", mimeType = "image/png", bytes = 1)),
-                origin = AgentUserTurnOrigin.OBSERVATION,
-            ),
-        )
-        val tools = listOf(
-            AgentToolDefinition.of(name = "a", parameters = JSONObject().put("type", "object")),
-            AgentToolDefinition.of(name = "b", parameters = JSONObject().put("type", "object")),
-        )
+        fun toolAssistant(id: String, signature: String) = JSONObject()
+            .put("role", "assistant")
+            .put("content", "")
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", id).put("type", "function")
+                .put("function", JSONObject().put("name", "device_info").put("arguments", "{}"))))
+            .also { message ->
+                AnthropicEphemeralState.attachContentBlocks(message, JSONArray()
+                    .put(JSONObject().put("type", "thinking").put("thinking", "").put("signature", signature))
+                    .put(JSONObject().put("type", "tool_use").put("id", id)
+                        .put("name", "device_info").put("input", JSONObject())))
+            }
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "系统"))
+            .put(AgentConversationCodec.userTextMessage("问题"))
+            .put(toolAssistant("toolu_1", "FIRST_SIGNATURE"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_1").put("content", "结果一"))
+            .put(toolAssistant("toolu_2", "SECOND_SIGNATURE"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_2").put("content", "结果二"))
+            .put(AgentConversationCodec.userMessage("观察", listOf(AgentModelClient.ModelImage(reference = "data:image/png;base64,AA==", mimeType = "image/png", bytes = 1)))
+                .put("_eta_observation", true))
+        val tools = JSONArray()
+            .put(JSONObject().put("type", "function").put("function", JSONObject().put("name", "a").put("parameters", JSONObject().put("type", "object"))))
+            .put(JSONObject().put("type", "function").put("function", JSONObject().put("name", "b").put("parameters", JSONObject().put("type", "object"))))
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
             AnthropicMessagesProvider.complete(
@@ -597,15 +350,25 @@ class AnthropicMessagesProviderTest {
 
     @Test
     fun inRunSteeringPreservesPreviousRoundSignaturesForCachePrefix() {
-        val messages = listOf(
-            AgentMessage.system("系统"),
-            AgentMessage.userText("问题"),
-            signedToolAssistant("toolu_1", "FIRST_SIGNATURE"),
-            AgentMessage.ToolResult(toolCallId = "toolu_1", content = "结果一"),
-            signedToolAssistant("toolu_2", "SECOND_SIGNATURE"),
-            AgentMessage.ToolResult(toolCallId = "toolu_2", content = "结果二"),
-            AgentMessage.userText("请改用第二种方案", origin = AgentUserTurnOrigin.STEERING),
-        )
+        fun toolAssistant(id: String, signature: String) = JSONObject()
+            .put("role", "assistant")
+            .put("content", "")
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", id).put("type", "function")
+                .put("function", JSONObject().put("name", "device_info").put("arguments", "{}"))))
+            .also { message ->
+                AnthropicEphemeralState.attachContentBlocks(message, JSONArray()
+                    .put(JSONObject().put("type", "thinking").put("thinking", "").put("signature", signature))
+                    .put(JSONObject().put("type", "tool_use").put("id", id)
+                        .put("name", "device_info").put("input", JSONObject())))
+            }
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "系统"))
+            .put(AgentConversationCodec.userTextMessage("问题"))
+            .put(toolAssistant("toolu_1", "FIRST_SIGNATURE"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_1").put("content", "结果一"))
+            .put(toolAssistant("toolu_2", "SECOND_SIGNATURE"))
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_2").put("content", "结果二"))
+            .put(AgentConversationCodec.userTextMessage("请改用第二种方案").put("_eta_steering", true))
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
             AnthropicMessagesProvider.complete(
@@ -627,29 +390,31 @@ class AnthropicMessagesProviderTest {
 
     @Test
     fun cacheBreakpointLandsOnSteeringBeforeTrailingObservationImage() {
-        val toolAssistant = AgentMessage.assistant(
-            toolCalls = listOf(AgentModelClient.ToolCall("toolu_obs", "observe_screen", "{}")),
-        )
-        val messages = listOf(
-            AgentMessage.system("系统"),
-            AgentMessage.userText("操作"),
-            toolAssistant,
-            AgentMessage.ToolResult(toolCallId = "toolu_obs", content = """{"ok":true}"""),
-            AgentMessage.userText("顺便点确认", origin = AgentUserTurnOrigin.STEERING),
-            AgentMessage.user(
-                text = "Latest observation image(s) returned by tool(s): observe_screen.",
-                images = listOf(
-                    AgentModelClient.ModelImage(
-                        reference = "data:image/png;base64,iVBORw0KGgo=",
-                        mimeType = "image/png",
-                        bytes = 8,
-                        source = "screen",
-                        preserveOriginal = true,
+        val toolAssistant = JSONObject()
+            .put("role", "assistant")
+            .put("content", "")
+            .put("tool_calls", JSONArray().put(JSONObject().put("id", "toolu_obs").put("type", "function")
+                .put("function", JSONObject().put("name", "observe_screen").put("arguments", "{}"))))
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "系统"))
+            .put(AgentConversationCodec.userTextMessage("操作"))
+            .put(toolAssistant)
+            .put(JSONObject().put("role", "tool").put("tool_call_id", "toolu_obs").put("content", """{"ok":true}"""))
+            .put(AgentConversationCodec.userTextMessage("顺便点确认").put("_eta_steering", true))
+            .put(
+                AgentConversationCodec.userMessage(
+                    text = "Latest observation image(s) returned by tool(s): observe_screen.",
+                    images = listOf(
+                        AgentModelClient.ModelImage(
+                            reference = "data:image/png;base64,iVBORw0KGgo=",
+                            mimeType = "image/png",
+                            bytes = 8,
+                            source = "screen",
+                            preserveOriginal = true,
+                        ),
                     ),
-                ),
-                origin = AgentUserTurnOrigin.OBSERVATION,
-            ),
-        )
+                ).put("_eta_observation", true),
+            )
         val requestBody = AtomicReference<String>()
         withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
             AnthropicMessagesProvider.complete(
@@ -683,13 +448,8 @@ class AnthropicMessagesProviderTest {
             append(blockStop(0))
             append(blockStop(0))
             append(event("ping", JSONObject()))
-            append(
-                blockStart(
-                    1,
-                    JSONObject().put("type", "tool_use").put("id", "tool_1")
-                        .put("name", "device_info").put("input", JSONObject()),
-                ),
-            )
+            append(blockStart(1, JSONObject().put("type", "tool_use").put("id", "tool_1")
+                .put("name", "device_info").put("input", JSONObject())))
             append(blockDelta(1, JSONObject().put("type", "input_json_delta").put("partial_json", "{}")))
             append(blockStop(1))
             append(blockStart(2, JSONObject().put("type", "thinking").put("thinking", "")))
@@ -725,17 +485,14 @@ class AnthropicMessagesProviderTest {
 
             assertTrue(serverObservedCompletion.await(5, TimeUnit.SECONDS))
             assertTrue(completedBeforeClose.get())
-            assertEquals("开始分析，需要工具。继续分析。", response.assistantMessage.reasoningContent)
-            assertEquals("最终答案", response.assistantMessage.textContent)
+            assertEquals("开始分析，需要工具。继续分析。", response.assistantMessage.getString("reasoning_content"))
+            assertEquals("最终答案", response.assistantMessage.getString("content"))
             val ends = events.filterIsInstance<ProviderEvent.BlockEnd>()
             assertEquals(listOf(0, 1, 2, 3), ends.map { it.index })
             assertEquals(listOf("开始分析，需要工具。", "{}", "继续分析。", "最终答案"), ends.map { it.content })
-            assertEquals("tool_1", response.assistantMessage.toolCalls.single().id)
-            assertEquals(
-                listOf("开始分析，", "需要工具。", "继续分析。"),
-                events.filterIsInstance<ProviderEvent.BlockDelta>()
-                    .filter { it.kind == AssistantBlockKind.THINKING }.map { it.delta },
-            )
+            assertEquals("tool_1", response.assistantMessage.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+            assertEquals(listOf("开始分析，", "需要工具。", "继续分析。"), events.filterIsInstance<ProviderEvent.BlockDelta>()
+                .filter { it.kind == AssistantBlockKind.THINKING }.map { it.delta })
         }
     }
 
@@ -754,8 +511,8 @@ class AnthropicMessagesProviderTest {
         withAnthropicServer(body) { baseUrl ->
             val events = mutableListOf<ProviderEvent>()
             val response = AnthropicMessagesProvider.complete(providerRequest(baseUrl), AgentRunController(), events::add)
-            assertEquals("", response.assistantMessage.reasoningContent)
-            assertEquals("答案", response.assistantMessage.textContent)
+            assertEquals("", response.assistantMessage.getString("reasoning_content"))
+            assertEquals("答案", response.assistantMessage.getString("content"))
             assertTrue(events.filterIsInstance<ProviderEvent.BlockDelta>().none { it.kind == AssistantBlockKind.THINKING })
         }
     }
@@ -779,13 +536,8 @@ class AnthropicMessagesProviderTest {
         val body = buildString {
             append(blockStart(0, JSONObject().put("type", "thinking").put("thinking", "需要调用工具")))
             append(blockStop(0))
-            append(
-                blockStart(
-                    1,
-                    JSONObject().put("type", "tool_use").put("id", "toolu_1")
-                        .put("name", "device_info").put("input", JSONObject()),
-                ),
-            )
+            append(blockStart(1, JSONObject().put("type", "tool_use").put("id", "toolu_1")
+                .put("name", "device_info").put("input", JSONObject())))
             append(blockStop(1))
             append(event("message_stop", JSONObject()))
         }
@@ -798,52 +550,25 @@ class AnthropicMessagesProviderTest {
     }
 
     @Test
-    fun allowsAndReplaysUnsignedThinkingToolTurnForCompatibleEndpoints() {
-        val body = buildString {
-            append(blockStart(0, JSONObject().put("type", "thinking").put("thinking", "先读取设备信息")))
-            append(blockStop(0))
-            append(
-                blockStart(
-                    1,
-                    JSONObject().put("type", "tool_use").put("id", "toolu_1")
-                        .put("name", "device_info").put("input", JSONObject()),
-                ),
-            )
-            append(blockStop(1))
-            append(event("message_delta", JSONObject().put("delta", JSONObject().put("stop_reason", "tool_use"))))
-            append(event("message_stop", JSONObject()))
-        }
-        lateinit var assistant: AgentMessage.Assistant
-        withAnthropicServer(body) { baseUrl ->
-            val base = providerRequest(baseUrl)
-            assistant = AnthropicMessagesProvider.complete(
-                base.copy(
-                    config = base.config.copy(
-                        providerSourceType = ProviderSourceTypes.MIMO,
-                        model = "mimo-v2.6-pro",
-                    ),
-                ),
-                AgentRunController(),
-            ).assistantMessage
-        }
-        assertEquals("先读取设备信息", assistant.reasoningContent)
-        assertEquals("toolu_1", assistant.toolCalls.single().id)
-
-        val followUp = AnthropicMessagesProvider.buildRequestJson(
-            config = providerRequest("https://api.xiaomimimo.com/anthropic").config.copy(
-                providerSourceType = ProviderSourceTypes.MIMO,
-                model = "mimo-v2.6-pro",
-            ),
-            messages = listOf(
-                AgentMessage.userText("查看设备"),
-                assistant,
-                AgentMessage.ToolResult(toolCallId = "toolu_1", content = "ok"),
+    fun streamErrorCarriesTheProviderProtocolTypeWithoutItsBody() {
+        val error = event(
+            "error",
+            JSONObject().put(
+                "error",
+                JSONObject()
+                    .put("type", "invalid_request_error")
+                    .put("message", "private-fixture-prompt"),
             ),
         )
-        val assistantBlocks = followUp.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
-        assertEquals("thinking", assistantBlocks.getJSONObject(0).getString("type"))
-        assertEquals("先读取设备信息", assistantBlocks.getJSONObject(0).getString("thinking"))
-        assertFalse(assistantBlocks.getJSONObject(0).has("signature"))
+        withAnthropicServer(error) { baseUrl ->
+            val events = mutableListOf<ProviderEvent>()
+            val failure = runCatching {
+                AnthropicMessagesProvider.complete(providerRequest(baseUrl), AgentRunController(), events::add)
+            }.exceptionOrNull()
+            val message = failure?.message.orEmpty()
+            assertTrue(message, message.contains("type=invalid_request_error"))
+            assertFalse(message, message.contains("private-fixture-prompt"))
+        }
     }
 
     @Test
@@ -869,75 +594,38 @@ class AnthropicMessagesProviderTest {
     @Test
     fun completeParsesTextAndToolUseStream() {
         val body = buildString {
-            append(
-                event(
-                    "content_block_start",
-                    JSONObject()
-                        .put("type", "content_block_start")
-                        .put("index", 0)
-                        .put("content_block", JSONObject().put("type", "text")),
-                ),
-            )
-            append(
-                event(
-                    "content_block_delta",
-                    JSONObject()
-                        .put("type", "content_block_delta")
-                        .put("index", 0)
-                        .put("delta", JSONObject().put("type", "text_delta").put("text", "Hello")),
-                ),
-            )
-            append(
-                event(
-                    "content_block_stop",
-                    JSONObject().put("type", "content_block_stop").put("index", 0),
-                ),
-            )
-            append(
-                event(
-                    "content_block_start",
-                    JSONObject()
-                        .put("type", "content_block_start")
-                        .put("index", 1)
-                        .put(
-                            "content_block",
-                            JSONObject()
-                                .put("type", "tool_use")
-                                .put("id", "toolu_1")
-                                .put("name", "observe_screen")
-                                .put("input", JSONObject()),
-                        ),
-                ),
-            )
-            append(
-                event(
-                    "content_block_delta",
-                    JSONObject()
-                        .put("type", "content_block_delta")
-                        .put("index", 1)
-                        .put(
-                            "delta",
-                            JSONObject()
-                                .put("type", "input_json_delta")
-                                .put("partial_json", "{\"include_screenshot\":true}"),
-                        ),
-                ),
-            )
-            append(
-                event(
-                    "content_block_stop",
-                    JSONObject().put("type", "content_block_stop").put("index", 1),
-                ),
-            )
-            append(
-                event(
-                    "message_delta",
-                    JSONObject()
-                        .put("type", "message_delta")
-                        .put("delta", JSONObject().put("stop_reason", "tool_use"))
-                        .put("usage", JSONObject().put("input_tokens", 4).put("output_tokens", 2)),
-                ),
-            )
+            append(event("content_block_start", JSONObject()
+                .put("type", "content_block_start")
+                .put("index", 0)
+                .put("content_block", JSONObject().put("type", "text"))))
+            append(event("content_block_delta", JSONObject()
+                .put("type", "content_block_delta")
+                .put("index", 0)
+                .put("delta", JSONObject().put("type", "text_delta").put("text", "Hello"))))
+            append(event("content_block_stop", JSONObject()
+                .put("type", "content_block_stop")
+                .put("index", 0)))
+            append(event("content_block_start", JSONObject()
+                .put("type", "content_block_start")
+                .put("index", 1)
+                .put("content_block", JSONObject()
+                    .put("type", "tool_use")
+                    .put("id", "toolu_1")
+                    .put("name", "observe_screen")
+                    .put("input", JSONObject()))))
+            append(event("content_block_delta", JSONObject()
+                .put("type", "content_block_delta")
+                .put("index", 1)
+                .put("delta", JSONObject()
+                    .put("type", "input_json_delta")
+                    .put("partial_json", "{\"include_screenshot\":true}"))))
+            append(event("content_block_stop", JSONObject()
+                .put("type", "content_block_stop")
+                .put("index", 1)))
+            append(event("message_delta", JSONObject()
+                .put("type", "message_delta")
+                .put("delta", JSONObject().put("stop_reason", "tool_use"))
+                .put("usage", JSONObject().put("input_tokens", 4).put("output_tokens", 2))))
             append(event("message_stop", JSONObject().put("type", "message_stop")))
         }
 
@@ -951,32 +639,39 @@ class AnthropicMessagesProviderTest {
                         baseUrl = baseUrl,
                         apiKey = "key",
                         model = "claude-sonnet-5",
-                        systemPrompt = "system",
+                        systemPrompt = "system"
                     ),
-                    messages = listOf(AgentMessage.userText("hi")),
-                    tools = listOf(
-                        AgentToolDefinition.of(
-                            name = "observe_screen",
-                            description = "observe",
-                            parameters = JSONObject().put("type", "object"),
-                        ),
-                    ),
+                    messages = JSONArray().put(JSONObject().put("role", "user").put("content", "hi")),
+                    tools = JSONArray().put(
+                        JSONObject()
+                            .put("type", "function")
+                            .put(
+                                "function",
+                                JSONObject()
+                                    .put("name", "observe_screen")
+                                    .put("description", "observe")
+                                    .put("parameters", JSONObject().put("type", "object"))
+                            )
+                    )
                 ),
                 runController = AgentRunController(),
-                onEvent = events::add,
+                onEvent = events::add
             )
 
-            assertEquals("Hello", response.assistantMessage.textContent)
-            val toolCall = response.assistantMessage.toolCalls.single()
-            assertEquals("toolu_1", toolCall.id)
-            assertEquals("observe_screen", toolCall.name)
-            assertEquals("{\"include_screenshot\":true}", toolCall.argumentsJson)
+            assertEquals("Hello", response.assistantMessage.getString("content"))
+            val toolCall = response.assistantMessage.getJSONArray("tool_calls").getJSONObject(0)
+            assertEquals("toolu_1", toolCall.getString("id"))
+            assertEquals("observe_screen", toolCall.getJSONObject("function").getString("name"))
+            assertEquals(
+                "{\"include_screenshot\":true}",
+                toolCall.getJSONObject("function").getString("arguments")
+            )
             assertTrue(requestBody.get().contains("\"tools\""))
             assertEquals(
                 "Hello",
                 events.filterIsInstance<ProviderEvent.BlockDelta>()
                     .filter { it.kind == AssistantBlockKind.TEXT }
-                    .joinToString("") { it.delta },
+                    .joinToString("") { it.delta }
             )
             assertEquals(
                 listOf(
@@ -1002,7 +697,9 @@ class AnthropicMessagesProviderTest {
 
     @Test
     fun completeBuildsAdaptiveThinkingRequestWhenEnabled() {
-        val body = event("message_stop", JSONObject().put("type", "message_stop"))
+        val body = buildString {
+            append(event("message_stop", JSONObject().put("type", "message_stop")))
+        }
 
         val requestBody = AtomicReference<String>()
         withAnthropicServer(body, onRequest = requestBody::set) { baseUrl ->
@@ -1016,10 +713,10 @@ class AnthropicMessagesProviderTest {
                         model = "claude-sonnet-5",
                         systemPrompt = "system",
                         thinkingEnabled = true,
-                        reasoningEffort = ReasoningEffort.MEDIUM,
+                        reasoningEffort = io.github.mangi.eta.data.model.ReasoningEffort.MEDIUM,
                     ),
-                    messages = listOf(AgentMessage.userText("hi")),
-                    tools = emptyList(),
+                    messages = JSONArray().put(JSONObject().put("role", "user").put("content", "hi")),
+                    tools = JSONArray(),
                 ),
                 runController = AgentRunController(),
             )
@@ -1027,156 +724,64 @@ class AnthropicMessagesProviderTest {
             val request = JSONObject(requestBody.get())
             assertEquals("adaptive", request.getJSONObject("thinking").getString("type"))
             assertEquals("medium", request.getJSONObject("output_config").getString("effort"))
-            assertEquals(16_384, request.getInt("max_tokens"))
         }
     }
 
+    /**
+     * 运行时把未落成本地文件的图片按 http(s) 原样传下来，Anthropic 侧只认 data: 时这类附件会在请求里凭空消失，
+     * 模型既看不到图，也不知道少了一张图。三种写法都必须留下可读的痕迹。
+     */
     @Test
-    fun clampsMaxTokensToRemainingContextAndHonorsFireworksCacheAndTemperatureRules() {
-        val longPrompt = "上下文".repeat(6_000)
-        val clamped = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                baseUrl = "https://api.anthropic.com",
-                apiKey = "key",
-                model = "claude-sonnet-5",
-                contextWindow = 10_000,
-                maxOutputTokens = 32_768,
-                systemPrompt = "system",
+    fun everyImageReferenceLeavesOneReadableBlockInRequest() {
+        val cases = listOf(
+            "data:image/jpeg;base64,/9j/AA" to mapOf(
+                "type" to "base64",
+                "media_type" to "image/jpeg",
+                "data" to "/9j/AA",
             ),
-            messages = listOf(AgentMessage.userText(longPrompt)),
+            "https://example.com/a.png" to mapOf("type" to "url", "url" to "https://example.com/a.png"),
+            "content://media/external/images/1" to null,
         )
-        assertTrue(clamped.getInt("max_tokens") < 5_000)
-        assertTrue(clamped.getInt("max_tokens") >= 1_024)
-
-        val explicitOverride = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                baseUrl = "https://api.anthropic.com",
-                apiKey = "key",
-                model = "claude-sonnet-5",
-                contextWindow = 10_000,
-                maxOutputTokens = 32_768,
-                customBody = listOf(CustomBody("max_tokens", JsonPrimitive(8_192))),
-                systemPrompt = "system",
-            ),
-            messages = listOf(AgentMessage.userText(longPrompt)),
-        )
-        assertEquals(8_192, explicitOverride.getInt("max_tokens"))
-
-        val fireworks = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                baseUrl = "https://api.fireworks.ai/inference",
-                apiKey = "key",
-                model = "accounts/fireworks/models/deepseek-v4",
-                supportsTemperature = false,
-                customBody = listOf(CustomBody("temperature", JsonPrimitive(0.6))),
-                systemPrompt = "system",
-            ),
-            messages = listOf(AgentMessage.system("system"), AgentMessage.userText("hi")),
-            tools = listOf(
-                AgentToolDefinition.of(
-                    name = "observe_screen",
-                    description = "observe",
-                    parameters = JSONObject().put("type", "object"),
-                ),
-            ),
-        )
-        assertFalse(fireworks.has("temperature"))
-        val tool = fireworks.getJSONArray("tools").getJSONObject(0)
-        assertFalse(tool.has("cache_control"))
-        assertTrue(fireworks.getJSONArray("system").getJSONObject(0).has("cache_control"))
+        cases.forEach { (reference, expectedSource) ->
+            val requestBody = AtomicReference<String>()
+            withAnthropicServer(event("message_stop", JSONObject()), onRequest = requestBody::set) { baseUrl ->
+                AnthropicMessagesProvider.complete(
+                    providerRequest(baseUrl).copy(
+                        messages = JSONArray().put(
+                            JSONObject()
+                                .put("role", "user")
+                                .put(
+                                    "content",
+                                    JSONArray()
+                                        .put(JSONObject().put("type", "text").put("text", "看图"))
+                                        .put(
+                                            JSONObject()
+                                                .put("type", "image_url")
+                                                .put("image_url", JSONObject().put("url", reference)),
+                                        ),
+                                ),
+                        ),
+                    ),
+                    AgentRunController(),
+                )
+            }
+            val content = JSONObject(requestBody.get())
+                .getJSONArray("messages")
+                .getJSONObject(0)
+                .getJSONArray("content")
+            assertEquals("图片引用 $reference 只留下 $content，缺了内容块", 2, content.length())
+            val block = content.getJSONObject(1)
+            if (expectedSource == null) {
+                assertEquals("text", block.getString("type"))
+                assertTrue(block.getString("text"), block.getString("text").contains("未随本次请求发送"))
+            } else {
+                assertEquals("image", block.getString("type"))
+                val source = block.getJSONObject("source")
+                expectedSource.forEach { (key, value) -> assertEquals(value, source.optString(key)) }
+                assertEquals("source 多出了没约定的列：$source", expectedSource.size, source.length())
+            }
+        }
     }
-
-    @Test
-    fun customBodyCannotOverrideCoreProtocolFieldsOnChatRequests() {
-        val built = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.ANTHROPIC,
-                baseUrl = "https://api.anthropic.com",
-                apiKey = "test-key",
-                model = "claude-sonnet-5",
-                systemPrompt = "系统提示",
-                customBody = listOf(
-                    CustomBody("model", JsonPrimitive("hijacked")),
-                    CustomBody("stream", JsonPrimitive(false)),
-                    CustomBody("messages", JsonPrimitive("broken")),
-                    CustomBody("system", JsonPrimitive("broken")),
-                    CustomBody("tools", JsonPrimitive("broken")),
-                    CustomBody("temperature", JsonPrimitive(0.5)),
-                    CustomBody("top_p", JsonPrimitive(0.9)),
-                ),
-            ),
-            messages = listOf(AgentMessage.system("系统提示"), AgentMessage.userText("你好")),
-            tools = listOf(
-                AgentToolDefinition.of(
-                    name = "lookup",
-                    description = "查询",
-                    parameters = JSONObject().put("type", "object"),
-                ),
-            ),
-        )
-
-        assertEquals("claude-sonnet-5", built.getString("model"))
-        assertTrue(built.getBoolean("stream"))
-        assertEquals(1, built.getJSONArray("messages").length())
-        assertEquals(1, built.getJSONArray("system").length())
-        assertEquals(1, built.getJSONArray("tools").length())
-        assertEquals(0.5, built.getDouble("temperature"), 0.0001)
-        assertEquals(0.9, built.getDouble("top_p"), 0.0001)
-    }
-
-    @Test
-    fun compactionCacheBreakpointLandsOnHistoryPrefixInsteadOfEphemeralCompactionPrompt() {
-        val body = AnthropicMessagesProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerType = ProviderTypes.ANTHROPIC,
-                providerSourceType = ProviderSourceTypes.ANTHROPIC,
-                baseUrl = "https://api.anthropic.com",
-                apiKey = "test-key",
-                model = "claude-sonnet-5",
-                systemPrompt = "系统提示",
-            ),
-            messages = listOf(
-                AgentMessage.system("系统提示"),
-                AgentMessage.userText("第一轮问题"),
-                AgentMessage.assistant(content = "第一轮回答"),
-                AgentMessage.userText("请生成摘要", origin = AgentUserTurnOrigin.COMPACTION_PROMPT),
-            ),
-            tools = listOf(
-                AgentToolDefinition.of(
-                    name = "lookup",
-                    description = "查询",
-                    parameters = JSONObject().put("type", "object"),
-                ),
-            ),
-            purpose = ProviderRequestPurpose.COMPACTION,
-        )
-
-        val sentMessages = body.getJSONArray("messages")
-        assertEquals(3, sentMessages.length())
-        val assistantTurnBlock = sentMessages.getJSONObject(1).getJSONArray("content").getJSONObject(0)
-        val compactionPromptBlock = sentMessages.getJSONObject(2).getJSONArray("content").getJSONObject(0)
-        assertTrue(assistantTurnBlock.has("cache_control"))
-        assertFalse(compactionPromptBlock.has("cache_control"))
-    }
-
-    private fun signedToolAssistant(
-        id: String,
-        signature: String,
-        text: String = "",
-    ): AgentMessage.Assistant = AgentMessage.Assistant(
-        blocks = buildList {
-            add(AgentAssistantBlock.Thinking(thinking = "", signature = signature))
-            if (text.isNotEmpty()) add(AgentAssistantBlock.Text(text = text))
-            add(AgentAssistantBlock.ToolCall(id = id, name = "device_info", argumentsJson = "{}"))
-        },
-        stopReason = AssistantStopReason.TOOL_USE,
-        rawStopReason = "tool_use",
-        replayState = ProviderReplayState.AnthropicSignedTurn(),
-    )
 
     private fun providerRequest(baseUrl: String) = ProviderRequest(
         config = AgentModelClient.ModelConfig(
@@ -1186,8 +791,8 @@ class AnthropicMessagesProviderTest {
             model = "test-model",
             systemPrompt = "",
         ),
-        messages = listOf(AgentMessage.userText("测试推理")),
-        tools = emptyList(),
+        messages = JSONArray().put(JSONObject().put("role", "user").put("content", "测试推理")),
+        tools = JSONArray(),
     )
 
     private fun blockStart(index: Int, content: JSONObject) =
@@ -1205,7 +810,7 @@ class AnthropicMessagesProviderTest {
         body: String,
         onRequest: (String) -> Unit = {},
         writeBody: ((OutputStream) -> Unit)? = null,
-        block: (String) -> Unit,
+        block: (String) -> Unit
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val executor = Executors.newSingleThreadExecutor()

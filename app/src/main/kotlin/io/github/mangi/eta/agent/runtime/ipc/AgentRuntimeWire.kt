@@ -1,21 +1,17 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
 import io.github.mangi.eta.BuildConfig
-import io.github.mangi.eta.agent.model.AgentComposerDirectivesCodec
 import io.github.mangi.eta.agent.model.AgentContextReference
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 import io.github.mangi.eta.agent.model.AssistantScreenContextProjection
 
 import android.content.ComponentName
 import android.content.Intent
-import android.os.Binder
 import android.os.Bundle
-import android.os.Message
-import android.os.Messenger
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
-import io.github.mangi.eta.agent.media.ToolImageActivityPayload
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
@@ -31,11 +27,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.Serializable
 import java.io.File
 import kotlinx.serialization.json.Json
-import io.github.mangi.eta.agent.model.format.CitationFormatter
-import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentRuntimeService
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
+import io.github.mangi.eta.agent.runtime.SearchSuggestionsPayload
 import io.github.mangi.eta.agent.runtime.archive.AgentLegacyConversationProjection
 
 /**
@@ -55,7 +50,6 @@ internal object AgentRuntimeWire {
     const val AGENT_UI_HANDOFF_SOURCE = "agent_ui"
     const val ETA_VOICE_HANDOFF_SOURCE = "eta_voice"
     const val SCHEDULED_TASK_HANDOFF_SOURCE = "scheduled_task"
-    const val ETA_MIND_PULSE_HANDOFF_SOURCE = "eta_mind_pulse"
 
     internal class PayloadTooLargeException(sizeBytes: Int) : IllegalArgumentException(
         "Agent Runtime 请求元数据过大（$sizeBytes bytes）；请缩短输入或会话历史后重试"
@@ -107,6 +101,12 @@ internal object AgentRuntimeWire {
     /** service -> client：返回各运行的会话归属与当前阶段。 */
     const val MSG_QUERY_ACTIVE_RUNS_RESPONSE = 17
 
+    /** client -> service：把用户输入作为补充交给正在运行的一轮，不打断它。 */
+    const val MSG_SUPPLEMENT_RUN = 20
+
+    /** service -> client：返回补充指令是否被该运行接纳。 */
+    const val MSG_SUPPLEMENT_RUN_RESPONSE = 21
+
     /** client -> service：向运行中的 run 追加下一回合 steering 补充指令，不取消当前请求或工具。 */
     const val MSG_STEER = 18
 
@@ -114,21 +114,20 @@ internal object AgentRuntimeWire {
     const val MSG_STEER_RESPONSE = 19
 
     /** client -> service：单独取消当前活跃 run 中的某一个子智能体实例，不中断父运行或兄弟实例。 */
-    const val MSG_CANCEL_SUBAGENT = 20
+    const val MSG_CANCEL_SUBAGENT = 22
 
-    private const val MODULE_PACKAGE = BuildConfig.APPLICATION_ID
+    // 包名取安装身份（debug 变体带 .dev），类名取 namespace，两者在后缀变体下不同。
+    private val MODULE_PACKAGE = BuildConfig.APPLICATION_ID
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
 
     private const val KEY_TYPE = "type"
     private const val KEY_RUN_ID = "run_id"
     private const val KEY_PROMPT = "prompt"
     private const val KEY_ASSISTANT_SCREEN_CONTEXT = "assistant_screen_context"
-    private const val KEY_EXPLICIT_SKILL_IDS_JSON = "explicit_skill_ids_json"
-    private const val KEY_CONTEXT_REFERENCES_JSON = "context_references_json"
     private const val KEY_CONTEXT_OWNER_ID = "context_owner_id"
     private const val KEY_CONTEXT_SOURCE_ID = "context_source_id"
-    private const val KEY_WORKFLOW_ID = "workflow_id"
     private const val KEY_MODEL_SESSION_ID = "model_session_id"
+    private const val KEY_WORKFLOW_ID = "workflow_id"
     private const val KEY_PROVIDER_ID = "provider_id"
     private const val KEY_PROVIDER_NAME = "provider_name"
     private const val KEY_PROVIDER_TYPE = "provider_type"
@@ -145,13 +144,18 @@ internal object AgentRuntimeWire {
     private const val KEY_REASONING_REPLAY_FIELD = "reasoning_replay_field"
     private const val KEY_AUTO_COMPACTION_ENABLED = "auto_compaction_enabled"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
+    private const val KEY_ASSISTANT_NAME = "assistant_name"
+    private const val KEY_USER_APPELLATION = "user_appellation"
+    private const val KEY_USER_INSTRUCTIONS = "user_instructions"
     private const val KEY_AGENT_PRESET_ID = "agent_preset_id"
-    private const val KEY_ROLE_ID = "role_id"
+    private const val KEY_COMPACT_INSTRUCTIONS = "compact_instructions"
+    private const val KEY_SUPPLEMENT_TEXT = "supplement_text"
     private const val KEY_ANTHROPIC_VERSION = "anthropic_version"
     private const val KEY_OPENAI_ENDPOINT_MODE = "openai_endpoint_mode"
     private const val KEY_GEMINI_ENDPOINT_MODE = "gemini_endpoint_mode"
     private const val KEY_VERTEX_PROJECT = "vertex_project"
     private const val KEY_VERTEX_LOCATION = "vertex_location"
+    private const val KEY_SUPPORTS_SEARCH_SUGGESTIONS = "supports_search_suggestions"
     private const val KEY_HOSTED_WEB_SEARCH_ENABLED = "hosted_web_search_enabled"
     private const val KEY_TERMINAL_TOOLS = "terminal_tools"
     private const val KEY_BROWSER_TOOLS = "browser_tools"
@@ -159,6 +163,8 @@ internal object AgentRuntimeWire {
     private const val KEY_DEVICE_SENSITIVE_READ_TOOLS = "device_sensitive_read_tools"
     private const val KEY_DEVICE_SENSITIVE_ACTION_TOOLS = "device_sensitive_action_tools"
     private const val KEY_SUBAGENT_TOOLS = "subagent_tools"
+    private const val KEY_TEAM_TOOLS = "team_tools"
+    private const val KEY_SUPER_AGENT_MODE = "super_agent_mode"
     private const val KEY_THINKING_ENABLED = "thinking_enabled"
     private const val KEY_REASONING_EFFORT = "reasoning_effort"
     private const val KEY_REASONING_CAPABILITIES_JSON = "reasoning_capabilities_json"
@@ -169,6 +175,7 @@ internal object AgentRuntimeWire {
     private const val KEY_HISTORY = "history"
     private const val KEY_CONTENT_JSON = "content_json"
     private const val KEY_TOOL_CALL_ID = "tool_call_id"
+    private const val KEY_SUBAGENT_ID = "subagent_id"
     private const val KEY_TOOL_CALLS_JSON = "tool_calls_json"
     private const val KEY_ROLE = "role"
     private const val KEY_DATA_URL = "data_url"
@@ -196,13 +203,10 @@ internal object AgentRuntimeWire {
     private const val KEY_RESULTS = "results"
     private const val KEY_STEER_TEXT = "steer_text"
     private const val KEY_SUPPLEMENT_INDEX = "supplement_index"
-    private const val KEY_SUBAGENT_ID = "subagent_id"
     private const val MAX_RESULT_CONTENT_CHARS = 64_000
     private const val MAX_RESULT_REASONING_CHARS = 32_000
     private const val MAX_DRAIN_CONTENT_CHARS = 16_000
     private const val MAX_DRAIN_REASONING_CHARS = 4_000
-    private const val MAX_COMPACTION_SUMMARY_WIRE_CHARS = 32_000
-    private const val MAX_COMPACTION_ERROR_WIRE_CHARS = 512
     private const val TRUNCATED_SUFFIX = "\n\n[跨进程结果过长，已截断]"
     private const val MAX_START_REQUEST_PARCEL_BYTES = 768 * 1024
 
@@ -217,8 +221,6 @@ internal object AgentRuntimeWire {
         val operation: String = OP_CHAT,
         val rewriteTargetMessageId: String? = null,
         val assistantScreenContext: String = "",
-        val explicitSkillIds: List<String> = emptyList(),
-        val contextReferences: List<AgentContextReference> = emptyList(),
         val explicitContextReference: Pair<String, String>? = null,
         val workflowId: String? = null,
     ) {
@@ -362,38 +364,26 @@ internal object AgentRuntimeWire {
         require(request.assistantScreenContext.length <= AssistantScreenContextProjection.MAX_CHARS) {
             "助理屏幕上下文超过容量预算"
         }
+        request.explicitContextReference?.let { (ownerId, sourceId) ->
+            require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(sourceId)) {
+                "Invalid explicit context reference"
+            }
+        }
         AgentWireText.put(this, "history_json", AgentConversationCodec.encodeTranscriptForStorage(request.history), payloadDirectory)
         putString(KEY_RUN_ID, request.runId)
         AgentWireText.put(this, KEY_PROMPT, request.prompt, payloadDirectory)
         putString(KEY_ASSISTANT_SCREEN_CONTEXT, request.assistantScreenContext)
-        if (request.explicitSkillIds.isNotEmpty()) {
-            val encodedSkills = AgentComposerDirectivesCodec.encodeSkillIdsJson(request.explicitSkillIds)
-            require(encodedSkills.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) {
-                "显式 Skill 指令列表超过容量预算"
-            }
-            putString(KEY_EXPLICIT_SKILL_IDS_JSON, encodedSkills)
-        }
-        if (request.contextReferences.isNotEmpty()) {
-            val encodedReferences = AgentComposerDirectivesCodec.encodeContextReferencesJson(request.contextReferences)
-            require(encodedReferences.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) {
-                "显式上下文引用超过容量预算"
-            }
-            putString(KEY_CONTEXT_REFERENCES_JSON, encodedReferences)
-        }
         request.explicitContextReference?.let { (ownerId, sourceId) ->
-            require(io.github.mangi.eta.agent.model.AgentPluginContextReference.acceptsId(ownerId) && io.github.mangi.eta.agent.model.AgentPluginContextReference.acceptsId(sourceId)) {
-                "Invalid explicit context reference"
-            }
             putString(KEY_CONTEXT_OWNER_ID, ownerId)
             putString(KEY_CONTEXT_SOURCE_ID, sourceId)
         }
+        putString(KEY_MODEL_SESSION_ID, request.modelSessionId)
         request.workflowId?.let {
             require(io.github.mangi.eta.agent.model.AgentWorkflowBinding.acceptsWireSelection(it)) {
                 "Invalid workflow id"
             }
             putString(KEY_WORKFLOW_ID, it)
         }
-        putString(KEY_MODEL_SESSION_ID, request.modelSessionId)
         putString(KEY_PROVIDER_ID, request.config.providerId)
         putString(KEY_PROVIDER_NAME, request.config.providerName)
         putString(KEY_PROVIDER_TYPE, request.config.providerType)
@@ -412,20 +402,26 @@ internal object AgentRuntimeWire {
         request.config.reasoningReplayField?.let { putString(KEY_REASONING_REPLAY_FIELD, it) }
         putBoolean(KEY_AUTO_COMPACTION_ENABLED, request.config.autoCompactionEnabled)
         AgentWireText.put(this, KEY_SYSTEM_PROMPT, request.config.systemPrompt, payloadDirectory)
+        AgentWireText.put(this, KEY_ASSISTANT_NAME, request.config.assistantName, payloadDirectory)
+        AgentWireText.put(this, KEY_USER_APPELLATION, request.config.userAppellation, payloadDirectory)
+        AgentWireText.put(this, KEY_USER_INSTRUCTIONS, request.config.userInstructions, payloadDirectory)
         putString(KEY_AGENT_PRESET_ID, request.config.agentPresetId)
-        putString(KEY_ROLE_ID, request.config.roleId)
+        putBoolean(KEY_COMPACT_INSTRUCTIONS, request.config.compactInstructions)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
         putString(KEY_OPENAI_ENDPOINT_MODE, request.config.openAiEndpointMode)
         putString(KEY_GEMINI_ENDPOINT_MODE, request.config.geminiEndpointMode)
         putString(KEY_VERTEX_PROJECT, request.config.vertexProject)
         putString(KEY_VERTEX_LOCATION, request.config.vertexLocation)
         putBoolean(KEY_HOSTED_WEB_SEARCH_ENABLED, request.config.hostedWebSearchEnabled)
+        putBoolean(KEY_SUPPORTS_SEARCH_SUGGESTIONS, request.config.supportsSearchSuggestions)
         putBoolean(KEY_TERMINAL_TOOLS, request.config.terminalTools)
         putBoolean(KEY_BROWSER_TOOLS, request.config.browserTools)
         putBoolean(KEY_DEVICE_DIRECT_TOOLS, request.config.deviceDirectTools)
         putBoolean(KEY_DEVICE_SENSITIVE_READ_TOOLS, request.config.deviceSensitiveReadTools)
         putBoolean(KEY_DEVICE_SENSITIVE_ACTION_TOOLS, request.config.deviceSensitiveActionTools)
         putBoolean(KEY_SUBAGENT_TOOLS, request.config.subagentTools)
+        putBoolean(KEY_TEAM_TOOLS, request.config.teamTools)
+        putBoolean(KEY_SUPER_AGENT_MODE, request.config.superAgentMode)
         putBoolean(KEY_THINKING_ENABLED, request.config.effectiveReasoningEffort.enablesReasoning)
         putString(KEY_REASONING_EFFORT, request.config.effectiveReasoningEffort.wireValue)
         request.config.reasoningCapabilities?.let {
@@ -491,53 +487,6 @@ internal object AgentRuntimeWire {
         }
     }
 
-    /**
-     * 发送 `MSG_START_RUN`。
-     *
-     * 同进程 [Messenger] 不经过 Binder Parcel 序列化，必须像 [AgentWireText] 一样显式复制图片描述符所有权，
-     * 使调用方在发送返回后即可立即关闭自身的传输资源，无需与 Runtime 后台物化竞态。
-     */
-    fun sendStartRequest(target: Messenger, message: Message) {
-        val original = message.data
-        var localCopy: Bundle? = null
-        var sentThroughWireText = false
-        try {
-            if (target.binder is Binder) {
-                val copy = duplicateImageDescriptorsForLocalSend(original)
-                localCopy = copy
-                message.data = copy
-            }
-            sentThroughWireText = true
-            AgentWireText.send(target, message)
-            localCopy = null
-        } finally {
-            localCopy?.let(::closeImageDescriptors)
-            if (!sentThroughWireText) AgentWireText.close(original)
-        }
-    }
-
-    private fun duplicateImageDescriptorsForLocalSend(bundle: Bundle): Bundle {
-        val copy = Bundle(bundle)
-        val images = bundle.getParcelableArrayList(KEY_IMAGES, Bundle::class.java) ?: return copy
-        val copiedImages = ArrayList<Bundle>(images.size)
-        try {
-            images.forEach { image ->
-                val imageCopy = Bundle(image)
-                image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.let { fd ->
-                    imageCopy.putParcelable(KEY_IMAGE_FD, fd.dup())
-                }
-                copiedImages += imageCopy
-            }
-            copy.putParcelableArrayList(KEY_IMAGES, copiedImages)
-            return copy
-        } catch (throwable: Throwable) {
-            copiedImages.forEach { image ->
-                runCatching { image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)?.close() }
-            }
-            throw throwable
-        }
-    }
-
     /** 拒绝或解析失败的请求不会进入 [IncomingRunRequest]，需显式释放其中的描述符。 */
     fun closeImageDescriptors(bundle: Bundle?) {
         bundle?.let(AgentWireText::close)
@@ -576,7 +525,7 @@ internal object AgentRuntimeWire {
         if (!hasOwner) return null
         val ownerId = requireNotNull(bundle.getString(KEY_CONTEXT_OWNER_ID)) { "Invalid context owner id" }
         val sourceId = requireNotNull(bundle.getString(KEY_CONTEXT_SOURCE_ID)) { "Invalid context source id" }
-        require(io.github.mangi.eta.agent.model.AgentPluginContextReference.acceptsId(ownerId) && io.github.mangi.eta.agent.model.AgentPluginContextReference.acceptsId(sourceId)) {
+        require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(sourceId)) {
             "Invalid explicit context reference"
         }
         return ownerId to sourceId
@@ -592,19 +541,11 @@ internal object AgentRuntimeWire {
             assistantScreenContext = bundle.getString(KEY_ASSISTANT_SCREEN_CONTEXT).orEmpty().also {
                 require(it.length <= AssistantScreenContextProjection.MAX_CHARS) { "助理屏幕上下文超过容量预算" }
             },
-            explicitSkillIds = bundle.getString(KEY_EXPLICIT_SKILL_IDS_JSON)?.let { raw ->
-                require(raw.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) { "显式 Skill 指令列表超过容量预算" }
-                AgentComposerDirectivesCodec.decodeSkillIdsJson(raw)
-            }.orEmpty(),
-            contextReferences = bundle.getString(KEY_CONTEXT_REFERENCES_JSON)?.let { raw ->
-                require(raw.length <= AgentComposerDirectivesCodec.MAX_WIRE_JSON_CHARS) { "显式上下文引用超过容量预算" }
-                AgentComposerDirectivesCodec.decodeContextReferencesJson(raw)
-            }.orEmpty(),
+            explicitContextReference = explicitContextReferenceFromBundle(bundle),
             operation = bundle.getString("operation")?.also { require(it in setOf(OP_CHAT, OP_COMPACT, OP_REWRITE_REPLY)) } ?: OP_CHAT,
             rewriteTargetMessageId = bundle.getString("rewrite_target_message_id")?.also {
                 require(it.isNotBlank() && it.length <= 256) { "Invalid rewrite target" }
             },
-            explicitContextReference = explicitContextReferenceFromBundle(bundle),
             modelSessionId = bundle.getString(KEY_MODEL_SESSION_ID).orEmpty(),
             workflowId = bundle.getString(KEY_WORKFLOW_ID)?.also {
                 require(io.github.mangi.eta.agent.model.AgentWorkflowBinding.acceptsWireSelection(it)) {
@@ -632,15 +573,20 @@ internal object AgentRuntimeWire {
                 } else {
                     null
                 },
-                reasoningReplayField = bundle.getString(KEY_REASONING_REPLAY_FIELD)?.trim()?.takeIf(String::isNotEmpty),
+                reasoningReplayField = bundle.getString(KEY_REASONING_REPLAY_FIELD)
+                    ?.trim()
+                    ?.takeIf(String::isNotEmpty),
                 autoCompactionEnabled = bundle.getBoolean(
                     KEY_AUTO_COMPACTION_ENABLED,
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
                 ),
                 systemPrompt = if (readText) AgentWireText.read(bundle, KEY_SYSTEM_PROMPT).orEmpty() else "",
+                assistantName = if (readText) AgentWireText.read(bundle, KEY_ASSISTANT_NAME).orEmpty() else "",
+                userAppellation = if (readText) AgentWireText.read(bundle, KEY_USER_APPELLATION).orEmpty() else "",
+                userInstructions = if (readText) AgentWireText.read(bundle, KEY_USER_INSTRUCTIONS).orEmpty() else "",
                 agentPresetId = bundle.getString(KEY_AGENT_PRESET_ID).orEmpty()
-                    .ifBlank { io.github.mangi.eta.agent.model.AgentPresetCatalog.DEFAULT_ID },
-                roleId = bundle.getString(KEY_ROLE_ID).orEmpty(),
+                    .ifBlank { AgentPresetCatalog.DEFAULT_ID },
+                compactInstructions = bundle.getBoolean(KEY_COMPACT_INSTRUCTIONS, false),
                 anthropicVersion = bundle.getString(KEY_ANTHROPIC_VERSION).orEmpty()
                     .ifBlank { io.github.mangi.eta.data.model.AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
                 openAiEndpointMode = bundle.getString(KEY_OPENAI_ENDPOINT_MODE).orEmpty()
@@ -652,6 +598,7 @@ internal object AgentRuntimeWire {
                 vertexLocation = bundle.getString(KEY_VERTEX_LOCATION).orEmpty().trim()
                     .ifBlank { io.github.mangi.eta.data.model.GeminiProviderSetting.DEFAULT_VERTEX_LOCATION },
                 hostedWebSearchEnabled = bundle.getBoolean(KEY_HOSTED_WEB_SEARCH_ENABLED, false),
+                supportsSearchSuggestions = bundle.getBoolean(KEY_SUPPORTS_SEARCH_SUGGESTIONS, false),
                 terminalTools = bundle.getBoolean(KEY_TERMINAL_TOOLS),
                 browserTools = if (bundle.containsKey(KEY_BROWSER_TOOLS)) {
                     bundle.getBoolean(KEY_BROWSER_TOOLS)
@@ -671,6 +618,8 @@ internal object AgentRuntimeWire {
                     KEY_SUBAGENT_TOOLS,
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
                 ),
+                teamTools = bundle.getBoolean(KEY_TEAM_TOOLS, false),
+                superAgentMode = bundle.getBoolean(KEY_SUPER_AGENT_MODE, false),
                 thinkingEnabled = bundle.getBoolean(KEY_THINKING_ENABLED),
                 reasoningEffort = if (bundle.containsKey(KEY_REASONING_EFFORT)) {
                     ReasoningEffort.fromWireValue(bundle.getString(KEY_REASONING_EFFORT))
@@ -805,6 +754,22 @@ internal object AgentRuntimeWire {
         putString(KEY_RUN_ID, runId)
     }
 
+    fun cancelSubagentBundle(
+        runId: String,
+        toolCallId: String,
+        subagentId: String,
+    ): Bundle = Bundle().apply {
+        putString(KEY_RUN_ID, runId.take(128))
+        putString(KEY_TOOL_CALL_ID, toolCallId.take(128))
+        putString(KEY_SUBAGENT_ID, subagentId.take(128))
+    }
+
+    fun cancelSubagentTargetFromBundle(bundle: Bundle): Triple<String, String, String> = Triple(
+        bundle.getString(KEY_RUN_ID).orEmpty().take(128),
+        bundle.getString(KEY_TOOL_CALL_ID).orEmpty().take(128),
+        bundle.getString(KEY_SUBAGENT_ID).orEmpty().take(128),
+    )
+
     fun activeRunsToBundle(runs: List<ActiveRunSnapshot>): Bundle = Bundle().apply {
         putParcelableArrayList("active_runs", ArrayList(runs.map { run ->
             Bundle().apply {
@@ -858,22 +823,6 @@ internal object AgentRuntimeWire {
 
     fun steerSupplementIndexFromBundle(bundle: Bundle): Int = bundle.getInt(KEY_SUPPLEMENT_INDEX)
 
-    fun cancelSubagentBundle(
-        runId: String,
-        toolCallId: String,
-        subagentId: String,
-    ): Bundle = Bundle().apply {
-        putString(KEY_RUN_ID, runId.take(128))
-        putString(KEY_TOOL_CALL_ID, toolCallId.take(128))
-        putString(KEY_SUBAGENT_ID, subagentId.take(128))
-    }
-
-    fun cancelSubagentTargetFromBundle(bundle: Bundle): Triple<String, String, String> = Triple(
-        bundle.getString(KEY_RUN_ID).orEmpty().take(128),
-        bundle.getString(KEY_TOOL_CALL_ID).orEmpty().take(128),
-        bundle.getString(KEY_SUBAGENT_ID).orEmpty().take(128),
-    )
-
     fun runIdFromBundle(bundle: Bundle): String =
         bundle.getString(KEY_RUN_ID).orEmpty()
 
@@ -922,15 +871,6 @@ internal object AgentRuntimeWire {
                 event.tokensAfter?.let { putInt("tokens_after", it) }
                 putString("reason_code", event.reasonCode)
                 if (event.archiveId.isNotBlank()) putString("compaction_archive_id", event.archiveId)
-                if (event.summaryText.isNotBlank()) {
-                    putString("compaction_summary", event.summaryText.take(MAX_COMPACTION_SUMMARY_WIRE_CHARS))
-                }
-                if (event.coveredUserTurns > 0) {
-                    putInt("compaction_covered_turns", event.coveredUserTurns)
-                }
-                if (event.errorDetail.isNotBlank()) {
-                    putString("compaction_error_detail", event.errorDetail.take(MAX_COMPACTION_ERROR_WIRE_CHARS))
-                }
                 event.usage?.takeUnless { it.isEmpty }?.let { putTokenUsage(it, prefix = "compaction_usage_") }
             }
 
@@ -983,9 +923,14 @@ internal object AgentRuntimeWire {
                 putInt("content_chars", event.contentChars)
                 putString("replacement_content", event.replacementContent)
                 event.elapsedMs?.let { putLong("elapsed_ms", it) }
-                if (event.sources.isNotEmpty()) {
-                    putString("sources_json", json.encodeToString(event.sources))
-                }
+            }
+
+            is AgentEvent.SearchSuggestions -> {
+                require(SearchSuggestionsPayload.isValidHtml(event.html)) { "SEARCH_SUGGESTIONS_INVALID_PAYLOAD" }
+                putString(KEY_TYPE, "search_suggestions")
+                putInt("round", event.round)
+                putInt("index", event.index)
+                putString("html", event.html)
             }
 
             is AgentEvent.AssistantReceived -> {
@@ -1006,7 +951,6 @@ internal object AgentRuntimeWire {
                 putString(KEY_TYPE, "user_supplement_received")
                 putInt("index", event.index)
                 putString("text", event.text)
-                putBoolean("display_in_ui", event.displayInUi)
             }
 
             is AgentEvent.ToolStarted -> {
@@ -1036,6 +980,7 @@ internal object AgentRuntimeWire {
                 putString("result_summary", event.resultSummary)
                 putInt("image_count", event.imageCount)
                 putInt("image_bytes", event.imageBytes)
+                event.resultChars?.let { putInt("payload_chars", it) }
                 event.success?.let { putBoolean("success", it) }
                 event.command?.let { raw ->
                     val safeCommand = when {
@@ -1045,11 +990,9 @@ internal object AgentRuntimeWire {
                         event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
                             io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                                 ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
-                        ToolImageActivityPayload.isEncoded(raw) ->
-                            ToolImageActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                         else -> raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                     }
-                    if (safeCommand != null) putString("command", safeCommand)
+                    putString("command", safeCommand)
                 }
             }
 
@@ -1126,14 +1069,11 @@ internal object AgentRuntimeWire {
             reasonCode = bundle.getString("reason_code").orEmpty(),
             usage = bundle.getTokenUsage(prefix = "compaction_usage_").takeUnless { it.isEmpty },
             archiveId = bundle.getString("compaction_archive_id").orEmpty(),
-            summaryText = bundle.getString("compaction_summary").orEmpty(),
-            coveredUserTurns = bundle.getInt("compaction_covered_turns", 0),
-            errorDetail = bundle.getString("compaction_error_detail").orEmpty(),
         )
         "model_retry_scheduled" -> AgentEvent.ModelRetryScheduled(
             round = bundle.getInt("round"),
             attempt = bundle.getInt("attempt", 1),
-            maxAttempts = bundle.getInt("max_attempts", 8),
+            maxAttempts = bundle.getInt("max_attempts", 3),
             delayMs = bundle.getInt("delay_ms", 2_000),
             reasonCode = bundle.getString("reason_code").orEmpty(),
         )
@@ -1179,8 +1119,14 @@ internal object AgentRuntimeWire {
             contentChars = bundle.getInt("content_chars"),
             replacementContent = bundle.getString("replacement_content"),
             elapsedMs = bundle.optionalLong("elapsed_ms"),
-            sources = bundle.getString("sources_json")?.let(::decodeCitationSources).orEmpty(),
         )
+
+        "search_suggestions" -> bundle.getString("html")
+            ?.takeIf(SearchSuggestionsPayload::isValidHtml)
+            ?.let { html ->
+                AgentEvent.SearchSuggestions(bundle.getInt("round"), bundle.getInt("index"), html)
+                    .takeIf { it.round >= 0 && it.index >= 0 }
+            }
 
         "assistant_received" -> AgentEvent.AssistantReceived(
             round = bundle.getInt("round"),
@@ -1197,7 +1143,6 @@ internal object AgentRuntimeWire {
         "user_supplement_received" -> AgentEvent.UserSupplementReceived(
             index = bundle.getInt("index"),
             text = bundle.getString("text").orEmpty(),
-            displayInUi = bundle.getBoolean("display_in_ui", true),
         )
 
         "tool_started" -> AgentEvent.ToolStarted(
@@ -1215,6 +1160,8 @@ internal object AgentRuntimeWire {
             resultSummary = bundle.getString("result_summary").orEmpty(),
             imageCount = bundle.getInt("image_count"),
             imageBytes = bundle.getInt("image_bytes"),
+            // 旧版本 Runtime 不发送 payload_chars，缺省为 null 表示这条通道不知道模型实际读到多少
+            resultChars = if (bundle.containsKey("payload_chars")) bundle.getInt("payload_chars") else null,
             // 旧版本 Runtime 不发送 success，缺省为 null 由消费端回退判断
             success = if (bundle.containsKey("success")) bundle.getBoolean("success") else null,
             command = bundle.getString("command"),
@@ -1322,11 +1269,5 @@ internal object AgentRuntimeWire {
     private fun decodeReasoningCapabilities(raw: String?): ModelReasoningCapabilities? =
         if (raw.isNullOrBlank()) null
         else runCatching { json.decodeFromString<ModelReasoningCapabilities>(raw) }.getOrNull()
-
-    private fun decodeCitationSources(raw: String?): List<CitationSource> =
-        if (raw.isNullOrBlank()) emptyList()
-        else runCatching {
-            CitationFormatter.merge(emptyList(), json.decodeFromString<List<CitationSource>>(raw))
-        }.getOrDefault(emptyList())
 
 }

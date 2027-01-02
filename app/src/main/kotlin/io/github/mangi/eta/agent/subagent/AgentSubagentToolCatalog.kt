@@ -10,8 +10,6 @@ import org.json.JSONObject
 internal object AgentSubagentToolCatalog {
     const val TOOL_NAME = "subagent"
     const val PROFILE_TOOL_NAME = "subagent_profile"
-    /** 旧会话日志摘要兼容名。 */
-    const val LEGACY_PROFILE_TOOL_NAME = PROFILE_TOOL_NAME
 
     val names = setOf(TOOL_NAME, PROFILE_TOOL_NAME)
 

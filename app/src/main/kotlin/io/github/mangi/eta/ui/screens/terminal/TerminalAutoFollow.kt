@@ -1,11 +1,13 @@
 package io.github.mangi.eta.ui.screens.terminal
 
-import androidx.compose.animation.core.Transition
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -19,13 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.size
 import io.github.mangi.eta.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,11 +37,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
-import top.yukonga.miuix.kmp.material.GlassDefaults
-import top.yukonga.miuix.kmp.material.GlassShadows
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class TerminalBottomLayout(
@@ -273,48 +268,34 @@ internal fun rememberTerminalAutoFollow(
 
 @Composable
 internal fun TerminalScrollToBottomButton(
-    transition: Transition<Boolean>,
+    visible: Boolean,
     backdrop: Backdrop?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val alpha = transition.animateFloat(
-        transitionSpec = { if (targetState) tween(160) else tween(100) },
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(if (visible) 160 else 100),
         label = "terminalScrollToBottomAlpha",
-    ) { visible -> if (visible) 1f else 0f }
-    val scale = transition.animateFloat(
-        transitionSpec = { if (targetState) tween(180) else tween(120) },
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (visible) 1f else 0.84f,
+        animationSpec = tween(if (visible) 180 else 120),
         label = "terminalScrollToBottomScale",
-    ) { visible -> if (visible) 1f else 0.84f }
-
-    if (transition.currentState || transition.targetState) {
-        val shadow = GlassShadows.Regular
-        val shadowOutsets = remember(shadow) {
-            val reach = (shadow.radius / GlassDefaults.SourceDensity).dp
-            val offsetX = (shadow.offsetX / GlassDefaults.SourceDensity).dp
-            val offsetY = (shadow.offsetY / GlassDefaults.SourceDensity).dp
-            LayerOutsets(
-                left = (reach - offsetX).coerceAtLeast(0.dp),
-                top = (reach - offsetY).coerceAtLeast(0.dp),
-                right = (reach + offsetX).coerceAtLeast(0.dp),
-                bottom = (reach + offsetY).coerceAtLeast(0.dp),
-            )
-        }
-        // 淡入淡出期间在绘制阶段读取进度，并通过 outsets 扩出阴影边界避免被离屏层裁切。
+    )
+    if (visible || alpha > 0f) {
         GlassIconButton(
             onClick = onClick,
             backdrop = backdrop,
-            shadow = shadow,
             size = 40.dp,
             modifier = modifier.graphicsLayer {
-                this.alpha = alpha.value
-                scaleX = scale.value
-                scaleY = scale.value
-                outsets = shadowOutsets
+                this.alpha = alpha
+                scaleX = scale
+                scaleY = scale
             },
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
+                imageVector = Icons.Rounded.ArrowDownward,
                 contentDescription = stringResource(R.string.ui_back_to_bottom_32282e),
                 modifier = Modifier.size(18.dp),
                 tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f),

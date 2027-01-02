@@ -69,6 +69,30 @@ class SkillInstallToolCatalogTest {
         assertTrue(function.getString("description").contains("next turn"))
     }
 
+    @Test
+    fun `skill body readers promise paging instead of a full read`() {
+        val catalog = AgentToolCatalog.build(false, false)
+        val read = catalog.function("skills_read").getString("description")
+        val resource = catalog.function("skills_read_resource").getString("description")
+
+        assertFalse("目录再写 full body 就是假承诺：" + read, "full SKILL.md body" in read)
+        assertTrue("要说清一次只给一页：" + read, "one page at a time" in read)
+        assertTrue("要把续读游标的字段名告诉模型：" + read, "bodyNextOffset" in read)
+        assertTrue("要给出正文真实长度的字段名：" + read, "bodyTotalChars" in read)
+        assertTrue("one page at a time" in resource)
+        assertTrue("nextOffset" in resource)
+        assertTrue("totalChars" in resource)
+
+        listOf("skills_read", "skills_read_resource").forEach { name ->
+            val offset = catalog.function(name)
+                .getJSONObject("parameters")
+                .getJSONObject("properties")
+                .getJSONObject("offset")
+            assertEquals("$name 的 offset 类型", "integer", offset.getString("type"))
+            assertEquals("$name 不许收负 offset", 0, offset.getInt("minimum"))
+        }
+    }
+
     private fun JSONArray.toolNames(): Set<String> =
         (0 until length()).mapTo(mutableSetOf()) { index ->
             getJSONObject(index).getJSONObject("function").getString("name")

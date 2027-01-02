@@ -2,10 +2,12 @@ package io.github.mangi.eta.agent.tool
 
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.model.AgentIdentitySchema
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.context.PersonalSearchTools
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 
 internal enum class RootRequirement { NONE, PARTIAL, REQUIRED }
 internal enum class LsposedRequirement { NONE, OPTIONAL, REQUIRED }
@@ -32,29 +34,59 @@ internal object AgentToolRequirements {
         }
         register(
             RootRequirement.NONE,
-            "get_current_context", "search_apps", "launch_app", "present_to_user", "open_uri", "browser_use", "web_search", "fetch_url",
+            "get_current_context", "search_apps", "launch_app", "present_to_user", "open_uri", "browser_use", "browser_devtools",
+            "request_user_assistance", "ask_user",
+            "web_search", "fetch_url",
+            "return_to_main_screen",
             "observe_screen", "release_gui", "tap", "tap_area", "tap_element", "long_press",
-            "long_press_element", "swipe", "scroll", "scroll_element", "type_text", "input_text",
+            "long_press_element", "swipe", "scroll", "scroll_element", "scroll_find", "set_wheel", "type_text", "input_text",
             "replace_text", "clear_text", "set_clipboard", "get_clipboard", "paste_text",
             "wait", "wait_for_text", "wait_for_package", "open_system_panel",
-            "set_alarm", "set_timer", "device_status", "inspect_app", "media_control", "set_volume",
+            // 批量执行器走的是普通界面通道，不需要特权身份。
+            "do_steps",
+            "set_alarm", "set_timer", "dismiss_alarm", "snooze_alarm",
+            "device_status", "capability_status", "inspect_app", "media_control", "set_volume",
             "search_notification_history", "recent_app_activity", "app_usage_summary",
             "get_current_location", "get_device_environment", "memory_get", "memory_write",
+            // 档案层读写的是 Eta 自己 filesDir 里的一份日志文件，应用身份即可，不需要任何特权通道。
+            "memory_recall", "memory_remember", "memory_forget",
+            // 知识库同样住在 filesDir/knowledge；网页收录走 fetch_url 同一条通道，删除另经审批门。
+            "knowledge_search", "knowledge_list", "knowledge_ingest", "knowledge_delete",
+            // 云盘走官方开放平台的应用身份；没连上的云盘由 AgentToolCapabilities 撤下，不留注定失败的入口。
+            "cloud_drive_account", "cloud_drive_list", "cloud_drive_download_url",
+            "cloud_drive_offline_add", "cloud_drive_offline_list",
             "character_memory_get", "character_memory_write",
-            "mind_read", "mind_update", "mind_write_brief", "mind_forget",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
-            "generate_image",
+            // 工具自省读的是本轮已经发布的目录；固化流程读写的是工作区 functions/gui 下的文件。
+            "read_tool_sources", "gui_function_save", "gui_function_manage",
+            // 进化记录读写的是 Eta 自己 filesDir / skills 目录，应用身份即可；删除另经审批门。
+            "evolution_status", "evolution_delete",
+            // 智能体团队任务板与 Super Agent 状态只读写 Eta 自己的 filesDir，应用身份即可。
+            "agent_team", "super_agent",
+            // 计划账同样只读写 Eta 自己的 Room 库或本次运行的内存。
+            "task_plan",
+            // 连接器推荐只查目录、读已启用服务器与写推荐冷却记录，不建立连接也不动系统设置。
+            "connector_recommend",
+            "generate_image", "generate_video", "generate_audio",
+            // 设备空间：涂鸦云 / Home Assistant / SSH 都走应用自己的网络与 Keystore，不需要系统特权。
+            "home_list_devices", "home_get_state", "home_control",
+            "device_search_integrations", "device_describe_integration",
+            "device_list_accounts", "device_connect_tuya", "device_connect_ha",
+            "device_sync_account", "device_add_ssh_host", "device_ssh_exec",
         )
         register(
             RootRequirement.PARTIAL,
             "app_functions", "press_key", "network_info", "get_setting", "recent_notifications",
-            "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "read_file",
-            "write_file", "list_directory", "read_image", "show_image", "edit_file", "stat_file", "glob_files", "grep_files",
+            "search_personal_orders", "terminal", "terminal_job", "terminal_daemon", "termux_run", "linux_environment", "read_file",
+            "write_file", "list_directory", "read_image", "read_media_frames", "read_document", "write_document", "edit_document", "edit_file", "stat_file", "glob_files", "grep_files",
+            // 注入需要 adb 读写源包、安装克隆包与启动进程，但不需要 root。
+            "frida", "frida_instrument",
         )
         register(
             RootRequirement.REQUIRED,
             "top_memory_apps", "top_storage_apps", "wifi_credentials", "read_sms_code",
+            "scan_wifi", "connect_wifi", "forget_wifi", "send_sms",
             "get_logcat", "set_setting", "set_device_state", "app_state_control",
             "list_alarms", "list_active_timers", "get_health_summary", "search_clipboard_history",
             "search_media", "search_audio", "search_recordings", "search_files",
@@ -73,19 +105,25 @@ internal object AgentToolRequirements {
         put("search_calendar_events", LocalToolRequirement(RootRequirement.PARTIAL, systemAccess = ToolSystemAccess.CALENDAR_READ))
         listOf(
             "observe_screen", "tap", "tap_area", "tap_element", "long_press",
-            "long_press_element", "swipe", "scroll", "scroll_element", "type_text", "input_text",
+            "long_press_element", "swipe", "scroll", "scroll_element", "scroll_find", "set_wheel", "type_text", "input_text",
             "replace_text", "clear_text", "paste_text", "press_key", "open_system_panel",
             "wait_for_text", "wait_for_package",
+            // 批次里每一步都是无障碍动作：服务不在场时整条通路一起撤下，不留一条注定全黑的入口。
+            "do_steps",
         ).forEach { name -> put(name, getValue(name).copy(accessibility = true)) }
         listOf(
             "observe_screen", "launch_app", "present_to_user", "open_uri", "open_system_panel",
             "wait", "wait_for_text", "wait_for_package", "set_clipboard", "get_clipboard",
+            // do_steps 内部逐步走 execute，占着同一次手机操作权：它本身就是一段 GUI 动作。
+            "do_steps",
         ).forEach { name -> put(name, getValue(name).copy(gui = true)) }
         listOf(
             "tap", "tap_area", "tap_element", "long_press", "long_press_element", "swipe",
-            "scroll", "scroll_element", "type_text", "input_text", "replace_text", "clear_text",
+            "scroll", "scroll_element", "set_wheel", "type_text", "input_text", "replace_text", "clear_text",
             "paste_text", "press_key",
         ).forEach { name -> put(name, getValue(name).copy(gui = true, freshObservation = true)) }
+        // scroll_find 自己先取一屏再翻页，不需要调用方先观察；但它会滚动当前屏，仍占手机操作权。
+        put("scroll_find", getValue("scroll_find").copy(gui = true))
         mapOf(
             "recent_notifications" to ToolSystemAccess.NOTIFICATIONS,
             "search_notification_history" to ToolSystemAccess.NOTIFICATIONS,
@@ -94,8 +132,9 @@ internal object AgentToolRequirements {
             "app_usage_summary" to ToolSystemAccess.USAGE,
             "get_current_location" to ToolSystemAccess.LOCATION,
         ).forEach { (name, access) -> put(name, getValue(name).copy(systemAccess = access)) }
+        // search_notes 不在这里：便签不是 ColorOS 独有，vivo 走它自己的本地接口（见 ToolAccessMap）。
         listOf(
-            "search_notes", "search_coloros_recordings", "search_recording_summaries",
+            "search_coloros_recordings", "search_recording_summaries",
             "search_system_memories", "search_saved_places",
         ).forEach { name -> put(name, getValue(name).copy(colorOs = true)) }
         // 系统记忆优先使用 Hook 桥接，框架失联时仍有独立的 Root 快照来源。
@@ -144,52 +183,109 @@ internal object AgentToolRequirements {
 
     fun requiresFreshObservation(name: String): Boolean = find(name)?.freshObservation == true
 
-    fun hasForegroundIntentFallback(name: String?): Boolean = name == "set_alarm" || name == "set_timer"
+    /** 这四条都是"把意图交给系统时钟页面"，不需要无障碍在场，所以跳过 GUI 前置检查（关掉/贪睡也是同一形状）。 */
+    fun hasForegroundIntentFallback(name: String?): Boolean =
+        name in setOf("set_alarm", "set_timer", "dismiss_alarm", "snooze_alarm")
 
-    fun rootDenied(name: String, arguments: JSONObject, rootAvailable: Boolean): Boolean {
-        if (rootAvailable) return false
+    /**
+     * 执行前的特权闸门：目录已经按归属表裁剪过，这里只兜住旧会话和目录外的请求。
+     *
+     * 原因码和目录、设置页共用 [ToolAccessMap] 那一份事实，免得用户看到的、模型调到的、执行时拦下的
+     * 是三套说法。press_key 不在表里：它没登记成特权工具，但 PASTE 这个按键确实要一条特权通道。
+     */
+    fun privilegedUnavailableCode(
+        name: String,
+        arguments: JSONObject,
+        privilegedAvailable: Boolean,
+        appReadable: Boolean = false,
+        rootAvailable: Boolean = false,
+    ): String? {
         if (AgentConsolidatedTools.find(name) != null) {
             return when (val resolved = AgentConsolidatedTools.resolve(name, arguments)) {
-                is AgentConsolidatedTools.Resolution.Matched ->
-                    rootDenied(resolved.legacyName, resolved.legacyArgs, false)
-                is AgentConsolidatedTools.Resolution.InvalidSelector -> false
+                is AgentConsolidatedTools.Resolution.Matched -> privilegedUnavailableCode(
+                    resolved.legacyName,
+                    resolved.legacyArgs,
+                    privilegedAvailable,
+                    appReadable,
+                    rootAvailable,
+                )
+                is AgentConsolidatedTools.Resolution.InvalidSelector -> null
             }
         }
-        if (rootRequirement(name) == RootRequirement.REQUIRED) return true
-        return when (name) {
-            "press_key" -> arguments.optString("button").equals("PASTE", ignoreCase = true)
-            else -> false
+        return when {
+            // identity=root 只在 su 已授权时放行；没有 root 的机器在这里拒掉并指路 adb，
+            // 比让底层回一句"Root 授权不可用"好——后者会被读成"整机没有特权能力"然后放弃这步。
+            arguments.optString("identity").equals(ExecutionIdentity.ROOT.wireName, ignoreCase = true) &&
+                !rootAvailable -> "ROOT_IDENTITY_CLOSED"
+            !privilegedAvailable && name == "press_key" &&
+                arguments.optString("button").equals("PASTE", ignoreCase = true) -> "ADB_IDENTITY_REQUIRED"
+            else -> ToolAccessMap.unavailableCode(name, privilegedAvailable, appReadable)
         }
     }
 
+    /**
+     * 本轮能摆到模型眼前的执行身份。
+     *
+     * root 只在 su 已授权时才出现在目录里；没有 root 的机器最高是 adb，
+     * 模型既看不到 root，也不会被它诱惑去"先验一下 root"。
+     */
+    fun availableIdentities(privilegedAvailable: Boolean, rootAvailable: Boolean): Set<ExecutionIdentity> =
+        ExecutionIdentity.entries.filter { identity ->
+            when (identity) {
+                ExecutionIdentity.USER -> true
+                ExecutionIdentity.ROOT -> rootAvailable
+                ExecutionIdentity.ADB -> privilegedAvailable
+            }
+        }.toSet()
+
     /** 复制后收窄，不能修改下一轮或另一个 run 共用的原始 Schema。 */
-    fun project(tools: JSONArray, rootAvailable: Boolean): JSONArray = JSONArray().also { result ->
+    fun project(
+        tools: JSONArray,
+        privilegedAvailable: Boolean,
+        appReadableTools: Set<String> = emptySet(),
+        rootAvailable: Boolean = false,
+    ): JSONArray = JSONArray().also { result ->
+        val identities = availableIdentities(privilegedAvailable, rootAvailable)
         for (index in 0 until tools.length()) {
             val original = tools.getJSONObject(index)
             val name = original.getJSONObject("function").getString("name")
-            val requirement = rootRequirement(name)
-            if (!rootAvailable && requirement == RootRequirement.REQUIRED) continue
-            val tool = if (!rootAvailable && AgentConsolidatedTools.find(name) != null) {
-                AgentConsolidatedTools.filterTool(original) { member ->
-                    rootRequirement(member.legacyName) != RootRequirement.REQUIRED
-                } ?: continue
-            } else {
-                JSONObject(original.toString())
-            }
-            if (!rootAvailable) projectUnprivileged(tool.getJSONObject("function"))
+            // 未登记的工具一律拦下：说明表就是发布边界，没登记等于没人对它的行为负责。
+            requireNotNull(find(name)) { "Missing tool requirements: $name" }
+            val appReadable = ToolAccessMap.canonicalName(name) in appReadableTools
+            if (!ToolAccessMap.visible(name, privilegedAvailable, appReadable)) continue
+            val tool = JSONObject(original.toString())
+            val function = tool.getJSONObject("function")
+            if (!privilegedAvailable) projectUnprivileged(function)
+            projectIdentity(function, identities)
             result.put(tool)
         }
     }
 
+    /** 目录已经声明了每个工具支持的身份上界，这里只按本轮可用性收窄。 */
+    private fun projectIdentity(function: JSONObject, available: Set<ExecutionIdentity>) {
+        val properties = function.getJSONObject("parameters").optJSONObject("properties") ?: return
+        val declared = properties.optJSONObject("identity")?.optJSONArray("enum") ?: return
+        val names = (0 until declared.length()).map(declared::getString)
+        val allowed = ExecutionIdentity.entries.filter { it.wireName in names && it in available }
+        if (allowed.size == names.size) return
+        properties.put("identity", AgentIdentitySchema.json(allowed))
+    }
+
     private fun projectUnprivileged(function: JSONObject) {
         val properties = function.getJSONObject("parameters").optJSONObject("properties")
-        if (function.getString("name") in AgentFileToolCatalog.names + AgentTerminalToolCatalog.names) {
-            properties?.optJSONObject("identity")?.put("enum", JSONArray().put("user"))
-                ?.put("description", "显式选择宿主身份；当前可用 user（Eta App UID）。省略时沿用本次运行的默认身份。")
-        }
         when (function.getString("name")) {
-            "read_image", "show_image" -> properties?.getJSONObject("path")?.put("description",
-                "当前应用有权读取的绝对图片路径、file URI 或已授权的 content URI。")
+            "read_image" -> properties?.getJSONObject("path")?.put("description",
+                "Absolute image path the app may read, a file URI, or an authorized content URI.")
+            "read_media_frames" -> properties?.getJSONObject("path")?.put("description",
+                "Absolute media file path the app may read, a file URI, or an authorized content URI.")
+            "read_document" -> properties?.getJSONObject("path")?.put("description",
+                "Absolute document path the app may read, a file URI, or an authorized content URI.")
+            "write_document" -> properties?.getJSONObject("path")?.put("description",
+                "Absolute filesystem path the app may write, or a path relative to cwd. " +
+                    "With identity=user the default workspace is Eta's private directory; public storage needs all-files access granted.")
+            "edit_document" -> properties?.getJSONObject("path")?.put("description",
+                "Absolute path of an existing .docx, .pptx or .xlsx the app may read and write, or a path relative to cwd; " +
+                    "this call never creates a file. With identity=user the default workspace is Eta's private directory; public storage needs all-files access granted.")
             "press_key" -> properties?.getJSONObject("button")?.let { button ->
                 val values = button.getJSONArray("enum")
                 button.put("enum", JSONArray().also { allowed ->
@@ -198,10 +294,10 @@ internal object AgentToolRequirements {
                         if (!value.equals("PASTE", ignoreCase = true)) allowed.put(value)
                     }
                 })
-                button.put("description", "无障碍支持的系统按键；输入文本请使用 type_text。")
+                button.put("description", "System keys supported by accessibility; use type_text to enter text.")
             }
             "search_personal_orders" -> function.put("description",
-                "从用户已授权保存的通知历史检索外卖、购物、快递、票券和出行订单。")
+                "Search the notification history the user authorized Eta to keep, for food delivery, shopping, shipping, tickets and travel orders.")
         }
     }
 }

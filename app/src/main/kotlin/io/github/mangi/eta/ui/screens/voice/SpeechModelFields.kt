@@ -11,11 +11,9 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
+import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.SettingsTextField
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 
 @Composable
 internal fun SpeechAsrModelRow(store: SpeechSettingsStore) {
@@ -35,38 +33,33 @@ internal fun SpeechAsrModelRow(store: SpeechSettingsStore) {
         AsrProvider.DOUBAO -> settings.doubaoAsr.resourceId
         AsrProvider.MIMO -> settings.mimoAsr.model
         AsrProvider.OPENAI_COMPATIBLE -> settings.openaiAsr.model
-        AsrProvider.DEEPSEEK -> ""
-        else -> ""
+        AsrProvider.DEEPSEEK, AsrProvider.SYSTEM_NATIVE, AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE,
+        AsrProvider.GROQ, AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> ""
     }
-    val entry = DropdownEntry(
-        presets.mapIndexed { index, preset ->
-            DropdownItem(
-                text = stringResource(preset.nameRes),
-                summary = preset.summaryRes?.let { stringResource(it) } ?: preset.id,
-                selected = !custom && index == presetIndex,
-                onClick = {
-                    editingCustom = false
-                    store.edit(SpeechModelCatalog.applyAsrModel(settings, preset.id, subModelId = ""))
-                },
-            )
-        } + DropdownItem(
-            text = stringResource(R.string.speech_model_custom),
-            summary = stringResource(R.string.speech_model_custom_summary),
-            selected = custom,
-            onClick = {
-                editingCustom = true
-                if (!custom) {
-                    // 切到自定义时预填当前生效标识，方便直接微调版本号而不必凭记忆手打。
-                    store.edit(SpeechModelCatalog.applyAsrModel(settings, resolved.modelId))
-                }
-            },
-        ),
+    val items = presets.map { preset ->
+        DropdownItem(
+            text = stringResource(preset.nameRes),
+            summary = preset.summaryRes?.let { stringResource(it) } ?: preset.id,
+        )
+    } + DropdownItem(
+        text = stringResource(R.string.speech_model_custom),
+        summary = stringResource(R.string.speech_model_custom_summary),
     )
 
-    GlassDropdownPreference(
+    GlassSpinnerPreference(
         title = stringResource(R.string.speech_asr_model),
-        backdrop = currentGlassOverlayBackdrop(),
-        entry = entry,
+        items = items,
+        selectedIndex = if (custom) presets.size else presetIndex,
+        onSelectedIndexChange = { index ->
+            val preset = presets.getOrNull(index)
+            editingCustom = preset == null
+            if (preset != null) {
+                store.edit(SpeechModelCatalog.applyAsrModel(settings, preset.id, subModelId = ""))
+            } else if (!custom) {
+                // 切到自定义时预填当前生效标识，方便直接微调版本号而不必凭记忆手打。
+                store.edit(SpeechModelCatalog.applyAsrModel(settings, resolved.modelId))
+            }
+        },
     )
 
     AnimatedVisibility(visible = custom) {
@@ -112,64 +105,52 @@ internal fun SpeechTtsModelRow(store: SpeechSettingsStore) {
     val custom = editingCustom || presetIndex < 0 || hasCustomExtra
     val storedPrimary = when (settings.tts) {
         TtsProvider.QWEN -> settings.qwenTts.model
-        TtsProvider.DOUBAO -> {
-            val raw = settings.doubaoTts.resourceId
-            if (raw.trim().equals(SpeechModelCatalog.DOUBAO_TTS_3_LEGACY_RESOURCE_ID, ignoreCase = true)) {
-                SpeechModelCatalog.DOUBAO_TTS_3_MODEL_ID
-            } else {
-                raw
-            }
-        }
+        TtsProvider.DOUBAO -> settings.doubaoTts.resourceId
         TtsProvider.GEMINI -> settings.geminiTts.model
         TtsProvider.MINIMAX -> settings.minimaxTts.model
         TtsProvider.MIMO -> settings.mimoTts.model
         TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.model
-        TtsProvider.NONE, TtsProvider.DEEPSEEK -> ""
-        else -> ""
+        TtsProvider.NONE, TtsProvider.DEEPSEEK, TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER,
+        TtsProvider.MATCHA, TtsProvider.EDGE, TtsProvider.LOCAL_MODEL -> ""
     }
-    val entry = DropdownEntry(
-        presets.mapIndexed { index, preset ->
-            DropdownItem(
-                text = stringResource(preset.nameRes),
-                summary = preset.summaryRes?.let { stringResource(it) } ?: preset.id,
-                selected = !custom && index == presetIndex,
-                onClick = {
-                    editingCustom = false
-                    store.edit(
-                        SpeechModelCatalog.applyTtsModel(
-                            settings = settings,
-                            modelId = preset.id,
-                            streamModelId = "",
-                            subModelId = "",
-                        ),
-                    )
-                },
-            )
-        } + DropdownItem(
-            text = stringResource(R.string.speech_model_custom),
-            summary = stringResource(R.string.speech_model_custom_summary),
-            selected = custom,
-            onClick = {
-                editingCustom = true
-                if (!custom) {
-                    // 切到自定义时预填主模型 ID，但清空旧的实时/子模型覆写，避免意外沿用旧代配对。
-                    store.edit(
-                        SpeechModelCatalog.applyTtsModel(
-                            settings = settings,
-                            modelId = resolved.modelId,
-                            streamModelId = "",
-                            subModelId = "",
-                        ),
-                    )
-                }
-            },
-        ),
+    val items = presets.map { preset ->
+        DropdownItem(
+            text = stringResource(preset.nameRes),
+            summary = preset.summaryRes?.let { stringResource(it) } ?: preset.id,
+        )
+    } + DropdownItem(
+        text = stringResource(R.string.speech_model_custom),
+        summary = stringResource(R.string.speech_model_custom_summary),
     )
 
-    GlassDropdownPreference(
+    GlassSpinnerPreference(
         title = stringResource(R.string.speech_tts_model),
-        backdrop = currentGlassOverlayBackdrop(),
-        entry = entry,
+        items = items,
+        selectedIndex = if (custom) presets.size else presetIndex,
+        onSelectedIndexChange = { index ->
+            val preset = presets.getOrNull(index)
+            editingCustom = preset == null
+            if (preset != null) {
+                store.edit(
+                    SpeechModelCatalog.applyTtsModel(
+                        settings = settings,
+                        modelId = preset.id,
+                        streamModelId = "",
+                        subModelId = "",
+                    ),
+                )
+            } else if (!custom) {
+                // 切到自定义时预填主模型 ID，但清空旧的实时/子模型覆写，避免意外沿用旧代配对。
+                store.edit(
+                    SpeechModelCatalog.applyTtsModel(
+                        settings = settings,
+                        modelId = resolved.modelId,
+                        streamModelId = "",
+                        subModelId = "",
+                    ),
+                )
+            }
+        },
     )
 
     AnimatedVisibility(visible = custom) {

@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.project
 
 import android.content.Context
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
@@ -124,7 +125,7 @@ internal object ProjectInstructionLoader {
             }
             val result = runOneShotShell(
                 processSupervisor = supervisor,
-                identity = "root",
+                identity = ExecutionIdentity.ROOT,
                 command = script,
                 timeoutSeconds = 5,
                 environment = TerminalEnvironment.ANDROID,
@@ -146,7 +147,7 @@ internal object ProjectInstructionLoader {
         try {
             val result = runOneShotShell(
                 processSupervisor = supervisor,
-                identity = "root",
+                identity = ExecutionIdentity.ROOT,
                 command = "head -c ${MAX_GUIDE_BYTES + 1} ${shellQuote(target)}",
                 timeoutSeconds = 8,
                 environment = TerminalEnvironment.ANDROID,

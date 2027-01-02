@@ -1,7 +1,9 @@
 package io.github.mangi.eta.agent.model.provider
 
-import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.ProviderHttpErrorClassifier
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.safeLogType
+import io.github.mangi.eta.R
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -14,8 +16,18 @@ internal class AgentModelFailure(
     val retryable: Boolean,
     message: String,
     cause: Throwable? = null,
+    /** 服务商在 `Retry-After` 里点名要我们等多久；没给才按自己的退避表。 */
+    val retryAfterMs: Long? = null,
+    /**
+     * 只给本机日志看的服务商错误形状，不进入 UI 文案。
+     * 用字段而不是 message 承载，避免正文被界面或事件流原样展示。
+     */
+    val diagnostic: String? = null,
 ) : IllegalStateException(message, cause) {
     companion object {
+        /** 连接级失败码；重试对它有专门的"第一次不等退避"待遇，见 [AgentModelRetry]。 */
+        const val CONNECTION_FAILED = "MODEL_CONNECTION_FAILED"
+
         private val transientStatus = setOf(408, 429, 500, 502, 503, 504, 524, 529)
         private val permanentCodes = setOf(
             "insufficient_quota", "quota_exceeded", "billing_error", "usage_limit_reached",
@@ -66,66 +78,48 @@ internal class AgentModelFailure(
             ).joinToString("|"),
             RegexOption.IGNORE_CASE,
         )
-        private val nonOverflowPattern = Regex(
-            "rate.?limit|too many requests|throttling|service.?unavailable|overloaded",
-            RegexOption.IGNORE_CASE,
-        )
-        private val overflowCodes = setOf(
-            "context_length_exceeded",
-            "context_window_exceeded",
-            "model_context_window_exceeded",
-            "prompt_too_long",
-            "input_too_long",
-            "request_too_large",
-        )
-        private val overflowMessagePattern = Regex(
-            listOf(
-                "maximum context length",
-                "prompt (?:is )?too long",
-                "prompt exceeds max length",
-                "input is too long",
-                "exceeds the context window",
-                "context window exceeded",
-                "context window exceeds",
-                "model_context_window_exceeded",
-                "exceeded model token limit",
-                "token limit exceeded",
-                "too many tokens",
-                "request payload size exceeds",
-                "decoded body exceeds \\d+ bytes",
-                "range of input length should be",
-                "(?:input|total|prompt) token(?: count)?.*exceed",
-                "exceeds the maximum.*input tokens",
-            ).joinToString("|"),
-            RegexOption.IGNORE_CASE,
-        )
 
         private val invalidApiKeyReasons = setOf("API_KEY_INVALID", "API_KEY_EXPIRED")
 
-        fun http(status: Int, body: String, includeParameterDetails: Boolean = false, retryAfterHeader: String? = null): AgentModelFailure {
+        /** 一次等待的最长值：超过它就不认，交给自己的退避表。 */
+        const val MAX_RETRY_AFTER_MS = 300_000L
+
+        fun http(
+            status: Int,
+            body: String,
+            includeParameterDetails: Boolean = false,
+            retryAfterHeader: String? = null,
+        ): AgentModelFailure {
             val error = try {
                 JSONObject(body).optJSONObject("error")
             } catch (_: org.json.JSONException) {
                 null
             }
             authenticationFailure(error)?.let { return it }
-            if (isContextOverflow(error, status)) return AgentModelFailure(
-                "CONTEXT_OVERFLOW",
-                false,
-                AppStrings.get(R.string.model_err_context_overflow, "模型上下文超过容量限制。"),
-            )
+            val classification = ProviderHttpErrorClassifier.classify(error, body)
+            val diagnostic = providerDiagnostic(status, classification)
+            if (classification.code == ProviderHttpErrorClassifier.CONTEXT_OVERFLOW) {
+                return AgentModelFailure("CONTEXT_OVERFLOW", false, classification.summary, diagnostic = diagnostic)
+            }
             val permanent = isPermanent(error, body)
+            // 旧调用方（未请求参数诊断）保持原有文案；只有显式要求诊断或分类可执行时才带标签。
+            val labeled = classification.labels
+                .takeIf { it.isNotBlank() && (includeParameterDetails || ProviderHttpErrorClassifier.actionable(classification.code)) }
+                ?.let { "；$it" }
+                .orEmpty()
+            // 已知可执行的分类优先于通用参数诊断：否则「思考参数被拒」会被描述成字段名列表。
+            if (!permanent && ProviderHttpErrorClassifier.actionable(classification.code)) {
+                return AgentModelFailure(
+                    code = "HTTP_$status",
+                    retryable = status in transientStatus,
+                    message = "${classification.summary}$labeled",
+                    retryAfterMs = if (status in transientStatus) parseRetryAfterMs(retryAfterHeader) else null,
+                    diagnostic = diagnostic,
+                )
+            }
             if (status == 400 && includeParameterDetails && !permanent) {
                 ProviderParameterDiagnostics.describe(error)?.let { details ->
-                    return AgentModelFailure(
-                        "HTTP_400",
-                        false,
-                        AppStrings.get(
-                            R.string.model_err_http_400_details,
-                            "模型请求参数无效（HTTP 400；%1\$s），请检查模型配置。",
-                            details,
-                        ),
-                    )
+                    return AgentModelFailure("HTTP_400", false, "模型请求参数无效（HTTP 400；$details$labeled），请检查模型配置。")
                 }
             }
             return AgentModelFailure(
@@ -138,14 +132,55 @@ internal class AgentModelFailure(
                         status,
                     )
                 } else when (status) {
-                    400 -> AppStrings.get(R.string.model_err_http_400, "模型请求参数无效（HTTP 400），请检查模型配置。")
+                    400 -> AppStrings.get(R.string.model_err_http_400, "模型请求参数无效（HTTP 400），请检查模型配置。") + labeled
                     401 -> AppStrings.get(R.string.model_err_http_401, "模型接口认证失败（HTTP 401），请检查 API Key。")
                     403 -> AppStrings.get(R.string.model_err_http_403, "模型接口拒绝访问（HTTP 403），请检查账户与模型权限。")
                     404 -> AppStrings.get(R.string.model_err_http_404, "模型接口或模型不存在（HTTP 404），请检查接口地址与模型名称。")
                     429 -> AppStrings.get(R.string.model_err_http_429, "模型接口暂时限流（HTTP 429）。")
                     else -> AppStrings.get(R.string.model_err_http_other, "模型接口返回 HTTP %1\$d", status)
                 },
+                retryAfterMs = if (status in transientStatus) parseRetryAfterMs(retryAfterHeader) else null,
+                diagnostic = diagnostic,
             )
+        }
+
+        /**
+         * `Retry-After` 允许两种写法：秒数，或一个 HTTP 日期。
+         *
+         * 只采信 0 到 [MAX_RETRY_AFTER_MS] 之间的值：服务商偶尔给出离谱的等待，
+         * 让一次对话替他挂在那里五分钟已经是上限，再长就当它没说过。
+         */
+        fun parseRetryAfterMs(header: String?): Long? {
+            val text = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val seconds = text.toLongOrNull()
+                ?: runCatching {
+                    val date = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+                        .parse(text) ?: return null
+                    (date.time - System.currentTimeMillis()) / 1_000L
+                }.getOrNull()
+            if (seconds == null) return null
+            val ms = seconds * 1_000L
+            return ms.takeIf { it in 1..MAX_RETRY_AFTER_MS }
+        }
+
+        /**
+         * 固定一句话只能说明流里报过错；补上服务商给出的协议字段（type/code/status），
+         * 配置问题、请求问题与暂时限流才能在用户和模型面前分成三类。
+         *
+         * 不取 message 正文：正文可能整段回显用户提示词，同一条约束由
+         * `GeminiInteractionsTest.streamFailureNeverExposesProviderBody` 钉住。
+         * 转发服务还可能把正文写进 code 这类看着安全的键，因此每个字段先过形状校验，不合形的丢弃。
+         */
+        fun streamWithProviderReason(prefix: String, error: JSONObject): AgentModelFailure =
+            stream(error, "$prefix${providerReasonSuffix(error)}")
+
+        private val providerReasonLabel = Regex("[A-Za-z0-9_.\\-]{1,64}")
+
+        private fun providerReasonSuffix(error: JSONObject): String {
+            val labels = listOf("type", "code", "status").mapNotNull { key ->
+                error.optString(key).trim().takeIf { it.matches(providerReasonLabel) }?.let { "$key=$it" }
+            }
+            return if (labels.isEmpty()) "" else " (${labels.joinToString("; ")})"
         }
 
         fun stream(error: JSONObject, message: String): AgentModelFailure {
@@ -185,7 +220,19 @@ internal class AgentModelFailure(
                 ),
                 failure,
             )
-            is SSLException, is ProtocolException -> null
+            // 握手与协议层失败过去直接原样抛出，界面只能拿到服务商的英文句子；这两种失败都指向配置
+            // 而不是网络抖动，重试也不会变好，所以定档成不可重试并给出可核对的类型。
+            // 只取异常类型名，不取异常消息，避免把主机名一类的自由文本带进界面。
+            is SSLException -> AgentModelFailure(
+                "MODEL_TLS_FAILED", false,
+                "模型接口的安全连接（TLS）未能建立（${failure.safeLogType()}），请检查接口地址、本机时间与网络代理。",
+                failure,
+            )
+            is ProtocolException -> AgentModelFailure(
+                "MODEL_PROTOCOL_FAILED", false,
+                "接口地址返回的不是可解析的 HTTP 响应（${failure.safeLogType()}），请确认它指向模型服务接口而不是网页地址。",
+                failure,
+            )
             is IOException -> AgentModelFailure(
                 "MODEL_CONNECTION_FAILED",
                 true,
@@ -198,15 +245,22 @@ internal class AgentModelFailure(
             else -> null
         }
 
-        private fun isContextOverflow(error: JSONObject?, status: Int? = null): Boolean {
-            if (status == 413) return true
-            if (error == null) return false
-            val code = error.optString("code").trim().lowercase()
-            val type = error.optString("type").trim().lowercase()
-            if (code in overflowCodes || type in overflowCodes) return true
-            val message = error.optString("message")
-            if (message.isBlank() || nonOverflowPattern.containsMatchIn(message)) return false
-            return overflowMessagePattern.containsMatchIn(message)
+        private fun isContextOverflow(error: JSONObject?): Boolean =
+            ProviderHttpErrorClassifier.isContextOverflow(error)
+
+        /**
+         * 400/422 的原始形状必须能在现场被看到：过去只记 type 与状态码，无法判断是超限、
+         * 思考参数还是工具历史被拒。这里只生成字符串，由 Runtime 写 logcat / 诊断文件；
+         * 模型层不做 Android 日志调用，保证纯 JVM 单测可以直接构造失败对象。
+         */
+        private fun providerDiagnostic(
+            status: Int,
+            classification: ProviderHttpErrorClassifier.Classification,
+        ): String? {
+            if (status != 400 && status != 422) return null
+            return "provider_http_error status=$status classify=${classification.code} " +
+                "labels=${classification.labels.ifBlank { "-" }} " +
+                "msg_chars=${classification.messageChars} msg=${classification.diagnosticText}"
         }
 
         private fun authenticationFailure(error: JSONObject?): AgentModelFailure? {

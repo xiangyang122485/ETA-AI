@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import io.github.mangi.eta.agent.device.AgentFileReferenceGateway
 import io.github.mangi.eta.agent.device.RootAccess
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 import io.github.mangi.eta.agent.terminal.files.FileToolBackend
 import io.github.mangi.eta.agent.terminal.files.FileToolKind
 import io.github.mangi.eta.agent.terminal.files.LocalFileToolBackend
@@ -31,9 +32,11 @@ internal class WorkspaceFileStore(
         val directory = resolve(backend, path)
         val entries = mutableListOf<WorkspaceEntry>()
         var offset = 0
+        var revision: String? = null
         do {
             ensureActive()
-            val page = backend.list(directory, offset, 200)
+            val page = backend.list(directory, offset, 200, revision)
+            revision = page.revision
             page.entries.forEach { entry ->
                 val target = if (entry.kind == FileToolKind.SYMLINK) backend.stat(backend.resolve(entry.path)) else entry
                 if (File(target.path).toPath().startsWith(root.toPath()) && target.kind in setOf(FileToolKind.FILE, FileToolKind.DIRECTORY)) {
@@ -92,7 +95,7 @@ internal class WorkspaceFileStore(
 private fun workspaceBackend(root: File): FileToolBackend {
     if (!RootAccess.isGranted) return LocalFileToolBackend(root)
     val supervisor = ShellProcessSupervisor()
-    return ShellFileToolBackend("android", "root", root.path, root.path) { command, input, limit ->
-        runOneShotShell(supervisor, "root", command, timeoutSeconds = 20, stdin = input, maxOutputBytes = limit)
+    return ShellFileToolBackend("android", ExecutionIdentity.ROOT, root.path, root.path) { command, input, limit ->
+        runOneShotShell(supervisor, ExecutionIdentity.ROOT, command, timeoutSeconds = 20, stdin = input, maxOutputBytes = limit)
     }
 }

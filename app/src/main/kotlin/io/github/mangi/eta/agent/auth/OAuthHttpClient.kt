@@ -24,35 +24,13 @@ internal class OAuthHttpClient(private val client: OkHttpClient = defaultClient(
     fun get(url: String, controller: AgentRunController): OAuthHttpResponse =
         execute(Request.Builder().url(url).get().build(), controller)
 
-    fun post(
-        url: String,
-        form: Map<String, String>,
-        controller: AgentRunController,
-        headers: Map<String, String> = emptyMap(),
-    ): OAuthHttpResponse {
+    fun post(url: String, form: Map<String, String>, controller: AgentRunController): OAuthHttpResponse {
         val body = FormBody.Builder().apply { form.forEach { (key, value) -> add(key, value) } }.build()
-        val request = Request.Builder()
-            .url(url)
-            .post(body)
-            .apply { headers.forEach { (key, value) -> header(key, value) } }
-            .build()
-        return execute(request, controller)
+        return execute(Request.Builder().url(url).post(body).build(), controller)
     }
 
-    fun postJson(
-        url: String,
-        json: JSONObject,
-        controller: AgentRunController,
-        headers: Map<String, String> = emptyMap(),
-    ): OAuthHttpResponse {
-        val body = json.toString().toRequestBody(JSON_MEDIA_TYPE)
-        val request = Request.Builder()
-            .url(url)
-            .post(body)
-            .apply { headers.forEach { (key, value) -> header(key, value) } }
-            .build()
-        return execute(request, controller)
-    }
+    fun postJson(url: String, body: JSONObject, controller: AgentRunController): OAuthHttpResponse =
+        execute(Request.Builder().url(url).post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build(), controller)
 
     private fun execute(request: Request, controller: AgentRunController): OAuthHttpResponse {
         val call = client.newCall(request.newBuilder().header("Accept", "application/json").header("User-Agent", "Eta").build())
@@ -91,7 +69,7 @@ internal class OAuthHttpClient(private val client: OkHttpClient = defaultClient(
 
     private companion object {
         const val MAX_BYTES = 262_144L
-        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val JSON_MEDIA_TYPE = "application/json".toMediaType()
         fun defaultClient(): OkHttpClient = AgentHttpClient.client.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)

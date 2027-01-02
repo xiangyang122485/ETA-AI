@@ -144,6 +144,7 @@ internal fun MarketUploadHost(
             }
             DialogActions(
                 confirmText = "关闭",
+                showCancel = false,
                 onCancel = { chooserVisible = false },
                 onConfirm = { chooserVisible = false },
             )

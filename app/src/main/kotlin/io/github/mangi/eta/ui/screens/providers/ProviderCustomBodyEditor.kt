@@ -31,9 +31,8 @@ import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val CUSTOM_BODY_PLACEHOLDER = "{\"temperature\": 0.7}"
@@ -125,7 +124,7 @@ internal fun ProviderCustomBodySection(
             enabled = enabled,
             endActions = {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                    imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = toggleDescription,
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                     modifier = Modifier.rotate(chevronRotation),

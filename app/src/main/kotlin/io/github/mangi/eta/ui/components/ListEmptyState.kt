@@ -11,14 +11,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.squircleBackground
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -30,7 +29,7 @@ internal fun ListEmptyState(
     title: String,
     modifier: Modifier = Modifier,
     summary: String? = null,
-    icon: VariableSymbol? = null,
+    icon: ImageVector? = null,
     action: (@Composable () -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -47,7 +46,7 @@ internal fun ListEmptyState(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(it),
+                    imageVector = it,
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
                     tint = colors.onSurfaceVariantSummary,

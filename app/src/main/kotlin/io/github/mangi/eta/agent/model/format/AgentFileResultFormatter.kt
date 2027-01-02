@@ -34,6 +34,9 @@ internal object AgentFileResultFormatter {
                 json,
             )
         }
+        "read_document" -> summarizeDocument(json)
+        "write_document" -> summarizeDocumentWrite(json)
+        "edit_document" -> summarizeDocumentEdit(json)
         "glob_files", "grep_files" -> json.optJSONArray("matches")?.let { matches ->
             val count = matches.length()
             val label = when {
@@ -116,12 +119,88 @@ internal object AgentFileResultFormatter {
         }
     }
 
-    private fun withScope(label: String, json: JSONObject): String =
-        if (json.opt("partial") == true) {
-            "$label · ${AppStrings.get(R.string.trace_file_scan_limited, "扫描范围有限")}"
-        } else {
-            label
+    /**
+     * 文档三条结果形状各报一个规模：页面按张、PDF 正文按页、其余正文按段，路径与正文都不进折叠行。
+     *
+     * 段数后面不再补字符数：同一行放两个数会把「送了多少」讲成「读到哪」，
+     * 剩余量已经由 [withScope] 的续读口径给出。
+     */
+    private fun summarizeDocument(json: JSONObject): String? = when (json.optString("result_shape")) {
+        "document_pages" -> json.optJSONArray("pages")?.let {
+            withScope("已读 ${it.length()} 页", json, "可继续读取")
         }
+
+        // 页数相同、给的是画面还是文字是两件事，折叠行要分得开：模型据此判断这一轮有没有正文可读。
+        "document_page_text" -> json.optJSONArray("pages")?.let {
+            val limited = json.has("pages_without_text") || json.has("pages_unreadable")
+            withScope("已读 ${it.length()} 页正文", json, "可继续读取").let { line ->
+                if (limited && "采集范围有限" !in line) "$line · 采集范围有限" else line
+            }
+        }
+
+        "document_text" -> json.optJSONArray("blocks")?.let {
+            val capped = json.opt("block_count_is_lower_bound") == true ||
+                json.opt("entry_name_scan_capped") == true ||
+                json.opt("media_rows_capped") == true
+            // 段数之外只补一个媒体条数：写完文档的下一轮要看得见"图真进去了"，条目名与格式不进折叠行。
+            val media = json.nonNegativeLong("media_count")
+                ?.takeIf { count -> count > 0 }
+                ?.let { count -> " · 含 $count 张图" }
+                .orEmpty()
+            withScope("已读 ${it.length()} 段$media", json, "可继续读取").let { line ->
+                if (capped && "采集范围有限" !in line) "$line · 采集范围有限" else line
+            }
+        }
+
+        else -> null
+    }
+
+    /**
+     * 生成侧的折叠行只报落了多少字节、正文有没有回读核对过；路径与标题不进这一行。
+     *
+     * `verification.readback` 的三档直接决定这一行讲完成还是讲缺口：字节确实落到了盘上不等于正文核对过，
+     * 把未回读压成"已生成"就是把未确认写成已确认。
+     */
+    private fun summarizeDocumentWrite(json: JSONObject): String? {
+        val bytes = json.nonNegativeLong("bytes") ?: return null
+        val label = "已生成 ${formatBytes(bytes)}"
+        // 图片只在真写进去时补一段：请求了但被容器不收（xlsx、PPTX 的 blocks）时这一列不存在，折叠行也就不会出现"含 0 张图"。
+        val images = json.nonNegativeLong("images_written")
+            ?.takeIf { it > 0 }
+            ?.let { "$label · 含 $it 张图" }
+            ?: label
+        return when (json.optJSONObject("verification")?.optString("readback")) {
+            "digest_matched" -> "$images · 正文已回读"
+            "mismatch" -> "$images · 回读内容不一致"
+            "skipped" -> "$images · 未回读正文"
+            else -> images
+        }
+    }
+
+    /** 就地替换的折叠行：命中数与落盘校验分开说；预演那一次盘上什么都没动，不能写成"已替换"。 */
+    private fun summarizeDocumentEdit(json: JSONObject): String? {
+        val hits = json.optJSONArray("hits") ?: return null
+        val total = (0 until hits.length()).sumOf { index -> hits.optInt(index) }
+        if (json.optBoolean("dry_run")) return "替换预演 · 命中 $total 处 · 未落盘"
+        val bytes = json.nonNegativeLong("bytes_after") ?: return null
+        val label = "已替换 $total 处 · ${formatBytes(bytes)}"
+        return when (json.optJSONObject("verification")?.optString("readback")) {
+            "digest_matched" -> "$label · 正文已回读"
+            "mismatch" -> "$label · 回读内容不一致"
+            "skipped" -> "$label · 未回读正文"
+            else -> label
+        }
+    }
+
+    private fun withScope(label: String, json: JSONObject, continuation: String = ""): String =
+        buildList {
+            add(label)
+            val hasMore = json.opt("truncated") == true || json.opt("has_more") == true
+            if (hasMore && continuation.isNotEmpty()) add(continuation)
+            if (json.opt("partial") == true) {
+                add(AppStrings.get(R.string.trace_file_scan_limited, "扫描范围有限"))
+            }
+        }.joinToString(" · ")
 
     private fun JSONObject.nonNegativeLong(key: String): Long? =
         (opt(key) as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }

@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.evolution
 
-import io.github.mangi.eta.agent.model.provider.legacyProviderMessagesToTyped
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
@@ -93,12 +92,7 @@ internal class EvolutionReflector(
         val work = async(Dispatchers.IO) {
             try {
                 val response = providerFor(config).complete(
-                    ProviderRequest(
-                        config = config,
-                        messages = legacyProviderMessagesToTyped(messages),
-                        tools = emptyList(),
-                        purpose = ProviderRequestPurpose.EVOLUTION,
-                    ),
+                    ProviderRequest(config, messages, JSONArray(), purpose = ProviderRequestPurpose.EVOLUTION),
                     controller,
                 ) { event ->
                     if (event is ProviderEvent.BlockStart && event.kind == AssistantBlockKind.TOOL_CALL) {
@@ -108,7 +102,7 @@ internal class EvolutionReflector(
                 if (response.stopReason != AssistantStopReason.END_TURN) {
                     throw EvolutionReflectionFailure("分析轮未完整返回：${response.stopReason}")
                 }
-                response.assistantMessage.textContent
+                response.assistantMessage.optString("content")
             } catch (error: Throwable) {
                 error
             }

@@ -2,6 +2,7 @@ package io.github.mangi.eta.agent.phone
 
 import android.net.Uri
 import android.os.Bundle
+import io.github.mangi.eta.agent.tool.putCursor
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,7 +30,7 @@ internal class ClockOperations(
                 }.sortedBy { it.getString("alarm_id").toLong() }
                 val page = matches.drop(offset).take(limit)
                 PhoneOperation.ok(tool).put("items", JSONArray(page)).put("has_more", matches.size > offset + page.size)
-                    .put("next_offset", if (matches.size > offset + page.size) offset + page.size else JSONObject.NULL)
+                    .putCursor(matches.size > offset + page.size, offset + page.size)
             }
             "set_alarm" -> create(args)
             "update_alarm_time",
@@ -39,10 +40,12 @@ internal class ClockOperations(
         }
 
     private fun call(method: String, extras: Bundle = Bundle()): Bundle {
-        if (method != "get_alarm_list") onMutation()
         val result =
             resolver.call(uri, method, null, extras)
                 ?: PhoneOperation.error("CLOCK_UNAVAILABLE", "时钟未返回操作结果")
+        // 接口答过话之后才算"这轮动了写"：本机没有这个 authority 时调用根本没发出去，
+        // 提前标记会让上层的"操作可能已执行"覆盖掉 CLOCK_UNAVAILABLE，凭空让模型去核对多出来的闹钟。
+        if (method != "get_alarm_list") onMutation()
         if (!result.containsKey("result"))
             PhoneOperation.error("CLOCK_RESULT_UNCONFIRMED", "时钟没有返回明确状态，请先查询结果")
         if (result.getInt("result", -1) != 1)

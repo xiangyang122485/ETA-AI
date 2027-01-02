@@ -1,7 +1,10 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.ui.model.ComposerReferenceUi
+
 import android.content.Context
 import androidx.room.withTransaction
+import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
@@ -9,7 +12,6 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.ConversationBranchRepository
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
-import io.github.mangi.eta.ui.model.ComposerReferenceUi
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -61,25 +63,6 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         saved = saved + (id to Content(state, title, updatedAt, isPinned, projectId))
     }
 
-    /**
-     * 前插已持久化的不可变历史页时同步前移保存基线起点，不触碰尾部尚未落盘的流式差异。
-     * 仅在旧起点与前插区间严格连续时推进；若存在 sort_index 空洞则留给下次保存整段对齐。
-     */
-    suspend fun prependEarlierMessages(
-        id: String,
-        earlierMessages: List<AgentChatMessageUi>,
-        expectedPreviousStartIndex: Int,
-        newStartIndex: Int,
-    ) = mutex.withLock {
-        val current = saved[id] ?: return@withLock
-        if (!current.isConversationLoaded || current.messageStartIndex != expectedPreviousStartIndex) return@withLock
-        if (newStartIndex + earlierMessages.size != expectedPreviousStartIndex) return@withLock
-        saved = saved + (id to current.copy(
-            messages = earlierMessages + current.messages,
-            messageStartIndex = newStartIndex,
-        ))
-    }
-
     suspend fun forgetConversation(id: String) = mutex.withLock {
         saved = saved - id
     }
@@ -87,11 +70,8 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
     private fun project(snapshot: AgentConversationStore.Snapshot): Map<String, Content> =
         snapshot.conversationsById.mapValues { (id, state) ->
             Content(
-                state = state,
-                title = snapshot.titles[id].orEmpty(),
-                updatedAt = snapshot.updatedAt[id] ?: 0L,
-                isPinned = id in snapshot.pinnedIds,
-                projectId = snapshot.projectIds[id],
+                state, snapshot.titles[id].orEmpty(), snapshot.updatedAt[id] ?: 0L,
+                id in snapshot.pinnedIds, projectId = snapshot.projectIds[id],
             )
         }
 
@@ -99,7 +79,6 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val title: String,
         val updatedAt: Long,
         val isPinned: Boolean,
-        val projectId: String?,
         val reasoningEffort: ReasoningEffort,
         val appliedRuntimeRunIds: List<String>,
         val roleplay: RoleplayBinding?,
@@ -107,6 +86,7 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val modelId: String?,
         val roleId: String?,
         val workflowId: String?,
+        val projectId: String?,
         val agentPresetId: String,
         val enabledAgentControlIds: Set<String>,
         val goal: String,
@@ -124,21 +104,22 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
             isPinned: Boolean = false,
             projectId: String? = null,
         ) : this(
-            title, updatedAt, isPinned, projectId, state.reasoningEffort, state.appliedRuntimeRunIds,
+            title, updatedAt, isPinned, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
-            state.modelId, state.roleId, state.workflowId, state.agentPresetId, state.enabledAgentControlIds, state.goal,
-            state.composerReferences, state.messages, state.history, state.journal.ifEmpty { state.history },
+            state.modelId, state.roleId, state.workflowId, projectId, state.agentPresetId,
+            state.enabledAgentControlIds, state.goal, state.composerReferences, state.messages,
+            AgentConversationCodec.trimHistory(state.history),
+            AgentConversationCodec.trimJournal(state.journal.ifEmpty { state.history }),
             state.isConversationLoaded, state.messageStartIndex,
         )
 
         fun sameMetadata(other: Content): Boolean =
             title == other.title && updatedAt == other.updatedAt && isPinned == other.isPinned &&
-                projectId == other.projectId &&
                 reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
-                roleplayMessages == other.roleplayMessages && modelId == other.modelId &&
-                roleId == other.roleId && workflowId == other.workflowId && agentPresetId == other.agentPresetId &&
-                enabledAgentControlIds == other.enabledAgentControlIds && goal == other.goal &&
-                composerReferences == other.composerReferences
+                roleplayMessages == other.roleplayMessages && modelId == other.modelId && roleId == other.roleId &&
+                workflowId == other.workflowId && projectId == other.projectId && agentPresetId == other.agentPresetId &&
+                enabledAgentControlIds == other.enabledAgentControlIds &&
+                goal == other.goal && composerReferences == other.composerReferences
     }
 }

@@ -1,7 +1,7 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
-import io.github.mangi.eta.agent.model.AgentComposerDirectivesCodec
-import io.github.mangi.eta.agent.model.AgentContextReference
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.safeLogType
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -9,8 +9,6 @@ internal data class AgentUiHandoffPayload(
     val conversationId: String,
     val promptSupplement: Supplement? = null,
     val supplements: List<Supplement> = emptyList(),
-    val explicitSkillIds: List<String> = emptyList(),
-    val contextReferences: List<AgentContextReference> = emptyList(),
     /** 该会话已因进程中断自动续跑的次数；新载荷为 0，旧载荷缺省也是 0。 */
     val autoResumeCount: Int = 0,
 ) {
@@ -24,13 +22,10 @@ internal data class AgentUiHandoffPayload(
         val index: Int,
         val text: String,
         val createdAt: Long,
-        val displayInUi: Boolean = true,
     )
 
-    fun toJson(): String {
-        val normalizedSkills = AgentComposerDirectivesCodec.normalizeSkillIds(explicitSkillIds)
-        val normalizedRefs = AgentComposerDirectivesCodec.normalizeContextReferences(contextReferences)
-        return JSONObject()
+    fun toJson(): String =
+        JSONObject()
             .put("type", TYPE)
             .put("version", VERSION)
             .put("conversationId", conversationId)
@@ -48,22 +43,7 @@ internal data class AgentUiHandoffPayload(
                     }
                 }
             )
-            .also { json ->
-                if (normalizedSkills.isNotEmpty()) {
-                    json.put(
-                        "explicitSkillIds",
-                        JSONArray().also { array -> normalizedSkills.forEach(array::put) },
-                    )
-                }
-                if (normalizedRefs.isNotEmpty()) {
-                    json.put(
-                        "contextReferences",
-                        JSONArray(AgentComposerDirectivesCodec.encodeContextReferencesJson(normalizedRefs)),
-                    )
-                }
-            }
             .toString()
-    }
 
     companion object {
         private const val TYPE = "agent_ui_handoff"
@@ -80,14 +60,6 @@ internal data class AgentUiHandoffPayload(
                     return@runCatching AgentUiHandoffPayload(conversationId = trimmed)
                 }
                 val supplementsJson = json.optJSONArray("supplements") ?: JSONArray()
-                val explicitSkills = json.optJSONArray("explicitSkillIds")
-                    ?.toString()
-                    ?.let(AgentComposerDirectivesCodec::decodeSkillIdsJson)
-                    .orEmpty()
-                val contextReferences = json.optJSONArray("contextReferences")
-                    ?.toString()
-                    ?.let(AgentComposerDirectivesCodec::decodeContextReferencesJson)
-                    .orEmpty()
                 AgentUiHandoffPayload(
                     conversationId = json.optString("conversationId"),
                     promptSupplement = json.optJSONObject("promptSupplement")
@@ -95,11 +67,16 @@ internal data class AgentUiHandoffPayload(
                     supplements = (0 until supplementsJson.length()).mapNotNull { index ->
                         supplementsJson.optJSONObject(index)?.toSupplement(index + 1)
                     },
-                    explicitSkillIds = explicitSkills,
-                    contextReferences = contextReferences,
                     autoResumeCount = json.optInt("autoResumeCount", 0).coerceAtLeast(0),
                 )
-            }.getOrDefault(AgentUiHandoffPayload(conversationId = trimmed))
+            }.getOrElse { failure ->
+                // 解不开时 conversationId 会落成整段原文，调用方按"会话不存在"处理并 ACK 掉已完成的回答；
+                // 没有这一行日志，这样的丢失在设备上看不到任何痕迹。正文不进日志，只留异常类型与长度。
+                AndroidAgentLogger.warnThrottled("handoff_payload_decode_failed") {
+                    "Agent UI handoff payload decode failed: type=${failure.safeLogType()} length=${trimmed.length}"
+                }
+                AgentUiHandoffPayload(conversationId = trimmed)
+            }
         }
 
         private fun JSONObject.toSupplement(defaultIndex: Int): Supplement? {
@@ -109,7 +86,6 @@ internal data class AgentUiHandoffPayload(
                 index = optInt("index", defaultIndex),
                 text = text,
                 createdAt = optLong("createdAt"),
-                displayInUi = optBoolean("displayInUi", true),
             )
         }
     }
@@ -119,7 +95,4 @@ internal data class AgentUiHandoffPayload(
             .put("index", index)
             .put("text", text)
             .put("createdAt", createdAt)
-            .also { json ->
-                if (!displayInUi) json.put("displayInUi", false)
-            }
 }

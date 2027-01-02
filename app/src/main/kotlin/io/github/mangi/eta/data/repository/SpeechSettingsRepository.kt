@@ -23,8 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 internal fun speechCredentialsRequired(settings: SpeechSettings): Boolean =
@@ -46,6 +46,7 @@ internal object SpeechSettingsRepository {
         cached = settings
     }
 
+    /** 最近一次读到的语音设置；通知构建等同步上下文优先用它。 */
     @Volatile
     private var cached: SpeechSettings? = null
 
@@ -84,13 +85,9 @@ internal object SpeechSettingsRepository {
                 settings.deepseekTts
             },
         )
-        var resolvedCredentials = credentials
-        if (needAsrKey) {
-            resolvedCredentials = resolvedCredentials.withValue(SpeechCredentialField.DEEPSEEK_ASR, provider.first)
-        }
-        if (needTtsKey) {
-            resolvedCredentials = resolvedCredentials.withValue(SpeechCredentialField.DEEPSEEK_TTS, provider.first)
-        }
+        val resolvedCredentials = credentials
+            .withValue(SpeechCredentialField.DEEPSEEK_ASR, if (needAsrKey) provider.first else credentials.deepseekAsr)
+            .withValue(SpeechCredentialField.DEEPSEEK_TTS, if (needTtsKey) provider.first else credentials.deepseekTts)
         return resolvedSettings to resolvedCredentials
     }
 

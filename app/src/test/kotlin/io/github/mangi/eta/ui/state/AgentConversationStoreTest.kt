@@ -1,21 +1,25 @@
 package io.github.mangi.eta.ui.state
 
+import android.app.Application
 import android.content.Context
+import android.os.Looper
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.CharacterCardCodec
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageLink
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
+import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentMessageUi
-import io.github.mangi.eta.ui.model.CompactionOutcome
-import io.github.mangi.eta.ui.model.SessionStatsFold
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -31,21 +35,38 @@ import org.junit.Test
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "en-rUS")
+@Config(sdk = [36], qualifiers = "en-rUS", application = Application::class)
 class AgentConversationStoreTest {
     private lateinit var context: Context
 
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
+        shadowOf(RuntimeEnvironment.getApplication()).declareActionUnbindable(AgentRuntimeWire.ACTION_BIND)
+        clearDatabase()
+        Prefs.initLocal(context)
+        SettingsDataStore.init(context)
+        ProviderRepository.init(context)
+    }
+
+    @After
+    fun tearDown() {
+        shadowOf(Looper.getMainLooper()).idle()
+        clearDatabase()
+    }
+
+    private fun clearDatabase() {
         EtaDatabase.closeForTests()
         context.deleteDatabase("eta.db")
     }
@@ -145,8 +166,6 @@ class AgentConversationStoreTest {
                     ),
                     archiveId = "fold-1",
                     tokensBefore = 92,
-                    summaryText = "### 摘要\n- 已完成屏幕检查",
-                    coveredUserTurns = 6,
                 ),
             ),
             history = listOf(
@@ -520,7 +539,6 @@ class AgentConversationStoreTest {
                     )
                 )
             )
-            dao.insertState(ConversationStateEntity(selectedConversationId = "conv-legacy-large"))
         }
 
         val restored = AgentConversationStore.load(context)
@@ -573,6 +591,7 @@ class AgentConversationStoreTest {
 
             state.createConversation()
             state.createConversation()
+            awaitPersistence(state)
 
             assertEquals(null, state.conversationPaneState.selectedConversationId)
             assertTrue(state.conversationPaneState.conversations.isEmpty())
@@ -583,6 +602,7 @@ class AgentConversationStoreTest {
             )
         } finally {
             scope.cancel()
+            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
@@ -615,6 +635,14 @@ class AgentConversationStoreTest {
         val snapshot = AgentConversationStore.load(context)
         assertTrue(snapshot.conversationsById.isEmpty())
         assertEquals(null, snapshot.selectedConversationId)
+    }
+
+    private fun awaitPersistence(state: AgentAppState) {
+        val field = AgentAppState::class.java.getDeclaredField("persistenceJob").apply { isAccessible = true }
+        repeat(4) {
+            shadowOf(Looper.getMainLooper()).idle()
+            (field.get(state) as? Job)?.let { job -> runBlocking { job.join() } }
+        }
     }
 
     @Test
@@ -656,136 +684,5 @@ class AgentConversationStoreTest {
             val reloaded = AgentConversationStore.load(context)
             assertEquals(setOf("conv-2"), reloaded.pinnedIds)
         }
-    }
-
-    @Test
-    fun blankSelectionClearsConversationStateAndSurvivesPersistedReload() = runBlocking {
-        val conv = AgentChatHomeUiState(
-            messages = listOf(UserMessageUi(id = "user-1", content = "上次对话")),
-            input = "",
-            isStreaming = false,
-            thinkingEnabled = false,
-        )
-        val persistence = AgentConversationPersistence()
-        val withSelection = AgentConversationStore.Snapshot(
-            selectedConversationId = "conv-1",
-            conversationsById = mapOf("conv-1" to conv),
-            titles = mapOf("conv-1" to "上次对话"),
-            updatedAt = mapOf("conv-1" to 10L),
-        )
-        persistence.save(context, withSelection)
-        assertEquals("conv-1", EtaDatabase.get(context).conversationDao().state()?.selectedConversationId)
-
-        // 模拟用户新建空白草稿后保存：应清空 conversation_state 而非回写成 conv-1。
-        persistence.save(context, withSelection.copy(selectedConversationId = null))
-        assertEquals(null, EtaDatabase.get(context).conversationDao().state())
-
-        val reloaded = AgentConversationStore.load(context, AgentConversationStore.InitialSelection.Persisted)
-        assertEquals(null, reloaded.selectedConversationId)
-        assertTrue("conv-1" in reloaded.conversationsById)
-        assertFalse(reloaded.conversationsById.getValue("conv-1").isConversationLoaded)
-    }
-
-    @Test
-    fun initialSelectionBlankAndSpecificControlStartupLoading() = runBlocking {
-        val conv1 = AgentChatHomeUiState(
-            messages = listOf(UserMessageUi(id = "u1", content = "第一条")),
-            input = "",
-            isStreaming = false,
-            thinkingEnabled = false,
-        )
-        val conv2 = AgentChatHomeUiState(
-            messages = listOf(UserMessageUi(id = "u2", content = "第二条")),
-            input = "",
-            isStreaming = false,
-            thinkingEnabled = false,
-        )
-        AgentConversationStore.save(
-            context = context,
-            selectedConversationId = "conv-1",
-            conversationsById = mapOf("conv-1" to conv1, "conv-2" to conv2),
-            titles = mapOf("conv-1" to "会话一", "conv-2" to "会话二"),
-            updatedAt = mapOf("conv-1" to 2L, "conv-2" to 1L),
-        )
-
-        val blank = AgentConversationStore.load(context, AgentConversationStore.InitialSelection.Blank)
-        assertEquals(null, blank.selectedConversationId)
-        assertFalse(blank.conversationsById.getValue("conv-1").isConversationLoaded)
-        assertFalse(blank.conversationsById.getValue("conv-2").isConversationLoaded)
-        assertEquals("conv-1", EtaDatabase.get(context).conversationDao().state()?.selectedConversationId)
-
-        val specific = AgentConversationStore.load(context, AgentConversationStore.InitialSelection.Specific("conv-2"))
-        assertEquals("conv-2", specific.selectedConversationId)
-        assertTrue(specific.conversationsById.getValue("conv-2").isConversationLoaded)
-        assertFalse(specific.conversationsById.getValue("conv-1").isConversationLoaded)
-
-        val missing = AgentConversationStore.load(context, AgentConversationStore.InitialSelection.Specific("deleted"))
-        assertEquals(null, missing.selectedConversationId)
-    }
-
-    @Test
-    fun compactionOutcomeRoundTripsAndFailedCompactionInPrefixPreservesContextTokens() = runBlocking {
-        // 构造超过单页（128 条）的消息，使早期的失败压缩落入 earlierStatsPrefix，验证分页前缀与内存全量折叠严格等价。
-        val failedCompaction = SystemNoticeMessageUi(
-            id = "compaction-failed-1",
-            code = SystemNoticeCode.ContextCompaction,
-            detail = "模型生成摘要时输出被截断，原始上下文已保留。",
-            compactionOutcome = CompactionOutcome.Failed,
-        )
-        val succeededCompaction = SystemNoticeMessageUi(
-            id = "compaction-ok-1",
-            code = SystemNoticeCode.ContextCompaction,
-            detail = "上下文已压缩（fold-1），用量将在下一次模型响应后更新。",
-            archiveId = "fold-1",
-            tokensBefore = 90_000,
-            summaryText = "阶段摘要",
-            coveredUserTurns = 4,
-            compactionOutcome = CompactionOutcome.Succeeded,
-        )
-        val messages = buildList {
-            add(
-                AgentMessageUi(
-                    id = "assistant-early",
-                    content = "早期回答",
-                    usage = TokenUsageUi(contextTokens = 266_794, inputTokens = 260_000, outputTokens = 6_794),
-                ),
-            )
-            add(failedCompaction)
-            repeat(130) { index ->
-                add(UserMessageUi(id = "u-$index", content = "消息 $index"))
-            }
-            add(succeededCompaction)
-            add(failedCompaction.copy(id = "compaction-failed-tail"))
-        }
-
-        AgentConversationStore.save(
-            context = context,
-            selectedConversationId = "conv-compact-prefix",
-            conversationsById = mapOf(
-                "conv-compact-prefix" to AgentChatHomeUiState(
-                    messages = messages,
-                    input = "",
-                    isStreaming = false,
-                    thinkingEnabled = false,
-                ),
-            ),
-            titles = mapOf("conv-compact-prefix" to "压缩前缀测试"),
-            updatedAt = mapOf("conv-compact-prefix" to 100L),
-        )
-
-        val loaded = AgentConversationStore.load(context).conversationsById.getValue("conv-compact-prefix")
-        assertTrue(loaded.hasEarlierMessages)
-        // 窗口外仅有 assistant-early（266,794）与失败的压缩标记，前缀水位必须保持 266,794 不被清零。
-        assertEquals(266_794, loaded.earlierStatsPrefix.latestContextTokens)
-
-        // 窗口内的成功与失败终态应原样往返落盘。
-        val restoredNotices = loaded.messages.filterIsInstance<SystemNoticeMessageUi>()
-        assertEquals(CompactionOutcome.Succeeded, restoredNotices.first { it.id == "compaction-ok-1" }.compactionOutcome)
-        assertEquals(CompactionOutcome.Failed, restoredNotices.first { it.id == "compaction-failed-tail" }.compactionOutcome)
-
-        // 分页前缀 + 窗口折叠 与 全量内存折叠严格等价。
-        val fullFold = SessionStatsFold().acceptMessages(messages).toContextUsage(400_000)
-        val pagedFold = SessionStatsFold(loaded.earlierStatsPrefix).acceptMessages(loaded.messages).toContextUsage(400_000)
-        assertEquals(fullFold, pagedFold)
     }
 }

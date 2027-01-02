@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -26,13 +32,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.icon.symbol.Hide
-import top.yukonga.miuix.kmp.icon.symbol.Show
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -75,7 +74,7 @@ internal fun ProviderHeadersSection(
             summary = headersSummary,
             endActions = {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                    imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = toggleDescription,
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                     modifier = Modifier.rotate(chevronRotation),
@@ -107,7 +106,7 @@ internal fun ProviderHeadersSection(
                 titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
                 startAction = {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                        imageVector = Icons.Rounded.Add,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.padding(end = 8.dp),
@@ -152,9 +151,7 @@ private fun ProviderHeaderRow(
                 trailingIcon = {
                     IconButton(onClick = { visible = !visible }) {
                         Icon(
-                            painter = rememberSymbolPainter(
-                                if (visible) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide,
-                            ),
+                            imageVector = if (visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             contentDescription = if (visible) {
                                 stringResource(R.string.page_hide_bb0e7e)
                             } else {
@@ -168,7 +165,7 @@ private fun ProviderHeaderRow(
         }
         IconButton(onClick = onRemove) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                imageVector = Icons.Rounded.Delete,
                 contentDescription = stringResource(R.string.ui_delete_3755f5),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )

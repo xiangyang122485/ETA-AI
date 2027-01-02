@@ -42,7 +42,7 @@ internal object SubagentContextEnvelope {
         append("root_status: ").appendLine(if (rootAvailable) "granted" else "unconfirmed")
         if (executionContext != null) {
             append("android_cwd: ").appendLine(
-                executionContext.androidCwdFor(executionContext.identityFor(TerminalEnvironment.ANDROID, rootAvailable)),
+                executionContext.androidCwdFor(executionContext.identityFor(TerminalEnvironment.ANDROID)),
             )
             if (terminalToolsEnabled && !readonly) {
                 append("linux_cwd: ").append(executionContext.effectiveLinuxCwd)

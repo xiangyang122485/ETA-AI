@@ -26,9 +26,14 @@ internal class SpeechAudioLease(
 ) : Closeable {
     private val manager = context.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+        // 与 SpeechPcmOutput 一致走媒体流；焦点属性应匹配实际播放属性。
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setOnAudioFocusChangeListener({ change -> if (change < 0 && current === this) interrupt() }, Handler(Looper.getMainLooper()))
+        // 焦点回调的三个负值不是一回事：CAN_DUCK 只要求压低音量，按 `change < 0` 一刀切会让一条
+        // 导航播报或提示音把整篇朗读永久掐掉（interrupt 走的是 stop，不会再起来）。
+        .setOnAudioFocusChangeListener({ change ->
+            if (speechFocusChangeInterrupts(change) && current === this) interrupt()
+        }, Handler(Looper.getMainLooper()))
         .build()
     private var registered = false
     private var focused = false
@@ -74,3 +79,14 @@ internal class SpeechAudioLease(
 
     private companion object { var current: SpeechAudioLease? = null }
 }
+
+/**
+ * 焦点变化的哪几档该结束当前的录音/朗读。
+ *
+ * `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK`（-3）的语义是「继续播，但让音量」——按 `change < 0`
+ * 一刀切时，一条导航播报就能把整篇朗读永久掐掉（结束的是 stop，没有续播）。
+ * `AUDIOFOCUS_LOSS`（-1）不再归还焦点、`AUDIOFOCUS_LOSS_TRANSIENT`（-2）本实现没有暂停后恢复的能力，
+ * 这两档仍然结束播放。
+ */
+internal fun speechFocusChangeInterrupts(change: Int): Boolean =
+    change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT

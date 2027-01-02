@@ -89,7 +89,7 @@ internal class RootDmpQueryTransport internal constructor(
         }
         val result = execute(command, QUERY_TIMEOUT_MS, MAX_OUTPUT_BYTES)
         if (result.errorCode.isNotEmpty()) {
-            return parsedFailure(if (result.errorCode in ROOT_ERRORS) result.errorCode else "DMP_PROVIDER_ERROR")
+            return parsedFailure(if (result.errorCode in CHANNEL_ERRORS) result.errorCode else "DMP_PROVIDER_ERROR")
         }
         if (result.timedOut) return parsedFailure("DMP_QUERY_TIMEOUT")
         if (result.truncated || result.stdout.length.toLong() + result.stderr.length > MAX_OUTPUT_BYTES ||
@@ -235,8 +235,14 @@ internal class RootDmpQueryTransport internal constructor(
     private fun classifyProviderFailure(query: DmpQuery, stdout: String, stderr: String): DmpQueryResult.Failure? {
         val diagnostic = "$stderr\n$stdout"
         if (ACCESS_ERROR.containsMatchIn(diagnostic)) return failure("DMP_ACCESS_DENIED")
-        if (DmpSqliteProtocol.hasMissingColumn(diagnostic)) {
-            return failure("DMP_COLUMN_MISSING", DmpSqliteProtocol.classifyMissingColumn(query, diagnostic))
+        val missing = MISSING_COLUMN.find(diagnostic)
+        if (missing != null) {
+            val raw = missing.groupValues[1].trimEnd(':').trim('"', '\'', '`')
+            val column = raw.substringAfterLast('.')
+            val referenced = (query.projection.map { it.expression } + listOfNotNull(query.selection, query.sortOrder))
+                .flatMap { IDENTIFIER.findAll(SQL_STRING.replace(it, "")).map { token -> token.value }.toList() }
+                .filterNot { it.uppercase(Locale.ROOT) in SQL_KEYWORDS }.toSet()
+            return failure("DMP_COLUMN_MISSING", column.takeIf { FIELD.matches(it) && it in referenced })
         }
         if (RESOURCE_ERROR.containsMatchIn(diagnostic)) return failure("DMP_RESOURCE_UNAVAILABLE")
         if (PROVIDER_ERROR.containsMatchIn(diagnostic)) return failure("DMP_PROVIDER_ERROR")
@@ -253,7 +259,8 @@ internal class RootDmpQueryTransport internal constructor(
 
     private companion object {
         const val AUTHORITY = "com.oplus.oss.provider.PersonalizationProvider"
-        const val QUERY_TIMEOUT_MS = 15_000L
+        /** 一条 provider 查询的预算：设备繁忙时跨进程 binder 往返会拖到十几秒，15 秒会误杀正常查询。 */
+        const val QUERY_TIMEOUT_MS = 60_000L
         const val MAX_OUTPUT_BYTES = 2 * 1024 * 1024
         const val MAX_COMMAND_BYTES = 64 * 1024
         const val MAX_ROWS = 1001
@@ -266,16 +273,27 @@ internal class RootDmpQueryTransport internal constructor(
         const val MAX_OFFSET = 1_000_000
         const val MAX_SORT_COLUMNS = 4
         val CALENDAR_RESOURCES = setOf("calendar", "calendarTodo")
-        val ROOT_ERRORS = setOf("ROOT_REQUIRED", "ROOT_UNAVAILABLE", "ROOT_EXECUTOR_CLOSED")
+        /**
+         * 通道自己没跑成的码：adb 是本机默认的特权通道，掉线/没配对要和"系统接口报错"分开报，
+         * 否则一次连接抖动会被读成"这台设备没有这个数据源"。
+         */
+        val CHANNEL_ERRORS = setOf(
+            "ROOT_REQUIRED", "ROOT_UNAVAILABLE", "ROOT_EXECUTOR_CLOSED",
+            "ADB_UNREACHABLE", "ADB_AUTH_DENIED", "ADB_KEY_NOT_AUTHORIZED", "ADB_KEY_NOT_PAIRED",
+            "ADB_PROTOCOL", "ADB_CLOSED", "ADB_TLS", "ADB_PAIRING_FAILED",
+        )
         val FIELD = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
         val RESOURCE_SEGMENT = Regex("[A-Za-z0-9_][A-Za-z0-9_.#-]*")
         val ROW = Regex("Row: (0|[1-9][0-9]*) (.+)")
         val HEX = Regex("[0-9A-Fa-f]*")
+        val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]*")
         val COUNT_EXPRESSION = Regex("\\bCOUNT\\s*\\(", RegexOption.IGNORE_CASE)
         val NUMERIC_SORT = Regex("(?:CAST\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s+AS\\s+INTEGER\\s*\\)|([A-Za-z_][A-Za-z0-9_]*))(?:\\s+(ASC|DESC))?", RegexOption.IGNORE_CASE)
         val SIGNED_INTEGER = Regex("-?(?:0|[1-9][0-9]*)")
         val UNSIGNED_INTEGER = Regex("0|[1-9][0-9]*")
         val SQL_STRING = Regex("'(?:''|[^'])*'")
+        val SQL_KEYWORDS = setOf("CASE", "WHEN", "THEN", "ELSE", "END", "AS", "TEXT", "INTEGER", "REAL", "NULL", "IS", "NOT", "AND", "OR", "CAST", "COUNT", "SUM", "MAX", "MIN", "COALESCE", "LENGTH", "HEX", "SUBSTR", "ASC", "DESC")
+        val MISSING_COLUMN = Regex("(?:no such column\\s*:|invalid column\\s*:?)[ \\t]*([^\\s,();]+)", RegexOption.IGNORE_CASE)
         val ACCESS_ERROR = Regex("SecurityException|Permission Denial|permission denied|not authorized|not authorised|access denied", RegexOption.IGNORE_CASE)
         val RESOURCE_ERROR = Regex("no such table|unknown (?:uri|url|resource)|(?:failed to find|could not find|no) (?:content )?provider|unsupported resource|not a legal resource|illegal resource", RegexOption.IGNORE_CASE)
         val PROVIDER_ERROR = Regex("Error while accessing provider|(?:java\\.[A-Za-z.]+|android\\.[A-Za-z.]+)Exception:|(?:^|[\\n,]\\s*|Row: [0-9]+ )(?:error|error_code|errorCode|error_message|errorMessage)=", RegexOption.IGNORE_CASE)

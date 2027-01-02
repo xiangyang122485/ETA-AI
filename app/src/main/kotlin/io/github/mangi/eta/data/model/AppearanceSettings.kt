@@ -1,17 +1,6 @@
 package io.github.mangi.eta.data.model
 
 import kotlinx.serialization.Serializable
-import kotlin.math.roundToInt
-
-const val MIN_APPEARANCE_DENSITY_SCALE = 0.8f
-const val MAX_APPEARANCE_DENSITY_SCALE = 1.1f
-const val DEFAULT_APPEARANCE_DENSITY_SCALE = 1f
-
-fun normalizeAppearanceDensityScale(value: Float): Float {
-    if (!value.isFinite()) return DEFAULT_APPEARANCE_DENSITY_SCALE
-    val clamped = value.coerceIn(MIN_APPEARANCE_DENSITY_SCALE, MAX_APPEARANCE_DENSITY_SCALE)
-    return (clamped * 100f).roundToInt() / 100f
-}
 
 const val MIN_INTERFACE_SCALE = 0.8f
 const val MAX_INTERFACE_SCALE = 1.1f
@@ -31,7 +20,6 @@ data class AppearanceSettings(
     val progressiveBlurEnabled: Boolean = true,
     val swipeDismissEnabled: Boolean = true,
     val predictiveBackEnabled: Boolean = true,
-    val densityScale: Float = DEFAULT_APPEARANCE_DENSITY_SCALE,
     val interfaceScale: Float = DEFAULT_INTERFACE_SCALE,
     val textScale: Float = DEFAULT_TEXT_SCALE,
     val chatBackgroundPath: String? = null,
@@ -41,7 +29,6 @@ data class AppearanceSettings(
     val selectedStartupAnimationId: String? = null,
 ) {
     fun normalized(): AppearanceSettings = copy(
-        densityScale = normalizeAppearanceDensityScale(densityScale),
         interfaceScale = normalizeInterfaceScale(interfaceScale),
         textScale = normalizeTextScale(textScale),
     )

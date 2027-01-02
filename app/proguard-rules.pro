@@ -70,11 +70,29 @@
 -keep class io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain {
     public static void main(java.lang.String[]);
 }
--keep class io.github.mangi.eta.agent.context.DmpSqliteQueryMain {
+
+# 同上：adb shell 身份起的虚拟屏持有者也是按固定类名 app_process，被裁掉就只剩建不出屏的静默失败。
+-keep class io.github.mangi.eta.agent.display.AdbDisplayHost {
     public static void main(java.lang.String[]);
 }
 
-# libghostty-vt JNI 桥接：保留类名与 native 方法签名，避免 release 混淆或裁剪。
--keep class io.github.mangi.eta.agent.terminal.GhosttyVtBridge {
-    native <methods>;
+# 静音看门狗是持有者再 fork 的第二个 app_process，类名只以字符串出现；R8 改掉名字后
+# 子进程会 ClassNotFoundException 直接 abort（2026-11-23 release 实测）。
+-keep class io.github.mangi.eta.agent.display.VdAudioWatchdogWorker {
+    public static void main(java.lang.String[]);
 }
+
+# JSch 以配置字符串反射加载 com.jcraft.jsch.jce.* 等加密实现，R8 看不到引用会把它们整包删掉，
+# release 包随后在连接时抛 ClassNotFoundException（usage.txt 里曾一次删掉 76 个 jce 类）。
+-keep class com.jcraft.jsch.** { *; }
+# 整个 jsch 包一起保留后，里面可选的 Pageant(JNA)/log4j/slf4j/jgss/junixsocket 集成在 Android 上
+# 并不存在；运行期用不到它们，缺类只需免警告，否则 R8 会因 missing class 直接失败。
+-dontwarn com.sun.jna.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.slf4j.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.newsclub.net.unix.**
+
+# sherpa-onnx 的 JNI 用 GetObjectField 按字段名取配置对象（fid 查不到会直接 abort，
+# Kotlin try/catch 接不住）；本地包内 AAR 的 proguard.txt 是空的，必须自行整体保留。
+-keep class com.k2fsa.sherpa.onnx.** { *; }

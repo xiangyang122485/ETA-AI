@@ -512,7 +512,7 @@ private fun WebToolsNote(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun WebToolsLoadingState(failure: String?) {
     if (failure != null) {
-        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error)
+        ListEmptyState(title = failure, icon = Icons.Rounded.ErrorOutline)
     } else {
         Box(
             modifier = Modifier

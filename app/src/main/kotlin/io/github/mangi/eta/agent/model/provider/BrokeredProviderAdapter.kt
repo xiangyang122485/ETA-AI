@@ -54,8 +54,8 @@ internal class BrokeredProviderClient(
         val input = BrokeredProviderInput(
             model = config.model,
             systemPrompt = config.systemPrompt,
-            messagesJson = legacyMessagesJson(request.messages).toString(),
-            toolsJson = legacyToolsJson(request.effectiveTools).toString(),
+            messagesJson = request.messages.toString(),
+            toolsJson = request.effectiveTools.toString(),
             toolResultImagesJson = JSONObject().apply {
                 request.toolResultImages.forEach { (id, images) ->
                     put(id, JSONArray().apply {
@@ -84,15 +84,15 @@ internal class BrokeredProviderClient(
                 listOf("chat", "completions"),
                 OpenAiChatCompletionsProvider.buildRequestJson(
                     config,
-                    request.messages,
-                    request.effectiveTools,
+                    JSONArray(input.messagesJson),
+                    JSONArray(input.toolsJson),
                     request.purpose,
                 ),
             )
         }
         val completion = broker.execute(binding, config, prepared, runController)
         checkCurrent(binding, runController)
-        return ProviderResponse(legacyAssistantMessageFromJson(completion.assistantMessage))
+        return ProviderResponse(completion.assistantMessage)
     }
 
     private fun <T> invokeAdapter(controller: AgentRunController, code: String, action: () -> T): T {

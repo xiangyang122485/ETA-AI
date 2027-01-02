@@ -1,7 +1,5 @@
 package io.github.mangi.eta.agent.subagent
 
-import io.github.mangi.eta.R
-import io.github.mangi.eta.core.AppStrings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -39,14 +37,16 @@ internal data class SubagentUsageSnapshot(
 /**
  * Subagent 实时与持久化的结构化活动快照。
  *
- * 保存在父级 `subagent` 工具消息的 `command` 字段中供跨进程实时检视与轻量归档；
- * 完整无裁剪的步骤与汇报另行持久化于 Room `subagent_sessions` 表，本地面板按需恢复。
+ * 保存在父级 `subagent` 工具消息的 `command` 字段中，既支持运行中点击实时检视，
+ * 也支持会话归档与重启后直接点开回看完整内部过程。
+ *
+ * 所有跨进程或落盘传输必须经由 [encodeForWire] / [boundedForWire]，按序列化后的真实 UTF-16
+ * 长度控制在 Wire 预算内，避免底层截断破坏 JSON 结构。
  */
 @Serializable
 internal data class SubagentActivitySnapshot(
     val subagentId: String = "",
-    /** 兼容历史归档快照中的角色标识；新一代同构子分身统一标记为 [DEFAULT_MODE_LABEL] 或对应语义模式。 */
-    val subagentType: String = DEFAULT_MODE_LABEL,
+    val subagentType: String = SubagentProfile.DEFAULT_TYPE,
     val description: String = "",
     val prompt: String = "",
     val model: String = "",
@@ -64,11 +64,8 @@ internal data class SubagentActivitySnapshot(
     val totalToolSteps: Int = 0,
     /** 因步骤上限或 Wire 预算折叠的早期步骤数。 */
     val omittedSteps: Int = 0,
-    /** 父运行 ID，用于运行态检视面板发起单实例独立停止。 */
     val parentRunId: String = "",
-    /** 父工具调用 ID，用于精准定位单个运行中实例。 */
     val parentToolCallId: String = "",
-    /** 会话持久化作用域键，供面板从本地 Room 懒加载未折叠完整记录。 */
     val sessionScopeKey: String = "",
 ) {
     val toolStepCount: Int
@@ -169,6 +166,7 @@ internal data class SubagentActivitySnapshot(
                     omittedSteps = baseOmitted + dropCount,
                 )
                 if (shrunk.encode().length <= budget) return shrunk
+                // 步骤较多时步进加速，最后确保能落到清空 steps。
                 val step = ((allSteps.size - dropCount) / 3).coerceAtLeast(1)
                 dropCount = if (dropCount == allSteps.size) {
                     allSteps.size + 1
@@ -199,7 +197,6 @@ internal data class SubagentActivitySnapshot(
                 subagentType = candidate.subagentType.takeUtf16Safe(fieldLimit.coerceAtMost(MAX_TYPE_CHARS)),
                 description = candidate.description.truncateWithEllipsis(fieldLimit),
                 model = candidate.model.takeUtf16Safe(fieldLimit),
-                stopReason = candidate.stopReason.takeUtf16Safe(fieldLimit.coerceAtMost(MAX_TYPE_CHARS)),
                 currentAction = candidate.currentAction.truncateWithEllipsis(fieldLimit),
                 error = candidate.error?.truncateWithEllipsis(fieldLimit),
             )
@@ -274,10 +271,8 @@ internal data class SubagentActivitySnapshot(
             return runCatching { json.decodeFromString<SubagentActivitySnapshot>(raw) }
                 .getOrNull()
                 ?.takeIf {
-                    it.subagentType.isNotBlank() ||
-                        it.description.isNotBlank() ||
-                        it.prompt.isNotBlank() ||
-                        it.subagentId.isNotBlank()
+                    it.subagentType.isNotBlank() || it.description.isNotBlank() ||
+                        it.prompt.isNotBlank() || it.subagentId.isNotBlank()
                 }
         }
 
@@ -311,9 +306,10 @@ internal data class SubagentActivitySnapshot(
             val initialId = resumeId.ifEmpty { requestedName }
             val readonly = args.optBoolean("readonly", false)
             val forked = args.optBoolean("fork", false)
-            val rawLegacyType = args.optString("subagent_type").trim().lowercase()
+            val rawType = args.optString("subagent_type").trim().lowercase()
             val type = when {
-                rawLegacyType.isNotEmpty() -> rawLegacyType.takeUtf16Safe(MAX_TYPE_CHARS)
+                rawType.isNotEmpty() -> rawType.takeUtf16Safe(MAX_TYPE_CHARS)
+                resumeId.isNotEmpty() -> DEFAULT_MODE_LABEL
                 else -> modeLabel(readonly = readonly, forked = forked)
             }
             val description = args.optString("description").trim()
@@ -329,7 +325,7 @@ internal data class SubagentActivitySnapshot(
                 readonly = readonly,
                 forked = forked,
                 status = STATUS_RUNNING,
-                currentAction = AppStrings.get(R.string.subagent_status_running, "正在运行…"),
+                currentAction = "正在启动…",
             )
         }.getOrNull()
     }

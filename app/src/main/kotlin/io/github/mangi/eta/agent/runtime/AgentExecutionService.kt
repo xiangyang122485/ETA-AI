@@ -4,22 +4,22 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.KeyguardManager
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
-import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.voice.ReadAloudPlaybackService
 import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
+import io.github.mangi.eta.agent.overlay.localizedText
+import io.github.mangi.eta.agent.overlay.promoteLiveUpdate
+import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.ui.MainActivity
@@ -32,24 +32,7 @@ internal class AgentExecutionService : Service() {
     }
     private val owner = ownerSequence.incrementAndGet()
     private var foregroundActive = false
-    private var lastStartId = 0
     @Volatile private var startRejected = false
-
-    /**
-     * 系统「锁屏显示敏感内容」默认允许，VISIBILITY_PRIVATE 只在用户主动关闭时才生效；
-     * 后台命令通知的正文可能包含敏感命令，因此在息屏或锁定期间主动改发脱敏内容。
-     * 息屏时键盘锁可能延迟上锁，故 SCREEN_OFF 即视为锁定，直到 USER_PRESENT 或亮屏且未上锁。
-     */
-    private var lockScreenRedacted = false
-    private val lockStateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> updateLockScreenRedaction(true)
-                Intent.ACTION_USER_PRESENT -> updateLockScreenRedaction(false)
-                Intent.ACTION_SCREEN_ON -> updateLockScreenRedaction(isKeyguardLocked())
-            }
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -59,43 +42,30 @@ internal class AgentExecutionService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.execution_channel), NotificationManager.IMPORTANCE_LOW),
         )
-        lockScreenRedacted = !getSystemService(PowerManager::class.java).isInteractive || isKeyguardLocked()
-        ContextCompat.registerReceiver(
-            this,
-            lockStateReceiver,
-            IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(Intent.ACTION_SCREEN_ON)
-                addAction(Intent.ACTION_USER_PRESENT)
-            },
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
         ensureForeground()
     }
 
-    private fun isKeyguardLocked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-
-    private fun updateLockScreenRedaction(redacted: Boolean) {
-        if (lockScreenRedacted == redacted) return
-        lockScreenRedacted = redacted
-        if (foregroundActive) refreshNotification()
-    }
-
+    /** 每次 startForegroundService 都单独登记一次进前台义务；已在后台运行时也必须重新调用 startForeground。 */
     private fun ensureForeground() {
-        if (foregroundActive || startRejected) return
+        if (startRejected) return
         leases.attachOwner(owner)
         try {
-            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification())
+            }
             foregroundActive = true
         } catch (failure: RuntimeException) {
             startRejected = true
             AndroidAgentLogger.warn("Execution service foreground failed: type=${failure.safeLogType()}")
             stopTasks(startFailed = true)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastStartId = startId
         if (intent?.action == ACTION_STOP) {
             stopTasks()
         } else {
@@ -109,7 +79,6 @@ internal class AgentExecutionService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
-        unregisterReceiver(lockStateReceiver)
         // 销毁时同样收回本服务拥有的任务。回收在独立有界工作线程上完成，不阻塞 Main。
         stopQueue.close(leases.drainOwner(owner))
         super.onDestroy()
@@ -126,8 +95,7 @@ internal class AgentExecutionService : Service() {
         if (leases.closeOwnerIfIdle(owner)) {
             foregroundActive = false
             stopForeground(STOP_FOREGROUND_REMOVE)
-            // acquire 可能在其他线程发起 startForegroundService：按 startId 停止，有新启动时保留服务并由其 onStartCommand 重新进入前台
-            stopSelf(lastStartId)
+            stopSelf()
         } else {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
         }
@@ -138,6 +106,7 @@ internal class AgentExecutionService : Service() {
         val conversationIdSnapshot = currentConversationId
         val archivedSourceSnapshot = currentArchivedSource
         val archivedKeySnapshot = currentArchivedKey
+        val startedAtSnapshot = currentStartedAtEpochMs
 
         val openIntent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -163,62 +132,92 @@ internal class AgentExecutionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val taskCount = if (activeRunCount > 0) activeRunCount else leases.count()
-        val content = ExecutionNotificationContent.of(resources, status, taskCount, currentTaskTitle, backgroundCommandLabels)
-        val tap = if (content.kind == ExecutionNotificationContent.Kind.BACKGROUND_COMMANDS) {
-            PendingIntent.getActivity(
-                this, 2,
-                Intent(this, MainActivity::class.java)
-                    .setAction(MainActivity.ACTION_OPEN_TERMINAL)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        } else {
-            open
-        }
-        val builder = NotificationCompat.Builder(this, CHANNEL)
+        val headline = executionHeadline(this, status, taskCount)
+        val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(BRAND_COLOR)
-            .setContentTitle(if (lockScreenRedacted) content.publicTitle else content.title)
-            .setContentText(if (lockScreenRedacted) content.publicText else content.text)
-            .setContentIntent(tap)
+            .setContentTitle(headline)
+            .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
 
-        val publicBuilder = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setColor(BRAND_COLOR)
-            .setContentTitle(content.publicTitle)
-            .setContentText(content.publicText)
-            .setOngoing(true)
+        if (status != null) {
+            builder
+                .addAction(Notification.Action.Builder(null, getString(R.string.execution_action_open), open).build())
+                .addAction(Notification.Action.Builder(null, getString(R.string.execution_action_stop), stop).build())
+        } else {
+            builder
+                .setContentText(resources.getQuantityString(R.plurals.execution_summary, taskCount, taskCount))
+                .addAction(Notification.Action.Builder(null, getString(R.string.execution_stop), stop).build())
+        }
 
-        when (content.kind) {
-            // Live Update 卡片保持极简（模型名 + 当前动作），不启用 Chronometer（ColorOS 开启后会用计时器独占正文槽位并忽略 contentText），
-            // 也不放操作按钮，点按卡片直达对话，仅在状态变化时刷新。
-            ExecutionNotificationContent.Kind.AGENT_RUN -> {
-                builder.setShowWhen(false)
-                publicBuilder.setShowWhen(false)
+        if (status != null) {
+            val guiPackage = currentGuiTargetPackage
+            val guiText = guiPackage?.takeIf(String::isNotBlank)
+                ?.let { getString(R.string.execution_gui_task_running) }
+            val shortText = guiText ?: status.shortText()
+            // 原子岛的主副两行都换成 GUI 文案：只换正文那行时，第一行还留着「思考中」。
+            if (guiText != null) builder.setContentTitle(guiText)
+            builder.setContentText(shortText)
+            if (startedAtSnapshot > 0L) {
+                builder
+                    .setWhen(startedAtSnapshot)
+                    .setShowWhen(true)
+                    .setUsesChronometer(true)
             }
-            ExecutionNotificationContent.Kind.BACKGROUND_COMMANDS -> builder
-                .addAction(0, getString(R.string.execution_action_open), tap)
-                .addAction(0, getString(R.string.execution_action_stop), stop)
-            ExecutionNotificationContent.Kind.TASKS -> builder.addAction(0, getString(R.string.execution_stop), stop)
+            // 运行期一律走 promoted ongoing + ProgressStyle：OriginOS 的原子岛只认这条通道，
+            // BigTextStyle 只能拿到提升标记，不会转岛（真机验证）。GUI 任务也走同一条，
+            // 主屏胶囊与原子岛是两个位置，不再互相让位。
+            builder.promoteLiveUpdate(shortText)
+            guiPackage?.takeIf(String::isNotBlank)?.let { packageName ->
+                notificationLargeIcon(packageName)?.let(builder::setLargeIcon)
+            }
+        } else {
+            builder.setContentText(resources.getQuantityString(R.plurals.execution_summary, taskCount, taskCount))
         }
-
-        // 只有 Agent run 在跑、且当前未由 GUI 悬浮窗接管顶部视觉位时才申请提升为 Live Update；
-        // GUI 运行或虚拟屏微缩镜显示期间退回普通前台通知，避免顶部同时出现两个胶囊冲突。
-        // 不设置 Style：标准模板满足提升条件，标题、正文、胶囊与计时器由各 ROM 按字段自行取用。
-        val chipText = content.chipText
-        if (chipText != null && !suppressLiveUpdate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            builder.setShortCriticalText(chipText).setRequestPromotedOngoing(true)
-        }
-        return builder.setPublicVersion(publicBuilder.build()).build()
+        ReadAloudPlaybackService.readAction(
+            this,
+            2,
+            buildString {
+                append(headline)
+                val line = status?.shortText()
+                    ?: resources.getQuantityString(R.plurals.execution_summary, taskCount, taskCount)
+                if (line.isNotBlank()) append('。').append(line)
+            },
+        )?.let(builder::addAction)
+        return builder.build()
     }
+
+    /** 原子岛/通知左侧展示被操作应用的图标；取不到就退回 Eta 自己的小图标。 */
+    private fun notificationLargeIcon(packageName: String): Bitmap? = runCatching {
+        val size = (64 * resources.displayMetrics.density).toInt().coerceAtLeast(96)
+        packageManager.getApplicationIcon(packageName).toBitmap(size, size)
+    }.getOrNull()
+
+    /** 状态栏胶囊约 7 个字符可完整显示：当前动作短就显示动作，长了退回通用说法，完整名称留在展开态。 */
+    private fun AgentOverlayStatus.shortText(): String = when (this) {
+        AgentOverlayStatus.Reasoning -> getString(R.string.overlay_reasoning)
+        is AgentOverlayStatus.RunningTool -> capsuleOrAction(toolDisplayName(resources, name))
+        is AgentOverlayStatus.HostedToolRunning -> capsuleOrAction(getString(R.string.overlay_hosted_tool_running, name))
+        AgentOverlayStatus.GeneratingAnswer -> getString(R.string.execution_chip_answering)
+        AgentOverlayStatus.Paused -> getString(R.string.overlay_paused)
+        AgentOverlayStatus.Stopping -> getString(R.string.overlay_stopping)
+        AgentOverlayStatus.Stopped -> getString(R.string.overlay_stopped)
+        AgentOverlayStatus.SupplementReceived, AgentOverlayStatus.Continuing -> getString(R.string.execution_chip_continuing)
+        AgentOverlayStatus.Finishing -> getString(R.string.execution_chip_finishing)
+        AgentOverlayStatus.ResultReady -> getString(R.string.execution_chip_done)
+        AgentOverlayStatus.RunFailed -> getString(R.string.execution_chip_failed)
+        AgentOverlayStatus.ContinuationUnavailable -> getString(R.string.execution_chip_unavailable)
+    }
+
+    private fun capsuleOrAction(text: String): String =
+        text.takeIf { it.length <= CAPSULE_MAX_CHARS } ?: getString(R.string.execution_chip_running)
 
     companion object {
         private const val CHANNEL = "eta_execution"
         private const val NOTIFICATION_ID = 1107
         private const val ACTION_STOP = "io.github.mangi.eta.action.STOP_USER_EXECUTION"
+        private const val CAPSULE_MAX_CHARS = 7
         private const val BRAND_COLOR = 0xFF4285F4.toInt()
         private val leases = ExecutionLeaseRegistry()
         private val ownerSequence = AtomicLong()
@@ -229,9 +228,9 @@ internal class AgentExecutionService : Service() {
         private var currentConversationId: String = ""
         private var currentArchivedSource: String = ""
         private var currentArchivedKey: String = ""
-        private var currentTaskTitle: String = ""
-        private var backgroundCommandLabels: List<String> = emptyList()
-        private var suppressLiveUpdate: Boolean = false
+        private var currentStartedAtEpochMs: Long = 0L
+        /** GUI 任务此刻操作的应用包名；非 GUI 运行时为 null。 */
+        private var currentGuiTargetPackage: String? = null
         private var publishedSignature: String? = null
 
         /**
@@ -245,8 +244,8 @@ internal class AgentExecutionService : Service() {
             conversationId: String = "",
             archivedSource: String = "",
             archivedKey: String = "",
-            taskTitle: String = "",
-            suppressLiveUpdate: Boolean = false,
+            startedAtEpochMs: Long = 0L,
+            guiTargetPackage: String? = null,
         ) {
             mainHandler.post {
                 runStatus = status
@@ -254,26 +253,25 @@ internal class AgentExecutionService : Service() {
                 currentConversationId = conversationId
                 currentArchivedSource = archivedSource
                 currentArchivedKey = archivedKey
-                currentTaskTitle = taskTitle
-                this.suppressLiveUpdate = suppressLiveUpdate
+                currentStartedAtEpochMs = startedAtEpochMs
+                this.currentGuiTargetPackage = guiTargetPackage
                 val count = if (activeRunCount > 0) activeRunCount else leases.count()
-                val content = ExecutionNotificationContent.of(context.resources, status, count, taskTitle, backgroundCommandLabels)
-                val signature = listOf(
-                    content, conversationId, archivedSource, archivedKey, suppressLiveUpdate,
-                ).joinToString("|")
+                val headline = executionHeadline(context, status, count)
+                val signature = "$headline|$conversationId|$archivedSource|$archivedKey|$count|${status != null}|$guiTargetPackage"
                 if (signature == publishedSignature) return@post
                 publishedSignature = signature
                 instance?.takeIf { it.foregroundActive }?.refreshNotification()
             }
         }
 
-        /** 后台命令的说明（无说明时为命令本身），按启动时间倒序；仅在没有 Agent run 时展示。 */
-        fun updateBackgroundCommands(labels: List<String>) {
-            mainHandler.post {
-                if (labels == backgroundCommandLabels) return@post
-                backgroundCommandLabels = labels
-                instance?.takeIf { it.foregroundActive }?.refreshNotification()
-            }
+        private fun executionHeadline(
+            context: Context,
+            status: AgentOverlayStatus?,
+            taskCount: Int,
+        ): String {
+            if (status == null) return context.getString(R.string.execution_title)
+            val statusLabel = status.localizedText(context.resources)
+            return if (taskCount > 1) "$statusLabel · $taskCount" else statusLabel
         }
 
         /** 必须从有效的用户入口取得引用，再创建会话或子进程；失败时调用方不启动任务。 */

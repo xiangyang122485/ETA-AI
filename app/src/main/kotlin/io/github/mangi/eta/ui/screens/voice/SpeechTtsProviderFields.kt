@@ -81,10 +81,17 @@ internal fun OpenAiTtsConnectionSection(store: SpeechSettingsStore) {
 internal fun SpeechDeliveryFields(store: SpeechSettingsStore, resolved: ResolvedTtsModel) {
     val settings = store.settings
     val capabilities = resolved.capabilities
-    if (capabilities.supportsSpeed) {
+    val isLocalSpeedProvider = settings.tts == TtsProvider.SYSTEM || settings.tts == TtsProvider.EDGE ||
+        settings.tts == TtsProvider.KOKORO || settings.tts == TtsProvider.PIPER ||
+        settings.tts == TtsProvider.MATCHA || settings.tts == TtsProvider.LOCAL_MODEL
+    if (capabilities.supportsSpeed || isLocalSpeedProvider) {
         val currentSpeed = when (settings.tts) {
             TtsProvider.MINIMAX -> settings.minimaxTts.speed
             TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.speed
+            TtsProvider.SYSTEM -> settings.systemTts.speed
+            TtsProvider.EDGE -> settings.edgeTts.speed
+            TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
+                settings.localSpeech.ttsSpeed
             else -> 1f
         }
         val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -102,6 +109,12 @@ internal fun SpeechDeliveryFields(store: SpeechSettingsStore, resolved: Resolved
                             store.edit(settings.copy(minimaxTts = settings.minimaxTts.copy(speed = speed)))
                         TtsProvider.OPENAI_COMPATIBLE ->
                             store.edit(settings.copy(openaiTts = settings.openaiTts.copy(speed = speed)))
+                        TtsProvider.SYSTEM ->
+                            store.edit(settings.copy(systemTts = settings.systemTts.copy(speed = speed)))
+                        TtsProvider.EDGE ->
+                            store.edit(settings.copy(edgeTts = settings.edgeTts.copy(speed = speed)))
+                        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
+                            store.edit(settings.copy(localSpeech = settings.localSpeech.copy(ttsSpeed = speed)))
                         else -> Unit
                     }
                 }

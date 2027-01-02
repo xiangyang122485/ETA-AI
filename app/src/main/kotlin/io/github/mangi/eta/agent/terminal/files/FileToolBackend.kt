@@ -1,6 +1,8 @@
 package io.github.mangi.eta.agent.terminal.files
 
-/** 后端返回的文件元数据；revision 仅作信息展示。 */
+import io.github.mangi.eta.agent.terminal.ExecutionIdentity
+
+/** revision 是后端生成的不透明值，只在同一后端内比较；目录内容变化必须使其失效。 */
 internal data class FileToolStat(
     val path: String,
     val name: String,
@@ -27,43 +29,39 @@ internal data class FileToolWriteResult(
 
 internal class FileToolException(val code: String, message: String) : Exception(message)
 
-/** 统一文件后端抽象，按各自命名空间解析路径并执行读写。 */
+/**
+ * 参数中的路径均属于后端自身的命名空间；实现必须在每次操作时重新检查访问边界。
+ *
+ * 单次能交出去的字节数由后端自己声明：分块落盘的调用方按 [maxWriteBytes] 切，不按自己以为的上限切。
+ */
 internal interface FileToolBackend {
     val environment: String
-    val identity: String
+    val identity: ExecutionIdentity
+
+    /** 一次 [write] 能交出去的字节上限；超出这个数的内容必须自己分块。 */
+    val maxWriteBytes: Int
+
     fun checkActive() = Unit
     fun resolve(path: String): String
     fun stat(path: String): FileToolStat
     fun readBytes(path: String, offset: Long, limit: Int): ByteArray
-    fun list(path: String, offset: Int, limit: Int): FileToolDirectoryPage
-    fun write(path: String, bytes: ByteArray, append: Boolean = false): FileToolWriteResult
 
-    /** 文档写入通道的单次分块上限。 */
-    val maxWriteBytes: Int get() = 256 * 1024
+    /**
+     * 整份回读，只给写后校验用。
+     *
+     * 返回 null 表示这份内容在本后端读不回来（不是普通文件、超出预算或这条通道不支持整份取回），
+     * 调用方必须把校验写成"未做"，不能把它当成"读回来一样"。
+     */
+    fun readAllBytes(path: String, maxBytes: Int): ByteArray? = null
 
-    /** 整份回读；后端不支持时返回 null。 */
-    fun readAllBytes(path: String, maxBytes: Int): ByteArray? {
-        val stat = stat(path)
-        if (stat.sizeBytes > maxBytes.toLong()) return null
-        val total = stat.sizeBytes.toInt()
-        val output = ByteArray(total)
-        var offset = 0
-        while (offset < total) {
-            val chunk = readBytes(path, offset.toLong(), minOf(64 * 1024, total - offset))
-            if (chunk.isEmpty()) return null
-            chunk.copyInto(output, offset, 0, minOf(chunk.size, total - offset))
-            offset += chunk.size
-        }
-        return output
-    }
+    /** offset 为目录原始枚举位置，不能在分页前过滤。顺序由后端保持，变动通过 revision 检测。 */
+    fun list(path: String, offset: Int, limit: Int, expectedRevision: String? = null): FileToolDirectoryPage
 
-    fun list(
-        path: String,
-        offset: Int,
-        limit: Int,
-        expectedRevision: String?,
-    ): FileToolDirectoryPage = list(path, offset, limit)
-
+    /**
+     * expectedSha256 用于编辑时校验读到的完整旧内容；不匹配必须返回 FILE_CHANGED 且不写入。
+     * expectedRevision 为可选元数据前置条件；atomic 只描述替换可见性，不承诺跨进程互斥。
+     * requireAbsent 为真时目标已存在就必须拒绝写入，且不许先删再写。
+     */
     fun write(
         path: String,
         bytes: ByteArray,
@@ -71,11 +69,5 @@ internal interface FileToolBackend {
         expectedRevision: String? = null,
         expectedSha256: String? = null,
         requireAbsent: Boolean = false,
-    ): FileToolWriteResult {
-        if (requireAbsent) {
-            val exists = runCatching { stat(path) }.isSuccess
-            if (exists) throw FileToolException("FILE_EXISTS", "目标已存在，本次拒绝覆盖：$path")
-        }
-        return write(path, bytes, append)
-    }
+    ): FileToolWriteResult
 }

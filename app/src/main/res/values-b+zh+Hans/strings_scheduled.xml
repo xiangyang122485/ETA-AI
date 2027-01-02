@@ -266,4 +266,12 @@
     <string name="scheduled_preset_weekly_review_subtitle">周日晚总结本周应用时长、存储空间与记忆整理</string>
     <string name="scheduled_preset_weekly_review_name">每周手机复盘</string>
     <string name="scheduled_preset_weekly_review_prompt">帮我做一次轻量级的本周复盘：\n1. 汇总本周的应用使用时长变化与主要耗时应用；\n2. 检查设备存储空间和明显的大文件/异常占用（如当前权限允许）；\n3. 总结 3 条具体、不空泛的下周优化建议。\n客观陈述观察到的事实，不要过度臆测。</string>
+    <string name="scheduled_schedule_event">事件触发</string>
+    <string name="scheduled_error_event_required">请设置事件触发条件</string>
+    <string name="scheduled_error_event_package_required">请填写通知来源应用包名</string>
+    <string name="scheduled_editor_event_type">事件类型</string>
+    <string name="scheduled_editor_event_notification">收到应用通知时</string>
+    <string name="scheduled_editor_event_package">通知来源应用包名（如 com.tencent.mm）</string>
+    <string name="scheduled_editor_event_keyword">通知关键词（可选）</string>
+    <string name="scheduled_trigger_source_event">事件触发</string>
 </resources>

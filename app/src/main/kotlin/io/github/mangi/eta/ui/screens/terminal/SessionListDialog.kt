@@ -1,7 +1,6 @@
 package io.github.mangi.eta.ui.screens.terminal
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,11 +8,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -29,11 +30,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleBackground
-import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Immutable
@@ -75,14 +72,12 @@ internal fun SessionListDialog(
         } else {
             LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                 items(items = rows, key = { it.id }) { row ->
-                    Box(modifier = Modifier.animateItem()) {
-                        SessionRow(
-                            row = row,
-                            onSelect = { onSelect(row.id); onDismiss() },
-                            onRestart = { onRestart(row.id) },
-                            onClose = { onClose(row.id) },
-                        )
-                    }
+                    SessionRow(
+                        row = row,
+                        onSelect = { onSelect(row.id); onDismiss() },
+                        onRestart = { onRestart(row.id) },
+                        onClose = { onClose(row.id) },
+                    )
                 }
             }
         }
@@ -109,27 +104,13 @@ private fun SessionRow(
     onClose: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val rowBackground = when {
-        row.active && isDark -> colors.surfaceContainerHighest
-        row.active -> colors.surfaceContainer
-        else -> colors.onSurface.copy(alpha = if (isDark) 0.05f else 0.04f)
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
-            .squircleBackground(rowBackground, 14.dp)
-            .then(
-                if (row.active) {
-                    Modifier.squircleBorder(
-                        width = 0.75.dp,
-                        color = colors.onSurface.copy(alpha = if (isDark) 0.18f else 0.12f),
-                        cornerRadius = 14.dp,
-                    )
-                } else {
-                    Modifier
-                },
+            .squircleBackground(
+                if (row.active) colors.tertiaryContainer else colors.surfaceContainer,
+                14.dp,
             )
             .clickable(onClick = onSelect)
             .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -139,7 +120,7 @@ private fun SessionRow(
             color = when {
                 !row.alive -> colors.error
                 row.running -> StatusSuccess
-                else -> colors.onSurfaceVariantActions
+                else -> colors.onSurfaceVariantSummary.copy(alpha = 0.5f)
             },
         )
         Column(
@@ -151,8 +132,8 @@ private fun SessionRow(
                 Text(
                     text = row.environment.displayName,
                     style = MiuixTheme.textStyles.body2,
-                    fontWeight = if (row.active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = colors.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    color = if (row.active) colors.onTertiaryContainer else colors.onSurface,
                 )
                 Text(
                     text = if (row.active) {
@@ -177,12 +158,12 @@ private fun SessionRow(
             }
         }
         RowIconAction(
-            icon = MiuixIcons.Symbol.Refresh,
+            icon = Icons.Rounded.RestartAlt,
             contentDescription = stringResource(R.string.terminal_restart_session),
             onClick = onRestart,
         )
         RowIconAction(
-            icon = MiuixIcons.Symbol.Close,
+            icon = Icons.Rounded.Close,
             contentDescription = stringResource(R.string.terminal_close_session),
             onClick = onClose,
         )

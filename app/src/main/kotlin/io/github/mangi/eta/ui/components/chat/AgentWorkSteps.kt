@@ -65,7 +65,7 @@ internal data class AgentWorkSummary(
 )
 
 internal fun List<AgentChatMessageUi>.workSummary(): AgentWorkSummary = AgentWorkSummary(
-    thinkingCount = count { it is ThinkingMessageUi && it.isVisible },
+    thinkingCount = count { it is ThinkingMessageUi },
     toolCount = count { it is ToolActivityMessageUi },
     failedCount = count { it is ToolActivityMessageUi && it.status == ToolActivityStatusUi.Failed },
 )

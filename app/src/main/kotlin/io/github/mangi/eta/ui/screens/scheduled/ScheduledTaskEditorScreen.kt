@@ -1,12 +1,9 @@
 package io.github.mangi.eta.ui.screens.scheduled
 
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -38,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
@@ -53,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.scheduler.ScheduledTaskEvents
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskScheduleCalculator
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ScheduledTask
@@ -71,8 +69,11 @@ import io.github.mangi.eta.data.repository.ScheduledTaskRepository
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.OptionalModelPickerContent
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.ui.components.TopBarActionButton
+import io.github.mangi.eta.ui.screens.subagent.ConversationRolePickerSheet
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.reasoningEffortLabelRes
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,13 +86,10 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.glass.Ok
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.squircle.squircleBorder
-import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.UUID
 
@@ -127,18 +125,23 @@ internal fun ScheduledTaskEditorScreen(
     var onceDelayMinutes by remember { mutableIntStateOf(60) }
     var onceTriggerAtMs by remember { mutableLongStateOf(System.currentTimeMillis() + 60 * 60_000L) }
     val cronExpressionState = remember { TextFieldState("0 9 * * 1-5") }
+    var eventKey by remember { mutableStateOf(ScheduledTaskEvents.NOTIFICATION_POSTED) }
+    val eventPackageState = remember { TextFieldState("") }
+    val eventKeywordState = remember { TextFieldState("") }
     var deliveryMode by remember { mutableStateOf(preset?.deliveryMode ?: ScheduledTaskDeliveryMode.ALWAYS) }
     var showRunningNotification by remember { mutableStateOf(false) }
     var sessionMode by remember { mutableStateOf(preset?.sessionMode ?: ScheduledTaskSessionMode.ISOLATED) }
     var misfirePolicy by remember { mutableStateOf(ScheduledTaskMisfirePolicy.RUN_ONCE_WITHIN_WINDOW) }
     var quietHoursEnabled by remember { mutableStateOf(false) }
     var selectedModelId by remember { mutableStateOf<String?>(null) }
+    var selectedRoleId by remember { mutableStateOf<String?>(null) }
     var selectedReasoningEffort by remember { mutableStateOf<String?>(null) }
     var capabilities by remember { mutableStateOf(preset?.capabilities ?: ScheduledTaskCapabilities()) }
     var timeoutSeconds by remember { mutableIntStateOf(ScheduledTask.DEFAULT_TIMEOUT_SECONDS) }
 
     var showAdvanced by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
+    var showRoleSheet by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -161,12 +164,16 @@ internal fun ScheduledTaskEditorScreen(
                 intervalMinutes = existing.schedule.intervalMinutes
                 existing.schedule.triggerAtEpochMs?.let { onceTriggerAtMs = it }
                 cronExpressionState.setTextAndPlaceCursorAtEnd(existing.schedule.cronExpression.ifBlank { "0 9 * * 1-5" })
+                if (existing.schedule.eventKey.isNotBlank()) eventKey = existing.schedule.eventKey
+                eventPackageState.setTextAndPlaceCursorAtEnd(existing.schedule.eventPackage)
+                eventKeywordState.setTextAndPlaceCursorAtEnd(existing.schedule.eventKeyword)
                 deliveryMode = existing.deliveryMode
                 showRunningNotification = existing.showRunningNotification
                 sessionMode = existing.sessionMode
                 misfirePolicy = existing.misfirePolicy
                 quietHoursEnabled = existing.quietHours.enabled
                 selectedModelId = existing.modelId
+                selectedRoleId = existing.roleId
                 selectedReasoningEffort = existing.reasoningEffort
                 capabilities = existing.capabilities
                 timeoutSeconds = existing.timeoutSeconds
@@ -176,7 +183,8 @@ internal fun ScheduledTaskEditorScreen(
     }
 
     val currentSchedule = remember(
-        triggerKind, hour, minute, daysOfWeek, intervalMinutes, onceTriggerAtMs, cronExpressionState.text
+        triggerKind, hour, minute, daysOfWeek, intervalMinutes, onceTriggerAtMs, cronExpressionState.text,
+        eventKey, eventPackageState.text, eventKeywordState.text,
     ) {
         ScheduledTaskSchedule(
             kind = triggerKind,
@@ -186,6 +194,17 @@ internal fun ScheduledTaskEditorScreen(
             daysOfWeek = daysOfWeek,
             intervalMinutes = intervalMinutes,
             cronExpression = cronExpressionState.text.toString().trim(),
+            eventKey = if (triggerKind == ScheduledTaskTriggerKind.EVENT) eventKey else "",
+            eventPackage = if (triggerKind == ScheduledTaskTriggerKind.EVENT) {
+                eventPackageState.text.toString().trim()
+            } else {
+                ""
+            },
+            eventKeyword = if (triggerKind == ScheduledTaskTriggerKind.EVENT) {
+                eventKeywordState.text.toString().trim()
+            } else {
+                ""
+            },
         )
     }
 
@@ -203,11 +222,14 @@ internal fun ScheduledTaskEditorScreen(
             )
         }
     }
-    val nextRunPreview = scheduleError
-        ?: stringResource(
+    val nextRunPreview = scheduleError ?: if (triggerKind == ScheduledTaskTriggerKind.EVENT) {
+        stringResource(R.string.scheduled_schedule_event)
+    } else {
+        stringResource(
             R.string.scheduled_next_run_prefix,
             ScheduledTaskScheduleCalculator.formatNextRunLabel(nextRunTimestamp, previewNowMs),
         )
+    }
 
     val pickerState = remember(providers, primaryProviderId, primaryModelId) {
         AgentModelPickerProjector.project(providers, primaryProviderId, primaryModelId)
@@ -228,6 +250,11 @@ internal fun ScheduledTaskEditorScreen(
             stringResource(R.string.scheduled_model_follow_default_named, primaryModelName)
         else -> followTitle
     }
+    val selectedRoleProfile = remember(selectedRoleId) {
+        selectedRoleId?.let(SubagentProfileCatalog::get)
+    }
+    val roleSummary = selectedRoleProfile?.displayName
+        ?: stringResource(R.string.scheduled_task_role_follow_none)
     val effectiveCapabilities = remember(providers, resolvedCustom, primaryModelId) {
         val target = resolvedCustom ?: providers.enabledModel(primaryModelId)
         target?.let { (provider, model) -> RuntimeConfigRepository.reasoningCapabilities(provider, model) }
@@ -239,7 +266,7 @@ internal fun ScheduledTaskEditorScreen(
         when (effort) {
             null -> stringResource(R.string.scheduled_effort_follow_default)
             ReasoningEffort.DEFAULT -> stringResource(R.string.scheduled_effort_model_default)
-            else -> effort.displayName
+            else -> context.getString(reasoningEffortLabelRes(effort))
         }
     }
     val selectedEffortIndex = remember(effortOptions, selectedReasoningEffort) {
@@ -275,6 +302,7 @@ internal fun ScheduledTaskEditorScreen(
                     sessionMode = sessionMode,
                     modelId = selectedModelId,
                     reasoningEffort = selectedReasoningEffort,
+                    roleId = selectedRoleId,
                     capabilities = capabilities,
                     timeoutSeconds = timeoutSeconds,
                 )
@@ -314,6 +342,13 @@ internal fun ScheduledTaskEditorScreen(
         ScheduledTaskTriggerKind.INTERVAL to stringResource(R.string.scheduled_trigger_interval),
         ScheduledTaskTriggerKind.ONCE to stringResource(R.string.scheduled_trigger_once),
         ScheduledTaskTriggerKind.CRON to stringResource(R.string.scheduled_trigger_cron),
+    )
+    val eventChoices = listOf(
+        ScheduledTaskEvents.POWER_CONNECTED to stringResource(R.string.scheduled_tasks_kind_event_power_connected),
+        ScheduledTaskEvents.POWER_DISCONNECTED to stringResource(R.string.scheduled_tasks_kind_event_power_disconnected),
+        ScheduledTaskEvents.BATTERY_LOW to stringResource(R.string.scheduled_tasks_kind_event_battery_low),
+        ScheduledTaskEvents.BOOT_COMPLETED to stringResource(R.string.scheduled_tasks_kind_event_boot_completed),
+        ScheduledTaskEvents.NOTIFICATION_POSTED to stringResource(R.string.scheduled_editor_event_notification),
     )
     val deliveryOptions = listOf(
         ScheduledTaskDeliveryMode.ALWAYS to stringResource(R.string.scheduled_delivery_option_always),
@@ -355,7 +390,7 @@ internal fun ScheduledTaskEditorScreen(
         modifier = Modifier.imePadding(),
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Symbol.Ok,
+                icon = MiuixIcons.Glass.Ok,
                 contentDescription = stringResource(R.string.action_save),
                 enabled = canSave,
                 onClick = onSaveClick,
@@ -381,6 +416,15 @@ internal fun ScheduledTaskEditorScreen(
                     },
                 )
             }
+            ConversationRolePickerSheet(
+                show = showRoleSheet,
+                selectedRoleId = selectedRoleId,
+                onSelectRole = { roleId ->
+                    showRoleSheet = false
+                    selectedRoleId = roleId
+                },
+                onDismissRequest = { showRoleSheet = false },
+            )
             GlassDialog(
                 show = showTimePicker,
                 backdrop = currentGlassOverlayBackdrop(),
@@ -512,7 +556,6 @@ internal fun ScheduledTaskEditorScreen(
                         onceTriggerAtMs = System.currentTimeMillis() + onceDelayMinutes * 60_000L
                     }
                 },
-                onCardSurface = false,
             )
             Card(
                 modifier = Modifier
@@ -575,7 +618,32 @@ internal fun ScheduledTaskEditorScreen(
                             )
                         }
                     }
-                    ScheduledTaskTriggerKind.EVENT -> Unit
+                    ScheduledTaskTriggerKind.EVENT -> {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            QuickOptionPillsRow(
+                                title = stringResource(R.string.scheduled_editor_event_type),
+                                options = eventChoices,
+                                selected = eventKey,
+                                onSelect = { eventKey = it },
+                            )
+                            if (eventKey == ScheduledTaskEvents.NOTIFICATION_POSTED) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextField(
+                                    state = eventPackageState,
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    inputTransformation = InputTransformation.maxLengthTrim(200),
+                                    label = stringResource(R.string.scheduled_editor_event_package),
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextField(
+                                    state = eventKeywordState,
+                                    lineLimits = TextFieldLineLimits.SingleLine,
+                                    inputTransformation = InputTransformation.maxLengthTrim(100),
+                                    label = stringResource(R.string.scheduled_editor_event_keyword),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -638,6 +706,11 @@ internal fun ScheduledTaskEditorScreen(
                         title = stringResource(R.string.scheduled_field_model),
                         summary = modelSummary,
                         onClick = { showModelSheet = true },
+                    )
+                    ArrowPreference(
+                        title = stringResource(R.string.role_picker_title),
+                        summary = roleSummary,
+                        onClick = { showRoleSheet = true },
                     )
                     if (effortOptions.size > 1) {
                         GlassDropdownPreference(
@@ -756,12 +829,9 @@ private fun WeekdaySelectorRow(
         6 to stringResource(R.string.scheduled_weekday_narrow_sat),
         7 to stringResource(R.string.scheduled_weekday_narrow_sun),
     )
-    val colors = MiuixTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.5f
-    val activeBg = colors.primary
-    val activeFg = colors.onPrimary
-    val inactiveBg = colors.onSurface.copy(alpha = if (isDark) 0.09f else 0.06f)
-    val inactiveFg = colors.onSurface
+    val accent = MiuixTheme.colorScheme.primary
+    val inactiveBg = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    val inactiveFg = MiuixTheme.colorScheme.onSurface
 
     Row(
         modifier = Modifier
@@ -775,7 +845,7 @@ private fun WeekdaySelectorRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(if (selected) activeBg else inactiveBg)
+                    .background(if (selected) accent else inactiveBg)
                     .clickable(role = Role.Checkbox) { onToggleDay(day) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -783,7 +853,7 @@ private fun WeekdaySelectorRow(
                     text = label,
                     fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) activeFg else inactiveFg,
+                    color = if (selected) androidx.compose.ui.graphics.Color.White else inactiveFg,
                 )
             }
         }
@@ -796,79 +866,44 @@ private fun <T> QuickOptionPillsRow(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
-    onCardSurface: Boolean = true,
 ) {
-    val colors = MiuixTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.5f
-    val inactiveBg = if (onCardSurface) {
-        colors.onSurface.copy(alpha = if (isDark) 0.09f else 0.06f)
-    } else {
-        colors.surfaceContainer
-    }
-    val inactiveFg = if (onCardSurface) colors.onSurface else colors.onSurfaceVariantSummary
-    val horizontalPadding = if (onCardSurface) 16.dp else 12.dp
+    val accent = MiuixTheme.colorScheme.primary
+    val inactiveBg = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    val inactiveFg = MiuixTheme.colorScheme.onSurface
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (title.isNotBlank()) {
             Text(
                 text = title,
                 fontSize = 13.sp,
-                color = colors.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = horizontalPadding),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = horizontalPadding),
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             options.forEach { (value, label) ->
                 val isSelected = value == selected
-                val interactionSource = remember { MutableInteractionSource() }
-                val bg by animateColorAsState(
-                    targetValue = if (isSelected) colors.primary else inactiveBg,
-                    animationSpec = tween(durationMillis = 160),
-                    label = "quick_pill_bg",
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (isSelected) colors.onPrimary else inactiveFg,
-                    animationSpec = tween(durationMillis = 160),
-                    label = "quick_pill_fg",
-                )
                 Box(
                     modifier = Modifier
-                        .glassPress(interactionSource)
-                        .squircleSurface(color = bg, cornerRadius = 18.dp)
-                        .then(
-                            if (isSelected || onCardSurface) {
-                                Modifier
-                            } else {
-                                Modifier.squircleBorder(
-                                    width = 0.5.dp,
-                                    color = colors.outline.copy(alpha = 0.28f),
-                                    cornerRadius = 18.dp,
-                                )
-                            },
-                        )
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            role = Role.RadioButton,
-                        ) { onSelect(value) }
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isSelected) accent else inactiveBg)
+                        .clickable(role = Role.RadioButton) { onSelect(value) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = label,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                        color = fg,
+                        color = if (isSelected) androidx.compose.ui.graphics.Color.White else inactiveFg,
                     )
                 }
             }

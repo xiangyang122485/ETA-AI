@@ -266,4 +266,12 @@
     <string name="scheduled_preset_weekly_review_subtitle">週日晚間總結本週應用程式時長、儲存空間與記憶整理</string>
     <string name="scheduled_preset_weekly_review_name">每週手機回顧</string>
     <string name="scheduled_preset_weekly_review_prompt">幫我做一次輕量級的本週回顧：\n1. 彙整本週的應用程式使用時長變化與主要耗時應用；\n2. 檢查裝置儲存空間和明顯的大檔案/異常佔用（如目前權限允許）；\n3. 總結 3 條具體、不空泛的下週最佳化建議。\n客觀陳述觀察到的事實，不要過度臆測。</string>
+    <string name="scheduled_schedule_event">事件觸發</string>
+    <string name="scheduled_error_event_required">請設定事件觸發條件</string>
+    <string name="scheduled_error_event_package_required">請填寫通知來源應用程式包名</string>
+    <string name="scheduled_editor_event_type">事件類型</string>
+    <string name="scheduled_editor_event_notification">收到應用程式通知時</string>
+    <string name="scheduled_editor_event_package">通知來源應用程式包名（如 com.tencent.mm）</string>
+    <string name="scheduled_editor_event_keyword">通知關鍵詞（選填）</string>
+    <string name="scheduled_trigger_source_event">事件觸發</string>
 </resources>

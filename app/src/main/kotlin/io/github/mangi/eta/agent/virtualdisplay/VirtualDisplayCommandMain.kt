@@ -180,7 +180,7 @@ internal object VirtualDisplayCommandMain {
         }
 
         // 锁屏下 Keyguard 会下发全局 10 秒息屏上限；以 SYSTEM_UID 仅对当前虚拟屏 PowerGroup 持锁，
-        // 既避免被 ColorOS HANS / Doze 代理丢弃普通应用锁，也绝不影响物理主屏。
+        // 既避免被系统/ColorOS 代理丢弃普通应用锁，也绝不影响物理主屏。
         val powerManager = runCatching {
             systemContext?.getSystemService(android.os.PowerManager::class.java)
         }.getOrNull()
@@ -249,7 +249,6 @@ internal object VirtualDisplayCommandMain {
     private fun exemptHiddenApis() {
         runCatching {
             HiddenApiBypass.addHiddenApiExemptions(
-                "Landroid/os/",
                 "Landroid/view/",
                 "Landroid/hardware/display/",
                 "Landroid/app/",
@@ -393,32 +392,46 @@ internal object VirtualDisplayCommandMain {
         densityDpi: Int,
     ): android.hardware.display.VirtualDisplay? = runCatching {
         val ctx = systemContext ?: resolveSystemContext() ?: return@runCatching null
-        val config = android.hardware.display.VirtualDisplayConfig.Builder(
-            CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
-            width,
-            height,
-            densityDpi,
-        )
-            .setSurface(surface)
-            .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
-            .build()
         val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
         val dmg = dmgClass.getMethod("getInstance").invoke(null)
-        val createMethod = dmgClass.methods.firstOrNull {
-            it.name == "createVirtualDisplay" &&
-                it.parameterCount >= 3 &&
-                it.parameterTypes[0] == android.content.Context::class.java &&
-                it.parameterTypes[2] == android.hardware.display.VirtualDisplayConfig::class.java
-        }
-        if (createMethod != null) {
-            val args = arrayOfNulls<Any?>(createMethod.parameterCount)
-            args[0] = ctx
-            args[1] = null // MediaProjection
-            args[2] = config
-            createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val config = android.hardware.display.VirtualDisplayConfig.Builder(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+            )
+                .setSurface(surface)
+                .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
+                .build()
+            val createMethod = dmgClass.methods.firstOrNull {
+                it.name == "createVirtualDisplay" &&
+                    it.parameterCount >= 3 &&
+                    it.parameterTypes[0] == android.content.Context::class.java &&
+                    it.parameterTypes[2] == android.hardware.display.VirtualDisplayConfig::class.java
+            }
+            if (createMethod != null) {
+                val args = arrayOfNulls<Any?>(createMethod.parameterCount)
+                args[0] = ctx
+                args[1] = null
+                args[2] = config
+                createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
+            } else {
+                val dm = ctx.getSystemService(android.hardware.display.DisplayManager::class.java)
+                dm?.createVirtualDisplay(config)
+            }
         } else {
             val dm = ctx.getSystemService(android.hardware.display.DisplayManager::class.java)
-            dm?.createVirtualDisplay(config)
+            dm?.createVirtualDisplay(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS,
+                null,
+                null,
+            )
         }
     }.getOrNull()
 

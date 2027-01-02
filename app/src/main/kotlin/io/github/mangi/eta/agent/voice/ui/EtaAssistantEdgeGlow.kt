@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.coroutines.isActive
 import androidx.compose.runtime.getValue
@@ -155,7 +156,7 @@ internal fun EtaAssistantEdgeGlow(
             withFrameNanos { now ->
                 if (clock[0] == 0L) clock[0] = now
                 seconds = (now - clock[0]) / 1_000_000_000f
-                val targetEnergy = if (active) currentLevel().coerceIn(0f, 1f) else 0f
+                val targetEnergy = if (active) assistantEdgeVoiceResponse(currentLevel()) else 0f
                 val smoothing = if (targetEnergy > voiceEnvelope) 0.26f else 0.08f
                 voiceEnvelope += (targetEnergy - voiceEnvelope) * smoothing
                 if (!entranceNotified && seconds >= wakeHandoffSeconds) {
@@ -398,3 +399,6 @@ internal fun EtaAssistantEdgeGlow(
         }
     }
 }
+
+internal fun assistantEdgeVoiceResponse(level: Float): Float =
+    if (level.isFinite()) level.coerceIn(0f, 1f).pow(0.7f) else 0f

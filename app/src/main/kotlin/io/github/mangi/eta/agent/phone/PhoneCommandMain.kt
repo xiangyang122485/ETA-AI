@@ -15,7 +15,13 @@ internal object PhoneCommandMain {
     fun main(arguments: Array<String>) {
         val result =
             try {
-                if (Process.myUid() != 0) PhoneOperation.error("ROOT_REQUIRED", "需要 Root 身份")
+                // 这条助手进程现在多半由 adb（uid 2000 shell）拉起：入口只挡"根本没提权"的普通 App 身份，
+                // 每个调用能不能落到系统接口交给系统判，别在入口替 adb 说不行。
+                val uid = Process.myUid()
+                if (uid != 0 && uid != 2000)
+                    PhoneOperation.error("PRIVILEGED_IDENTITY_REQUIRED", "需要特权执行身份（本机为 adb）")
+                // provider 会核对 AttributionSource 的包名是否属于这个 UID，所以按 UID 给真的那个名字。
+                val callerPackage = if (uid == 2000) "com.android.shell" else "root"
                 val input = System.`in`.readNBytes(128 * 1024 + 1)
                 if (input.size > 128 * 1024) PhoneOperation.error("PHONE_INPUT_LIMIT", "请求超过大小限制")
                 val request = JSONObject(input.toString(Charsets.UTF_8))
@@ -29,7 +35,7 @@ internal object PhoneCommandMain {
                 val activityThread = Class.forName("android.app.ActivityThread")
                 val thread = activityThread.getMethod("systemMain").invoke(null)
                 val context = activityThread.getMethod("getSystemContext").invoke(thread) as Context
-                val access = RootPhoneProviderAccess(userId)
+                val access = RootPhoneProviderAccess(userId, callerPackage)
                 if (tool == "capabilities") {
                     val sources = JSONObject()
                     val queries = NativePersonalQueries(access, userId)
@@ -74,8 +80,13 @@ internal object PhoneCommandMain {
                     )
             } catch (failure: PhoneOperationFailure) {
                 PhoneOperation.failure(failure.code, failure.message ?: "请求无效")
-            } catch (_: Throwable) {
-                PhoneOperation.failure("PHONE_BRIDGE_UNAVAILABLE", "当前系统无法启动原生应用操作通道")
+            } catch (failure: Throwable) {
+                // 异常身份必须带上：这条通道下面挂着日历/便签/闹钟/短信/Wi-Fi 整族工具，
+                // 一句光秃秃的"起不来"会让人去重启一条本来好着的通道（HANDOFF §九十一、§九十二）。
+                PhoneOperation.failure(
+                    "PHONE_BRIDGE_UNAVAILABLE",
+                    "当前系统无法启动原生应用操作通道（${failure.javaClass.simpleName}）",
+                )
             }
         val encoded = result.toString()
         println(

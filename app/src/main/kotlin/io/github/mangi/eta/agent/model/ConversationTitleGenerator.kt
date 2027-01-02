@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
@@ -45,16 +47,16 @@ internal class ConversationTitleGenerator(
         snippet: String,
     ): String? = coroutineScope {
         val controller = AgentRunController()
-        val messages = listOf(
-            AgentMessage.system(SYSTEM_PROMPT),
-            AgentMessage.userText(snippet),
-        )
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+            .put(AgentConversationCodec.userTextMessage(snippet))
         // Provider 请求阻塞在 HTTP 流读取上，超时或上层取消时通过 controller 中止底层连接。
         val work = async(Dispatchers.IO) {
             val response = providerFor(config).complete(
                 ProviderRequest(
                     config = config,
                     messages = messages,
+                    tools = JSONArray(),
                     purpose = ProviderRequestPurpose.TITLE_GENERATION,
                 ),
                 controller,
@@ -66,7 +68,7 @@ internal class ConversationTitleGenerator(
                 }
             }
             if (response.stopReason != AssistantStopReason.END_TURN) return@async null
-            response.assistantMessage.textContent
+            response.assistantMessage.optString("content")
         }
         try {
             work.await()

@@ -38,8 +38,13 @@ internal class FileToolSearch(
         val signature = digest(JSONObject().put("tool", if (query == null) "glob_files" else "grep_files")
             .put("root", root).put("pattern", pattern).put("query", query ?: JSONObject.NULL)
             .put("include_hidden", includeHidden).put("case_sensitive", caseSensitive)
-            .put("environment", backend.environment).put("identity", backend.identity).toString())
-        val state = if (cursor.isNullOrBlank()) State(mutableListOf(Frame("", 0))) else decodeCursor(cursor, signature)
+            .put("environment", backend.environment).put("identity", backend.identity.wireName).toString())
+        val state = if (cursor.isNullOrBlank()) State(mutableListOf(Frame("", 0, rootStat.revision))) else decodeCursor(cursor, signature)
+        state.frames.forEach { frame ->
+            if (backend.stat(join(root, frame.relative)).revision != frame.revision) {
+                throw FileToolException("STALE_CURSOR", "搜索目录已变化，请重新开始搜索")
+            }
+        }
         val startedAt = nanoTime()
         val timeExpired = { nanoTime() - startedAt >= softTimeLimitNanos }
         val matches = JSONArray()
@@ -80,6 +85,7 @@ internal class FileToolSearch(
             val filePath = join(root, pending.relative)
             try {
                 val stat = backend.stat(filePath)
+                if (stat.revision != pending.revision) throw FileToolException("STALE_CURSOR", "搜索中的文件已变化，请重新开始搜索")
                 val chunk = reader.read(stat, pending.offset, minOf(16_000, byteBudget))
                 if (chunk.text.isEmpty()) { state.pending = null; continue }
                 var position = 0
@@ -123,6 +129,7 @@ internal class FileToolSearch(
                     }
                     if (matches.length() >= maxResults) { stopReason = "result_limit"; paused = true; break }
                 }
+                if (backend.stat(filePath).revision != stat.revision) throw FileToolException("STALE_CURSOR", "搜索期间文件已变化，请重新开始搜索")
                 if (pending.offset >= stat.sizeBytes) state.pending = null
                 if (paused) break
             } catch (error: FileToolException) {
@@ -143,13 +150,15 @@ internal class FileToolSearch(
         val hasMore = state.pending != null || state.frames.isNotEmpty()
         if (hasMore && stopReason == "complete") stopReason = "result_limit"
         JSONObject().put("ok", true).put("tool", if (query == null) "glob_files" else "grep_files")
-            .put("environment", backend.environment).put("identity", backend.identity).put("path", root)
+            .put("environment", backend.environment).put("identity", backend.identity.wireName).put("path", root)
             .put("matches", matches).put("count", matches.length()).put("truncated", hasMore)
             .put("partial", hasMore || state.skipped > 0)
             .put("complete", !hasMore && state.skipped == 0).put("stop_reason", stopReason)
             .put("entries_scanned", MAX_ENTRIES - entryBudget).put("bytes_scanned", MAX_BYTES - byteBudget)
             .put("skipped_files", state.skipped - skippedBefore).put("total_skipped", state.skipped).put("skipped", skipped)
-            .put("next_cursor", if (hasMore) encodeCursor(state, signature) else JSONObject.NULL)
+            // 没有下一页就让游标键不出现（同 #177）：键在值为空，模型会把它当"还有一个游标"传回来，
+            // 而 `optString` 读成空串等于从头再扫一遍，却以为自己翻到了下一页。
+            .apply { if (hasMore) put("next_cursor", encodeCursor(state, signature)) }
     }
 
     private fun nextFile(root: String, state: State, matcher: FileToolGlob, includeHidden: Boolean, budget: Int, skipped: JSONArray, pages: MutableMap<String, CachedPage>, timeExpired: () -> Boolean): NextFile {
@@ -167,7 +176,7 @@ internal class FileToolSearch(
             }
             val page = try {
                 if (cached != null && frame.offset >= cached.offset && frame.offset < cached.offset + cached.page.entries.size) cached
-                else CachedPage(frame.offset, backend.list(join(root, frame.relative), frame.offset, minOf(64, budget - visited)))
+                else CachedPage(frame.offset, backend.list(join(root, frame.relative), frame.offset, minOf(64, budget - visited), frame.revision))
                     .also { pages[frame.relative] = it }
             } catch (error: FileToolException) {
                 backend.checkActive()
@@ -190,9 +199,9 @@ internal class FileToolSearch(
             validateRelative(relative)
             if (entry.kind == FileToolKind.DIRECTORY) {
                 if (state.frames.size >= MAX_DEPTH) { skip(state, skipped, relative, "DEPTH_LIMIT"); continue }
-                state.frames += Frame(relative, 0)
+                state.frames += Frame(relative, 0, entry.revision)
             } else if (entry.kind == FileToolKind.FILE && matcher.matches(relative)) {
-                return NextFile(Pending(relative, 0, 1), visited)
+                return NextFile(Pending(relative, 0, 1, entry.revision), visited)
             } else if (entry.kind == FileToolKind.SYMLINK) {
                 skip(state, skipped, relative, "SYMLINK_NOT_FOLLOWED")
             }
@@ -207,10 +216,10 @@ internal class FileToolSearch(
 
     private fun encodeCursor(state: State, signature: String): String {
         val frames = JSONArray()
-        state.frames.forEach { frames.put(JSONObject().put("path", it.relative).put("offset", it.offset)) }
+        state.frames.forEach { frames.put(JSONObject().put("path", it.relative).put("offset", it.offset).put("revision", it.revision)) }
         val json = JSONObject().put("version", 1).put("signature", signature).put("frames", frames).put("skipped", state.skipped)
         state.pending?.let { json.put("pending", JSONObject().put("path", it.relative).put("offset", it.offset).put("line", it.line)
-            .put("tail", it.tail).put("matched", it.lineMatched)) }
+            .put("revision", it.revision).put("tail", it.tail).put("matched", it.lineMatched)) }
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toString().toByteArray(Charsets.UTF_8))
         if (encoded.length > MAX_CURSOR_CHARS) throw FileToolException("CURSOR_LIMIT", "搜索路径过深或过长，请选择更小的搜索目录")
         return encoded
@@ -227,11 +236,11 @@ internal class FileToolSearch(
             val frame = array.getJSONObject(index)
             val relative = frame.getString("path").also(::validateRelative)
             val offset = frame.getInt("offset").also { require(it >= 0) }
-            frames += Frame(relative, offset)
+            frames += Frame(relative, offset, frame.getString("revision"))
         }
         val pending = json.optJSONObject("pending")?.let {
             Pending(it.getString("path").also(::validateRelative), it.getLong("offset").also { offset -> require(offset >= 0) },
-                it.getLong("line").also { line -> require(line > 0) },
+                it.getLong("line").also { line -> require(line > 0) }, it.getString("revision"),
                 it.getString("tail").also { tail -> require(tail.length <= 512) }, it.getBoolean("matched"))
         }
         State(frames, pending, json.getInt("skipped").also { require(it >= 0) })
@@ -260,8 +269,8 @@ internal class FileToolSearch(
         "FILE_TIMEOUT", "FILE_PROCESS_FAILED",
     )
 
-    private data class Frame(val relative: String, var offset: Int)
-    private data class Pending(val relative: String, var offset: Long, var line: Long, var tail: String = "", var lineMatched: Boolean = false)
+    private data class Frame(val relative: String, var offset: Int, val revision: String)
+    private data class Pending(val relative: String, var offset: Long, var line: Long, val revision: String, var tail: String = "", var lineMatched: Boolean = false)
     private data class State(val frames: MutableList<Frame>, var pending: Pending? = null, var skipped: Int = 0)
     private data class NextFile(val file: Pending?, val visited: Int, val timeLimited: Boolean = false)
     private data class CachedPage(val offset: Int, val page: FileToolDirectoryPage)

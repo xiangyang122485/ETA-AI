@@ -6,6 +6,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.provider.CalendarContract
+import io.github.mangi.eta.agent.tool.putCursor
+import io.github.mangi.eta.core.DeviceLocalTime
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,8 +50,16 @@ internal class CalendarOperations(
                 PhoneOperation.ok(tool).put("items", JSONArray(calendars()))
             }
             "read_calendar_event" -> {
+                val offset =
+                    PhoneOperation.integer(
+                        args,
+                        "offset",
+                        0,
+                        CalendarDescriptionPaging.MAX_OFFSET.toLong(),
+                        0,
+                    ).toInt()
                 read(PhoneOperation.id(args, "event_id"))?.let {
-                    PhoneOperation.ok(tool).put("event", it)
+                    PhoneOperation.ok(tool).put("event", CalendarDescriptionPaging.page(it, offset))
                 } ?: missing()
             }
             "search_calendar_events" -> search(args)
@@ -237,8 +251,8 @@ internal class CalendarOperations(
                 matches(after, values) && reminderMatches(after, reminders),
             )
             .put("event_id", id.toString())
-            .put("before", before)
-            .put("event", after ?: JSONObject.NULL)
+            .put("before", CalendarDescriptionPaging.page(before, 0))
+            .put("event", after?.let { CalendarDescriptionPaging.page(it, 0) } ?: JSONObject.NULL)
     }
 
     private fun delete(args: JSONObject): JSONObject {
@@ -264,10 +278,13 @@ internal class CalendarOperations(
                 arrayOf(id.toString()),
                 null,
                 1,
+                maxText = Int.MAX_VALUE,
             )
             .firstOrNull()
             ?.also {
                 it.put("event_id", id.toString())
+                it.put("repeating", it.optString("rrule").isNotBlank())
+                putLocalTimes(it, "dtstart", "dtend")
                 it.put(
                     "reminders",
                     JSONArray(
@@ -341,16 +358,65 @@ internal class CalendarOperations(
                 )
         val page = result.take(limit)
         page.forEach { if (!it.has("event_id")) it.put("event_id", it.optString("_id")) }
+        // 两种查询形状不一样，裸值又都是毫秒时间戳：模型会把"重复日程的第一次开始"当成那一天唯一的安排，
+        // 也会自己把 13 位毫秒换算成别的时区。这里一次算好本地时间，并显式标出这次给的是实例还是定义。
+        if (hasWindow) {
+            page.forEach { putLocalTimes(it, "begin", "end") }
+        } else {
+            page.forEach { row ->
+                row.put("repeating", row.optString("rrule").isNotBlank())
+                putLocalTimes(row, "dtstart", "dtend")
+            }
+        }
+        val clippedFields = linkedSetOf<String>()
+        page.forEach { item ->
+            val fields = item.optJSONArray("truncated_fields") ?: return@forEach
+            for (index in 0 until fields.length()) clippedFields += fields.getString(index)
+        }
         return PhoneOperation.ok("search_calendar_events")
             .put("backend", "calendar_provider")
             .put("freshness", "live")
+            .put("result_shape", if (hasWindow) "instances" else "event_definitions")
             .put("items", JSONArray(page))
             .put("has_more", result.size > limit)
-            .put(
-                "next_offset",
-                if (result.size > limit) offset + page.size else JSONObject.NULL,
-            )
+            // 列表里的长说明只给前 1500 字；点名哪一列被截，模型才知道要不要用 read_calendar_event 取全文。
+            .put("truncated", clippedFields.isNotEmpty())
+            .put("truncated_fields", JSONArray(clippedFields.toList()))
+            .putCursor(result.size > limit, offset + page.size)
+            .apply {
+                if (!hasWindow) {
+                    put(
+                        "notice",
+                        "这次没有带时间窗，返回的是原始事件定义：repeating=true 的那条是重复日程，" +
+                            "它的 dtstart（dtstart_local）只是这个系列第一次开始的时间，不代表只发生一次，" +
+                            "也不代表别的日子没有安排。要回答" + '"' + "某段时间有什么日程" + '"' +
+                            "，请带 start_time/end_time（不超过 366 天）再查一次，那时返回的是展开后的实例。",
+                    )
+                }
+            }
     }
+
+    /**
+     * 时间列按设备时区算好成品字段，模型不必自己换算毫秒值。
+     * 全天日程在 Provider 里存的是 UTC 零点、结束时刻排他，所以按 UTC 取日期，并把结束折回实际覆盖的最后一天。
+     */
+    private fun putLocalTimes(row: JSONObject, startKey: String, endKey: String) {
+        val allDay = row.optString("allDay") == "1"
+        row.optLong(startKey, -1L).takeIf { it > 0 }?.let {
+            row.put("${startKey}_local", localTime(it, allDay, exclusive = false))
+        }
+        row.optLong(endKey, -1L).takeIf { it > 0 }?.let {
+            row.put("${endKey}_local", localTime(it, allDay, exclusive = true))
+        }
+    }
+
+    private fun localTime(epochMillis: Long, allDay: Boolean, exclusive: Boolean): String =
+        if (allDay) {
+            val instant = Instant.ofEpochMilli(if (exclusive) epochMillis - 1L else epochMillis)
+            instant.atZone(ZoneOffset.UTC).toLocalDate().format(LOCAL_DATE)
+        } else {
+            DeviceLocalTime.of(Instant.ofEpochMilli(epochMillis), ZoneId.systemDefault())
+        }
 
     private fun rows(
         uri: Uri,
@@ -369,17 +435,19 @@ internal class CalendarOperations(
             if (offset > 0) c.moveToPosition(offset - 1)
             buildList {
                 while (size < limit && c.moveToNext()) {
-                    add(
-                        JSONObject().also { row ->
-                            columns.forEachIndexed { i, name ->
-                                row.put(
-                                    name,
-                                    if (c.isNull(i)) JSONObject.NULL
-                                    else c.getString(i).take(maxText),
-                                )
-                            }
+                    val clipped = mutableListOf<String>()
+                    val row = JSONObject()
+                    columns.forEachIndexed { i, name ->
+                        if (c.isNull(i)) {
+                            row.put(name, JSONObject.NULL)
+                        } else {
+                            val value = c.getString(i)
+                            if (value.length > maxText) clipped += name
+                            row.put(name, value.take(maxText))
                         }
-                    )
+                    }
+                    if (clipped.isNotEmpty()) row.put("truncated_fields", JSONArray(clipped))
+                    add(row)
                 }
             }
         }
@@ -401,5 +469,33 @@ internal class CalendarOperations(
 
     companion object {
         private const val DAY_MS = 86_400_000L
+        private val LOCAL_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+    }
+}
+
+/**
+ * 日程说明分段：与 [NoteContentPaging] 同一口径，默认一页 8 000 字，只有真被截断（或显式要了续页）
+ * 时才多出 `description_chars` / `description_offset` / `description_truncated` / `description_next_offset`，
+ * 免得模型把第一页当成全部说明。
+ */
+internal object CalendarDescriptionPaging {
+    const val PAGE_CHARS = 8_000
+    const val MAX_OFFSET = 1_000_000
+
+    fun page(event: JSONObject, offset: Int): JSONObject {
+        val description = event.opt("description") as? String ?: return event
+        val start = offset.coerceIn(0, description.length)
+        var end = (start + PAGE_CHARS).coerceAtMost(description.length)
+        if (end < description.length && end > start && description[end - 1].isHighSurrogate()) end--
+        if (end == start && start < description.length) end = (start + PAGE_CHARS).coerceAtMost(description.length)
+        val clipped = end < description.length
+        event.put("description", description.substring(start, end))
+        if (clipped || start > 0) {
+            event.put("description_chars", description.length)
+                .put("description_offset", start)
+                .put("description_truncated", clipped)
+            if (clipped) event.put("description_next_offset", end)
+        }
+        return event
     }
 }

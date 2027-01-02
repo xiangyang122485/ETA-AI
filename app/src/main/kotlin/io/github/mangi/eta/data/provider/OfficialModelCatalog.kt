@@ -2,6 +2,7 @@ package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.GeminiProviderSetting
@@ -11,14 +12,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 
 internal object OfficialModelCatalog {
-    internal const val CURRENT_REVISION = 9
-
-    private val vertexPresetModelIds = setOf(
-        "gemini-4-carbon",
-        "gemini-4-neon",
-        "gemini-4-hydrogen",
-        "gemini-helium",
-    )
+    internal const val CURRENT_REVISION = 7
 
     // 旧安装只补入本次新增的模型，避免恢复用户主动删除的旧预设。
     private val additionsByRevision = mapOf(
@@ -33,27 +27,17 @@ internal object OfficialModelCatalog {
             ProviderSourceTypes.STEPFUN to setOf("step-5-preview"),
         ),
         2 to mapOf(ProviderSourceTypes.OPENAI to setOf("gpt-6.1-sol")),
-        4 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-3.8-flash")),
+        4 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-3.8-flash", "gemini-4-argon", "gemini-3.5-flash-lite")),
         5 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-4-carbon")),
         6 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-4-neon", "gemini-4-hydrogen")),
-        7 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-helium")),
-        9 to mapOf(
-            ProviderSourceTypes.OPENAI to setOf("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"),
-            ProviderSourceTypes.ANTHROPIC to setOf("claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"),
-            ProviderSourceTypes.BAILIAN to setOf("qwen4-max", "deepseek-v4.1-flash-1214"),
-            ProviderSourceTypes.VOLCENGINE to setOf("doubao-seed-2-2-turbo-261215", "deepseek-v4-1-flash-261214"),
-            ProviderSourceTypes.MOONSHOT to setOf("kimi-k3.1-pro", "kimi-k3.2-flash"),
-            ProviderSourceTypes.MINIMAX to setOf("MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"),
-            ProviderSourceTypes.HUNYUAN to setOf("deepseek/deepseek-v4.1-flash-1214"),
-        ),
     )
 
     private val modelsByCatalogId: Map<String, List<Model>> = mapOf(
         ProviderSourceTypes.OPENAI to listOf(
             officialModel(
-                id = "builtin-openai-gpt-6-3-astra",
-                modelId = "gpt-6.3-astra",
-                displayName = "GPT-6.3 Astra",
+                id = "builtin-openai-gpt-6-1-sol",
+                modelId = "gpt-6.1-sol",
+                displayName = "GPT-6.1 Sol",
                 ownedBy = "openai",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -62,9 +46,9 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_050_000,
             ),
             officialModel(
-                id = "builtin-openai-gpt-6-2-sol",
-                modelId = "gpt-6.2-sol",
-                displayName = "GPT-6.2 Sol",
+                id = "builtin-openai-gpt-6-luna",
+                modelId = "gpt-6-luna",
+                displayName = "GPT-6 Luna",
                 ownedBy = "openai",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -73,9 +57,9 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_050_000,
             ),
             officialModel(
-                id = "builtin-openai-gpt-6-1-terra",
-                modelId = "gpt-6.1-terra",
-                displayName = "GPT-6.1 Terra",
+                id = "builtin-openai-gpt-6-astra",
+                modelId = "gpt-6-astra",
+                displayName = "GPT-6 Astra",
                 ownedBy = "openai",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -83,19 +67,8 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_050_000,
             ),
-        ).map { it.copy(contextWindowOverride = it.contextWindow) },
+        ),
         ProviderSourceTypes.GEMINI to listOf(
-            officialModel(
-                id = "builtin-gemini-4-carbon",
-                modelId = "gemini-4-carbon",
-                displayName = "Gemini 4 Carbon",
-                ownedBy = "google",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_048_576,
-            ),
             officialModel(
                 id = "builtin-gemini-4-neon",
                 modelId = "gemini-4-neon",
@@ -119,9 +92,19 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_048_576,
             ),
             officialModel(
-                id = "builtin-gemini-helium",
-                modelId = "gemini-helium",
-                displayName = "Gemini Helium",
+                id = "builtin-gemini-4-carbon",
+                modelId = "gemini-4-carbon",
+                displayName = "Gemini 4 Carbon",
+                ownedBy = "google",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-gemini-3-8-flash",
+                modelId = "gemini-3.8-flash",
+                displayName = "Gemini 3.8 Flash",
                 ownedBy = "google",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -129,12 +112,34 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_048_576,
             ),
-        ).map { it.copy(contextWindowOverride = it.contextWindow) },
+            officialModel(
+                id = "builtin-gemini-4-argon",
+                modelId = "gemini-4-argon",
+                displayName = "Gemini 4 Argon",
+                ownedBy = "google",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-gemini-3-5-flash-lite",
+                modelId = "gemini-3.5-flash-lite",
+                displayName = "Gemini 3.5 Flash-Lite",
+                ownedBy = "google",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+        ),
         ProviderSourceTypes.ANTHROPIC to listOf(
             officialModel(
-                id = "builtin-anthropic-claude-fable-5-2",
-                modelId = "claude-fable-5-2",
-                displayName = "Claude Fable 5.2",
+                id = "builtin-anthropic-claude-fable-5-1",
+                modelId = "claude-fable-5-1",
+                displayName = "Claude Fable 5.1",
                 ownedBy = "anthropic",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -142,9 +147,9 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_000_000,
             ),
             officialModel(
-                id = "builtin-anthropic-claude-opus-5-6",
-                modelId = "claude-opus-5-6",
-                displayName = "Claude Opus 5.6",
+                id = "builtin-anthropic-claude-opus-5-5",
+                modelId = "claude-opus-5-5",
+                displayName = "Claude Opus 5.5",
                 ownedBy = "anthropic",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -152,9 +157,29 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_000_000,
             ),
             officialModel(
-                id = "builtin-anthropic-claude-sonnet-5-6",
-                modelId = "claude-sonnet-5-6",
-                displayName = "Claude Sonnet 5.6",
+                id = "builtin-anthropic-claude-fable-5",
+                modelId = "claude-fable-5",
+                displayName = "Claude Fable 5",
+                ownedBy = "anthropic",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-anthropic-claude-opus-4-8",
+                modelId = "claude-opus-4-8",
+                displayName = "Claude Opus 4.8",
+                ownedBy = "anthropic",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-anthropic-claude-sonnet-5",
+                modelId = "claude-sonnet-5",
+                displayName = "Claude Sonnet 5",
                 ownedBy = "anthropic",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
@@ -164,9 +189,9 @@ internal object OfficialModelCatalog {
         ),
         ProviderSourceTypes.BAILIAN to listOf(
             officialModel(
-                id = "builtin-bailian-qwen4-max",
-                modelId = "qwen4-max",
-                displayName = "Qwen4 Max",
+                id = "builtin-bailian-qwen3-8-max",
+                modelId = "qwen3.8-max",
+                displayName = "Qwen3.8 Max",
                 ownedBy = "qwen",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
                 toolCall = true,
@@ -175,8 +200,30 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_000_000,
             ),
             officialModel(
-                id = "builtin-bailian-deepseek-v4-1-flash-1214",
-                modelId = "deepseek-v4.1-flash-1214",
+                id = "builtin-bailian-qwen3-8-flash",
+                modelId = "qwen3.8-flash",
+                displayName = "Qwen3.8 Flash",
+                ownedBy = "qwen",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-bailian-qwen3-7-plus",
+                modelId = "qwen3.7-plus",
+                displayName = "Qwen3.7 Plus",
+                ownedBy = "qwen",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-bailian-deepseek-v4-1-flash",
+                modelId = "deepseek-v4.1-flash",
                 displayName = "DeepSeek V4.1 Flash",
                 ownedBy = "deepseek",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
@@ -185,8 +232,49 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_000_000,
             ),
+            officialModel(
+                id = "builtin-bailian-kimi-k3",
+                modelId = "kimi-k3",
+                displayName = "Kimi K3",
+                ownedBy = "moonshot",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-bailian-kimi-k2-7-code",
+                modelId = "kimi-k2.7-code",
+                displayName = "Kimi K2.7 Code",
+                ownedBy = "moonshot",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-bailian-kimi-k2-6",
+                modelId = "kimi-k2.6",
+                displayName = "Kimi K2.6",
+                ownedBy = "moonshot",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 256_000,
+            ),
         ),
         ProviderSourceTypes.DEEPSEEK to listOf(
+            officialModel(
+                id = "builtin-deepseek-v4-pro",
+                modelId = "deepseek-v4-pro",
+                displayName = "DeepSeek V4 Pro",
+                ownedBy = "deepseek",
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
             officialModel(
                 id = "builtin-deepseek-flash",
                 modelId = "deepseek-flash",
@@ -201,9 +289,9 @@ internal object OfficialModelCatalog {
         ),
         ProviderSourceTypes.MOONSHOT to listOf(
             officialModel(
-                id = "builtin-kimi-k3-1-pro",
-                modelId = "kimi-k3.1-pro",
-                displayName = "Kimi K3.1 Pro",
+                id = "builtin-kimi-k3",
+                modelId = "kimi-k3",
+                displayName = "Kimi K3",
                 ownedBy = "moonshot",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
                 toolCall = true,
@@ -212,15 +300,37 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_048_576,
             ),
             officialModel(
-                id = "builtin-kimi-k3-2-flash",
-                modelId = "kimi-k3.2-flash",
-                displayName = "Kimi K3.2 Flash",
+                id = "builtin-kimi-k2-7-code",
+                modelId = "kimi-k2.7-code",
+                displayName = "Kimi K2.7 Code",
                 ownedBy = "moonshot",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                contextWindow = 1_048_576,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-kimi-k2-7-code-highspeed",
+                modelId = "kimi-k2.7-code-highspeed",
+                displayName = "Kimi K2.7 Code HighSpeed",
+                ownedBy = "moonshot",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-kimi-k2-6",
+                modelId = "kimi-k2.6",
+                displayName = "Kimi K2.6",
+                ownedBy = "moonshot",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 256_000,
             ),
         ),
         ProviderSourceTypes.MIMO to listOf(
@@ -246,37 +356,37 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_000_000,
             ),
-        ),
-        ProviderSourceTypes.MINIMAX to listOf(
             officialModel(
-                id = "builtin-minimax-m4",
-                modelId = "MiniMax-M4",
-                displayName = "MiniMax M4",
-                ownedBy = "minimax",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-minimax-m3-1-flash",
-                modelId = "MiniMax-M3.1-Flash",
-                displayName = "MiniMax M3.1 Flash",
-                ownedBy = "minimax",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-minimax-deepseek-flash",
-                modelId = "DeepSeek-Flash",
-                displayName = "DeepSeek Flash",
-                ownedBy = "deepseek",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                id = "builtin-mimo-v2-5-pro",
+                modelId = "mimo-v2.5-pro",
+                displayName = "MiMo V2.5 Pro",
+                ownedBy = "xiaomi",
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-mimo-v2-5",
+                modelId = "mimo-v2.5",
+                displayName = "MiMo V2.5",
+                ownedBy = "xiaomi",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video", "audio"),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_000_000,
+            ),
+        ),
+        ProviderSourceTypes.MINIMAX to listOf(
+            officialModel(
+                id = "builtin-minimax-m3",
+                modelId = "MiniMax-M3",
+                displayName = "MiniMax M3",
+                ownedBy = "minimax",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
                 contextWindow = 1_000_000,
             ),
         ),
@@ -292,88 +402,172 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_000_000,
             ),
-        ),
-        ProviderSourceTypes.VOLCENGINE to listOf(
             officialModel(
-                id = "builtin-volcengine-doubao-seed-2-2-turbo",
-                modelId = "doubao-seed-2-2-turbo-261215",
-                displayName = "Doubao Seed 2.2 Turbo",
-                ownedBy = "volcengine",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video", "audio"),
+                id = "builtin-stepfun-step-3-7-flash",
+                modelId = "step-3.7-flash",
+                displayName = "Step 3.7 Flash",
+                ownedBy = "stepfun",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 256_000,
+            ),
+        ),
+        // Kilo 公共免费池：无 Key 直连，上游可能记录提示词用于改进服务；
+        // 预设只作离线种子，实际名单由 /models 的 isFree 过滤自动刷新。
+        ProviderSourceTypes.KILO to listOf(
+            officialModel(
+                id = "builtin-kilo-auto-free",
+                modelId = "kilo-auto/free",
+                displayName = "Auto Free",
+                ownedBy = "kilo",
+                toolCall = true,
+                reasoning = true,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-ernie-flash",
+                modelId = "baidu/ernie-5.5-flash-preview:free",
+                displayName = "ERNIE-5.5-Flash-Preview",
+                ownedBy = "baidu",
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                contextWindow = 1_000_000,
+                supportsTemperature = true,
+                contextWindow = 1_024_000,
             ),
             officialModel(
-                id = "builtin-volcengine-deepseek-v4-1-flash-261214",
-                modelId = "deepseek-v4-1-flash-261214",
-                displayName = "DeepSeek V4.1 Flash",
-                ownedBy = "deepseek",
+                id = "builtin-kilo-lfm-3",
+                modelId = "liquid/lfm-3-1.7b:free",
+                displayName = "LFM3-1.7B",
+                ownedBy = "liquid",
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                supportsTemperature = true,
+                contextWindow = 262_144,
+            ),
+            officialModel(
+                id = "builtin-kilo-particle-1",
+                modelId = "particle-ai/particle-1:free",
+                displayName = "Particle-1",
+                ownedBy = "particle-ai",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                contextWindow = 1_000_000,
+                supportsTemperature = true,
+                contextWindow = 1_048_576,
             ),
-        ),
-        ProviderSourceTypes.ZHIPU to listOf(
             officialModel(
-                id = "builtin-zhipu-glm-5-4",
-                modelId = "glm-5.4",
-                displayName = "GLM-5.4",
-                ownedBy = "zhipu",
+                id = "builtin-kilo-nemotron-super-vl",
+                modelId = "nvidia/nemotron-3.5-super-vl:free",
+                displayName = "Nemotron 3.5 Super VL",
+                ownedBy = "nvidia",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
+                supportsTemperature = true,
                 contextWindow = 1_000_000,
             ),
             officialModel(
-                id = "builtin-zhipu-glm-5-3-flash",
-                modelId = "glm-5.3-flash",
-                displayName = "GLM-5.3 Flash",
-                ownedBy = "zhipu",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
+                id = "builtin-kilo-dots-3-note",
+                modelId = "dots-studio/dots-3-note-preview:free",
+                displayName = "Dots3-Note Preview",
+                ownedBy = "dots-studio",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
+                supportsTemperature = true,
+                contextWindow = 512_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-nemotron-lightning",
+                modelId = "nvidia/nemotron-3.5-lightning:free",
+                displayName = "Nemotron 3.5 Lightning",
+                ownedBy = "nvidia",
+                toolCall = true,
+                reasoning = true,
+                supportsTemperature = true,
                 contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-north-mini-code",
+                modelId = "cohere/north-mini-code:free",
+                displayName = "North Mini Code",
+                ownedBy = "cohere",
+                toolCall = true,
+                reasoning = true,
+                supportsTemperature = true,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-nemotron-ultra",
+                modelId = "nvidia/nemotron-3-ultra-550b-a55b:free",
+                displayName = "Nemotron 3 Ultra",
+                ownedBy = "nvidia",
+                toolCall = true,
+                reasoning = true,
+                supportsTemperature = true,
+                contextWindow = 1_000_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-nemotron-nano-omni",
+                modelId = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                displayName = "Nemotron 3 Nano Omni",
+                ownedBy = "nvidia",
+                inputModalities = listOf(Model.TEXT_MODALITY, "audio", Model.IMAGE_MODALITY, "video"),
+                toolCall = true,
+                reasoning = true,
+                supportsTemperature = true,
+                contextWindow = 256_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-openrouter-free",
+                modelId = "openrouter/free",
+                displayName = "OpenRouter Free Router",
+                ownedBy = "openrouter",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                supportsTemperature = true,
+                contextWindow = 200_000,
+            ),
+            officialModel(
+                id = "builtin-kilo-beam-free",
+                modelId = "reflection/beam-free",
+                displayName = "Beam 1.0",
+                ownedBy = "reflection",
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                supportsTemperature = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-kilo-glyph-cluster",
+                modelId = "stealth/glyph-cluster",
+                displayName = "Glyph Cluster",
+                ownedBy = "stealth",
+                toolCall = true,
+                reasoning = true,
+                supportsTemperature = true,
+                contextWindow = 256_000,
             ),
         ),
-        ProviderSourceTypes.HUNYUAN to listOf(
+        // Pollinations 公共免费池：免 Key，模型表由 /openai/models 自动刷新。
+        ProviderSourceTypes.POLLINATIONS to listOf(
             officialModel(
-                id = "builtin-hunyuan-hy4",
-                modelId = "hy4",
-                displayName = "Hunyuan 4",
-                ownedBy = "tencent",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                id = "builtin-pollinations-openai-fast",
+                modelId = "openai-fast",
+                displayName = "GPT-OSS 20B",
+                ownedBy = "ovh",
                 toolCall = true,
                 reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-hunyuan-hy4-flash",
-                modelId = "hy4-flash",
-                displayName = "Hunyuan 4.1 Flash",
-                ownedBy = "tencent",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-hunyuan-deepseek-v4-1-flash-1214",
-                modelId = "deepseek/deepseek-v4.1-flash-1214",
-                displayName = "DeepSeek V4.1 Flash",
-                ownedBy = "deepseek",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
+                contextWindow = 131_072,
             ),
         ),
     )
@@ -385,13 +579,20 @@ internal object OfficialModelCatalog {
                     val location = ProviderUrls.vertexConfiguredLocation(provider.baseUrl, provider.vertexLocation)
                     val official = ProviderUrls.isOfficialVertexBaseUrl(provider.baseUrl)
                     models.filter { model ->
-                        model.modelId in vertexPresetModelIds &&
-                            (!official || location in setOf("global", "us", "eu"))
+                        GeminiModelCapabilities.isGemini4(model.modelId) && when {
+                            !official || location in setOf("global", "us", "eu") -> true
+                            location in setOf("europe-west2", "asia-southeast1") -> model.modelId == "gemini-4-argon"
+                            else -> false
+                        }
                     }
                 } else models
             }
             .map { it.withCatalogReasoningCapabilities(catalogIdFor(provider)) }
+            .map { ModelMetadataCatalog.enrich(it) }
             .withStableSortOrder()
+
+    fun modelIdsForProvider(provider: ProviderSetting): Set<String> =
+        modelsForProvider(provider).mapTo(mutableSetOf()) { it.modelId.lowercase() }
 
     fun modelsAddedSince(provider: ProviderSetting, revision: Int): List<Model> {
         val catalogId = catalogIdFor(provider) ?: return emptyList()
@@ -407,34 +608,38 @@ internal object OfficialModelCatalog {
         enrich(catalogId = catalogIdFor(provider), models = models)
 
     internal fun enrich(catalogId: String?, models: List<Model>): List<Model> {
-        if (catalogId == null) return models
-        val officialById = modelsByCatalogId[catalogId]
+        val officialById = catalogId
+            ?.let { modelsByCatalogId[it] }
             ?.associateBy { it.modelId.lowercase() }
             .orEmpty()
-        if (officialById.isEmpty()) return models
         return models.map { model ->
-            val official = officialById[model.modelId.lowercase()] ?: return@map model
-            model.copy(
-                displayName = model.displayName
-                    .takeUnless { it.isBlank() || it == model.modelId }
-                    ?: official.displayName,
-                ownedBy = model.ownedBy ?: official.ownedBy,
-                contextWindow = model.contextWindow ?: official.contextWindow,
-                maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
-                inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
-                outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
-                attachment = model.attachment ?: official.attachment,
-                toolCall = model.toolCall ?: official.toolCall,
-                reasoning = model.reasoning ?: official.reasoning,
-                reasoningCapabilities = if (model.reasoning == false) {
-                    null
-                } else {
-                    model.reasoningCapabilities
-                        ?: official.withCatalogReasoningCapabilities(catalogId).reasoningCapabilities
-                },
-                structuredOutput = model.structuredOutput ?: official.structuredOutput,
-                supportsTemperature = model.supportsTemperature ?: official.supportsTemperature,
-            )
+            val official = officialById[model.modelId.lowercase()]
+            val merged = if (official == null) {
+                model
+            } else {
+                model.copy(
+                    displayName = model.displayName
+                        .takeUnless { it.isBlank() || it == model.modelId }
+                        ?: official.displayName,
+                    ownedBy = model.ownedBy ?: official.ownedBy,
+                    contextWindow = model.contextWindow ?: official.contextWindow,
+                    maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
+                    inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
+                    outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
+                    attachment = model.attachment ?: official.attachment,
+                    toolCall = model.toolCall ?: official.toolCall,
+                    reasoning = model.reasoning ?: official.reasoning,
+                    reasoningCapabilities = if (model.reasoning == false) {
+                        null
+                    } else {
+                        model.reasoningCapabilities
+                            ?: official.withCatalogReasoningCapabilities(catalogId).reasoningCapabilities
+                    },
+                    structuredOutput = model.structuredOutput ?: official.structuredOutput,
+                    supportsTemperature = model.supportsTemperature ?: official.supportsTemperature,
+                )
+            }
+            ModelMetadataCatalog.enrich(merged)
         }
     }
 

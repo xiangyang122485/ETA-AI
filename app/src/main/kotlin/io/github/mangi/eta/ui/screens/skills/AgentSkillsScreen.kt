@@ -7,7 +7,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +21,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.skill.SkillIndexEntry
+import io.github.mangi.eta.agent.skill.SkillParser
+import io.github.mangi.eta.plugin.EtaKernel
+import io.github.mangi.eta.plugin.PluginHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -35,8 +42,6 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Compress
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -99,9 +104,16 @@ fun AgentSkillsScreen(
         )
     }
 
-    val installed = state.skills.filter { it.installed }
+    val pluginHost = EtaKernel.pluginHost()
+    val pluginSurfaceRevision by (pluginHost?.surfaceRevision ?: kotlinx.coroutines.flow.flowOf(0L))
+        .collectAsStateWithLifecycle(initialValue = 0L)
+    val skillsWithPlugins = remember(state.skills, pluginHost, pluginSurfaceRevision) {
+        skillsWithActivePlugins(state.skills, EtaKernel.skillEntries(pluginHost))
+    }
+    val installed = visibleInstalledSkills(skillsWithPlugins)
     val builtinInstalled = installed.filter { it.source == "builtin" }
     val userInstalled = installed.filter { it.canDeleteUserSkill }
+    val pluginInstalled = installed.filter { it.isPluginSkill() }
     val removed = state.skills.filter { !it.installed }
 
     ScaffoldPage(
@@ -187,6 +199,11 @@ fun AgentSkillsScreen(
                     .padding(bottom = 12.dp),
             ) {
                 ArrowPreference(
+                    title = "打开 Skill 市场",
+                    summary = "浏览 Eta 官方与社区 Skill，查看详情后一键安装",
+                    onClick = { onAction(AgentSkillsAction.OpenSkillMarket) },
+                )
+                ArrowPreference(
                     title = if (state.isImporting) stringResource(R.string.skills_checking_package) else stringResource(R.string.skills_import_zip),
                     summary = if (state.isImporting) {
                         stringResource(R.string.skills_installing_package)
@@ -251,6 +268,40 @@ fun AgentSkillsScreen(
             }
         }
 
+        if (pluginInstalled.isNotEmpty()) {
+            item(key = "plugins") {
+                SmallTitle(stringResource(R.string.plugins_capability_skills))
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    pluginInstalled.forEach { skill ->
+                        key(skill.id) {
+                            BasicComponent(
+                                title = skill.name,
+                                summary = listOf(
+                                    skill.source.removePrefix(PLUGIN_SKILL_SOURCE_PREFIX),
+                                    stringResource(R.string.mcp_read_only_tool),
+                                    stringResource(R.string.plugins_capability_summary),
+                                ).joinToString(" · "),
+                                enabled = false,
+                            )
+                        }
+                    }
+                    Text(
+                        text = listOf(
+                            stringResource(R.string.route_plugins),
+                            stringResource(R.string.route_plugins_summary),
+                        ).joinToString(" · "),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+
         if (removed.isNotEmpty()) {
             item(key = "removed") {
                 SmallTitle(stringResource(R.string.ui_removed_4e5c49))
@@ -290,7 +341,7 @@ fun AgentSkillsScreen(
                 ListEmptyState(
                     title = stringResource(R.string.ui_no_skills_installed_yet_4e960f),
                     summary = stringResource(R.string.skills_choose_package),
-                    icon = MiuixIcons.Symbol.Compress,
+                    icon = Icons.Rounded.FolderZip,
                     action = {
                         TextButton(
                             text = stringResource(R.string.skills_import_zip),

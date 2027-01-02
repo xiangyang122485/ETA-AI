@@ -90,15 +90,14 @@ class FileToolSearchTest {
         assertTrue(result.isNull("next_cursor"))
     }
 
-    @Test fun cursorRejectsDifferentQueryButToleratesUnrelatedDirectoryMtimeChange() {
+    @Test fun cursorRejectsChangedDirectoryAndDifferentQuery() {
         temporary.newFile("a.txt").writeText("hit")
         temporary.newFile("b.txt").writeText("hit")
         val first = JSONObject(operations().grepFiles("", "hit", limit = 1))
         val cursor = first.getString("next_cursor")
         assertEquals("INVALID_CURSOR", JSONObject(operations().grepFiles("", "other", cursor = cursor)).getString("code"))
         Files.setLastModifiedTime(temporary.root.toPath(), FileTime.fromMillis(temporary.root.lastModified() + 10_000))
-        val resumed = JSONObject(operations().grepFiles("", "hit", limit = 1, cursor = cursor))
-        assertTrue(resumed.toString(), resumed.getBoolean("ok"))
+        assertEquals("STALE_CURSOR", JSONObject(operations().grepFiles("", "hit", cursor = cursor)).getString("code"))
     }
 
     @Test fun globalBackendFailureIsNotReportedAsSuccessfulPartialSearch() {

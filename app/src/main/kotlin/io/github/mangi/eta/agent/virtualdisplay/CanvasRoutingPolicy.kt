@@ -1,7 +1,6 @@
 package io.github.mangi.eta.agent.virtualdisplay
 
 import android.view.Display
-import io.github.mangi.eta.BuildConfig
 import java.util.Locale
 
 /**
@@ -187,7 +186,7 @@ internal object CanvasRoutingPolicy {
         requested: RequestedDisplay = RequestedDisplay.AUTO,
         targetPackage: String? = null,
         foregroundPackageOnMainDisplay: String? = null,
-        ownPackage: String = BuildConfig.APPLICATION_ID,
+        ownPackage: String = "io.github.mangi.eta",
     ): CanvasTarget = decideLaunchPlan(
         virtualDisplayEnabled = virtualDisplayEnabled,
         backendAvailable = backendAvailable,
@@ -203,7 +202,7 @@ internal object CanvasRoutingPolicy {
         requested: RequestedDisplay = RequestedDisplay.AUTO,
         targetPackage: String? = null,
         foregroundPackageOnMainDisplay: String? = null,
-        ownPackage: String = BuildConfig.APPLICATION_ID,
+        ownPackage: String = "io.github.mangi.eta",
     ): CanvasLaunchPlan {
         if (!virtualDisplayEnabled) return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "virtual_disabled")
         if (!backendAvailable) return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "backend_unavailable")

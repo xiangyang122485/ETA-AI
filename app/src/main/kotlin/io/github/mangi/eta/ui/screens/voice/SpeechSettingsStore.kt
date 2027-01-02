@@ -86,6 +86,27 @@ internal class SpeechSettingsStore(
                 messageIsError = true
             }
         }
+        // 模型下载页会直接落盘选择结果；这里只镜像模型选择，避免本页草稿回写时覆盖。
+        scope.launch {
+            SpeechSettingsRepository.settingsFlow().collect { persisted ->
+                if (!loaded) return@collect
+                val current = settings
+                val local = persisted.localSpeech
+                val asrChanged = local.asrModelId != current.localSpeech.asrModelId
+                val ttsChanged = local.ttsModelId != current.localSpeech.ttsModelId
+                if (asrChanged || ttsChanged) {
+                    settings = current.copy(
+                        asr = if (asrChanged) persisted.asr else current.asr,
+                        tts = if (ttsChanged) persisted.tts else current.tts,
+                        localSpeech = current.localSpeech.copy(
+                            asrModelId = local.asrModelId,
+                            ttsModelId = local.ttsModelId,
+                            ttsVoice = if (ttsChanged) local.ttsVoice else current.localSpeech.ttsVoice,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun edit(value: SpeechSettings) {

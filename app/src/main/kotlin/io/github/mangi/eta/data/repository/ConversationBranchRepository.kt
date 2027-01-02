@@ -78,11 +78,10 @@ internal object ConversationBranchRepository {
         )
         dao.insertConversations(listOf(ConversationEntity(
             id = branchId, title = title, thinkingEnabled = source.thinkingEnabled,
-            reasoningEffort = source.reasoningEffort, modelId = source.modelId,
+            reasoningEffort = source.reasoningEffort, modelId = source.modelId, roleId = source.roleId,
             roleplayJson = source.roleplayJson,
             revisionsJson = if (source.roleplayJson.isBlank()) "" else json.encodeToString(remappedRoleplay),
             createdAt = now, updatedAt = now,
-            projectId = source.projectId,
         )))
         dao.updateContextCheckpoint(
             branchId,

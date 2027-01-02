@@ -19,23 +19,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.Modifier
@@ -55,10 +53,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.glass.ChevronForward
+import top.yukonga.miuix.kmp.icon.glass.Ok
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -82,7 +78,7 @@ internal fun CharacterEditorScreen(
         modifier = Modifier.imePadding(),
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Symbol.Ok,
+                icon = MiuixIcons.Glass.Ok,
                 contentDescription = saveActionDesc,
                 enabled = canSave,
                 onClick = { store.saveEditor(onSaved) },
@@ -122,11 +118,11 @@ internal fun CharacterEditorScreen(
                             store.updateDraft { it.withEdits(alternateGreetings = it.alternateGreetings.filterIndexed { i, _ -> i != index }) }
                         },
                         enabled = !store.busy,
-                        minWidth = 36.dp,
-                        minHeight = 36.dp,
+                        minWidth = 48.dp,
+                        minHeight = 48.dp,
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.character_greeting_remove),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
@@ -212,10 +208,6 @@ internal fun CharacterTextField(
     enabled: Boolean,
     singleLine: Boolean = false,
     minLines: Int = 2,
-    horizontalPadding: Dp = CharacterCardPadding,
-    bottomPadding: Dp = 12.dp,
-    inputTransformation: InputTransformation? = null,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     val fieldState = rememberDraftTextFieldState(value, onChange)
     TextField(
@@ -224,12 +216,10 @@ internal fun CharacterTextField(
         label = label,
         useLabelAsPlaceholder = !singleLine,
         enabled = enabled,
-        inputTransformation = inputTransformation,
-        keyboardOptions = keyboardOptions,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = horizontalPadding)
-            .padding(bottom = bottomPadding),
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
     )
 }
 
@@ -239,41 +229,12 @@ internal fun CharacterSectionHeader(text: String) {
 }
 
 @Composable
-internal fun CharacterFieldGroupLabel(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
+internal fun CharacterFieldGroupLabel(text: String) {
     Text(
         text = text,
         style = MiuixTheme.textStyles.footnote1,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = modifier.padding(horizontal = 16.dp),
-    )
-}
-
-@Composable
-internal fun ExpandableChevron(
-    expanded: Boolean,
-    modifier: Modifier = Modifier,
-    tint: Color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-) {
-    val layoutDirection = LocalLayoutDirection.current
-    val expandProgress = animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(300),
-        label = "expand_progress",
-    )
-    Image(
-        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
-        contentDescription = null,
-        modifier = modifier
-            .size(15.dp)
-            .graphicsLayer {
-                val isRtl = layoutDirection == LayoutDirection.Rtl
-                scaleX = if (isRtl) -1f else 1f
-                rotationZ = lerp(0f, if (isRtl) -90f else 90f, expandProgress.value)
-            },
-        colorFilter = ColorFilter.tint(tint),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }
 
@@ -285,6 +246,12 @@ internal fun ExpandableSectionCard(
     onToggle: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val layoutDirection = LocalLayoutDirection.current
+    val expandProgress = animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(300),
+        label = "expand_progress",
+    )
     Card(
         modifier = Modifier
             .padding(horizontal = 12.dp)
@@ -314,7 +281,17 @@ internal fun ExpandableSectionCard(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            ExpandableChevron(expanded = expanded)
+            Image(
+                imageVector = MiuixIcons.Glass.ChevronForward,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(15.dp)
+                    .graphicsLayer {
+                        scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+                        rotationZ = lerp(0f, 90f, expandProgress.value)
+                    },
+                colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),
+            )
         }
     }
 }

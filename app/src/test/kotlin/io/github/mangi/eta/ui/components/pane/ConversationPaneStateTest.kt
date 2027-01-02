@@ -1,9 +1,15 @@
 package io.github.mangi.eta.ui.components.pane
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.snapTo
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -12,158 +18,76 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationPaneStateTest {
     @Test
-    fun closingMidOpeningAnimationPreemptsAndSettlesClosed() = runBlocking {
-        withTimeout(5_000) {
-            val paneState = ConversationPaneState(initialOpen = false)
-            paneState.updatePaneWidth(320f)
-            val clock = TestFrameClock()
-
-            // 模拟手势滑开或按钮打开动画尚未落稳，抽屉位于中途且仍在运行打开弹簧。
-            val openJob = launch(clock, start = CoroutineStart.UNDISPATCHED) {
-                paneState.open()
-            }
-            try {
-                clock.send(0L)
-                yield()
-                clock.send(80_000_000L)
-                yield()
-                flushSnapshots()
-
-                assertTrue(paneState.isOpen)
-                assertTrue(paneState.isRevealed)
-                assertTrue(paneState.offset in 1f..319f)
-
-                // 动画中途点击对话调用 close()：立刻抢占并平滑收起，绝不被旧动画拉回 Open。
-                val closeJob = launch(clock, start = CoroutineStart.UNDISPATCHED) {
-                    paneState.close()
-                }
-                openJob.join()
-                assertTrue(openJob.isCancelled)
-                assertFalse(paneState.isOpen)
-
-                var timeNanos = 96_000_000L
-                repeat(120) {
-                    if (closeJob.isCompleted) return@repeat
-                    clock.send(timeNanos)
-                    timeNanos += 16_000_000L
-                    yield()
-                }
-                closeJob.join()
-                flushSnapshots()
-
-                assertFalse(paneState.isOpen)
-                assertFalse(paneState.isRevealed)
-                assertEquals(0f, paneState.offset, 0.5f)
-            } finally {
-                openJob.cancelAndJoin()
-            }
-        }
-    }
-
-    @Test
     fun interruptedOpeningResynchronizesClosedAndCanOpenAgain() = verifyInterruptedTransition(
-        initialOpen = false,
-        targetOpen = true,
+        initial = ConversationPaneAnchor.Closed,
+        target = ConversationPaneAnchor.LeftOpen,
     )
 
     @Test
     fun interruptedClosingResynchronizesOpenAndCanCloseAgain() = verifyInterruptedTransition(
-        initialOpen = true,
-        targetOpen = false,
+        initial = ConversationPaneAnchor.LeftOpen,
+        target = ConversationPaneAnchor.Closed,
     )
 
-    @Test
-    fun commandsBeforeFirstMeasurementApplyWhenWidthArrives() = runBlocking {
-        val paneState = ConversationPaneState(initialOpen = false)
-        assertFalse(paneState.isOpen)
-        assertFalse(paneState.isRevealed)
-
-        paneState.open()
-        assertTrue(paneState.isOpen)
-        assertTrue(paneState.isRevealed)
-
-        paneState.updatePaneWidth(300f)
-        assertTrue(paneState.isOpen)
-        assertTrue(paneState.isRevealed)
-        assertEquals(300f, paneState.offset, 0.5f)
-
-        paneState.snapTo(false)
-        assertFalse(paneState.isOpen)
-        assertFalse(paneState.isRevealed)
-        assertEquals(0f, paneState.offset, 0.5f)
-    }
-
-    @Test
-    fun rowBackgroundHighlightInterpolatesPureAlphaWithoutDarkGrayFlash() {
-        val midWhite = resolvePaneRowBackground(
-            activeColor = Color.White,
-            highlightAlpha = 0.5f,
-            pressColor = Color.Black,
-            pressAlpha = 0f,
-        )
-        assertEquals(1f, midWhite.red, 0.005f)
-        assertEquals(1f, midWhite.green, 0.005f)
-        assertEquals(1f, midWhite.blue, 0.005f)
-        assertEquals(0.5f, midWhite.alpha, 0.005f)
-
-        val transparentWhite = resolvePaneRowBackground(
-            activeColor = Color.White,
-            highlightAlpha = 0f,
-            pressColor = Color.Black,
-            pressAlpha = 0f,
-        )
-        assertEquals(0f, transparentWhite.alpha, 0.005f)
-
-        val pressedIdle = resolvePaneRowBackground(
-            activeColor = Color.White,
-            highlightAlpha = 0f,
-            pressColor = Color.Black,
-            pressAlpha = 0.045f,
-        )
-        assertEquals(0f, pressedIdle.red, 0.005f)
-        assertEquals(0.045f, pressedIdle.alpha, 0.005f)
-    }
-
-    private fun verifyInterruptedTransition(initialOpen: Boolean, targetOpen: Boolean) = runBlocking {
+    private fun verifyInterruptedTransition(initial: ConversationPaneAnchor, target: ConversationPaneAnchor) = runBlocking {
         withTimeout(5_000) {
-            val paneState = ConversationPaneState(initialOpen = initialOpen)
-            paneState.updatePaneWidth(320f)
-            val initialAnchor = if (initialOpen) ConversationPaneAnchor.Open else ConversationPaneAnchor.Closed
+            val anchors = DraggableAnchors {
+                ConversationPaneAnchor.LeftOpen at 320f
+                ConversationPaneAnchor.Closed at 0f
+            }
+            val state = AnchoredDraggableState(initialValue = initial, anchors = anchors)
+            val dragging = mutableStateOf(false)
+            val observed = mutableListOf<ConversationPaneAnchor>()
+            var visible = initial == ConversationPaneAnchor.LeftOpen
+            val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+                conversationPaneSettledValues(state) { dragging.value }.collect {
+                    observed += it
+                    visible = it == ConversationPaneAnchor.LeftOpen
+                }
+            }
             val clock = TestFrameClock()
-
+            visible = target == ConversationPaneAnchor.LeftOpen
             val animation = launch(clock, start = CoroutineStart.UNDISPATCHED) {
-                if (targetOpen) paneState.open() else paneState.close()
+                state.animateTo(target, tween(1000, easing = LinearEasing))
             }
             try {
                 clock.send(0L)
                 yield()
-                clock.send(50_000_000L)
+                clock.send(100_000_000L)
                 yield()
                 flushSnapshots()
-                assertTrue(paneState.offset in 1f..319f)
+                assertTrue(state.offset > 0f && state.offset < 320f)
 
-                paneState.dragState.anchoredDrag(dragPriority = MutatePriority.UserInput) {
-                    dragTo(paneState.dragState.anchors.positionOf(initialAnchor))
+                dragging.value = true
+                flushSnapshots()
+                state.anchoredDrag(dragPriority = MutatePriority.UserInput) {
+                    dragTo(anchors.positionOf(initial))
                 }
                 animation.join()
                 flushSnapshots()
-
                 assertTrue(animation.isCancelled)
-                assertEquals(initialOpen, paneState.isOpen)
-                assertEquals(initialOpen, paneState.isRevealed)
+                assertEquals(initial, state.settledValue)
+                assertEquals(listOf(initial), observed)
+                assertEquals(target == ConversationPaneAnchor.LeftOpen, visible)
 
-                paneState.snapTo(targetOpen)
+                dragging.value = false
                 flushSnapshots()
-                assertEquals(targetOpen, paneState.isOpen)
-                assertEquals(targetOpen, paneState.isRevealed)
+                assertEquals(listOf(initial, initial), observed)
+                assertEquals(initial == ConversationPaneAnchor.LeftOpen, visible)
+
+                visible = target == ConversationPaneAnchor.LeftOpen
+                state.snapTo(target)
+                flushSnapshots()
+                assertEquals(listOf(initial, initial, target), observed)
+                assertEquals(target == ConversationPaneAnchor.LeftOpen, visible)
             } finally {
                 animation.cancelAndJoin()
+                observer.cancelAndJoin()
             }
         }
     }

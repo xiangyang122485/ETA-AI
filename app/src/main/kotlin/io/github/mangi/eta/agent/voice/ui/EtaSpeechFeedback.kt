@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 internal enum class EtaSpeechPhase { IDLE, STARTING, LISTENING, RECOGNIZING }
@@ -54,6 +57,7 @@ internal fun EtaSpeechFeedback(
     speech: EtaSpeechState,
     colors: EtaVoicePanelColors,
     onOpenSpeechSettings: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val message = speech.message ?: speech.errorRes?.let { stringResource(it) }
     val dotColor = if (speech.feedbackIsError) colors.error else colors.accent
@@ -154,6 +158,25 @@ internal fun EtaSpeechFeedback(
                             maxLines = 1,
                         )
                     }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onDismiss,
+                        )
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_cancel),
+                        tint = colors.inputSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         }

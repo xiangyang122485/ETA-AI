@@ -137,6 +137,22 @@ internal class ProviderCredentialSessions(
         }
     }
 
+    /** 迁移导出用：只给调用方一次性取走明文凭据，不参与会话状态。 */
+    fun peek(providerId: String): ProviderCredential? {
+        val session = session(providerId)
+        return session.stateLock.withLock { runCatching { storage.read(providerId) }.getOrNull() }
+    }
+
+    /** 迁移导入用：把别的设备导出的令牌写进本机 Keystore，并让旧绑定全部失效。 */
+    fun restore(providerId: String, credential: ProviderCredential) {
+        val session = session(providerId)
+        session.stateLock.withLock {
+            ++session.generation
+            ++session.loginGeneration
+            storage.write(providerId, credential)
+        }
+    }
+
     private fun invalidate(providerId: String, session: Session, generation: Long) {
         session.stateLock.withLock {
             if (session.generation != generation) return

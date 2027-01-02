@@ -5,7 +5,7 @@ import io.github.mangi.eta.agent.auth.ProviderAuthException
 import io.github.mangi.eta.agent.auth.ProviderCredentialBinding
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
-import io.github.mangi.eta.agent.model.provider.ProviderHttp
+import io.github.mangi.eta.agent.model.provider.AuthorizedProviderHttp
 import io.github.mangi.eta.agent.model.provider.ProviderRequestHeaders
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
@@ -15,13 +15,16 @@ import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.data.provider.BuiltinProviders
+import io.github.mangi.eta.data.provider.DshSidecarModelSync
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
+import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import io.github.mangi.eta.data.model.ProviderSourceTypes
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
@@ -41,6 +44,7 @@ import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import io.github.mangi.eta.data.repository.ProviderCredentialRepository
+import io.github.mangi.eta.data.repository.ProviderRepository
 
 internal object RemoteModelFetcher {
     private const val MAX_CATALOG_BYTES = 4 * 1024 * 1024L
@@ -49,8 +53,26 @@ internal object RemoteModelFetcher {
     suspend fun fetch(provider: ProviderSetting): Result<List<Model>> =
         fetchCatalog(provider).map(RemoteModelCatalog::models)
 
-    suspend fun fetchCatalog(provider: ProviderSetting): Result<RemoteModelCatalog> =
-        fetchCatalog(provider, AgentHttpClient.client, StoredCredentials)
+    suspend fun fetchCatalog(provider: ProviderSetting): Result<RemoteModelCatalog> {
+        if (ProviderSourceRegistry.resolve(provider) == ProviderSourceTypes.DSH_SIDECAR) {
+            return runCatching {
+                withContext(Dispatchers.IO) {
+                    val synced = DshSidecarModelSync.syncNow()
+                    if (synced < 0) {
+                        throw IllegalStateException("DSH 插件侧车未就绪，或插件模型目录读取失败。")
+                    }
+                    val refreshed = ProviderRepository.providerById(provider.id) ?: provider
+                    RemoteModelCatalog(
+                        models = refreshed.models,
+                        connection = refreshed,
+                        accountBinding = null,
+                        listedModelIds = refreshed.models.mapTo(mutableSetOf()) { it.modelId.normalizedModelId() },
+                    )
+                }
+            }
+        }
+        return fetchCatalog(provider, AgentHttpClient.client, StoredCredentials)
+    }
 
     suspend fun testVertexConnection(
         provider: GeminiProviderSetting,
@@ -104,6 +126,10 @@ internal object RemoteModelFetcher {
                     profile == null && provider is AnthropicProviderSetting -> fetchAnthropic(provider, controller, client, credentials)
                     else -> fetchOpenAiCompatible(provider, controller, client, credentials)
                 }
+                // 筛选只决定"导入哪些"，不能决定"服务商还有哪些"：后者才是删除已有条目的依据。
+                val listedIds = fetched.mapNotNullTo(mutableSetOf()) {
+                    it.modelId.trim().takeIf(String::isNotBlank)?.normalizedModelId()
+                }
                 val models = if (profile == ProviderConnectionProfile.OPENAI_CODEX) fetched else fetched.filter(::isChatCapableModel)
                 controller.throwIfCancelled()
                 if (binding != null && !credentials.isCurrent(binding)) {
@@ -115,7 +141,7 @@ internal object RemoteModelFetcher {
                         ),
                     )
                 }
-                continuation.resume(Result.success(RemoteModelCatalog(models, provider, binding)))
+                continuation.resume(Result.success(RemoteModelCatalog(models, provider, binding, listedIds)))
             } catch (cancelled: CancellationException) {
                 continuation.cancel(cancelled)
             } catch (cancelled: AgentRunCancelledException) {
@@ -178,6 +204,13 @@ internal object RemoteModelFetcher {
                 )
         }
 
+    /** Kilo 网关的目录同时列出付费与免费条目；公共车道只能取 `isFree` 的切片。 */
+    internal fun parseKiloFreeModels(body: String): List<Model> =
+        modelArray(body, "data")
+            .mapNotNull { it.jsonObjectOrNull() }
+            .filter { it.boolean("isFree") == true }
+            .mapNotNull { it.toModel(defaultOwnedBy = "kilo") }
+
     private fun modelArray(body: String, field: String): JsonArray {
         val root = try {
             json.parseToJsonElement(body).jsonObjectOrNull()
@@ -215,10 +248,9 @@ internal object RemoteModelFetcher {
         controller: AgentRunController,
         client: OkHttpClient,
         credentials: Credentials,
-        baseUrlOverride: String? = null,
     ): List<Model> {
         val profile = ProviderConnectionProfile.forAuthMode(provider.authMode)
-        val baseUrl = baseUrlOverride ?: profile?.baseUrl ?: provider.baseUrl
+        val baseUrl = profile?.baseUrl ?: provider.baseUrl
         val request = Request.Builder()
             .url(profile?.modelsUrl ?: ProviderUrls.openAiModelsUrl(baseUrl))
             .headers(
@@ -237,21 +269,23 @@ internal object RemoteModelFetcher {
             .get()
             .build()
         val body = executeJson(request, provider, controller, client, credentials)
-        return when (profile) {
-            ProviderConnectionProfile.OPENAI_CODEX -> parseCodexModels(body)
-            ProviderConnectionProfile.XAI_GROK -> parseGrokModels(body) { count ->
+        val parsed = when {
+            profile == ProviderConnectionProfile.OPENAI_CODEX -> parseCodexModels(body)
+            profile == ProviderConnectionProfile.XAI_GROK -> parseGrokModels(body) { count ->
                 AndroidAgentLogger.info("Provider catalog skipped unsupported protocols: count=$count")
             }
+            ProviderSourceRegistry.resolve(provider) == ProviderSourceTypes.KILO ->
+                OfficialModelCatalog.enrich(provider, parseKiloFreeModels(body))
             else -> OfficialModelCatalog.enrich(provider, parseOpenAiModels(body))
         }
+        return parsed.map { ModelMetadataCatalog.enrich(it) }
     }
 
-    internal fun fetchAnthropic(
+    private fun fetchAnthropic(
         provider: AnthropicProviderSetting,
         controller: AgentRunController,
         client: OkHttpClient,
         credentials: Credentials,
-        fallbackBaseUrlResolver: (AnthropicProviderSetting) -> String? = BuiltinProviders::openAiModelsFallbackBaseUrl,
     ): List<Model> {
         val request = Request.Builder()
             .url(ProviderUrls.anthropicModelsUrl(provider.baseUrl))
@@ -269,21 +303,7 @@ internal object RemoteModelFetcher {
             )
             .get()
             .build()
-        val body = try {
-            executeJson(request, provider, controller, client, credentials)
-        } catch (failure: AgentModelFailure) {
-            val fallbackBaseUrl = fallbackBaseUrlResolver(provider)?.takeIf { failure.code == "HTTP_404" }
-                ?: throw failure
-            // 仅在内置官方 Anthropic 路径明确返回 404 时，于同主机 OpenAI 兼容端点补拉模型目录。
-            return fetchOpenAiCompatible(
-                provider = provider,
-                controller = controller,
-                client = client,
-                credentials = credentials,
-                baseUrlOverride = fallbackBaseUrl,
-            )
-        }
-        return OfficialModelCatalog.enrich(provider, parseAnthropicModels(body))
+        return OfficialModelCatalog.enrich(provider, executeJson(request, provider, controller, client, credentials).let(::parseAnthropicModels))
     }
 
     private fun executeJson(
@@ -293,7 +313,7 @@ internal object RemoteModelFetcher {
         client: OkHttpClient,
         credentials: Credentials,
         maxBytes: Long = MAX_CATALOG_BYTES,
-    ): String = ProviderHttp.execute(
+    ): String = AuthorizedProviderHttp.execute(
         client = client,
         providerId = provider.id,
         authMode = provider.authMode,
@@ -350,47 +370,16 @@ internal object RemoteModelFetcher {
         val modelId = string("id")?.trim().orEmpty()
         if (modelId.isBlank()) return null
         val architecture = this["architecture"]?.jsonObjectOrNull()
-        val capabilities = this["capabilities"]?.jsonObjectOrNull()
-        val capabilityReasoningObject = capabilities?.get("reasoning")?.jsonObjectOrNull()
-        val capabilityReasoningSupported = capabilities?.boolean("reasoning")
-            ?: capabilityReasoningObject?.boolean("supported", "enabled")
-        val capabilityReasoningMetadata = capabilityReasoningObject?.takeIf {
-            capabilityReasoningSupported != false && (capabilityReasoningSupported == true || it.isNotEmpty())
-        }
         val supportedParameters = stringList("supported_parameters", "supportedParameters").orEmpty()
-        val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull() ?: capabilityReasoningMetadata
-        val topLevelReasoningLevels = topLevelReasoningEffortLevels()
-        val explicitReasoning = boolean("reasoning", "thinking", "supports_reasoning")
-            ?: capabilityReasoningSupported
-        val resolvedReasoning = explicitReasoning
-            ?: supportedParameters.supportsAny(
-                "reasoning",
-                "reasoning_effort",
-                "include_reasoning",
-                "enable_thinking",
-                "thinking_budget",
-            )
-            ?: reasoningMetadata?.let { true }
-            ?: topLevelReasoningLevels?.isNotEmpty()?.takeIf { it }
-        return Model(
+        val reasoningMetadata = this["reasoning"]?.jsonObjectOrNull()
+        return ModelMetadataCatalog.enrich(Model(
             id = UUID.randomUUID().toString(),
             modelId = modelId,
             displayName = string("display_name", "displayName", "name")?.trim().takeUnless { it.isNullOrBlank() }
                 ?: modelId,
             source = ModelSource.REMOTE,
             ownedBy = string("owned_by", "ownedBy")?.trim().takeUnless { it.isNullOrBlank() } ?: defaultOwnedBy,
-            contextWindow = positiveInt(
-                "context_window",
-                "contextWindow",
-                "context_length",
-                "contextLength",
-                "context_limit",
-                "contextLimit",
-                "max_context_tokens",
-                "max_input_tokens",
-                "maxInputTokens",
-                "context",
-            ),
+            contextWindow = contextWindow(),
             maxOutputTokens = positiveInt(
                 "max_output_tokens",
                 "maxOutputTokens",
@@ -398,30 +387,32 @@ internal object RemoteModelFetcher {
                 "maxCompletionTokens",
                 "output_token_limit",
                 "outputTokenLimit",
-                "output",
             ),
             inputModalities = inputModalities(architecture),
             outputModalities = stringList("output_modalities", "outputModalities")
                 ?: architecture?.stringList("output_modalities", "outputModalities")
                 ?: emptyList(),
-            attachment = boolean("attachment", "vision", "supports_image_in", "images"),
+            attachment = boolean("attachment", "vision", "supports_image_in"),
             toolCall = boolean("tool_call", "toolCall", "tools")
                 ?: supportedParameters.supportsAny("tools"),
-            reasoning = resolvedReasoning,
-            reasoningCapabilities = if (explicitReasoning == false) {
-                null
-            } else {
-                parseReasoningCapabilities(
-                    metadata = reasoningMetadata,
-                    supportedParameters = supportedParameters,
-                    topLevelLevels = topLevelReasoningLevels,
+            reasoning = boolean("reasoning", "thinking", "supports_reasoning")
+                ?: supportedParameters.supportsAny(
+                    "reasoning",
+                    "reasoning_effort",
+                    "include_reasoning",
+                    "enable_thinking",
+                    "thinking_budget",
                 )
-            },
+                ?: reasoningMetadata?.let { true },
+            reasoningCapabilities = parseReasoningCapabilities(
+                metadata = reasoningMetadata,
+                supportedParameters = supportedParameters,
+            ),
             structuredOutput = boolean("structured_output", "structuredOutput")
                 ?: supportedParameters.supportsAny("structured_outputs", "response_format"),
             supportsTemperature = boolean("supports_temperature", "supportsTemperature")
                 ?: supportedParameters.supportsAny("temperature"),
-        )
+        ))
     }
 
     private fun JsonObject.toAnthropicModel(): Model? {
@@ -438,7 +429,6 @@ internal object RemoteModelFetcher {
         ).mapNotNull { (field, value) ->
             value.takeIf { effort?.capabilitySupported(field) == true }
         }
-        val hasAnthropicReasoningCapabilities = effort != null || thinking != null
         val effortSupported = effort?.boolean("supported") == true || supportedEfforts.isNotEmpty()
         val thinkingSupported = thinking?.boolean("supported") == true
         val reasoningSupported = effortSupported || thinkingSupported
@@ -446,20 +436,18 @@ internal object RemoteModelFetcher {
             contextWindow = positiveInt("max_input_tokens") ?: base.contextWindow,
             maxOutputTokens = positiveInt("max_tokens") ?: base.maxOutputTokens,
             attachment = capabilities?.capabilitySupported("image_input") ?: base.attachment,
-            reasoning = reasoningSupported.takeIf { hasAnthropicReasoningCapabilities } ?: base.reasoning,
-            reasoningCapabilities = if (hasAnthropicReasoningCapabilities) {
-                if (reasoningSupported) {
-                    ModelReasoningCapabilities(
-                        supportedEfforts = supportedEfforts,
-                        defaultEffort = ReasoningEffort.HIGH.takeIf {
-                            ReasoningEffort.HIGH in supportedEfforts
-                        },
-                        defaultEnabled = true,
-                        canDisable = thinkingSupported,
-                    )
-                } else {
-                    null
-                }
+            reasoning = if (capabilities != null) reasoningSupported else base.reasoning,
+            reasoningCapabilities = if (reasoningSupported) {
+                ModelReasoningCapabilities(
+                    supportedEfforts = supportedEfforts,
+                    defaultEffort = ReasoningEffort.HIGH.takeIf {
+                        ReasoningEffort.HIGH in supportedEfforts
+                    },
+                    defaultEnabled = true,
+                    canDisable = thinkingSupported,
+                )
+            } else if (capabilities != null) {
+                null
             } else {
                 base.reasoningCapabilities
             },
@@ -471,21 +459,17 @@ internal object RemoteModelFetcher {
     private fun JsonObject.parseReasoningCapabilities(
         metadata: JsonObject?,
         supportedParameters: List<String>,
-        topLevelLevels: List<ReasoningEffort>? = null,
     ): ModelReasoningCapabilities? {
         val supportsBudget = supportedParameters.any {
             it == "thinking_budget" || it == "reasoning_budget"
         }
         val supportsToggle = "enable_thinking" in supportedParameters
-        val hasTopLevelLevels = !topLevelLevels.isNullOrEmpty()
-        if (metadata == null && !supportsBudget && !supportsToggle && !hasTopLevelLevels) return null
-        val metadataEfforts = metadata
-            ?.stringList("supported_efforts", "supportedEfforts", "effort", "efforts", "levels")
+        if (metadata == null && !supportsBudget && !supportsToggle) return null
+        val supportedEfforts = metadata
+            ?.stringList("supported_efforts", "supportedEfforts")
             .orEmpty()
             .mapNotNull(ReasoningEffort::fromWireValue)
             .filter { it != ReasoningEffort.DEFAULT }
-        val supportedEfforts = metadataEfforts
-            .ifEmpty { topLevelLevels.orEmpty().filter { it != ReasoningEffort.DEFAULT } }
             .ifEmpty {
                 if (supportsBudget) {
                     listOf(
@@ -499,23 +483,18 @@ internal object RemoteModelFetcher {
                     emptyList()
                 }
             }
-            .distinct()
         val mandatory = metadata?.boolean("mandatory") == true
-        val explicitCanDisable = metadata?.boolean("can_disable", "canDisable")
         return ModelReasoningCapabilities(
             supportedEfforts = supportedEfforts.filter { it != ReasoningEffort.OFF },
             defaultEffort = ReasoningEffort.fromWireValue(
-                metadata?.string("default_effort", "defaultEffort", "default")
+                metadata?.string("default_effort", "defaultEffort")
             ),
             defaultEnabled = metadata?.boolean("default_enabled", "defaultEnabled"),
             mandatory = mandatory,
             canDisable = !mandatory && (
-                explicitCanDisable ?: (
-                    metadata != null ||
-                        supportsToggle ||
-                        hasTopLevelLevels ||
-                        supportedEfforts.contains(ReasoningEffort.OFF)
-                    )
+                metadata != null ||
+                    supportsToggle ||
+                    supportedEfforts.contains(ReasoningEffort.OFF)
                 ),
             supportsBudget = supportsBudget,
             maxBudgetTokens = metadata?.positiveInt(
@@ -527,29 +506,6 @@ internal object RemoteModelFetcher {
         )
     }
 
-    /**
-     * 解析常见聚合网关在 `/v1/models` 顶层返回的思考档位列表：
-     * - `reasoning_levels` / `efforts`：`["low", "medium", "high"]`
-     * - `supported_reasoning_levels`：`[{"effort": "low"}, ...]`
-     */
-    private fun JsonObject.topLevelReasoningEffortLevels(): List<ReasoningEffort>? {
-        val plain = stringList("reasoning_levels", "reasoningLevels", "efforts")
-        if (plain != null) {
-            return plain.mapNotNull(ReasoningEffort::fromWireValue).distinct()
-        }
-        val structured = (this["supported_reasoning_levels"] ?: this["supportedReasoningLevels"])
-            ?.jsonArrayOrNull()
-            ?: return null
-        return structured.mapNotNull { item ->
-            val raw = when (item) {
-                is JsonPrimitive -> item.contentOrNull
-                is JsonObject -> item.string("effort", "level", "id")
-                else -> null
-            }
-            ReasoningEffort.fromWireValue(raw)
-        }.distinct()
-    }
-
     private fun JsonObject.string(vararg names: String): String? =
         names.firstNotNullOfOrNull { name -> (this[name] as? JsonPrimitive)?.contentOrNull }
 
@@ -558,6 +514,34 @@ internal object RemoteModelFetcher {
 
     private fun JsonObject.positiveInt(vararg names: String): Int? =
         int(*names)?.takeIf { it > 0 }
+
+    /**
+     * 各家 /models 对窗口的叫法不同：OpenRouter 放在 `top_provider.context_length`，
+     * 本地推理服务（llama.cpp、vLLM）放在 `meta.n_ctx` / `max_model_len`，
+     * 有的中转再包一层 `limits`。只认顶层会让这些模型的窗口永远空着，
+     * 连带自动压缩（要求 contextWindow 非空）一次都不触发。
+     */
+    private fun JsonObject.contextWindow(): Int? =
+        positiveInt(
+            "context_window",
+            "contextWindow",
+            "context_length",
+            "contextLength",
+            "context_limit",
+            "contextLimit",
+            "max_context_tokens",
+            "max_context_length",
+            "max_context_window_tokens",
+            "max_input_tokens",
+            "max_input_token",
+            "maxInputTokens",
+            "max_model_len",
+            "max_seq_len",
+            "n_ctx",
+        )
+            ?: this["top_provider"]?.jsonObjectOrNull()?.positiveInt("context_length", "max_context_length")
+            ?: this["meta"]?.jsonObjectOrNull()?.positiveInt("n_ctx", "n_ctx_train", "context_length")
+            ?: this["limits"]?.jsonObjectOrNull()?.positiveInt("context_window", "max_context_length", "context_length")
 
     private fun JsonObject.boolean(vararg names: String): Boolean? =
         names.firstNotNullOfOrNull { name -> (this[name] as? JsonPrimitive)?.booleanOrNull }
@@ -593,12 +577,11 @@ internal object RemoteModelFetcher {
             "vision",
             "supports_image_in",
             "supports_video_in",
-            "images",
         )
         if (capabilityNames.none(::containsKey)) return emptyList()
         return buildList {
             add(Model.TEXT_MODALITY)
-            if (boolean("attachment", "vision", "supports_image_in", "images") == true) {
+            if (boolean("attachment", "vision", "supports_image_in") == true) {
                 add(Model.IMAGE_MODALITY)
             }
             if (boolean("supports_video_in") == true) {

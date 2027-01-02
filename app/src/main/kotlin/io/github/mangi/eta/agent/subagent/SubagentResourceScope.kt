@@ -1,6 +1,6 @@
 package io.github.mangi.eta.agent.subagent
 
-import io.github.mangi.eta.agent.browser.AgentBrowserSession
+import io.github.mangi.eta.agent.browser.BrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.core.AndroidAgentLogger
@@ -46,7 +46,7 @@ internal class SubagentResourceScope(
         }
     }
 
-    fun acquireIsolatedBrowserSession(): AgentBrowserSession {
+    fun acquireIsolatedBrowserSession(): BrowserSession {
         synchronized(browserLock) {
             check(!closed.get()) { "Subagent resource scope already closed" }
             if (browserBinding == null) {
