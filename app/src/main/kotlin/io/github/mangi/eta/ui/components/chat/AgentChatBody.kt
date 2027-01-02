@@ -15,6 +15,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -23,45 +24,33 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -85,8 +74,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -96,12 +86,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import android.widget.Toast
-import io.github.mangi.eta.kernel.EtaUiSlots
-import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.ExtensionPoints
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastCoerceIn
 import io.github.mangi.eta.R
@@ -115,9 +99,10 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.media.ToolImageActivityPayload
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.ConversationBranchBoundary
-import io.github.mangi.eta.ui.app.LocalAppearanceSettings
-import io.github.mangi.eta.ui.layout.rememberFloatingBottomBarInsets
 import io.github.mangi.eta.ui.state.AgentConversationRevisionReducer
+import io.github.mangi.eta.ui.layout.MaxChatContentWidth
+import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
+import io.github.mangi.eta.ui.layout.rememberFloatingBottomBarInsets
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownStateCache
 import io.github.mangi.eta.ui.components.chat.composer.ComposerOverflowDockLayout
 import io.github.mangi.eta.ui.components.chat.composer.ComposerPopupOverlay
@@ -142,7 +127,6 @@ import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
-import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.branchMessageOutline
@@ -159,7 +143,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -186,15 +169,6 @@ import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
-/** 会改写文件内容的工具；「显示文件修改过程」关闭时这些步骤不出现在消息流里。 */
-private val FileMutationToolNames = setOf("write_file", "edit_file", "write_document", "edit_document")
-
-/** 把消息流里的「回到最底部」圆球状态提升到输入框上方的悬浮行。 */
-internal class BottomBallState {
-    var visible by mutableStateOf(false)
-    var action: (() -> Unit)? = null
-}
-
 /**
  * 聊天主体：消息流 + 底部输入框。
  *
@@ -205,8 +179,6 @@ internal class BottomBallState {
 @OptIn(ExperimentalLayoutApi::class)
 internal fun AgentChatBody(
     messages: List<AgentChatMessageUi>,
-    history: List<io.github.mangi.eta.agent.model.provider.AgentModelClient.ConversationMessage> = emptyList(),
-    conversationId: String? = null,
     modelPickerState: AgentModelPickerUiState,
     isCompacting: Boolean,
     isBranching: Boolean,
@@ -224,26 +196,9 @@ internal fun AgentChatBody(
     onCompactContext: () -> Unit,
     canCompactContext: Boolean,
     onModelSelected: (String) -> Unit,
-    contextSources: List<io.github.mangi.eta.plugin.ContextSourceDescriptor> = emptyList(),
-    selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor? = null,
-    onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit = {},
-    workflowDescriptors: List<io.github.mangi.eta.plugin.AgentWorkflowDescriptor> = emptyList(),
-    selectedWorkflowId: String? = null,
-    onSelectWorkflow: (String?) -> Unit = {},
-    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
-    onSelectAgentPreset: (String) -> Unit = {},
-    enabledAgentControlIds: Set<String> = emptySet(),
-    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
-    goal: String = "",
-    onClearGoal: () -> Unit = {},
-    composerReferences: List<ComposerReferenceUi> = emptyList(),
-    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
-    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit = onSubmit,
     onSteerQueuedMessage: (String) -> Unit = {},
-    onGuideQueuedMessage: (String) -> Unit = {},
-    onQueueQueuedMessage: (String) -> Unit = {},
     onRecallQueuedMessage: (String, String) -> Unit = { _, _ -> },
     onRemoveQueuedMessage: (String) -> Unit = {},
     onStop: () -> Unit,
@@ -252,7 +207,6 @@ internal fun AgentChatBody(
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
     onAttachFilePath: (String) -> Unit,
-    onInviteRole: (() -> Unit)? = null,
     onRemoveFileReference: (String) -> Unit,
     onEditMessage: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
@@ -284,26 +238,12 @@ internal fun AgentChatBody(
     composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
     modifier: Modifier = Modifier,
 ) {
-    val showFileChanges = Prefs.isEnabled(Prefs.Keys.AGENT_SHOW_FILE_CHANGES)
-    // 新会话的输入框预设胶囊：选过一次或开始对话后隐藏，之后可在右滑「信息」页切换。
-    var composerPresetPicked by remember(conversationId) { mutableStateOf(false) }
-    val contextSummariesByArchive = remember(history) {
-        history.asSequence()
-            .filter { it.contextSummary && it.compactionArchiveId.isNotBlank() }
-            .associate { it.compactionArchiveId to it.content }
-    }
-    val visibleMessages = remember(
-        messages,
-        messageEdit?.targetMessageId,
-        messageEdit?.preserveFollowingMessages,
-        showFileChanges,
-    ) {
+    val visibleMessages = remember(messages, messageEdit?.targetMessageId, messageEdit?.preserveFollowingMessages) {
         AgentConversationRevisionReducer.visibleMessagesForEdit(
             messages = messages,
             targetMessageId = messageEdit?.takeUnless { it.preserveFollowingMessages }?.targetMessageId,
         ).filterNot { message ->
-            (message is AgentMessageUi && message.content.isBlank()) ||
-                (!showFileChanges && message is ToolActivityMessageUi && message.toolName in FileMutationToolNames)
+            message is AgentMessageUi && message.content.isBlank()
         }
     }
     val conversationCompositionKey = chatConversationCompositionKey(conversationKey)
@@ -379,34 +319,6 @@ internal fun AgentChatBody(
             liveTurnUsage = liveTurnUsage,
         )
     }
-    val appContext = LocalContext.current
-    val plan by remember(appContext, conversationId) {
-        observeTaskPlan(appContext, conversationId)
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val subagentSnapshots = remember(messages) {
-        messages.filterIsInstance<ToolActivityMessageUi>()
-            .filter { it.toolName == AgentSubagentToolCatalog.TOOL_NAME }
-            .mapNotNull { message ->
-                val running = message.status == ToolActivityStatusUi.Running
-                val snapshot = SubagentActivitySnapshot.decode(message.command) ?: SubagentActivitySnapshot(
-                    subagentType = message.argumentsSummary.substringBefore(" · ").ifBlank { "subagent" },
-                    description = message.argumentsSummary.substringAfter(" · ", message.argumentsSummary),
-                    status = when (message.status) {
-                        ToolActivityStatusUi.Running -> SubagentActivitySnapshot.STATUS_RUNNING
-                        ToolActivityStatusUi.Failed -> SubagentActivitySnapshot.STATUS_FAILED
-                        ToolActivityStatusUi.Unknown -> SubagentActivitySnapshot.STATUS_CANCELLED
-                        ToolActivityStatusUi.Success -> SubagentActivitySnapshot.STATUS_COMPLETED
-                    },
-                    output = message.resultSummary.orEmpty(),
-                )
-                SubagentCapsuleUi(messageId = message.id, snapshot = snapshot, running = running)
-            }
-    }
-    val runningSubagents = remember(subagentSnapshots) {
-        subagentSnapshots.filter { it.running }
-    }
-    var inspectorMessageId by remember { mutableStateOf<String?>(null) }
-    val inspectedSubagent = subagentSnapshots.firstOrNull { it.messageId == inspectorMessageId }
     val currentBrowserMessageId = remember(
         visibleMessages,
         browserSnapshot.available,
@@ -576,13 +488,8 @@ private fun AgentChatScaffold(
     conversationCompositionKey: String,
     startsAtTopForProactive: Boolean,
     visibleMessages: List<AgentChatMessageUi>,
-    plan: PlanSnapshot?,
-    subagents: List<SubagentCapsuleUi>,
-    onOpenSubagent: (SubagentCapsuleUi) -> Unit,
     hasMessages: Boolean,
     input: String,
-    conversationId: String?,
-    onDshGoInsertText: (String) -> Unit,
     modelPickerState: AgentModelPickerUiState,
     isCompacting: Boolean,
     isBranching: Boolean,
@@ -603,37 +510,18 @@ private fun AgentChatScaffold(
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit,
     onSteerQueuedMessage: (String) -> Unit,
-    onGuideQueuedMessage: (String) -> Unit,
-    onQueueQueuedMessage: (String) -> Unit,
     onRecallQueuedMessage: (String, String) -> Unit,
     onRemoveQueuedMessage: (String) -> Unit,
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
     onCompactContext: () -> Unit,
     canCompactContext: Boolean,
     onModelSelected: (String) -> Unit,
-    contextSources: List<io.github.mangi.eta.plugin.ContextSourceDescriptor>,
-    selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor?,
-    onSelectContextSource: (io.github.mangi.eta.plugin.ContextSourceDescriptor?) -> Unit,
-    workflowDescriptors: List<io.github.mangi.eta.plugin.AgentWorkflowDescriptor>,
-    selectedWorkflowId: String?,
-    onSelectWorkflow: (String?) -> Unit,
-    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile,
-    onSelectAgentPreset: (String) -> Unit,
-    enabledAgentControlIds: Set<String> = emptySet(),
-    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
-    goal: String = "",
-    onClearGoal: () -> Unit = {},
-    composerReferences: List<ComposerReferenceUi> = emptyList(),
-    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
-    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
-    showAgentPresetChip: Boolean,
     onStop: () -> Unit,
     onAttachImage: (String) -> Unit,
     onRemoveImage: (String) -> Unit,
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
     onAttachFilePath: (String) -> Unit,
-    onInviteRole: (() -> Unit)? = null,
     onRemoveFileReference: (String) -> Unit,
     onEditMessage: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
@@ -649,7 +537,6 @@ private fun AgentChatScaffold(
     isKeyboardVisible: Boolean,
     suppressedByCompanionPane: Boolean,
     currentBrowserMessageId: String?,
-    contextSummariesByArchive: Map<String, String>,
     hasEarlierMessages: Boolean,
     messageStartIndex: Int,
     historyLoadState: ConversationHistoryLoadState,
@@ -901,14 +788,11 @@ private fun AgentChatScaffold(
 @OptIn(ExperimentalLayoutApi::class)
 internal fun AgentConversationMessages(
     visibleMessages: List<AgentChatMessageUi>,
-    conversationId: String? = null,
-    onDshGoInsertText: (String) -> Unit = {},
     scrollState: LazyListState,
     isStreaming: Boolean,
     bottomInset: Dp,
     keepBottomAnchored: Boolean,
     onBottomAnchorChanged: (Boolean) -> Unit,
-    bottomBallState: BottomBallState? = null,
     assistantOverlay: Boolean = false,
     topInset: Dp = 0.dp,
     onSuggestionClick: (String) -> Unit = {},
@@ -923,7 +807,6 @@ internal fun AgentConversationMessages(
     messageActionsEnabled: Boolean = false,
     editTargetMessageId: String? = null,
     currentBrowserMessageId: String? = null,
-    contextSummariesByArchive: Map<String, String> = emptyMap(),
     hasEarlierMessages: Boolean = false,
     messageStartIndex: Int = 0,
     earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
@@ -935,31 +818,6 @@ internal fun AgentConversationMessages(
     proactiveCallbacks: ProactiveHomeCallbacks = ProactiveHomeCallbacks.Empty,
     modifier: Modifier = Modifier,
 ) {
-    val messagePluginHost = EtaKernel.pluginHost()
-    val messageSlotRevision = messagePluginHost?.surfaceRevision?.collectAsStateWithLifecycle()?.value ?: 0L
-    val slotEntries = remember(messagePluginHost, messageSlotRevision) {
-        messagePluginHost?.activeExtensionsWithOwner(ExtensionPoints.CHAT_SLOTS).orEmpty()
-    }
-    val dshGoMessageActions = rememberDshGoSurfaceActions("dshgo-chat-ui", "message.actions")
-    val slotContext = LocalContext.current
-    val slotScope = rememberCoroutineScope()
-    val onSlotAction: (String) -> Unit = remember(messagePluginHost, slotContext) {
-        { actionId ->
-            if (messagePluginHost != null) {
-                slotScope.launch {
-                    val outcome = withContext(Dispatchers.IO) {
-                        runCatching { EtaKernel.runFeature(actionId, messagePluginHost) }.getOrNull()
-                    }
-                    val message = when {
-                        outcome == null -> "插件功能不存在或已停用"
-                        outcome.success -> outcome.message.ifBlank { "已完成" }
-                        else -> outcome.message
-                    }
-                    Toast.makeText(slotContext, message, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
     // 上一版条目只作复用比对，不参与组合观察。
     val timelineCache = remember { TimelineEntriesCache() }
     val timelineEntries = remember(visibleMessages) {
@@ -974,16 +832,6 @@ internal fun AgentConversationMessages(
             ?.key
     } else {
         null
-    }
-    // 流式期间整轮的工作过程保持展开：只认最后一条时，模型一开始说话，上一组工具
-    // 就会整段收起，用户看到的是“跳过了几步”。收工后恢复常规折叠。
-    val streamingTurnMessageIds = remember(visibleMessages, isStreaming) {
-        if (!isStreaming) {
-            emptySet()
-        } else {
-            val turnStart = visibleMessages.indexOfLast { it is UserMessageUi }
-            visibleMessages.drop(turnStart + 1).mapTo(HashSet()) { it.id }
-        }
     }
     // 复制按钮只出现在每轮对话的最终结果上，中间步骤的过渡文本不提供复制入口。
     // 流式进行中当前这一轮尚未收尾，此时的“最后一条正文”只是中间步骤，不标记。
@@ -1268,22 +1116,18 @@ internal fun AgentConversationMessages(
     // 滚动层保持整屏，输入器作为后绘制浮层；输入器高度进入列表的
     // afterContentPadding，确保跟到底部时最后一行停在输入器上方。
     val messagesBackdrop = if (assistantOverlay) null else rememberGlassBackdrop()
-    val dshGoTurnNotes = rememberDshGoTurnNotes("dshgo-chat-ui", conversationId)
-    val dshGoTurnNumberByMessageId = remember(timelineEntries) {
-        val map = HashMap<String, Int>()
-        var turn = 0
-        for (entry in timelineEntries) {
-            if (entry !is AgentTimelineEntry.Message) continue
-            when (val item = entry.message) {
-                is UserMessageUi -> turn += 1
-                is AgentMessageUi -> if (turn > 0) map[item.id] = turn
-                else -> Unit
-            }
-        }
-        map
-    }
     CompositionLocalProvider(LocalOnChatItemExpand provides onExpandItem) {
-        Box(modifier = modifier.clipToBounds()) {
+        BoxWithConstraints(
+            modifier = modifier
+                .clipToBounds()
+                .then(if (!assistantOverlay) Modifier.horizontalCutoutPadding() else Modifier),
+        ) {
+            // 列表本身保持全宽接收滚动手势，仅通过 contentPadding 将宽屏消息流收敛在居中列内。
+            val sidePadding = if (assistantOverlay) {
+                0.dp
+            } else {
+                ((maxWidth - MaxChatContentWidth) / 2).coerceAtLeast(0.dp)
+            }
             LazyColumn(
                 state = scrollState,
                 verticalArrangement = Arrangement.Top,
@@ -1294,7 +1138,9 @@ internal fun AgentConversationMessages(
                     .nestedScroll(historyPaging.scrollConnection)
                     .overScrollVertical(),
                 contentPadding = PaddingValues(
+                    start = sidePadding,
                     top = topInset + if (assistantOverlay) 8.dp else 10.dp,
+                    end = sidePadding,
                     bottom = bottomInset + 14.dp,
                 ),
                 overscrollEffect = null,
@@ -1373,7 +1219,6 @@ internal fun AgentConversationMessages(
                             AgentWorkProcess(
                                 id = entry.key,
                                 active = entry.key == activeWorkProcessKey,
-                                autoExpand = entry.messages.any { it.id in streamingTurnMessageIds },
                                 messages = entry.messages,
                                 assistantOverlay = assistantOverlay,
                                 onOpenBrowser = onOpenBrowser,
@@ -1461,9 +1306,28 @@ internal fun AgentConversationMessages(
                         scrollState.animateScrollToItem(bottomItemIndex)
                     }
                 }
-                SideEffect {
-                    bottomBallState.action = scrollToBottom
-                    bottomBallState.visible = !keepBottomAnchored && !isAtBottom
+                // 淡入淡出期间离屏层需通过 outsets 扩出阴影边界，避免 GlassShadows.Regular 被裁出方形四边。
+                GlassIconButton(
+                    onClick = scrollToBottom,
+                    backdrop = messagesBackdrop,
+                    shadow = shadow,
+                    size = 40.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomInset + 8.dp)
+                        .graphicsLayer {
+                            alpha = scrollButtonAlpha.value
+                            scaleX = scrollButtonScale.value
+                            scaleY = scrollButtonScale.value
+                            outsets = shadowOutsets
+                        },
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
+                        contentDescription = stringResource(R.string.ui_back_to_bottom_32282e),
+                        modifier = Modifier.size(18.dp),
+                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    )
                 }
             }
             if (!assistantOverlay && proactiveLead != null) {
@@ -1629,28 +1493,31 @@ private fun AgentChatMessageUi.isWorkProcessMessage(): Boolean =
         (this is SystemNoticeMessageUi && code == SystemNoticeCode.ModelRetry)
 
 /**
- * 一轮对话（两条用户消息之间）里最后一条 Agent 正文视为最终结果，其余为中间步骤。
- * 流式传输期间当前轮次尚未结束，最后一轮不标记，等传输结束后复制按钮才出现；
- * 之前已结束轮次的最终结果不受影响。
+ * 一轮对话（两条用户消息之间）里最后一条终态结果（Agent 正文或停止/报错等系统结果提示）
+ * 视为最终结果，其余为中间步骤。流式传输期间当前轮次尚未结束，最后一轮不标记，
+ * 等传输结束后操作栏才出现；之前已结束轮次的最终结果不受影响。
  */
 internal fun resolveFinalResultMessageIds(
     messages: List<AgentChatMessageUi>,
     isStreaming: Boolean = false,
 ): Set<String> {
     val ids = LinkedHashSet<String>()
-    var lastAgentMessageId: String? = null
+    var lastResultMessageId: String? = null
     messages.forEach { message ->
         when (message) {
             is UserMessageUi -> {
-                lastAgentMessageId?.let(ids::add)
-                lastAgentMessageId = null
+                lastResultMessageId?.let(ids::add)
+                lastResultMessageId = null
             }
-            is AgentMessageUi -> lastAgentMessageId = message.id
+            is AgentMessageUi -> lastResultMessageId = message.id
+            is SystemNoticeMessageUi -> if (message.isTurnTerminalNotice()) {
+                lastResultMessageId = message.id
+            }
             else -> Unit
         }
     }
     if (!isStreaming) {
-        lastAgentMessageId?.let(ids::add)
+        lastResultMessageId?.let(ids::add)
     }
     return ids
 }
@@ -1661,12 +1528,10 @@ private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
         !id.startsWith("rewrite-result-")
 
 @Composable
-private fun AgentChatBottomBar(
+internal fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
     conversationKey: String? = null,
     input: String,
-    conversationId: String?,
-    onDshGoInsertText: (String) -> Unit,
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
@@ -1675,20 +1540,12 @@ private fun AgentChatBottomBar(
     isStreamingReplyText: Boolean = false,
     reasoningEffort: ReasoningEffort,
     availableReasoningEfforts: List<ReasoningEffort>,
-    supportsFastMode: Boolean,
     pendingImages: List<PendingImageUi>,
     pendingFileReferences: List<PendingFileReferenceUi>,
-    mentionCandidates: List<ChatContextMention>,
-    mentionController: ChatMentionController?,
     queuedMessages: List<QueuedMessageUi>,
     inputSyncVersion: Int,
     focusInputOnSync: Boolean,
     messageEdit: MessageEditUiState?,
-    plan: PlanSnapshot?,
-    subagents: List<SubagentCapsuleUi>,
-    onOpenSubagent: (SubagentCapsuleUi) -> Unit,
-    showBackToBottom: Boolean,
-    onBackToBottom: () -> Unit,
     glassBackdrop: Backdrop?,
     composerState: ComposerUiState = ComposerUiState(),
     composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
@@ -1697,8 +1554,6 @@ private fun AgentChatBottomBar(
     onSubmit: (String) -> Unit,
     onInterruptAndSubmit: (String) -> Unit,
     onSteerQueuedMessage: (String) -> Unit,
-    onGuideQueuedMessage: (String) -> Unit,
-    onQueueQueuedMessage: (String) -> Unit,
     onRecallQueuedMessage: (String, String) -> Unit,
     onRemoveQueuedMessage: (String) -> Unit,
     onReasoningEffortChange: (ReasoningEffort) -> Unit,
@@ -1710,7 +1565,6 @@ private fun AgentChatBottomBar(
     onAttachFiles: (List<String>) -> Unit,
     onAttachFolder: (String) -> Unit,
     onAttachFilePath: (String) -> Unit,
-    onInviteRole: (() -> Unit)? = null,
     onRemoveFileReference: (String) -> Unit,
     onCancelMessageEdit: () -> Unit,
     browserSession: AgentBrowserSession? = null,
@@ -1757,62 +1611,6 @@ private fun AgentChatBottomBar(
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 14.dp),
                 )
-            }
-            Text(
-                text = stringResource(R.string.chat_mention_close),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(start = 12.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { controller.dismiss() }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
-        if (filtered.isEmpty()) {
-            Text(
-                text = stringResource(R.string.chat_mention_empty),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
-            )
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(filtered, key = { it.id }) { mention ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { controller.choose(mention) }
-                            .padding(horizontal = 20.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = mention.author,
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.primary,
-                            maxLines = 1,
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mention.snippet,
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (mention.detail.isNotBlank()) {
-                                Text(
-                                    text = mention.detail,
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
         Box(modifier = Modifier.fillMaxWidth()) {

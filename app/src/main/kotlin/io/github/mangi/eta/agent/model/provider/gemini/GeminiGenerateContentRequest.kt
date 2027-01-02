@@ -1,11 +1,14 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentMessageTransforms
+import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.GeminiGenerateContentProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
-import io.github.mangi.eta.agent.model.provider.providerMessageText
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import org.json.JSONArray
@@ -20,12 +23,19 @@ internal object GeminiGenerateContentRequest {
 
     fun build(
         config: AgentModelClient.ModelConfig,
-        messages: JSONArray,
-        tools: JSONArray,
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition> = emptyList(),
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject {
         val compat = ProtocolCompat.geminiGenerateContent(config)
+        val targetOrigin = ProtocolCompat.replayOrigin(EndpointKind.GEMINI_GENERATE_CONTENT, config)
+        val normalized = AgentMessageTransforms.prepareForProvider(
+            messages = messages,
+            targetOrigin = targetOrigin,
+            supportsImages = config.supportsImageInput,
+            toolResultImages = toolResultImages,
+        )
         val body = JSONObject()
         if (config.extraBodyJson.isNotBlank()) {
             val extra = JSONObject(config.extraBodyJson)
@@ -42,12 +52,14 @@ internal object GeminiGenerateContentRequest {
             },
         )
 
-        body.put("contents", VertexContentHistory.contents(messages, toolResultImages))
+        body.put(
+            "contents",
+            VertexContentHistory.contentsFromNormalized(normalized, EndpointKind.GEMINI_GENERATE_CONTENT),
+        )
 
-        val system = (0 until messages.length()).mapNotNull { index ->
-            messages.optJSONObject(index)?.takeIf { it.optString("role") == "system" }
-                ?.let { providerMessageText(it.opt("content")) }?.takeIf(String::isNotBlank)
-        }.joinToString("\n\n")
+        val system = normalized.filterIsInstance<AgentMessage.System>()
+            .mapNotNull { it.content.takeIf(String::isNotBlank) }
+            .joinToString("\n\n")
         if (system.isNotBlank()) {
             body.put(
                 "systemInstruction",
@@ -56,15 +68,12 @@ internal object GeminiGenerateContentRequest {
         }
 
         val declarations = JSONArray()
-        for (index in 0 until tools.length()) {
-            val function = tools.optJSONObject(index)?.optJSONObject("function") ?: continue
-            val projected = GeminiToolSchema.project(
-                function.optJSONObject("parameters") ?: JSONObject().put("type", "object"),
-            ).apply { remove("\$schema") }
+        for (tool in tools) {
+            val projected = GeminiToolSchema.project(tool.parametersObject()).apply { remove("\$schema") }
             declarations.put(
                 JSONObject()
-                    .put("name", function.getString("name"))
-                    .put("description", function.optString("description"))
+                    .put("name", tool.name)
+                    .put("description", tool.description)
                     .put("parametersJsonSchema", projected),
             )
         }
@@ -103,7 +112,7 @@ internal object GeminiGenerateContentRequest {
                 generation.put("maxOutputTokens", maxOut)
             }
         }
-        GeminiThinkingConfig.build(config, compat, GeminiModelCapabilities::reasoningCapabilities)?.let { thinking ->
+        buildThinkingConfig(config, compat)?.let { thinking ->
             generation.put("thinkingConfig", thinking)
         }
         if (generation.length() > 0) {
@@ -111,18 +120,15 @@ internal object GeminiGenerateContentRequest {
         }
         return body
     }
-}
 
-internal object GeminiThinkingConfig {
-    fun build(
+    private fun buildThinkingConfig(
         config: AgentModelClient.ModelConfig,
         compat: GeminiGenerateContentProtocolCompat,
-        fallbackCapabilities: (String) -> io.github.mangi.eta.data.model.ModelReasoningCapabilities?,
     ): JSONObject? {
         val capabilities = config.reasoningCapabilities
         val hasReasoning = capabilities != null ||
             config.thinkingEnabled ||
-            fallbackCapabilities(config.model) != null
+            GeminiModelCapabilities.reasoningCapabilities(config.model) != null
         if (!hasReasoning) return null
 
         val effort = config.effectiveReasoningEffort

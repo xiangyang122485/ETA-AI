@@ -20,12 +20,12 @@ internal object BrowserSessionRegistry {
     private val entries = mutableMapOf<String, Entry>()
     private val clearingData = AtomicBoolean(false)
 
-    private class Entry(val session: BrowserSession) {
+    private class Entry(val session: AgentBrowserSession) {
         val runs = mutableMapOf<String, Int>()
         var removalRequested = false
     }
 
-    fun get(sessionKey: String): BrowserSession = synchronized(lock) {
+    fun get(sessionKey: String): AgentBrowserSession = synchronized(lock) {
         entry(sessionKey).session
     }
 

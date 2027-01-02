@@ -1,10 +1,6 @@
 package io.github.mangi.eta.agent.model.catalog
 
-import io.github.mangi.eta.agent.document.DocumentPlan
-import io.github.mangi.eta.agent.media.MediaFramePlan
 import org.json.JSONArray
-import org.json.JSONObject
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,20 +31,6 @@ class AgentFileVisionToolCatalogTest {
             .getString("description")
     }
 
-    private fun JSONArray.stringValues(): List<String> = (0 until length()).map(::getString)
-
-    private fun readImageDescription(): String = function("read_image").getString("description")
-
-    private fun function(name: String): JSONObject =
-        (0 until CATALOG.length())
-            .map(CATALOG::getJSONObject)
-            .first { it.getJSONObject("function").getString("name") == name }
-            .getJSONObject("function")
-
-    private fun JSONObject.requiredNames(): Set<String> =
-        optJSONArray("required")?.let { required -> (0 until required.length()).map(required::getString).toSet() }
-            ?: emptySet()
-
     private fun names(terminalTools: Boolean, sensitiveReads: Boolean): Set<String> =
         AgentToolCatalog.build(
             terminalTools = terminalTools,
@@ -62,8 +44,4 @@ class AgentFileVisionToolCatalogTest {
         (0 until length()).mapTo(mutableSetOf()) { index ->
             getJSONObject(index).getJSONObject("function").getString("name")
         }
-
-    private companion object {
-        val CATALOG = AgentToolCatalog.build(terminalTools = true, browserTools = false)
-    }
 }

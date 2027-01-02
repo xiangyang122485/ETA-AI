@@ -4,7 +4,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -16,13 +15,11 @@ internal class LocalFileToolBackend(
     workspace: File,
     home: File = workspace,
     override val environment: String = "android",
-    override val identity: ExecutionIdentity = ExecutionIdentity.USER,
+    override val identity: String = "user",
     private val isCancelled: () -> Boolean = { false },
 ) : FileToolBackend {
     private val workspace = workspace.canonicalFile
     private val home = home.canonicalFile
-
-    override val maxWriteBytes: Int get() = MAX_WRITE_BYTES
 
     override fun resolve(path: String): String {
         checkActive()
@@ -38,25 +35,6 @@ internal class LocalFileToolBackend(
     }
 
     override fun stat(path: String): FileToolStat = metadata(File(resolve(path)).toPath())
-
-    /** 整份回读走本进程的 java.io：这条通道上写进去的字节与读回来的字节是同一份度量。 */
-    override fun readAllBytes(path: String, maxBytes: Int): ByteArray? {
-        require(maxBytes > 0)
-        val file = File(resolve(path))
-        val stat = runCatching { metadata(file.toPath()) }.getOrNull() ?: return null
-        if (stat.kind != FileToolKind.FILE || stat.sizeBytes > maxBytes) return null
-        return RandomAccessFile(file, "r").use { input ->
-            val bytes = ByteArray(stat.sizeBytes.toInt())
-            var count = 0
-            while (count < bytes.size) {
-                checkInterrupted()
-                val read = input.read(bytes, count, bytes.size - count)
-                if (read < 0) return@use bytes.copyOf(count)
-                count += read
-            }
-            bytes
-        }
-    }
 
     override fun readBytes(path: String, offset: Long, limit: Int): ByteArray {
         require(offset >= 0 && limit in 1..MAX_READ_BYTES)

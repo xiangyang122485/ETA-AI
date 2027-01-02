@@ -142,26 +142,18 @@ internal fun AgentOverlayGlow(
     state: AgentOverlayState,
     corners: ScreenCornerRadii,
     virtualDisplay: VirtualDisplaySnapshot = VirtualDisplaySnapshot.Inactive,
-    /** 设备上存在代理屏（不止看 [VirtualDisplaySnapshot.active]）：有它时主屏一律不画流光。 */
-    agentDisplayInstalled: Boolean = false,
-    /**
-     * 落点换屏那一次重建要直接以终态出现：动画本身只改透明度，可它是从 0 播起的，
-     * 而搬屏会连 ComposeView 一起重建——于是用户看到"光带还没铺满主屏，先亮着顶部那个胶囊"，
-     * 一两秒后才绕满整屏。新开一轮才需要这段渐显。
-     */
-    entersInstantly: Boolean = false,
 ) {
     if (virtualDisplay.materializingToMain) {
         VirtualDisplayMaterializeOverlay(snapshot = virtualDisplay, corners = corners)
         return
     }
     // 后台虚拟屏激活时，物理屏幕属于用户，不绘制四边流光。
-    if (virtualDisplay.active || agentDisplayInstalled) return
+    if (virtualDisplay.active) return
     val phase = state.phase
     if (phase != AgentOverlayPhase.RUNNING && phase != AgentOverlayPhase.PAUSED) return
     val running = phase == AgentOverlayPhase.RUNNING
     val pausedAccent = overlayPhaseAccent(AgentOverlayPhase.PAUSED)
-    var shown by remember { mutableStateOf(entersInstantly) }
+    var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val revealState = animateFloatAsState(if (shown) 1f else 0f, tween(420), label = "edge_reveal")
 
@@ -561,7 +553,7 @@ private fun ResultCardActions(
             cornerRadius = 22.dp,
         ) {
             Icon(
-                imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
                 contentDescription = stringResource(if (copied) R.string.copy_copied else R.string.ui_copy_4edd1d),
                 modifier = Modifier.size(18.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

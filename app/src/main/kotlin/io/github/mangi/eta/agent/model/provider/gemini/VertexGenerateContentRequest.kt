@@ -1,6 +1,17 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentMessageTransforms
+import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.DataUrlImage
+import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.ProtocolCompat
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
@@ -8,12 +19,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.ProtocolCompat
-import io.github.mangi.eta.agent.model.provider.parseImageDataUrl
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
-import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
-import io.github.mangi.eta.agent.model.provider.providerMessageText
 
 internal object VertexGenerateContentRequest {
     private val protectedFields = setOf(
@@ -24,11 +29,18 @@ internal object VertexGenerateContentRequest {
 
     fun build(
         config: AgentModelClient.ModelConfig,
-        messages: JSONArray,
-        tools: JSONArray,
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition> = emptyList(),
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject {
+        val targetOrigin = ProtocolCompat.replayOrigin(EndpointKind.VERTEX_GENERATE_CONTENT, config)
+        val normalized = AgentMessageTransforms.prepareForProvider(
+            messages = messages,
+            targetOrigin = targetOrigin,
+            supportsImages = config.supportsImageInput,
+            toolResultImages = toolResultImages,
+        )
         val body = JSONObject()
         if (config.extraBodyJson.isNotBlank()) {
             val extra = JSONObject(config.extraBodyJson)
@@ -45,12 +57,11 @@ internal object VertexGenerateContentRequest {
             },
         )
 
-        body.put("contents", VertexContentHistory.contents(messages, toolResultImages))
+        body.put("contents", VertexContentHistory.contentsFromNormalized(normalized))
 
-        val system = (0 until messages.length()).mapNotNull { index ->
-            messages.optJSONObject(index)?.takeIf { it.optString("role") == "system" }
-                ?.let { providerMessageText(it.opt("content")) }?.takeIf(String::isNotBlank)
-        }.joinToString("\n\n")
+        val system = normalized.filterIsInstance<AgentMessage.System>()
+            .mapNotNull { it.content.takeIf(String::isNotBlank) }
+            .joinToString("\n\n")
         if (system.isNotBlank()) {
             body.put(
                 "systemInstruction",
@@ -59,15 +70,12 @@ internal object VertexGenerateContentRequest {
         }
 
         val declarations = JSONArray()
-        for (index in 0 until tools.length()) {
-            val function = tools.optJSONObject(index)?.optJSONObject("function") ?: continue
-            val projected = GeminiToolSchema.project(
-                function.optJSONObject("parameters") ?: JSONObject().put("type", "object"),
-            ).apply { remove("\$schema") }
+        for (tool in tools) {
+            val projected = GeminiToolSchema.project(tool.parametersObject()).apply { remove("\$schema") }
             declarations.put(
                 JSONObject()
-                    .put("name", function.getString("name"))
-                    .put("description", function.optString("description"))
+                    .put("name", tool.name)
+                    .put("description", tool.description)
                     .put("parametersJsonSchema", projected),
             )
         }
@@ -147,9 +155,9 @@ internal object VertexContentHistory {
         return contentsFromNormalized(messages)
     }
 
-    fun contents(
-        messages: JSONArray,
-        toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
+    internal fun contentsFromNormalized(
+        messages: List<AgentMessage>,
+        endpoint: EndpointKind = EndpointKind.VERTEX_GENERATE_CONTENT,
     ): JSONArray {
         val start = GeminiHistoryFormatter.findRunStartIndex(messages) { assistant ->
             nativeReplayParts(assistant, endpoint) != null
@@ -225,7 +233,7 @@ internal object VertexContentHistory {
                 (message is AgentMessage.Assistant && nativeParts == null) ||
                 (message is AgentMessage.ToolResult && message.toolCallId !in pendingCalls)
             ) {
-                history += historyText(message)
+                history += GeminiHistoryFormatter.formatMessage(message)
                 continue
             }
             flushHistory()
@@ -234,16 +242,15 @@ internal object VertexContentHistory {
                 is AgentMessage.Assistant -> if (nativeParts != null) {
                     flushActiveToolBatch()
                     val clonedParts = JSONArray()
-                    val toolCalls = message.optJSONArray("tool_calls")
+                    val toolCalls = message.toolCalls
                     var callCursor = 0
-                    for (partIndex in 0 until nativeParts.length()) {
-                        val part = JSONObject(nativeParts.getJSONObject(partIndex).toString())
+                    for (rawPart in nativeParts) {
+                        val part = JSONObject(rawPart)
                         clonedParts.put(part)
                         val fn = part.optJSONObject("functionCall")
                         if (fn != null) {
                             val originalId = fn.optString("id").takeIf(String::isNotBlank)
-                            val mappedId = requireNotNull(toolCalls?.optJSONObject(callCursor)?.optString("id")
-                                ?.takeIf(String::isNotBlank)) {
+                            val mappedId = requireNotNull(toolCalls.getOrNull(callCursor)?.id?.takeIf(String::isNotBlank)) {
                                 AppStrings.get(R.string.provider_err_vertex_tool_call_id_missing, "Vertex AI 工具调用缺少 Eta 调用标识。")
                             }
                             activeBatchOrder += mappedId
@@ -261,7 +268,8 @@ internal object VertexContentHistory {
                         .put("name", call.name)
                         .put("response", responsePayload)
                     call.originalId?.let { functionResponse.put("id", it) }
-                    toolResultImages[callId]?.takeIf { it.isNotEmpty() }?.let { images ->
+                    val images = message.images
+                    if (images.isNotEmpty()) {
                         val parts = JSONArray()
                         for (image in images) parts.put(imagePart(image.reference, image.mimeType))
                         functionResponse.put("parts", parts)
@@ -271,6 +279,7 @@ internal object VertexContentHistory {
                         flushActiveToolBatch()
                     }
                 }
+                is AgentMessage.System -> Unit
             }
         }
         flushHistory()
@@ -292,38 +301,21 @@ internal object VertexContentHistory {
     private fun parseResponseObject(raw: String): JSONObject {
         val trimmed = raw.trim()
         if (trimmed.startsWith("{")) {
-            runCatching {
-                val parsed = Json.parseToJsonElement(trimmed)
-                if (parsed is JsonObject) return JSONObject(parsed.toString())
-            }
+            val parsed = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull()
+            if (parsed is JsonObject) return JSONObject(parsed.toString())
         }
         return JSONObject().put("result", raw)
     }
 
-    private fun historyText(message: JSONObject): String = buildString {
-        append('[').append(message.optString("role")).append("] ")
-        append(providerMessageText(message.opt("content")))
-        val calls = message.optJSONArray("tool_calls")
-        if (calls != null) append("\n工具调用记录：").append(calls)
-        if (message.optString("role") == "tool") append("\n调用标识：").append(message.optString("tool_call_id"))
-    }
-
-    private fun userParts(value: Any?): JSONArray {
-        if (value !is JSONArray) {
-            return JSONArray().put(JSONObject().put("text", providerMessageText(value)))
+    private fun userParts(user: AgentMessage.User): JSONArray {
+        if (!user.usesStructuredWireContent) {
+            return JSONArray().put(JSONObject().put("text", user.plainText("\n")))
         }
         val converted = JSONArray()
-        for (index in 0 until value.length()) {
-            val item = value.optJSONObject(index) ?: continue
-            when (item.optString("type")) {
-                "text", "input_text" -> converted.put(JSONObject().put("text", item.optString("text")))
-                "image_url" -> {
-                    val url = item.optJSONObject("image_url")?.optString("url").orEmpty()
-                    converted.put(imagePart(url))
-                }
-                else -> throw IllegalArgumentException(
-                    AppStrings.get(R.string.provider_err_vertex_input_type_unsupported, "Vertex AI Gemini 不支持该输入内容类型。"),
-                )
+        for (part in user.parts) {
+            when (part) {
+                is AgentUserContentPart.Text -> converted.put(JSONObject().put("text", part.text))
+                is AgentUserContentPart.Image -> converted.put(imagePart(part.reference, part.mimeType))
             }
         }
         return converted
@@ -331,12 +323,13 @@ internal object VertexContentHistory {
 
     private fun imagePart(url: String, mimeType: String? = null): JSONObject {
         if (url.startsWith("data:image/", ignoreCase = true)) {
-            val dataUrl = requireNotNull(parseImageDataUrl(url)) {
+            val parsed = requireNotNull(DataUrlImage.parseBase64(url, requireImageMediaType = true)) {
                 AppStrings.get(R.string.provider_err_gemini_image_source, "Gemini 图片输入必须为 Base64 图片或可访问的图片地址。")
             }
             return JSONObject().put(
                 "inlineData",
-                JSONObject().put("mimeType", dataUrl.mimeType).put("data", dataUrl.data),
+                JSONObject().put("mimeType", parsed.mimeType)
+                    .put("data", parsed.base64Data),
             )
         }
         require(url.startsWith("https://", true) || url.startsWith("http://", true) || url.startsWith("gs://")) {

@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.model.catalog
 import io.github.mangi.eta.agent.terminal.files.FileToolSearch
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.AgentIdentitySchema
 
 internal object AgentFileToolCatalog {
     val names = setOf("read_file", "write_file", "edit_file", "stat_file", "list_directory", "glob_files", "grep_files")

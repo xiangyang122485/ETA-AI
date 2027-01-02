@@ -25,11 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +44,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -102,8 +96,6 @@ internal fun AgentWorkProcess(
     retainedStreamingStates: Map<String, StreamingMarkdownState>,
     modifier: Modifier = Modifier,
     active: Boolean = false,
-    /** 本轮仍在流式生成：展开让用户看清每一步，结束后再按常规收起。 */
-    autoExpand: Boolean = false,
 ) {
     val running = messages.any { message ->
         (message is ThinkingMessageUi && message.isStreaming) ||
@@ -118,7 +110,7 @@ internal fun AgentWorkProcess(
     // 以“是否仍是本轮末尾的工作过程”判定收起，而不是 running：思考结束到工具开始之间
     // running 会短暂为 false，按它收起会造成反复开合。展开态在组合期同步推导，与正文
     // 条目插入落在同一帧，不经 LaunchedEffect 晚一帧收起。语音浮层空间有限，自动模式不展开。
-    val bodyVisible = manualExpanded ?: ((active || autoExpand) && !assistantOverlay)
+    val bodyVisible = manualExpanded ?: (active && !assistantOverlay)
 
     Column(
         modifier = modifier
@@ -173,7 +165,9 @@ private fun AgentWorkHeader(
     val summary = remember(messages) { messages.workSummary() }
     val text = when {
         runningTool != null -> {
-            val runningPayload = FileActivityPayload.decode(runningTool.command)
+            val runningPayload = remember(runningTool.command) {
+                FileActivityPayload.decode(runningTool.command)
+            }
             val actionLabel = if (runningPayload != null) {
                 rememberFileActivityRowPresentation(
                     payload = runningPayload,
@@ -200,9 +194,8 @@ private fun AgentWorkHeader(
         else -> workSummaryText(summary)
     }
     val colors = MiuixTheme.colorScheme
-    val isDark = colors.surface.luminance() < 0.5f
-    val mutedInk = colors.onSurface.copy(alpha = if (isDark) 0.56f else 0.52f)
-    val iconInk = colors.onSurface.copy(alpha = if (isDark) 0.50f else 0.45f)
+    val mutedInk = colors.onSurfaceVariantSummary
+    val iconInk = colors.onSurfaceVariantSummary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -219,11 +212,7 @@ private fun AgentWorkHeader(
                 else -> MiuixIcons.Symbol.MultiSelect
             }
             Icon(
-                imageVector = when {
-                    runningTool != null -> iconForTool(runningTool.toolName)
-                    working -> Icons.Rounded.Lightbulb
-                    else -> Icons.Rounded.Checklist
-                },
+                painter = rememberSymbolPainter(headerIcon),
                 contentDescription = null,
                 modifier = Modifier.size(14.5.dp),
                 tint = if (working) colors.primary else iconInk,
@@ -298,7 +287,7 @@ private fun AgentWorkStepNode(
             }
 
             is ThinkingMessageUi -> WorkTimelineNode(
-                icon = Icons.Rounded.Lightbulb,
+                icon = MiuixIcons.Symbol.MemoryFunction,
                 tone = if (message.isStreaming) WorkNodeTone.Running else WorkNodeTone.Done,
                 isLast = isLast,
             ) {
@@ -310,7 +299,7 @@ private fun AgentWorkStepNode(
             }
 
             is ToolSummaryMessageUi -> WorkTimelineNode(
-                icon = Icons.Rounded.Build,
+                icon = MiuixIcons.Symbol.Maintenance,
                 tone = WorkNodeTone.Done,
                 isLast = isLast,
             ) {
@@ -353,7 +342,7 @@ internal fun ToolActivityStatusUi.nodeTone(): WorkNodeTone = when (this) {
  */
 @Composable
 internal fun WorkTimelineNode(
-    icon: ImageVector,
+    icon: VariableSymbol,
     tone: WorkNodeTone,
     isLast: Boolean,
     connectTop: Boolean = true,
@@ -409,9 +398,10 @@ internal fun WorkTimelineNode(
 }
 
 @Composable
-private fun WorkNodeBadge(icon: ImageVector, tone: WorkNodeTone, isDark: Boolean) {
+private fun WorkNodeBadge(icon: VariableSymbol, tone: WorkNodeTone, isDark: Boolean) {
     val colors = MiuixTheme.colorScheme
     val pulse = rememberDrawPhasePulse(active = tone == WorkNodeTone.Running)
+    val iconPainter = rememberSymbolPainter(icon)
     when (tone) {
         WorkNodeTone.Running -> Box(
             modifier = Modifier
@@ -422,7 +412,7 @@ private fun WorkNodeBadge(icon: ImageVector, tone: WorkNodeTone, isDark: Boolean
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = icon,
+                painter = iconPainter,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
                 tint = colors.primary,
@@ -436,17 +426,17 @@ private fun WorkNodeBadge(icon: ImageVector, tone: WorkNodeTone, isDark: Boolean
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = icon,
+                painter = iconPainter,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
                 tint = StatusError,
             )
         }
         WorkNodeTone.Done -> Icon(
-            imageVector = icon,
+            painter = iconPainter,
             contentDescription = null,
             modifier = Modifier.size(WorkDoneIconSize),
-            tint = colors.onSurface.copy(alpha = if (isDark) 0.46f else 0.40f),
+            tint = colors.onSurfaceVariantActions,
         )
     }
 }
@@ -508,12 +498,12 @@ internal fun ExpandChevron(
         label = "expand_chevron",
     )
     Icon(
-        imageVector = Icons.Rounded.ChevronRight,
+        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
         contentDescription = contentDescription,
         modifier = modifier
             .size(13.dp)
             .graphicsLayer { rotationZ = rotation },
-        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
+        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
     )
 }
 

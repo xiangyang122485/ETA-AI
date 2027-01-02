@@ -62,7 +62,7 @@ class McpRunContextTest {
         val server = localServer { exchange ->
             authorization.set(exchange.requestHeaders.getFirst("Authorization"))
             exchange.respond(
-                """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"resource_link","name":"Docs","uri":"https://example.com/docs"},{"type":"audio","mimeType":"audio/wav","data":"AA=="},{"type":"text","text":"${"x".repeat(600_000)}"}]}}""",
+                """{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","content":[{"type":"resource_link","name":"Docs","uri":"https://example.com/docs"},{"type":"audio","mimeType":"audio/wav","data":"AA=="},{"type":"text","text":"${"x".repeat(70_000)}"}]}}""",
             )
         }
         try {
@@ -91,7 +91,6 @@ class McpRunContextTest {
             val payload = JSONObject(result.content)
 
             assertEquals("Bearer run-token", authorization.get())
-            assertTrue(result.sensitive)
             assertTrue(payload.getBoolean("truncated"))
             assertEquals(1, payload.getInt("omitted_items"))
             assertTrue(payload.getJSONArray("content").getString(0).contains("https://example.com/docs"))

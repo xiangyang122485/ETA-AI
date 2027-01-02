@@ -13,49 +13,18 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpProtocolMode
 import io.github.mangi.eta.data.model.McpServerSetting
-import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.data.model.McpToolDefinition
 import io.github.mangi.eta.data.repository.McpServerRepository
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-
-/** [JSONObject.optString] 对 JSON null 返回字面 "null"，当工具名/查询词用会直接污染请求。 */
-private fun JSONObject.optText(key: String): String = if (isNull(key)) "" else optString(key)
 
 internal class McpRunTool(
     val modelName: String,
     val server: McpServerSetting,
     val definition: McpToolDefinition,
     val bearerToken: String?,
-    val environment: Map<String, String> = emptyMap(),
-    val customHeaders: Map<String, String> = emptyMap(),
-    /** URL 查询参数档的密钥；只在本轮内存里，随服务器设置冻结。 */
-    val urlKeyValue: String? = null,
-    val pluginBinding: EtaKernel.PluginMcpServerBinding? = null,
-)
-
-private data class ConfiguredMcpServer(
-    val setting: McpServerSetting,
-    val pluginBinding: EtaKernel.PluginMcpServerBinding? = null,
-)
-
-/** 一台已启用的 MCP 服务器在 initialize 里给出的用法说明，按服务器名归属。 */
-internal data class McpServerUsageNote(
-    val serverName: String,
-    val instructions: String,
 )
 
 /**
@@ -102,181 +71,7 @@ internal class McpRunSnapshot(
                 ),
             )
         }
-        val payload = JSONObject()
-            .put("ok", true)
-            .put("total", matched.size)
-            .put("offset", offset)
-            .put("returned", page.size)
-            .put("has_more", hasMore)
-            .put("servers", servers)
-            .put("how_to_call", DIRECTORY_HOW_TO_CALL)
-        // 不带过滤时额外给一份紧凑原名索引：46 条工具的目录里，模型先看到名字就不会再猜。
-        if (terms.isEmpty() && serverFilter.isEmpty() && offset == 0) {
-            val index = JSONObject()
-            var truncated = false
-            page.groupBy { it.server.name }.forEach { (serverName, serverTools) ->
-                index.put(
-                    serverName,
-                    JSONArray(serverTools.take(MAX_DIRECTORY_INDEX_NAMES).map { it.definition.name }),
-                )
-                if (serverTools.size > MAX_DIRECTORY_INDEX_NAMES) truncated = true
-            }
-            payload.put("name_index", index)
-            if (truncated) {
-                payload.put(
-                    "name_index_note",
-                    "每台服务器最多列出 $MAX_DIRECTORY_INDEX_NAMES 个原名；用 query/server 查其余名称",
-                )
-            }
-        }
-        if (hasMore) {
-            payload.put("next_offset", nextOffset)
-                .put(
-                    "message",
-                    "还有 ${matched.size - nextOffset} 条未显示；传 offset=$nextOffset 继续翻页，" +
-                        "或用 query/server 缩小范围",
-                )
-        }
-        return AgentModelClient.ToolResult(content = payload.toString())
     }
-
-    private fun firstLine(text: String): String = text.trim()
-        .lineSequence()
-        .firstOrNull { it.isNotBlank() }
-        .orEmpty()
-        .take(MAX_DIRECTORY_SUMMARY_CHARS)
-
-    /**
-     * 一次取多个工具的参数 schema。模型要做多步任务时，逐个查会多出好几轮往返；
-     * 名字仍按原名/完整名/标题回找，找不到的放进 unknown，已经找到的照常返回。
-     */
-    private fun directoryBatchResult(names: JSONArray): AgentModelClient.ToolResult {
-        val requested = (0 until names.length())
-            .mapNotNull { index -> names.optString(index).trim().takeIf { it.isNotEmpty() } }
-            .distinct()
-            .take(MAX_DIRECTORY_BATCH)
-        val found = JSONArray()
-        val unknown = JSONArray()
-        val ambiguous = JSONArray()
-        requested.forEach { name ->
-            val candidates = looseCandidates(name)
-            when {
-                candidates.size == 1 -> found.put(toolDetail(candidates.single()))
-                candidates.size > 1 -> ambiguous.put(
-                    JSONObject()
-                        .put("name", name)
-                        .put(
-                            "candidates",
-                            JSONArray(candidates.take(MAX_LISTED_TOOLS).map { it.modelName }),
-                        ),
-                )
-                else -> unknown.put(name)
-            }
-        }
-        val payload = JSONObject()
-            .put("ok", unknown.length() == 0 && ambiguous.length() == 0)
-            .put("tools", found)
-        if (ambiguous.length() > 0) {
-            // 重名时 resolveLoose 返回 null，之前会被当成"未匹配"，模型就继续猜名字。
-            payload.put("ambiguous", ambiguous)
-                .put("message", "部分名称匹配到多个工具，请改用 ambiguous.candidates 里的完整名称")
-        }
-        if (unknown.length() > 0) {
-            payload.put("unknown", unknown)
-                .put("message", "部分名称未匹配；先用 mcp_tools 不带 name 查目录，或带 query 缩小范围")
-        }
-        return AgentModelClient.ToolResult(content = payload.toString())
-    }
-
-    private fun toolDetail(tool: McpRunTool): JSONObject = JSONObject()
-        .put("ok", true)
-        .put("name", tool.modelName)
-        .put("server", tool.server.name)
-        .put("tool", tool.definition.name)
-        .put("title", tool.definition.title.ifBlank { tool.definition.name })
-        .put("description", tool.definition.description.take(MAX_DIRECTORY_DESCRIPTION_CHARS))
-        .put("parameters", runCatching { JSONObject(tool.definition.inputSchemaJson) }
-            .getOrElse { JSONObject() })
-        .put("how_to_call", "用 mcp_call 调用，name 填 \"${tool.modelName}\"，arguments 按 parameters 构造")
-
-    private fun directoryFailure(code: String, message: String): AgentModelClient.ToolResult =
-        AgentModelClient.ToolResult(
-            content = JSONObject()
-                .put("ok", false)
-                .put("code", code)
-                .put("message", message)
-                .toString(),
-        )
-
-    private fun directoryListSchema(indexNote: String = ""): JSONObject = JSONObject()
-        .put("type", "function")
-        .put(
-            "function",
-            JSONObject()
-                .put("name", DIRECTORY_LIST_TOOL)
-                .put(
-                    "description",
-                    buildString {
-                        if (indexNote.isNotBlank()) append(indexNote).append('\n')
-                        append(
-                            "列出本轮可调用的 MCP 工具。不带参数一次列出全部「名称 + 原名 + 标题 + 一句话说明」；" +
-                                "结果特别大时可传 offset/limit 分页。传 name 返回该工具的参数 schema，传 names 可一次取多个；" +
-                                "name 也接受服务器里的工具原名。可用 server/query 过滤，" +
-                                "query 支持空格分隔的多个关键词（每个词都要命中）。",
-                        )
-                    },
-                )
-                .put(
-                    "parameters",
-                    JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put("name", JSONObject().put("type", "string").put("description", "工具名（取自本工具返回的 name，也可用工具原名）"))
-                                .put(
-                                    "names",
-                                    JSONObject()
-                                        .put("type", "array")
-                                        .put("items", JSONObject().put("type", "string"))
-                                        .put("description", "一次取多个工具的参数 schema（最多 $MAX_DIRECTORY_BATCH 个）"),
-                                )
-                                .put("server", JSONObject().put("type", "string").put("description", "按服务器名过滤"))
-                                .put("query", JSONObject().put("type", "string").put("description", "按名称或说明里的关键词过滤"))
-                                .put("offset", JSONObject().put("type", "integer").put("description", "翻页起点，取上一次返回的 next_offset"))
-                                .put(
-                                    "limit",
-                                    JSONObject().put("type", "integer")
-                                        .put("description", "可选，限制本页条数；省略则返回全部剩余条目"),
-                                ),
-                        ),
-                ),
-        )
-
-    private fun directoryCallSchema(): JSONObject = JSONObject()
-        .put("type", "function")
-        .put(
-            "function",
-            JSONObject()
-                .put("name", DIRECTORY_CALL_TOOL)
-                .put(
-                    "description",
-                    "按名称调用本轮可用的 MCP 工具（包括 mcp_tools 列出的大目录服务器工具）。" +
-                        "arguments 是传给该工具的参数对象。",
-                )
-                .put(
-                    "parameters",
-                    JSONObject()
-                        .put("type", "object")
-                        .put(
-                            "properties",
-                            JSONObject()
-                                .put("name", JSONObject().put("type", "string").put("description", "工具名，取自 mcp_tools 的返回"))
-                                .put("arguments", JSONObject().put("type", "object").put("description", "按 mcp_tools name 查询得到的 parameters 构造")),
-                        )
-                        .put("required", JSONArray().put("name")),
-                ),
-        )
 
     companion object {
         val EMPTY = McpRunSnapshot(emptyList())
@@ -317,23 +112,7 @@ internal class McpRunSnapshot(
                     }.getOrNull()
                         ?: if (configured.tools.isNotEmpty()) configured else return@forEach
                 } else {
-                    activeTools.forEach { tool ->
-                        val modelName = modelToolName(server.id, tool.name)
-                        McpToolLabels.remember(modelName, server.name, tool)
-                        projected += McpRunTool(
-                            modelName = modelName,
-                            server = server,
-                            definition = tool,
-                            bearerToken = request.bearerToken,
-                            environment = request.environment,
-                            customHeaders = request.customHeaders,
-                            urlKeyValue = request.urlKeyValue,
-                            pluginBinding = request.pluginBinding,
-                        )
-                    }
-                    instructionSources.getOrPut(server.id) {
-                        server.name to server.serverInstructions?.takeIf { it.isNotBlank() }
-                    }
+                    configured
                 }
                 loaded += server to bearerToken
             }
@@ -397,9 +176,7 @@ internal class McpToolExecutor(
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
     private val appContext: Context? = context?.applicationContext
     private val lifecycleLock = Any()
-    private val clients = mutableMapOf<String, McpClientHandle>()
-    private val consecutiveFailures = mutableMapOf<String, Int>()
-    private val stoppedServers = mutableSetOf<String>()
+    private val clients = mutableMapOf<String, McpHttpClient>()
     private var closed = false
 
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
@@ -413,10 +190,6 @@ internal class McpToolExecutor(
             code = "UNKNOWN_MCP_TOOL",
             message = "MCP 工具未在本次运行中启用",
         )
-        val pluginBinding = tool.pluginBinding
-        if (pluginBinding != null && !isPluginBindingActive(pluginBinding)) {
-            return failure("PLUGIN_DISABLED", "MCP 工具所属插件已停用")
-        }
         val arguments = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }
             .getOrElse { return failure("INVALID_ARGUMENT", "MCP 工具参数不是 JSON object") }
         return invokeTool(tool, arguments)
@@ -503,7 +276,6 @@ internal class McpToolExecutor(
                 else -> failure("MCP_CALL_FAILED", "MCP 工具调用失败")
             }
         }
-        return adaptResult(tool, raw)
     }
 
     private fun isOAuthAuthFailure(server: McpServerSetting, failure: McpHttpStatusException): Boolean {
@@ -515,45 +287,6 @@ internal class McpToolExecutor(
         }
         return false
     }
-
-    /**
-     * 一次连接或调用失败：作废这台服务器在本轮的连接，并记一次连续失败。
-     *
-     * 作废是恢复的前提——stdio 的下一次调用会换一个干净进程，HTTP 会重新握手；
-     * 抱着坏连接重试只会每次再等满一次超时。连续失败到上限后本轮不再碰这台服务器，
-     * 其它服务器与后续轮次都不受影响。
-     */
-    private fun recordFailure(tool: McpRunTool, cause: Exception): AgentModelClient.ToolResult {
-        val (attempts, closing) = synchronized(lifecycleLock) {
-            val client = clients.remove(tool.server.id)
-            val count = (consecutiveFailures[tool.server.id] ?: 0) + 1
-            consecutiveFailures[tool.server.id] = count
-            if (count >= MAX_CONSECUTIVE_FAILURES) stoppedServers += tool.server.id
-            count to client
-        }
-        closing?.let { runCatching { it.close() } }
-        AndroidAgentLogger.warn(
-            "MCP tool call failed: server=${tool.server.id}, tool=${tool.definition.name}, " +
-                "attempts=$attempts, reason=${cause.safeLogType()}"
-        )
-        return if (attempts >= MAX_CONSECUTIVE_FAILURES) {
-            stoppedFailure(tool, attempts)
-        } else {
-            // 只说「调用失败」时，模型分不清是所选运行环境里没有这条命令、命令写错还是服务器自己报错。
-            failure(
-                code = "MCP_CALL_FAILED",
-                message = "MCP 工具调用失败（本轮这台服务器第 $attempts 次）",
-                detail = cause.message,
-            )
-        }
-    }
-
-    private fun stoppedFailure(tool: McpRunTool, attempts: Int = MAX_CONSECUTIVE_FAILURES) =
-        failure(
-            code = "MCP_SERVER_UNAVAILABLE",
-            message = "MCP 服务器「${tool.server.name}」在本轮已连续失败 $attempts 次，已停止重试。" +
-                "请把这一点告诉用户，或在没有这台服务器的情况下继续；不要重复调用它的工具。",
-        )
 
     private fun adaptResult(tool: McpRunTool, result: JSONObject): AgentModelClient.ToolResult {
         val resultType = result.optString("resultType")
@@ -608,7 +341,7 @@ internal class McpToolExecutor(
             val item = content.optJSONObject(index) ?: continue
             when (item.optString("type")) {
                 "text" -> {
-                    val text = item.optText("text")
+                    val text = item.optString("text")
                     val remaining = MAX_TEXT_BYTES - textBytes
                     if (remaining > 0) {
                         val bounded = text.takeUtf8Bytes(remaining)
@@ -652,7 +385,7 @@ internal class McpToolExecutor(
                 "resource_link" -> {
                     val uri = item.optString("uri")
                     if (uri.isNotBlank()) {
-                        val label = item.optText("name").ifBlank { item.optText("title") }
+                        val label = item.optString("name").ifBlank { item.optString("title") }
                         val rendered = if (label.isBlank()) uri else "$label: $uri"
                         val remaining = MAX_TEXT_BYTES - textBytes
                         if (remaining > 0) {
@@ -763,11 +496,7 @@ internal class McpToolExecutor(
                 .put("ok", false)
                 .put("code", code)
                 .put("message", message)
-                .apply {
-                    detail?.trim()?.takeIf { it.isNotEmpty() }?.let { put("detail", it.take(200)) }
-                }
                 .toString(),
-            sensitive = true,
         )
 
     private companion object {
@@ -794,67 +523,9 @@ internal fun String.takeUtf8Bytes(maxBytes: Int): String {
 internal class RoutingToolExecutor(
     private val local: AgentModelClient.ToolExecutor,
     private val mcp: McpToolExecutor,
-    private val snapshot: McpRunSnapshot,
 ) : AgentModelClient.ToolExecutor, AutoCloseable {
     override fun execute(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult =
-        when (toolCall.name) {
-            McpRunSnapshot.DIRECTORY_LIST_TOOL -> snapshot.directoryResult(toolCall.argumentsJson)
-            McpRunSnapshot.DIRECTORY_CALL_TOOL -> callThroughDirectory(toolCall)
-            else -> if (snapshot.resolveSnapshotEntry(toolCall.name) != null) {
-                mcp.execute(toolCall)
-            } else {
-                local.execute(toolCall)
-            }
-        }
-
-    /** mcp_call 只是大目录的入口：找到内层工具后仍走 McpToolExecutor，连接复用与失败计数不变。 */
-    private fun callThroughDirectory(toolCall: AgentModelClient.ToolCall): AgentModelClient.ToolResult {
-        val arguments = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
-            ?: return directoryFailure("INVALID_ARGUMENT", "mcp_call 的参数不是 JSON object")
-        val innerName = arguments.optString("name").trim()
-        if (innerName.isEmpty()) {
-            return directoryFailure(
-                "INVALID_ARGUMENT",
-                "mcp_call 需要 name；先用 mcp_tools 查工具名与参数",
-            )
-        }
-        val target = snapshot.resolveLoose(innerName)
-        if (target == null) {
-            val candidates = snapshot.looseCandidates(innerName)
-            if (candidates.size > 1) {
-                return directoryFailure(
-                    "AMBIGUOUS_MCP_TOOL",
-                    "「$innerName」匹配到 ${candidates.size} 个 MCP 工具，请改用完整名称之一：" +
-                        candidates.take(8).joinToString("、") { it.modelName } + "。",
-                )
-            }
-            val hint = snapshot.unavailableToolHint(innerName)
-                ?: "本轮目录里没有名为 $innerName 的 MCP 工具。"
-            return directoryFailure(
-                "UNKNOWN_MCP_TOOL",
-                "$hint 用 mcp_tools 可以列出本轮全部可用名称。",
-            )
-        }
-        val innerArguments = when (val raw = arguments.opt("arguments")) {
-            null, JSONObject.NULL -> "{}"
-            is JSONObject -> raw.toString()
-            is String -> raw.trim().ifEmpty { "{}" }
-            else -> return directoryFailure("INVALID_ARGUMENT", "mcp_call 的 arguments 必须是 JSON 对象")
-        }
-        if (runCatching { JSONObject(innerArguments) }.isFailure) {
-            return directoryFailure("INVALID_ARGUMENT", "mcp_call 的 arguments 不是合法 JSON")
-        }
-        return mcp.execute(toolCall.copy(name = target.modelName, argumentsJson = innerArguments))
-    }
-
-    private fun directoryFailure(code: String, message: String): AgentModelClient.ToolResult =
-        AgentModelClient.ToolResult(
-            content = JSONObject()
-                .put("ok", false)
-                .put("code", code)
-                .put("message", message)
-                .toString(),
-        )
+        if (mcp.contains(toolCall.name)) mcp.execute(toolCall) else local.execute(toolCall)
 
     override fun close() {
         runCatching { mcp.close() }

@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +29,6 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.RootRequirement
 import io.github.mangi.eta.ui.components.ItemDescriptionDialog
-import io.github.mangi.eta.ui.components.iconForTool
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.ToolItemUi
 import io.github.mangi.eta.ui.model.actualToolName
@@ -42,6 +38,10 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -60,44 +60,21 @@ internal fun ToolSwitchRow(
     } else {
         tool.summary
     }
-    val requirementText = toolRequirementText(tool.id, capabilities)
+    val requirementText = toolRequirementText(tool.id, rootGranted, capabilities)
     val fullDescription = listOfNotNull(description, requirementText).joinToString("\n\n")
     val action = toolCardAction(tool.id, capabilities)
     val actionLabel = when (action) {
         AgentToolsAction.OpenWebToolsSettings -> stringResource(R.string.web_tools_configure_action)
         AgentToolsAction.OpenImageGenSettings -> stringResource(R.string.image_gen_configure_action)
-        AgentToolsAction.OpenVideoGenSettings -> stringResource(R.string.video_gen_configure_action)
-        AgentToolsAction.OpenAudioGenSettings -> stringResource(R.string.audiogen_settings_title)
         AgentToolsAction.OpenBrowser -> stringResource(R.string.action_open_browser)
         AgentToolsAction.OpenPermissions -> stringResource(R.string.tools_manage_permissions)
         AgentToolsAction.OpenEnhancements -> null
         else -> null
     }
-    val iconVector = iconForTool(tool.id)
-
     BasicComponent(
         modifier = modifier,
         onClick = { onCheckedChange(!checked) },
         role = Role.Switch,
-        startAction = {
-            Box(
-                modifier = Modifier
-                    .padding(end = 4.dp)
-                    .size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = iconVector,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = if (checked) {
-                        MiuixTheme.colorScheme.primary
-                    } else {
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f)
-                    },
-                )
-            }
-        },
         endActions = {
             Box(
                 modifier = Modifier
@@ -108,10 +85,10 @@ internal fun ToolSwitchRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Info,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Info),
                     contentDescription = stringResource(R.string.ui_description_named, tool.title),
                     modifier = Modifier.size(16.dp),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.7f),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -178,7 +155,7 @@ internal fun ToolSwitchRow(
                     maxLines = 1,
                 )
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                     contentDescription = null,
                     modifier = Modifier.size(10.dp),
                     tint = MiuixTheme.colorScheme.primary,
@@ -196,7 +173,7 @@ internal fun ToolSwitchRow(
 }
 
 @Composable
-private fun toolRequirementText(id: String, capabilities: AgentToolCapabilities): String? {
+private fun toolRequirementText(id: String, rootGranted: Boolean, capabilities: AgentToolCapabilities): String? {
     val requirement = toolCardRequirement(id)
     val toolName = actualToolName(id)
     val unavailableCode = capabilities.unavailableCode(toolName)
@@ -209,28 +186,13 @@ private fun toolRequirementText(id: String, capabilities: AgentToolCapabilities)
         }
     }
     return when {
-        unavailableCode == "ADB_IDENTITY_REQUIRED" || unavailableCode == "SHELL_IDENTITY_REQUIRED" ->
-            stringResource(R.string.capability_adb_identity_required)
-        // ADB 关掉不等于这条工具没救：个人数据 provider 只要有运行时权限就能用应用身份读。
-        unavailableCode == "PERSONAL_DATA_PERMISSION_REQUIRED" ->
-            stringResource(R.string.capability_personal_data_permission_required)
-        unavailableCode == "UNSUPPORTED_ON_DEVICE" ||
-            unavailableCode == "VENDOR_API_ABSENT" ||
-            unavailableCode == "CLOCK_NO_EXTERNAL_ACTION" ||
-            unavailableCode == "NOTES_NO_DELETE_API" -> stringResource(R.string.capability_unavailable_on_device)
-        // LSPosed 是模块框架，跟 Root 授权是两码事：以前并到"需要 Root"那一行，用户会去弄错东西。
-        unavailableCode == "LSPOSED_REQUIRED" -> stringResource(R.string.capability_lsposed_required)
-        unavailableCode == "ROOT_REQUIRED" -> stringResource(R.string.capability_root_required)
+        !rootGranted && requirement.rootRequirement == RootRequirement.REQUIRED -> stringResource(R.string.capability_root_required)
         !capabilities.accessibilityAvailable && requirement.accessibility -> stringResource(R.string.capability_accessibility_required)
         unavailableCode == "NOTIFICATION_ACCESS_REQUIRED" -> stringResource(R.string.capability_notification_access_required)
         unavailableCode == "APP_USAGE_ACCESS_REQUIRED" -> stringResource(R.string.capability_usage_access_required)
         unavailableCode == "LOCATION_PERMISSION_REQUIRED" -> stringResource(R.string.capability_location_access_required)
         requirement.colorOs -> stringResource(R.string.capability_coloros_required)
-        // 硬件档缺失（手电筒/热点这类）排在 ColorOS 之后：同码 DEVICE_UNSUPPORTED 在这里的意思是"这台机器没这个"，
-        // 不能把厂商系统的说明抢走。
-        unavailableCode == "DEVICE_UNSUPPORTED" -> stringResource(R.string.capability_unavailable_on_device)
-        !capabilities.privilegedAvailable && requirement.rootRequirement == RootRequirement.PARTIAL ->
-            stringResource(R.string.capability_adb_identity_partial)
+        !rootGranted && requirement.rootRequirement == RootRequirement.PARTIAL -> stringResource(R.string.capability_root_partial)
         else -> null
     }
 }

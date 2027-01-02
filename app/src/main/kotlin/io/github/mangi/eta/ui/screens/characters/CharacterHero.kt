@@ -21,11 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +61,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Camera
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val HeroAvatarWidth = 132.dp
@@ -199,7 +195,9 @@ internal fun CharacterHero(
                 )
                 IconButton(onClick = onToggleFavorite, enabled = !busy, minWidth = 36.dp, minHeight = 36.dp) {
                     Icon(
-                        imageVector = if (card.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        painter = rememberSymbolPainter(
+                            if (card.favorite) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites,
+                        ),
                         contentDescription = stringResource(
                             if (card.favorite) R.string.character_action_unfavorite else R.string.character_action_favorite,
                         ),
@@ -324,7 +322,7 @@ internal fun GreetingPager(
                         ) {
                             if (page == pagerState.settledPage) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                                     contentDescription = stringResource(R.string.character_greeting_selected),
                                     modifier = Modifier.size(12.dp),
                                     tint = colors.onPrimary,
@@ -373,7 +371,7 @@ private fun PagerDots(count: Int, current: Int) {
                     .height(6.dp)
                     .width(if (active) 16.dp else 6.dp)
                     .background(
-                        if (active) colors.primary else colors.onSurfaceVariantSummary.copy(alpha = 0.3f),
+                        if (active) colors.primary else colors.onSurface.copy(alpha = 0.3f),
                         CircleShape,
                     ),
             )

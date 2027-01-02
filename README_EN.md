@@ -1,4 +1,4 @@
-# ETA AI
+# Eta
 
 [简体中文](README.md) | **English**
 
@@ -8,17 +8,7 @@
 ![ColorOS & HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
 [![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
 
-Beyond the fork changes above, this repository retains upstream Eta's main capabilities:
-
-- **System-level assistant and personal context**: notifications, SMS OTPs, calls, calendar, photo text/visual search, recording summaries, clipboard, health data, chat images, and ColorOS Xiaobu Memory / DMP aggregated search data.
-- **Native system and first-party actions**: calendar events, alarms and timers, notes, brightness/volume/DND/flashlight/Wi-Fi/Bluetooth/hotspot/NFC/app freezing controls; with Root/LSPosed, cross-app tasks can run on a trusted background virtual display with takeover support.
-- **Native digital assistant entry points**: set as the system default digital assistant to wake with screen context via a power-button long press; supports Android 16+ Live Updates/Fluid Cloud, power-button routing, and Google Circle to Search on compatible ROMs.
-- **Agent Runtime and mobile toolbox**: parallel Subagents, scheduled tasks, a mobile PTY terminal and Alpine/Debian Linux (PRoot/chroot), web search and built-in browser, AI image generation, long-term memory, Skills, and MCP.
-- **Models and interaction**: BYOK, OpenAI/Anthropic/Gemini/Vertex AI protocols, 12 built-in providers, Codex/Grok subscription sign-in, SillyTavern character cards and companionship, mid-run steering, conversation branching, LaTeX rendering, and a native Miuix UI with English/Simplified/Traditional Chinese localization.
-
----
-
-> The detailed capability documentation below comes from upstream Eta and is kept here for convenience.
+<a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin Daily" width="250" height="55"></a>
 
 **An AI assistant for the LLM era, and an Android-native harness.**
 
@@ -127,11 +117,16 @@ Ongoing development and maintenance carry high token costs. If you find Eta usef
 
 <img src="docs/Screenshots/donate_wechat.png" alt="WeChat Reward QR Code" width="240">
 
-- Describe the purpose, affected modules, and your test results.
-- Never include API keys, access tokens, private keys, personal information, or private local paths.
-- Preserve original licenses and attribution for any third-party code or assets.
+## Star History
 
-The PR policy of upstream [Mangi-11/Eta](https://github.com/Mangi-11/Eta) applies to the original repository, not this fork. Please report bugs and suggest features via [Issues](https://github.com/xiangyang122485/ETA-AI/issues) in this repository.
+<p align="center">
+  <a href="https://www.star-history.com/#Mangi-11/Eta&amp;Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Mangi-11/Eta&amp;type=Date&amp;theme=dark">
+      <img src="https://api.star-history.com/svg?repos=Mangi-11/Eta&amp;type=Date" alt="Eta Star History" width="800">
+    </picture>
+  </a>
+</p>
 
 ## Credits & Acknowledgements
 

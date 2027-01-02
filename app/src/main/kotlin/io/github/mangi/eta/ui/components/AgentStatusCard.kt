@@ -8,10 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,19 +90,19 @@ private fun StatusIndicator(status: RunStatusUi) {
             color = MiuixTheme.colorScheme.primary,
         )
         RunStatusUi.Success -> Icon(
-            imageVector = Icons.Rounded.Check,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = MiuixTheme.colorScheme.primary,
+            tint = StatusSuccess,
         )
         RunStatusUi.Failed -> Icon(
             painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
-            tint = MiuixTheme.colorScheme.primary,
+            tint = StatusError,
         )
         RunStatusUi.Cancelled -> Icon(
-            imageVector = Icons.Rounded.MoreHoriz,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
             tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

@@ -27,12 +27,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -70,7 +64,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Keyboard
+import top.yukonga.miuix.kmp.icon.symbol.Paste
+import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.squircle.squircleBackground
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class StickyModifier { OFF, ONCE, LOCKED }
@@ -121,7 +123,7 @@ private sealed interface BarKey {
     data class Special(
         val key: TerminalKey,
         val label: String? = null,
-        val icon: ImageVector? = null,
+        val icon: VariableSymbol? = null,
         val iconRotation: Float = 0f,
         val repeatable: Boolean = false,
     ) : BarKey
@@ -138,11 +140,11 @@ private val BAR_KEYS: List<BarKey> = listOf(
     BarKey.Special(TerminalKey.TAB, label = "Tab"),
     BarKey.Ctrl,
     BarKey.Alt,
-    BarKey.Special(TerminalKey.LEFT, icon = Icons.Rounded.KeyboardArrowUp, iconRotation = -90f, repeatable = true),
-    BarKey.Special(TerminalKey.UP, icon = Icons.Rounded.KeyboardArrowUp, repeatable = true),
-    BarKey.Special(TerminalKey.DOWN, icon = Icons.Rounded.KeyboardArrowUp, iconRotation = 180f, repeatable = true),
-    BarKey.Special(TerminalKey.RIGHT, icon = Icons.Rounded.KeyboardArrowUp, iconRotation = 90f, repeatable = true),
-    BarKey.Special(TerminalKey.ENTER, icon = Icons.AutoMirrored.Rounded.KeyboardReturn),
+    BarKey.Special(TerminalKey.LEFT, icon = MiuixIcons.Symbol.CollapseList, iconRotation = -90f, repeatable = true),
+    BarKey.Special(TerminalKey.UP, icon = MiuixIcons.Symbol.CollapseList, repeatable = true),
+    BarKey.Special(TerminalKey.DOWN, icon = MiuixIcons.Symbol.CollapseList, iconRotation = 180f, repeatable = true),
+    BarKey.Special(TerminalKey.RIGHT, icon = MiuixIcons.Symbol.CollapseList, iconRotation = 90f, repeatable = true),
+    BarKey.Special(TerminalKey.ENTER, icon = MiuixIcons.Symbol.Reset),
     BarKey.Special(TerminalKey.HOME, label = "Home"),
     BarKey.Special(TerminalKey.END, label = "End"),
     BarKey.Special(TerminalKey.PAGE_UP, label = "PgUp", repeatable = true),
@@ -286,7 +288,7 @@ internal fun ConsoleKeyBar(
                 .background(MiuixTheme.colorScheme.dividerLine),
         )
         KeyCap(
-            icon = if (keyboardVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+            icon = if (keyboardVisible) MiuixIcons.Symbol.ExpandList else MiuixIcons.Symbol.Keyboard,
             contentDescription = stringResource(
                 if (keyboardVisible) R.string.terminal_keyboard_hide else R.string.terminal_keyboard_show,
             ),
@@ -305,7 +307,7 @@ private fun KeyCap(
     onPress: () -> Unit,
     modifier: Modifier = Modifier,
     label: String? = null,
-    icon: ImageVector? = null,
+    icon: VariableSymbol? = null,
     iconRotation: Float = 0f,
     monospace: Boolean = false,
     sticky: StickyModifier = StickyModifier.OFF,
@@ -426,7 +428,7 @@ private fun KeyCap(
                 )
             }
             icon != null -> Icon(
-                imageVector = icon,
+                painter = rememberSymbolPainter(icon),
                 contentDescription = null,
                 tint = content,
                 modifier = Modifier

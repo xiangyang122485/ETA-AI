@@ -4,8 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,10 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,14 +61,18 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Ai
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun ImageGenSettingsScreen(
     onBack: () -> Unit,
-    embedded: Boolean = false,
     onOpenGallery: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -96,20 +94,6 @@ internal fun ImageGenSettingsScreen(
     val backend = settings.backend
     var apiKeyVisible by remember(backend) { mutableStateOf(false) }
     val backendList = ImageGenBackend.entries
-    val pluginProviders = store.providerOptions
-    val usingPluginProvider = settings.providerId.isNotBlank()
-    val selectedPluginProvider = pluginProviders.firstOrNull { it.key == settings.providerId }
-    val channelLabels = backendList.map { it.displayName() } + pluginProviders.map { option ->
-        stringResource(R.string.multimodal_provider_plugin_label, option.label)
-    }
-    val selectedChannelIndex = if (usingPluginProvider) {
-        pluginProviders.indexOfFirst { it.key == settings.providerId }
-            .takeIf { it >= 0 }
-            ?.let { backendList.size + it }
-            ?: backendList.indexOf(backend).coerceAtLeast(0)
-    } else {
-        backendList.indexOf(backend).coerceAtLeast(0)
-    }
     val ratioList = ImageGenAspectRatio.entries
     val presets = ImageGenModelPresets.forBackend(backend)
     val linkedOptions = store.linkedProviders[backend].orEmpty()
@@ -267,7 +251,11 @@ internal fun ImageGenSettingsScreen(
         stringResource(R.string.imagegen_gallery_summary_empty)
     }
 
-    val pageContent: LazyListScope.() -> Unit = content@{
+    ScaffoldPage(
+        title = stringResource(R.string.image_gen_settings_title),
+        onBack = onBack,
+        modifier = Modifier.imePadding(),
+    ) {
         if (store.loading) {
             item(key = "loading") {
                 Box(
@@ -279,7 +267,7 @@ internal fun ImageGenSettingsScreen(
                     InfiniteProgressIndicator()
                 }
             }
-            return@content
+            return@ScaffoldPage
         }
 
         item(key = "enable_card") {
@@ -644,16 +632,6 @@ internal fun ImageGenSettingsScreen(
             }
         }
     }
-    if (embedded) {
-        LazyColumn(modifier = Modifier.fillMaxSize(), content = pageContent)
-    } else {
-        ScaffoldPage(
-            title = stringResource(R.string.image_gen_settings_title),
-            onBack = onBack,
-            modifier = Modifier.imePadding(),
-            content = pageContent,
-        )
-    }
 }
 
 @Composable
@@ -723,7 +701,7 @@ private fun ImageGenFeedbackBlock(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ai),
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.primary,
                         )

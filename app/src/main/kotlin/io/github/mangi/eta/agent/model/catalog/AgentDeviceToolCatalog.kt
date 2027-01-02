@@ -3,41 +3,11 @@ package io.github.mangi.eta.agent.model.catalog
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.ToolRiskGroup
 import io.github.mangi.eta.agent.tool.device.SystemStateControls
-import io.github.mangi.eta.core.DeviceLocalTime
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** 常用设备能力的结构化 schema；按风险组决定是否向模型公开。 */
 internal object AgentDeviceToolCatalog {
-    /**
-     * 权限与能力快照留在核心目录里，不属于 `device` 组：目录收窄之后，模型更需要随时读到
-     * "为什么某个工具不在目录里"（`unavailable_tools` 按原因码给出）。
-     */
-    fun appendCapabilityStatus(tools: JSONArray) {
-        tools.put(
-            emptyFunction(
-                "capability_status",
-                "Read which permissions and capabilities Eta currently holds. Read-only snapshot: it triggers no authorization and changes no settings. " +
-                    "permission_health lists item, status (available/missing/warning/disabled) and detail for background run, boot autostart, overlay, app list access, LAN, health connect, notes, calendar, DND access, location, " +
-                    "notification access, usage access, accessibility, Eta notifications and elevated identity (root or adb). " +
-                    "adb and root report the real execution identity state (enabled, connected, status, principal); " +
-                    "privileged_channel is none or adb. " +
-                    "capabilities lists virtual_screen, lsposed, flashlight, hotspot, nfc, night_light, color_os. " +
-                    "unavailable_tools groups tools absent from the catalog by reason code, e.g. ADB_IDENTITY_REQUIRED, " +
-                    "HEALTH_CONNECT_PERMISSION_REQUIRED, NOTES_CLI_ACCESS_REQUIRED, ACCESSIBILITY_UNAVAILABLE, " +
-                    "APP_USAGE_ACCESS_REQUIRED, NOTIFICATION_ACCESS_REQUIRED, LOCATION_PERMISSION_REQUIRED, " +
-                    "CALENDAR_PERMISSION_REQUIRED, DEVICE_UNSUPPORTED, UNSUPPORTED_ON_DEVICE, VIRTUAL_SCREEN_OFF, " +
-                    "LSPOSED_REQUIRED, VENDOR_API_ABSENT, CLOCK_NO_EXTERNAL_ACTION, NOTES_NO_DELETE_API, " +
-                    "PERSONAL_DATA_PERMISSION_REQUIRED (no ADB and the contacts/SMS/call-log/media runtime permission is not granted). " +
-                    "unavailable_tool_hints gives one sentence per reason code. " +
-                    "VENDOR_API_ABSENT means this device has no such vendor data source (not a missing permission); " +
-                    "CLOCK_NO_EXTERNAL_ACTION means the clock only accepts the standard SET_ALARM intent (create/disable/snooze); changing the time or deleting an alarm is protected by the clock app's signature permission and is not open to third-party apps or adb; " +
-                    "NOTES_NO_DELETE_API means the user must delete the note manually. " +
-                    "Trust this tool; do not run commands, read system properties or open settings pages to verify.",
-            ),
-        )
-    }
-
     fun appendTo(
         tools: JSONArray,
         directTools: Boolean,
@@ -50,87 +20,9 @@ internal object AgentDeviceToolCatalog {
             sensitiveReadTools = sensitiveReadTools,
             sensitiveActionTools = sensitiveActionTools,
         )
-        if (directTools) appendLocalDirectTools(tools)
         if (sensitiveReadTools) {
-            appendLocalSensitiveReadTools(tools)
             AgentPersonalSearchToolCatalog.appendTo(tools)
         }
-        if (sensitiveActionTools) appendLocalSensitiveActionTools(tools)
-    }
-
-    /** 本地扩展的闹钟直达动作：上游归并表未收录，继续按旧风险组单独公开。 */
-    private fun appendLocalDirectTools(tools: JSONArray) {
-        tools
-            .put(
-                emptyFunction(
-                    "dismiss_alarm",
-                    "Dismiss the alarm ringing right now (standard action DISMISS_ALARM, handled by the system clock page); do not use the GUI. " +
-                        "This device's clock implements it as delete-by-enabled-state: with a single enabled alarm it deletes that one (whether or not it is ringing); " +
-                        "with several it only opens the clock page for the user to choose, since the parameters cannot say which one. " +
-                        "ok=true only means the clock page accepted the request; check with list_alarms whether it still exists and tell the user honestly if it was deleted.",
-                ),
-            )
-            .put(
-                emptyFunction(
-                    "snooze_alarm",
-                    "Snooze the alarm ringing right now (standard action SNOOZE_ALARM, handled by the system clock page); do not use the GUI. " +
-                        "The snooze duration comes from the clock app's own settings and is unreadable here; with no alarm ringing this has no effect.",
-                ),
-            )
-    }
-
-    /** 本地扩展的 Wi‑Fi 扫描：上游归并表未收录，仍作为敏感只读工具单独公开。 */
-    private fun appendLocalSensitiveReadTools(tools: JSONArray) {
-        tools
-            .put(
-                function(
-                    "scan_wifi",
-                    "Scan nearby Wi‑Fi networks; returns name, signal strength, band, security and whether saved. Read-only: it does not connect or change settings; fresh=false means the result may come from the previous scan. When the saved list is unreadable the saved field is omitted, which does not mean the network was never saved; WIFI_SCAN_UNRECOGNIZED means the system produced output we cannot parse, not that no networks are nearby. " +
-                        "Results are sorted by signal strength descending, one page at a time: with has_more=true continue with offset=next_offset. Paging is based on this scan (pagination_consistency=live_scan); if pagination triggers another scan the two pages may come from different network batches; pass refresh=false for stable paging. Results are not written to the persistent session.",
-                    properties(
-                        "limit" to integer("Max returned, default 20", 1, 50),
-                        "offset" to integer("Rows to skip after sorting by signal strength, for paging, default 0", 0, 10000),
-                        "refresh" to boolean("Trigger a new scan, default true"),
-                    ),
-                ),
-            )
-    }
-
-    /** 本地扩展的 Wi‑Fi 连接/删除与短信发送：上游归并表未收录，仍按敏感动作单独公开。 */
-    private fun appendLocalSensitiveActionTools(tools: JSONArray) {
-        tools
-            .put(
-                function(
-                    "connect_wifi",
-                    "Connect to the given Wi‑Fi and wait for confirmation. The password may only come from what the user explicitly provided or a saved password read via wifi_credentials; never guess. The password never enters the persistent session. Switching networks briefly drops the current connection.",
-                    properties(
-                        "ssid" to string("Exact Wi‑Fi name", 64),
-                        "security" to enumString("Security type", "open", "owe", "wpa2", "wpa3", "wep"),
-                        "password" to string("Network password; not needed for open/owe", 64),
-                        "hidden" to boolean("Whether it is a hidden network, default false"),
-                    ),
-                    "ssid", "security",
-                ),
-            )
-            .put(
-                function(
-                    "forget_wifi",
-                    "Remove the given network from the system's saved Wi‑Fi and verify it is really gone. Deletion also disconnects that network; do not delete the network currently in use unless the user explicitly asks. WIFI_NETWORKS_UNREADABLE means the saved list was unreadable this time and nothing changed — not that the network is absent; WIFI_FORGET_UNCONFIRMED means the delete was submitted but the recheck was unreadable — not that it was deleted.",
-                    properties("ssid" to string("Exact Wi‑Fi name", 64)),
-                    "ssid",
-                ),
-            )
-            .put(
-                function(
-                    "send_sms",
-                    "Send one SMS directly. Use only when the user explicitly gives both recipient and text; sending is externally visible and cannot be undone. submitted only means it was handed to the system with no delivery receipt; do not send it again.",
-                    properties(
-                        "to" to string("Recipient phone number", 40),
-                        "text" to string("Message text, up to 1000 chars", 1000),
-                    ),
-                    "to", "text",
-                ),
-            )
     }
 
     private fun appendConsolidatedTools(
@@ -393,33 +285,6 @@ internal object AgentDeviceToolCatalog {
         ),
         "kind",
     )
-
-    private fun emptyFunction(name: String, description: String): JSONObject =
-        AgentToolSchema.function(
-            name = name,
-            description = description,
-            parameters = JSONObject()
-                .put("type", "object")
-                .put("properties", properties())
-                .put("required", JSONArray()),
-        )
-
-    private fun function(
-        name: String,
-        description: String,
-        properties: JSONObject,
-        vararg required: String,
-    ): JSONObject =
-        AgentToolSchema.function(
-            name = name,
-            description = description,
-            parameters = JSONObject()
-                .put("type", "object")
-                .put("properties", properties)
-                .also { schema ->
-                    if (required.isNotEmpty()) schema.put("required", JSONArray(required.toList()))
-                },
-        )
 
     private fun strictFunction(
         name: String,

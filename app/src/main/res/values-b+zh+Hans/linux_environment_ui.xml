@@ -2,12 +2,6 @@
 <resources>
     <string name="linux_environment_configuration">环境配置</string>
     <string name="linux_environment_files">文件与目录</string>
-    <string name="linux_package_history">安装记录</string>
-    <string name="linux_package_history_more">等 %1$d 个</string>
-    <string name="linux_package_history_succeeded">完成</string>
-    <string name="linux_package_history_failed">失败（退出码 %1$d）</string>
-    <string name="linux_package_history_source">镜像 %1$s</string>
-    <string name="linux_package_history_action_update">更新软件源索引</string>
     <string name="linux_environment_base_ready">基础环境已就绪，下一步安装基础工具</string>
     <string name="linux_environment_tools_ready">基础工具已就绪，可按需安装扩展工具</string>
     <string name="linux_environment_shared_folders_summary">把 Android 目录挂载到 Linux 环境</string>

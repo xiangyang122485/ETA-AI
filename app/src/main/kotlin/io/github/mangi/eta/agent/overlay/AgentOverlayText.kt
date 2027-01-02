@@ -48,9 +48,9 @@ internal fun AgentOverlayStatus.localizedText(resources: Resources): String = wh
 internal fun toolDisplayName(name: String): String = toolDisplayName(LocalResources.current, name)
 
 internal fun toolDisplayName(resources: Resources, name: String): String {
-    toolDisplayNameResource(name)?.let { return resources.getString(it) }
-    // 手机目录、个人检索与 MCP 的可读名都在这一份里；查不到才退回原始工具名。
-    return io.github.mangi.eta.agent.model.AgentToolHumanLabels.titleOf(name) ?: name
+    val resource = toolDisplayNameResource(name) ?: return io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog.entries.firstOrNull { it.name == name }?.title
+        ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == name }?.title ?: name
+    return resources.getString(resource)
 }
 
 @StringRes
@@ -66,8 +66,6 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "swipe" -> R.string.tool_swipe
     "scroll" -> R.string.tool_scroll
     "scroll_element" -> R.string.tool_scroll_element
-    "scroll_find" -> R.string.tool_scroll_find
-    "set_wheel" -> R.string.tool_set_wheel
     "type_text", "input_text" -> R.string.tool_input_text
     "replace_text" -> R.string.tool_replace_text
     "clear_text" -> R.string.tool_clear_text
@@ -78,7 +76,6 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "wait" -> R.string.tool_wait
     "wait_for_text" -> R.string.tool_wait_for_text
     "wait_for_package" -> R.string.tool_wait_for_package
-    "do_steps" -> R.string.tool_do_steps
     "get_current_context" -> R.string.tool_current_context
     "open_system_panel" -> R.string.tool_open_system_panel
     "search_apps" -> R.string.tool_search_apps
@@ -86,8 +83,6 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "open_uri" -> R.string.tool_open_uri
     "app_functions" -> R.string.tool_app_functions
     "browser_use" -> R.string.tool_browser_use
-    "browser_devtools" -> R.string.tool_browser_devtools
-    "request_user_assistance" -> R.string.tool_request_user_assistance
     "web_search" -> R.string.tool_web_search
     "fetch_url" -> R.string.tool_fetch_url
     "generate_image" -> R.string.tool_generate_image
@@ -96,9 +91,6 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "terminal" -> R.string.tool_terminal
     "terminal_job" -> R.string.tool_terminal_job
     "terminal_daemon" -> R.string.tool_terminal_daemon
-    "linux_environment" -> R.string.tool_linux_environment
-    "frida" -> R.string.tool_frida
-    "frida_instrument" -> R.string.tool_frida_instrument
     "run_command" -> R.string.tool_run_command
     "inspect_app" -> R.string.tool_inspect_app
     "edit_file" -> R.string.tool_edit_file
@@ -107,26 +99,13 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "grep_files" -> R.string.tool_grep_files
     "read_file" -> R.string.tool_read_file
     "write_file" -> R.string.tool_write_file
-    // 文档两条工具共用界面目录里那两条名字：浮层落不到英文目录时只会退回裸工具名。
-    "read_document" -> R.string.tool_document
-    "write_document" -> R.string.tool_write_document
-    "edit_document" -> R.string.tool_edit_document
     "list_directory" -> R.string.tool_list_directory
     "memory_get" -> R.string.tool_memory_get
     "memory_write" -> R.string.tool_memory_write
-    "memory_recall" -> R.string.tool_memory_recall
-    "memory_remember" -> R.string.tool_memory_remember
-    "memory_forget" -> R.string.tool_memory_forget
-    "knowledge_search" -> R.string.tool_knowledge_search
-    "knowledge_list" -> R.string.tool_knowledge_list
-    "knowledge_ingest" -> R.string.tool_knowledge_ingest
-    "knowledge_delete" -> R.string.tool_knowledge_delete
     "subagent" -> R.string.tool_subagent
     "subagent_profile" -> R.string.tool_subagent_profile
     "set_alarm" -> R.string.tool_set_alarm
     "set_timer" -> R.string.tool_set_timer
-    "dismiss_alarm" -> R.string.tool_dismiss_alarm
-    "snooze_alarm" -> R.string.tool_snooze_alarm
     "device_status" -> R.string.tool_device_status
     "network_info" -> R.string.tool_network_info
     "media_control" -> R.string.tool_media_control
@@ -136,17 +115,18 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "read_sms_code" -> R.string.tool_read_sms_code
     "recent_notifications" -> R.string.tool_recent_notifications
     "wifi_credentials" -> R.string.tool_wifi_credentials
-    "scan_wifi" -> R.string.tool_scan_wifi
-    "connect_wifi" -> R.string.tool_connect_wifi
-    "forget_wifi" -> R.string.tool_forget_wifi
-    "send_sms" -> R.string.tool_send_sms
     "get_setting" -> R.string.tool_get_setting
     "set_setting" -> R.string.tool_set_setting
     "set_device_state" -> R.string.tool_set_device_state
     "app_state_control" -> R.string.tool_app_state_control
     "get_logcat" -> R.string.tool_get_logcat
-    "get_health_summary" -> R.string.tool_ui_health_summary_951c0b
-    // 便签三条都要露中文名：search_notes 不在 PersonalSearchTools.searches 里，不映射就会露出英文工具名。
-    "search_notes", "search_coloros_notes" -> R.string.tool_notes_search
+    "device_info" -> R.string.ui_misc_tool_device_info
+    "device_control" -> R.string.ui_misc_tool_device_control
+    "calendar" -> R.string.ui_misc_tool_calendar
+    "alarm" -> R.string.ui_misc_tool_alarm
+    "note" -> R.string.ui_misc_tool_note
+    "personal_search" -> R.string.ui_misc_tool_personal_search
+    "personal_activity" -> R.string.ui_misc_tool_personal_activity
+    "read_credentials" -> R.string.ui_misc_tool_read_credentials
     else -> null
 }

@@ -1,8 +1,6 @@
 package io.github.mangi.eta.agent.terminal.files
 
 import io.github.mangi.eta.core.AgentLogger
-import io.github.mangi.eta.testing.assumePosixFileSystem
-import io.github.mangi.eta.testing.assumePosixShell
 import java.io.File
 import java.util.UUID
 import org.json.JSONObject
@@ -15,7 +13,6 @@ import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
-import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 
 class FileToolIntegrationTest {
     @Test fun explicitUserFilesKeepUtf8PaginationAndSupportBatchEditsWithRootAvailable() {
@@ -50,9 +47,6 @@ class FileToolIntegrationTest {
     }
 
     @Test fun unsupportedReferencesAndRevokedRootDoNotRunFileCommands() {
-        assumePosixShell()
-        assumePosixFileSystem()
-        assumePosixFileSystem()
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { false })
         try {
             val uri = JSONObject(controller.fileTool("read_file", JSONObject().put("path", "content://example/document/1")))
@@ -67,8 +61,6 @@ class FileToolIntegrationTest {
     }
 
     @Test fun fileAndCommandDefaultsUseTheSameWorkspace() {
-        assumePosixShell()
-        assumePosixFileSystem()
         for (rootGranted in listOf(false)) {
             val directory = File(TerminalRuntime.userWorkspacePath, "file-tool-${UUID.randomUUID()}")
             val path = "${directory.name}/内存管理 手册.md"
@@ -98,8 +90,6 @@ class FileToolIntegrationTest {
     }
 
     @Test fun confirmedRootIsUsedByDefaultWithoutRetryingAsApp() {
-        assumePosixShell()
-        assumePosixFileSystem()
         val controller = RootShellTerminalController(NoopLogger, rootAvailable = { true },
             processSupervisor = ShellProcessSupervisor(rootAvailable = { false }))
         val file = File(TerminalRuntime.userWorkspacePath, "root-policy-${UUID.randomUUID()}.txt")
@@ -140,8 +130,6 @@ class FileToolIntegrationTest {
     }
 
     @Test fun changingLinuxSettingsDoesNotReplaceTheRunningContext() {
-        assumePosixShell()
-        assumePosixFileSystem()
         var environment = TerminalEnvironment.DEBIAN
         val selectedRootfs = File(TerminalRuntime.userWorkspacePath,
             "not-installed-${UUID.randomUUID()}/terminal-user/proot/debian/rootfs").path
@@ -151,14 +139,14 @@ class FileToolIntegrationTest {
             NoopLogger,
             rootAvailable = { false },
             selectedLinuxEnvironmentProvider = { environment },
-            linuxRootfsPathProvider = { _, _ -> rootfsReads++; rootfs },
+            linuxRootfsPathProvider = { rootfsReads++; rootfs },
         )
         try {
             environment = TerminalEnvironment.ALPINE
             rootfs = "/a-different-rootfs"
             assertEquals(TerminalEnvironment.DEBIAN, controller.executionContext.linuxEnvironment)
             assertEquals(selectedRootfs, controller.executionContext.linuxRootfsPath)
-            assertEquals(ExecutionIdentity.USER, controller.executionContext.linuxIdentity)
+            assertEquals("user", controller.executionContext.linuxIdentity)
 
             val result = JSONObject(controller.fileTool("write_file", JSONObject()
                 .put("environment", "linux").put("path", "notes.md").put("content", "same context")))

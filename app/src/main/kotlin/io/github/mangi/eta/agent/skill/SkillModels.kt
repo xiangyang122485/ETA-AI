@@ -11,8 +11,6 @@ data class SkillIndexEntry(
     val name: String,
     val description: String,
     val compatibility: String? = null,
-    /** SKILL.md 的 `requires_apps`：该 Skill 依赖的 Android 应用包名。 */
-    val requiresApps: List<String> = emptyList(),
     val metadata: Map<String, String> = emptyMap(),
     val rootPath: String,
     val skillFilePath: String,
@@ -53,8 +51,6 @@ data class SkillCompatibilityResult(
 @Immutable
 data class SkillContext(
     val installedSkills: List<SkillIndexEntry> = emptyList(),
-    /** 已声明但本机未安装的依赖应用，按 skill id 索引；缺失列表为空时不出现。 */
-    val missingAppsBySkillId: Map<String, List<String>> = emptyMap(),
 ) {
     companion object {
         val EMPTY = SkillContext()

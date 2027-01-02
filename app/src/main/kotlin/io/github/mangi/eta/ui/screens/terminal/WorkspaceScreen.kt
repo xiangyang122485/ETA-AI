@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +47,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -223,7 +219,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                         title = stringResource(R.string.capability_workspace_parent),
                         startAction = {
                             Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
                                 contentDescription = null,
                                 modifier = Modifier.padding(end = 8.dp).size(24.dp),
                                 tint = MiuixTheme.colorScheme.primary,
@@ -247,7 +243,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                 ListEmptyState(
                     title = stringResource(R.string.capability_workspace_empty),
                     summary = stringResource(R.string.capability_workspace_empty_summary),
-                    icon = Icons.Rounded.FolderOpen,
+                    icon = MiuixIcons.Symbol.Folder,
                 )
             }
             else -> itemsIndexed(currentEntries, key = { _, entry -> entry.path }) { index, entry ->
@@ -256,7 +252,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                     R.string.capability_workspace_file_export,
                     Formatter.formatShortFileSize(context, entry.size),
                 )
-                val icon = if (entry.directory) Icons.Rounded.Folder else Icons.AutoMirrored.Rounded.InsertDriveFile
+                val icon = if (entry.directory) MiuixIcons.Symbol.Folder else MiuixIcons.Symbol.File
                 val onEntryClick: () -> Unit = {
                     if (entry.directory) {
                         path = entry.path
@@ -274,7 +270,7 @@ internal fun WorkspaceScreen(onBack: () -> Unit) {
                         summary = summary,
                         startAction = {
                             Icon(
-                                imageVector = icon,
+                                painter = rememberSymbolPainter(icon),
                                 contentDescription = null,
                                 modifier = Modifier.padding(end = 8.dp).size(24.dp),
                                 tint = if (entry.directory) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantActions,

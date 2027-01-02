@@ -13,10 +13,9 @@ internal object ModuleConfig {
     const val XIAOMI_LAUNCHER_PACKAGE = "com.miui.home"
     const val XIAOMI_GLOBAL_LAUNCHER_PACKAGE = "com.mi.android.globallauncher"
     val XIAOMI_LAUNCHER_PACKAGES = setOf(XIAOMI_LAUNCHER_PACKAGE, XIAOMI_GLOBAL_LAUNCHER_PACKAGE)
-    val AGENT_RUNTIME_ENTRY_PACKAGES = setOf(XIAOAI_PACKAGE)
     const val GOOGLE_ASSISTANT_COMPONENT =
         "$GOOGLE_PACKAGE/com.google.android.voiceinteraction.GsaVoiceInteractionService"
-    val ETA_VOICE_INTERACTION_COMPONENT =
+    const val ETA_VOICE_INTERACTION_COMPONENT =
         "$ETA_PACKAGE/io.github.mangi.eta.agent.voice.EtaVoiceInteractionService"
     const val ASSISTANT_ROLE = "android.app.role.ASSISTANT"
     const val SECURE_ASSISTANT = "assistant"

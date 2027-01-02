@@ -249,6 +249,7 @@ internal object VirtualDisplayCommandMain {
     private fun exemptHiddenApis() {
         runCatching {
             HiddenApiBypass.addHiddenApiExemptions(
+                "Landroid/os/",
                 "Landroid/view/",
                 "Landroid/hardware/display/",
                 "Landroid/app/",

@@ -1,11 +1,6 @@
 package io.github.mangi.eta.agent.model
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.core.AppStrings
-import org.json.JSONArray
-import org.json.JSONObject
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentModelRetry
@@ -15,6 +10,9 @@ import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import io.github.mangi.eta.core.AppStrings
 
 /**
  * 摘要只有完整成功后才能替换历史；失败时保留原文。
@@ -25,10 +23,8 @@ internal class AgentContextSummarizer(
     private val provider: AgentProviderClient,
     private val controller: AgentRunController,
     private val roleplay: Boolean,
-    private val compactionSettings: AgentPluginPolicyAccess.CompactionSettings,
-    private val useBoundPolicy: Boolean,
-    private val mainPrefixMessages: JSONArray? = null,
-    private val mainTools: JSONArray? = null,
+    private val mainPrefixMessages: List<AgentMessage>? = null,
+    private val mainTools: List<AgentToolDefinition>? = null,
     private val mainSessionId: String? = null,
     private val mainToolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     private val hasProtectedUser: Boolean = false,
@@ -46,8 +42,7 @@ internal class AgentContextSummarizer(
 
     fun summarizeWithUsage(history: List<AgentModelClient.ConversationMessage>): SummaryResult {
         controller.throwIfCancelled()
-        val maxSummaryChars = compactionSettings.maxSummaryChars
-        val instructions = buildInstructions(maxSummaryChars)
+        val instructions = buildInstructions()
         val prefix = mainPrefixMessages
         if (prefix == null) {
             return runSummaryRequest(
@@ -73,7 +68,7 @@ internal class AgentContextSummarizer(
         return try {
             runSummaryRequest(
                 messages = cachedMessages,
-                tools = mainTools ?: JSONArray(),
+                tools = mainTools.orEmpty(),
                 sessionId = mainSessionId ?: java.util.UUID.randomUUID().toString(),
                 toolResultImages = mainToolResultImages,
             )
@@ -90,12 +85,11 @@ internal class AgentContextSummarizer(
     }
 
     private fun runSummaryRequest(
-        messages: JSONArray,
-        tools: JSONArray,
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition>,
         sessionId: String,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): SummaryResult {
-        if (useBoundPolicy && !compactionSettings.isCurrent()) throw stalePolicySummary()
         var latestUsage: AgentTokenUsage? = null
         var latestInputTokens: Int? = null
         val startedAtMs = System.nanoTime() / 1_000_000L
@@ -151,7 +145,6 @@ internal class AgentContextSummarizer(
         if (summary.length > MAX_SUMMARY_CHARS) {
             throw oversizedSummaryFailure(summary.length)
         }
-        if (useBoundPolicy && !compactionSettings.isCurrent()) throw stalePolicySummary()
         val effectiveUsage = latestUsage?.let { usage ->
             usage.copy(
                 inputTokens = latestInputTokens ?: usage.inputTokens,
@@ -191,9 +184,10 @@ internal class AgentContextSummarizer(
     private fun buildIsolatedMessages(
         history: List<AgentModelClient.ConversationMessage>,
         instructions: String,
-    ): JSONArray =
-        JSONArray().put(JSONObject().put("role", "system").put("content", instructions))
-            .put(AgentConversationCodec.userTextMessage(buildString {
+    ): List<AgentMessage> = listOf(
+        AgentMessage.system(instructions),
+        AgentMessage.userText(
+            buildString {
                 append("待整理的历史：\n")
                 history.forEach { entry ->
                     val bounded = if (entry.role == "tool" && entry.content.length > ISOLATED_TOOL_RESULT_MAX_CHARS) {

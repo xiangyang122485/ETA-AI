@@ -17,7 +17,7 @@ internal class LoopbackAuthorizationReceiver(
     private val requireIssuer: Boolean = false,
 ) : AutoCloseable {
     private val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 1_000 }
-    val redirectUri: String = "http://127.0.0.1:${server.localPort}$callbackPath"
+    val redirectUri: String = "http://127.0.0.1:${server.localPort}/auth/callback"
 
     fun awaitCode(state: String, controller: AgentRunController): String {
         val deadline = System.nanoTime() + 600_000_000_000L
@@ -81,9 +81,9 @@ internal class LoopbackAuthorizationReceiver(
             "oauth_callback_invalid",
             AppStrings.get(R.string.auth_err_callback_invalid, "登录回调无效"),
         )
-        if (!target.startsWith("$callbackPath?")) invalid()
-        val url = (redirectUri.substringBefore(callbackPath) + target).toHttpUrlOrNull() ?: invalid()
-        if (url.encodedPath != callbackPath || url.fragment != null) invalid()
+        if (!target.startsWith("/auth/callback?")) invalid()
+        val url = (redirectUri.substringBefore("/auth/callback") + target).toHttpUrlOrNull() ?: invalid()
+        if (url.encodedPath != "/auth/callback" || url.fragment != null) invalid()
         fun value(name: String): String? {
             val values = url.queryParameterValues(name)
             if (values.size > 1) invalid()
@@ -95,23 +95,14 @@ internal class LoopbackAuthorizationReceiver(
         if (requireIssuer && expectedIssuer != null && receivedIssuer == null) invalid()
         if (receivedIssuer != null && expectedIssuer != null && receivedIssuer != expectedIssuer) invalid()
         value("error")?.let {
-            if (receivedState != null && !sameState(state, receivedState)) invalid()
-            // 拒绝授权时 OpenRouter 不回传 state；这种回调只能终止本次登录。
             throw ProviderAuthException(
                 "oauth_access_denied",
                 AppStrings.get(R.string.auth_err_access_denied, "登录未获授权"),
             )
         }
-        val callbackState = receivedState ?: invalid()
-        if (!sameState(state, callbackState)) invalid()
-        // RFC 9207：回调带了 iss 就必须与本次授权服务器一致；null 表示调用方无从校验，仅放过。
-        value("iss")?.let { if (expectedIssuer != null && it != expectedIssuer) invalid() }
         val code = value("code")?.takeIf { it.isNotBlank() && it.length <= 8_192 } ?: invalid()
         return code
     }
-
-    private fun sameState(expected: String, received: String): Boolean =
-        MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), received.toByteArray(Charsets.UTF_8))
 
     private fun readRequest(socket: Socket): String {
         socket.soTimeout = 1_000

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,16 +20,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,16 +64,12 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.MemoryFunction
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import io.github.mangi.eta.ui.components.StatusError
-import io.github.mangi.eta.ui.components.StatusSuccess
-import io.github.mangi.eta.ui.components.color
-import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import io.github.mangi.eta.ui.components.iconForTool
-import io.github.mangi.eta.ui.components.subagentNameLabel
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 /**
  * 聊天时间线中的 Subagent 节点行：保持内联极简与留白，点击呼出实时检视面板。
@@ -87,6 +81,8 @@ internal fun SubagentActivityRow(
     elapsedSeconds: Int?,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showInspector by rememberSaveable(message.id) { mutableStateOf(false) }
     val running = message.status == ToolActivityStatusUi.Running
     val queued = running && snapshot.status == SubagentActivitySnapshot.STATUS_QUEUED
@@ -102,122 +98,12 @@ internal fun SubagentActivityRow(
         message.status == ToolActivityStatusUi.Failed ||
             snapshot.status == SubagentActivitySnapshot.STATUS_FAILED
         )
-    val typeLabel = subagentBadgeLabel(snapshot).ifBlank { "子智能体" }
-    val taskTitle = snapshot.description.ifBlank { message.argumentsSummary.ifBlank { "子智能体" } }
-    val subtitle = when {
-        queued -> snapshot.currentAction.takeIf { it.isNotBlank() }
-            ?: stringResource(R.string.subagent_status_queued)
-        running -> snapshot.currentAction.takeIf { it.isNotBlank() }
-            ?: if (snapshot.toolStepCount > 0) {
-                stringResource(R.string.subagent_steps_executed, snapshot.toolStepCount)
-            } else {
-                stringResource(R.string.subagent_status_running)
-            }
-        cancelled -> if (snapshot.toolStepCount > 0) {
-            stringResource(R.string.subagent_stopped_with_tools, snapshot.toolStepCount)
-        } else {
-            stringResource(R.string.subagent_status_stopped)
-        }
-        failed -> snapshot.error?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() }
-            ?: message.outcomeLine()
-            ?: stringResource(R.string.subagent_status_incomplete)
-        else -> when {
-            snapshot.toolStepCount > 0 -> stringResource(R.string.subagent_completed_with_tools, snapshot.toolStepCount)
-            else -> message.outcomeLine() ?: stringResource(R.string.subagent_status_completed)
-        }
-    }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = WorkRowHeight)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { showInspector = true }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SubagentTypeBadge(type = typeLabel, active = running)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    ShimmerText(
-                        text = taskTitle,
-                        active = running && !queued,
-                        style = MiuixTheme.textStyles.body2,
-                        color = if (running) {
-                            MiuixTheme.colorScheme.onSurface
-                        } else {
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        },
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = if (failed && !running) {
-                            StatusError
-                        } else {
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.75f)
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
-            if (elapsedSeconds != null && elapsedSeconds >= 3) {
-                Text(
-                    text = stringResource(R.string.tool_elapsed_seconds, elapsedSeconds),
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.75f),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = stringResource(R.string.subagent_view_details),
-                modifier = Modifier
-                    .padding(start = 6.dp, end = 8.dp)
-                    .size(14.dp),
-                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
-            )
-        }
-    }
-
-    SubagentInspectorSheet(
-        messageId = message.id,
-        snapshot = snapshot,
-        running = running,
-        cancelled = cancelled,
-        failed = failed,
-        show = showInspector,
-        onDismiss = { showInspector = false },
-        title = taskTitle,
-    )
-}
-
-@Composable
-internal fun SubagentInspectorSheet(
-    messageId: String,
-    snapshot: SubagentActivitySnapshot,
-    running: Boolean,
-    cancelled: Boolean,
-    failed: Boolean,
-    show: Boolean,
-    onDismiss: () -> Unit,
-    title: String = snapshot.description.ifBlank { "子智能体" },
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val queued = running && snapshot.status == SubagentActivitySnapshot.STATUS_QUEUED
-    var fullSnapshot by remember(messageId, snapshot.subagentId, snapshot.parentToolCallId) {
+    var fullSnapshot by remember(message.id, snapshot.subagentId, snapshot.parentToolCallId) {
         mutableStateOf<SubagentActivitySnapshot?>(null)
     }
-    LaunchedEffect(show, running, snapshot.sessionScopeKey, snapshot.subagentId, snapshot.parentToolCallId) {
-        if (show && !running && snapshot.sessionScopeKey.isNotBlank() && snapshot.subagentId.isNotBlank()) {
+    LaunchedEffect(showInspector, running, snapshot.sessionScopeKey, snapshot.subagentId, snapshot.parentToolCallId) {
+        if (showInspector && !running && snapshot.sessionScopeKey.isNotBlank() && snapshot.subagentId.isNotBlank()) {
             val loaded = SubagentSessionStore.loadFullSnapshot(
                 context = context.applicationContext,
                 sessionScopeKey = snapshot.sessionScopeKey,
@@ -237,18 +123,109 @@ internal fun SubagentInspectorSheet(
         }
     }
     val activeSnapshot = if (!running && fullSnapshot != null) fullSnapshot!! else snapshot
-    val badgeLabel = subagentBadgeLabel(activeSnapshot).ifBlank { "子智能体" }
+
+    val badgeLabel = localizedSubagentBadge(activeSnapshot)
+    val taskTitle = activeSnapshot.description.ifBlank { message.argumentsSummary.ifBlank { "Subagent" } }
+    val subtitle = when {
+        queued -> activeSnapshot.currentAction.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.subagent_status_queued)
+        running -> activeSnapshot.currentAction.takeIf { it.isNotBlank() }
+            ?: if (activeSnapshot.toolStepCount > 0) {
+                stringResource(R.string.subagent_steps_executed, activeSnapshot.toolStepCount)
+            } else {
+                stringResource(R.string.subagent_status_running)
+            }
+        cancelled -> if (activeSnapshot.toolStepCount > 0) {
+            stringResource(R.string.subagent_stopped_with_tools, activeSnapshot.toolStepCount)
+        } else {
+            stringResource(R.string.subagent_status_stopped)
+        }
+        failed -> activeSnapshot.error?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: message.outcomeLine()
+            ?: stringResource(R.string.subagent_status_incomplete)
+        else -> when {
+            activeSnapshot.toolStepCount > 0 -> stringResource(
+                R.string.subagent_completed_with_tools,
+                activeSnapshot.toolStepCount,
+            )
+            else -> message.outcomeLine() ?: stringResource(R.string.subagent_status_completed)
+        }
+    }
+
     val canStopSingle = running &&
         (activeSnapshot.parentToolCallId.isNotBlank() || activeSnapshot.subagentId.isNotBlank())
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = WorkRowHeight)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { showInspector = true }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            val subtleSummaryColor = summaryColor.copy(alpha = summaryColor.alpha * 0.85f)
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SubagentTypeBadge(type = badgeLabel, active = running)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    ShimmerText(
+                        text = taskTitle,
+                        active = running && !queued,
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (running) {
+                            MiuixTheme.colorScheme.onSurface
+                        } else {
+                            summaryColor
+                        },
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = if (failed && !running) {
+                            StatusError
+                        } else {
+                            subtleSummaryColor
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (elapsedSeconds != null && elapsedSeconds >= 3) {
+                Text(
+                    text = stringResource(R.string.tool_elapsed_seconds, elapsedSeconds),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = subtleSummaryColor,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                contentDescription = stringResource(R.string.subagent_view_details),
+                modifier = Modifier
+                    .padding(start = 6.dp, end = 8.dp)
+                    .size(14.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            )
+        }
+    }
+
     GlassBottomSheet(
-        show = show,
+        show = showInspector,
         backdrop = currentGlassOverlayBackdrop(),
         progressiveBlur = LocalAppearanceSettings.current.progressiveBlurEnabled,
-        title = title,
-        onDismissRequest = onDismiss,
+        title = taskTitle,
+        onDismissRequest = { showInspector = false },
     ) { innerPadding ->
         SubagentInspectorContent(
-            messageId = messageId,
+            messageId = message.id,
             snapshot = activeSnapshot,
             badgeLabel = badgeLabel,
             running = running,
@@ -278,7 +255,7 @@ internal fun SubagentInspectorSheet(
 }
 
 @Composable
-private fun subagentBadgeLabel(snapshot: SubagentActivitySnapshot): String {
+private fun localizedSubagentBadge(snapshot: SubagentActivitySnapshot): String {
     val raw = snapshot.subagentType.trim()
     return when {
         (snapshot.forked && snapshot.readonly) || raw == "fork·ro" ->
@@ -289,7 +266,7 @@ private fun subagentBadgeLabel(snapshot: SubagentActivitySnapshot): String {
             stringResource(R.string.subagent_mode_readonly)
         raw.isBlank() || raw == SubagentActivitySnapshot.DEFAULT_MODE_LABEL ->
             stringResource(R.string.subagent_mode_general)
-        else -> subagentNameLabel(raw).ifBlank { raw }
+        else -> raw
     }
 }
 
@@ -345,6 +322,8 @@ private fun SubagentInspectorContent(
     var promptExpanded by rememberSaveable(messageId) { mutableStateOf(false) }
     var stopRequested by remember(messageId, running) { mutableStateOf(false) }
     val pulse = rememberDrawPhasePulse(active = running)
+    val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val subtleSummaryColor = summaryColor.copy(alpha = summaryColor.alpha * 0.85f)
 
     Column(
         modifier = Modifier
@@ -356,7 +335,7 @@ private fun SubagentInspectorContent(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 顶部状态与元信息横条：留白克制，只展示关键身份与实时状态
+        // 顶部状态与元信息横条：留白克制，只展示关键身份、实时状态与单实例停止按钮
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -371,7 +350,7 @@ private fun SubagentInspectorContent(
                         when {
                             running -> MiuixTheme.colorScheme.primary
                             failed -> StatusError
-                            cancelled -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f)
+                            cancelled -> MiuixTheme.colorScheme.onSurfaceVariantActions
                             else -> StatusSuccess
                         },
                     ),
@@ -381,14 +360,14 @@ private fun SubagentInspectorContent(
                 Text(
                     text = snapshot.subagentId,
                     style = MiuixTheme.textStyles.footnote2.copy(fontFamily = FontFamily.Monospace),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = summaryColor,
                 )
             }
             if (snapshot.model.isNotBlank()) {
                 Text(
                     text = "· ${snapshot.model}",
                     style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = summaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -436,7 +415,7 @@ private fun SubagentInspectorContent(
                             if (snapshot.resumed) R.string.subagent_prompt_resumed_label else R.string.subagent_prompt_label,
                         ),
                         style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
+                        color = subtleSummaryColor,
                         modifier = Modifier.weight(1f),
                     )
                     ExpandChevron(
@@ -461,7 +440,7 @@ private fun SubagentInspectorContent(
                     Text(
                         text = stringResource(R.string.subagent_omitted_steps, snapshot.omittedSteps),
                         style = MiuixTheme.textStyles.footnote2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                        color = subtleSummaryColor,
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
@@ -470,7 +449,7 @@ private fun SubagentInspectorContent(
                         val isLastStep = index == snapshot.steps.lastIndex && !running
                         WorkTimelineNode(
                             icon = if (step.kind == SubagentStepSnapshot.KIND_THINKING) {
-                                Icons.Rounded.Lightbulb
+                                MiuixIcons.Symbol.MemoryFunction
                             } else {
                                 iconForTool(step.toolName)
                             },
@@ -488,7 +467,7 @@ private fun SubagentInspectorContent(
                 }
                 if (running && snapshot.steps.none { it.status == SubagentStepSnapshot.STATUS_RUNNING }) {
                     WorkTimelineNode(
-                        icon = Icons.Rounded.Lightbulb,
+                        icon = MiuixIcons.Symbol.MemoryFunction,
                         tone = WorkNodeTone.Running,
                         isLast = true,
                         connectTop = snapshot.steps.isNotEmpty(),
@@ -549,7 +528,7 @@ private fun SubagentInspectorContent(
             )
         }
 
-        // 实时或最终汇报（Output）
+        // 实时或最终汇报（Output）：采用 StaticMarkdown 支持结构化列表、代码块与表格展示
         if (snapshot.output.isNotBlank()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -557,7 +536,7 @@ private fun SubagentInspectorContent(
                         if (running) R.string.subagent_output_streaming_label else R.string.subagent_output_summary_label,
                     ),
                     style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f),
+                    color = subtleSummaryColor,
                 )
                 Box(
                     modifier = Modifier
@@ -599,7 +578,7 @@ private fun SubagentInspectorContent(
                 Text(
                     text = usageParts.joinToString(" · "),
                     style = MiuixTheme.textStyles.footnote2.copy(fontFamily = FontFamily.Monospace),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.65f),
+                    color = subtleSummaryColor,
                 )
             }
         }
@@ -659,7 +638,7 @@ private fun SubagentStepRow(
                     } else {
                         MiuixTheme.textStyles.footnote2
                     },
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 16,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier

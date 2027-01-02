@@ -1,7 +1,6 @@
 package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.data.model.Model
-import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -26,33 +25,17 @@ internal object ReasoningCapabilityResolver {
         model: Model,
         inferExactCatalogModel: Boolean = false,
     ): ModelReasoningCapabilities? {
-        // 用户手动关闭，或供应商/网关明确声明不支持思考时，直接关闭。
-        val explicitReasoning = model.reasoningOverride ?: model.reasoning
-        if (explicitReasoning == false) return null
-
-        // 1) 用户手动设置 / 供应商、网关显式返回的思考能力，优先级最高。
-        val explicit = when (model.reasoningOverride) {
-            false -> null
-            true -> model.reasoningCapabilitiesOverride ?: model.reasoningCapabilities
-            null -> model.reasoningCapabilities
+        if (model.effectiveReasoning == false) return null
+        model.effectiveReasoningCapabilities?.let { return it }
+        if (model.effectiveReasoning != true) {
+            return if (inferExactCatalogModel) catalogCapabilities(sourceType, model.modelId) else null
         }
-        if (explicit != null) return explicit
-
-        // 2) 厂商协议/内置官方目录的精确能力（优先于全局数据库的粗略推断）。
-        val providerCapabilities = catalogCapabilities(sourceType, model.modelId)
+        return catalogCapabilities(sourceType, model.modelId)
             ?: familyCapabilities(sourceType, model.modelId)
-        if (providerCapabilities != null) return providerCapabilities
-
-        // 3) 全局模型元数据数据库（按模型 id 家族/别名匹配，兼容网关前缀与改名）。
-        val metadataCapabilities = ModelMetadataCatalog.reasoningCapabilities(model.modelId)
-        if (metadataCapabilities != null) return metadataCapabilities
-
-        // 4) 明确标记支持思考但无更细信息时给通用档位，避免只能开/关却没有档位可选。
-        if (model.effectiveReasoning == true) {
-            return ModelMetadataCatalog.defaultReasoningCapabilities()
-        }
-
-        return if (inferExactCatalogModel) catalogCapabilities(sourceType, model.modelId) else null
+            ?: ModelReasoningCapabilities(
+                defaultEnabled = true,
+                mandatory = true,
+            )
     }
 
     fun catalogCapabilities(

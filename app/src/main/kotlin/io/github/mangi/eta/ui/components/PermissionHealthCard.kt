@@ -8,10 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +59,7 @@ fun PermissionHealthCard(
                     color = if (issueCount == 0) {
                         MiuixTheme.colorScheme.onSurfaceVariantActions
                     } else {
-                        MiuixTheme.colorScheme.primary
+                        StatusWarning
                     },
                 )
             }
@@ -97,14 +93,14 @@ fun PermissionHealthCard(
 @Composable
 private fun PermissionStatusIcon(status: PermissionStatusUi) {
     val tint = when (status) {
-        PermissionStatusUi.Available -> MiuixTheme.colorScheme.primary
-        PermissionStatusUi.Warning -> MiuixTheme.colorScheme.primary
+        PermissionStatusUi.Available -> StatusSuccess
+        PermissionStatusUi.Warning -> StatusWarning
         PermissionStatusUi.Missing,
         PermissionStatusUi.Disabled -> MiuixTheme.colorScheme.onSurfaceVariantActions
     }
     when (status) {
         PermissionStatusUi.Available -> Icon(
-            imageVector = Icons.Rounded.Check,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = tint,

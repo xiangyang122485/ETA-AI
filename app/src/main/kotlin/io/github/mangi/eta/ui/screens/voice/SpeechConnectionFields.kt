@@ -3,11 +3,11 @@ package io.github.mangi.eta.ui.screens.voice
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.stringResource
@@ -26,26 +26,17 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 @Composable
-internal fun SpeechConnectionSection(
-    store: SpeechSettingsStore,
-    synthesis: Boolean,
-    onOpenModelMarket: () -> Unit = {},
-) {
+internal fun SpeechConnectionSection(store: SpeechSettingsStore, synthesis: Boolean) {
     if (!synthesis) {
         when (store.settings.asr) {
             AsrProvider.MIMO -> MimoAsrConnectionSection(store)
-            AsrProvider.SILICONFLOW -> SiliconFlowAsrConnectionSection(store)
-            AsrProvider.CLOUDFLARE -> CloudflareAsrConnectionSection(store)
-            AsrProvider.GROQ -> GroqAsrConnectionSection(store)
-            AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL ->
-                LocalAsrModelSection(store, onOpenModelMarket)
-            AsrProvider.SYSTEM_NATIVE -> Unit
             AsrProvider.DEEPSEEK -> DeepSeekAsrConnectionSection(store)
             AsrProvider.OPENAI_COMPATIBLE -> OpenAiAsrConnectionSection(store)
             AsrProvider.QWEN_REALTIME, AsrProvider.QWEN_FLASH, AsrProvider.QWEN_FILE, AsrProvider.DOUBAO ->
@@ -60,9 +51,6 @@ internal fun SpeechConnectionSection(
         TtsProvider.MINIMAX -> MiniMaxConnectionSection(store)
         TtsProvider.MIMO -> MimoTtsConnectionSection(store)
         TtsProvider.DEEPSEEK -> DeepSeekTtsConnectionSection(store)
-        TtsProvider.SYSTEM, TtsProvider.EDGE -> Unit
-        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-            LocalTtsModelSection(store, onOpenModelMarket)
         TtsProvider.OPENAI_COMPATIBLE -> OpenAiTtsConnectionSection(store)
     }
 }
@@ -80,7 +68,7 @@ internal fun SpeechApiKeyConnectionSection(
         SpeechGroupCard(title = stringResource(R.string.speech_group_connection)) {
             options()
             SpeechFieldColumn {
-                SettingsTextField(stringResource(R.string.voice_i18n_field_api_key), apiKey, secret = true, onChange = { onApiKey(it.trim()) })
+                SettingsTextField("API Key", apiKey, secret = true, onChange = { onApiKey(it.trim()) })
                 SettingsTextField(stringResource(R.string.speech_base_url), baseUrl, onChange = { onBaseUrl(it.trim()) })
             }
         }
@@ -168,7 +156,7 @@ private fun QwenDoubaoConnectionSection(store: SpeechSettingsStore, synthesis: B
                 title = stringResource(R.string.speech_advanced),
                 endActions = {
                     Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                         contentDescription = stringResource(
                             if (advanced) R.string.speech_collapse else R.string.speech_expand,
                         ),

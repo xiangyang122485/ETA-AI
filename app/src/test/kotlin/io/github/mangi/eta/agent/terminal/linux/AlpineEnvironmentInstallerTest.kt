@@ -95,16 +95,6 @@ class AlpineEnvironmentInstallerTest {
     }
 
     @Test
-    fun apkHelperExposesSplitInstallStages() {
-        val script = AlpineEnvironmentInstaller.apkMirrorScript()
-
-        assertTrue(script.contains("download) eta_action=download"))
-        assertTrue(script.contains("install-offline) eta_action=install_offline"))
-        assertTrue(script.contains("apk fetch --recursive --output /var/cache/apk"))
-        assertTrue(script.contains("apk add --no-network --cache-dir /var/cache/apk"))
-    }
-
-    @Test
     fun apkMirrorScriptIsValidPosixShell() {
         assertValidPosixShell(AlpineEnvironmentInstaller.apkMirrorScript())
     }
@@ -297,24 +287,6 @@ class AlpineEnvironmentInstallerTest {
         assertTrue(debianPython.packages.isEmpty())
         assertEquals(ManagedLinuxTool.UV, debianPython.managedTool)
         assertTrue(debianPython.setupScript.orEmpty().contains("UV_PYTHON_BIN_DIR=/usr/local/bin"))
-        // uv 的托管 CPython 从 GitHub Release 取，和 jadx/node 是同一类下载：镜像必须排在前面，
-        // 但官方那条要留在 || 后面兜底——只有一条腿时镜像挂了 python 就装不上。
-        listOf(alpinePython, debianPython).forEach { spec ->
-            val script = spec.setupScript.orEmpty()
-            assertTrue(
-                "python 安装没有走镜像：$script",
-                script.contains(
-                    "UV_PYTHON_INSTALL_MIRROR=https://gh-proxy.com/" +
-                        "https://github.com/astral-sh/python-build-standalone/releases/download",
-                ),
-            )
-            val mirrorAt = script.indexOf("UV_PYTHON_INSTALL_MIRROR")
-            val retryAt = script.indexOf("|| ")
-            assertTrue("镜像那条不在兜底那条前面：$script", mirrorAt in 0 until retryAt)
-            val fallback = script.substring(retryAt)
-            assertTrue("兜底那条没重跑安装：$fallback", fallback.contains("uv python install --default --force"))
-            assertFalse("兜底那条还带着镜像，等于没有第二条腿：$fallback", fallback.contains("UV_PYTHON_INSTALL_MIRROR"))
-        }
         assertTrue(
             LinuxPackageProfiles.NODE.spec(LinuxDistribution.ALPINE).packages
                 .containsAll(listOf("nodejs-current", "npm")),
@@ -327,16 +299,6 @@ class AlpineEnvironmentInstallerTest {
         assertTrue(
             LinuxPackageProfiles.NODE.spec(LinuxDistribution.DEBIAN).packages.contains("libatomic1"),
         )
-        // Kimi Code 是纯 JavaScript 的 npm 包，跑在 Node profile 之上；始终装最新正式版。
-        val kimi = LinuxPackageProfiles.KIMI
-        assertEquals(listOf(LinuxPackageProfiles.NODE), kimi.dependsOn)
-        LinuxDistribution.entries.forEach { distribution ->
-            val script = kimi.spec(distribution).setupScript.orEmpty()
-            assertTrue(script.contains("npm install -g"))
-            assertTrue(script.contains("@moonshot-ai/kimi-code@latest"))
-            assertTrue(script.contains("--prefix /usr/local"))
-            assertTrue(script.contains("registry.npmmirror.com"))
-        }
         LinuxDistribution.entries.forEach { distribution ->
             assertTrue(LinuxPackageProfiles.SSH.spec(distribution).packages.isNotEmpty())
         }
@@ -347,59 +309,6 @@ class AlpineEnvironmentInstallerTest {
             }
         }
         assertEquals(LinuxPackageProfiles.ALL.map { it.id }.distinct(), LinuxPackageProfiles.ALL.map { it.id })
-    }
-
-    /**
-     * 编译工具链档的「就绪」= 在 guest 里真编真跑，不是包管理器返回 0。
-     * 这里钉的是闸门本身还在不在：少一条编译/运行步骤，脚本会一路走完、标记照写，
-     * 而设置页与 profiles= 就开始报一个没验证过的能力。
-     */
-    @Test
-    fun toolchainProfileGatesReadinessOnCompilingAndRunning() {
-        val toolchain = LinuxPackageProfiles.TOOLCHAIN
-        assertTrue(
-            "编译档的下载量级（Alpine 122 MB / Debian 90 MB，装完各 350/365 MB）撑不住默认 600 秒窗口",
-            toolchain.timeoutSeconds > DEFAULT_PACKAGE_PROFILE_TIMEOUT_SECONDS,
-        )
-        LinuxDistribution.entries.forEach { distribution ->
-            val packages = toolchain.spec(distribution).packages
-            assertTrue("${distribution.wireName} 侧编译档包数异常：${packages.size}", packages.size >= 20)
-            val markers = if (distribution == LinuxDistribution.ALPINE) {
-                listOf("build-base", "make", "cmake", "ninja-build", "musl-dev", "linux-headers")
-            } else {
-                listOf("build-essential", "make", "cmake", "ninja-build", "libc6-dev", "linux-libc-dev")
-            }
-            assertTrue("${distribution.wireName} 侧编译档缺包：$packages", packages.containsAll(markers))
-        }
-        val alpine = toolchain.spec(LinuxDistribution.ALPINE).setupScript.orEmpty()
-        val debian = toolchain.spec(LinuxDistribution.DEBIAN).setupScript.orEmpty()
-        assertEquals("两侧就绪闸门必须是同一份判断，否则发行版之间的承诺不等价", alpine, debian)
-        listOf(
-            "gcc -O0", "g++ -O0", "make -s", "pkgconf --cflags --libs zlib",
-            // 两个名字都要真用过：autotools 的 PKG_CHECK_MODULES 与 CMake 的 FindPkgConfig 找的是
-            // `pkg-config`，只证明 `pkgconf` 会让「装完能配工程」这句话在链接阶段失真。
-            "pkg-config --cflags --libs zlib",
-            // autotools 要真配起来才算：说明里那句「另有 autotools」讲的不是 aclocal/automake 装上了，
-            // 而是 configure.ac 现写一遍能 autoreconf、能 ./configure、能 make 出跑得对的程序。
-            "autoreconf -i", "./configure", "etahello",
-            "cmake -S", "cmake --build", "-G Ninja",
-        ).forEach { step ->
-            assertTrue("就绪脚本里没有 $step：$alpine", alpine.contains(step))
-        }
-        // 退出码是这套闸门唯一的信息来源：任何 || true / echo 兜底都会让失败写成就绪。
-        assertFalse("就绪脚本吞掉了退出码：$alpine", alpine.contains("|| true"))
-        assertEquals("就绪脚本必须把临时目录清掉", 2, Regex("rm -rf").findAll(alpine).count())
-    }
-
-    /** 一条语法错就整档装不上（脚本以 `set -e` 开头跑在 guest 里），这里先在宿主机上过一遍 `sh -n`。 */
-    @Test
-    fun toolchainSelfCheckScriptIsValidPosixShell() {
-        assumePosixShell()
-        val script = "set -e\n" +
-            LinuxPackageProfiles.TOOLCHAIN.spec(LinuxDistribution.ALPINE).setupScript.orEmpty() + "\n"
-        val process = ProcessBuilder("sh", "-n").start()
-        process.outputStream.use { output -> output.write(script.toByteArray()) }
-        assertEquals("`sh -n` 拒绝了就绪脚本：${process.inputStream.readBytes().decodeToString()}", 0, process.waitFor())
     }
 
     @Test

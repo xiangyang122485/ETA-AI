@@ -125,14 +125,6 @@ internal class McpSecretStore(context: Context) {
     private fun tokenKey(serverId: String): String = "bearer_$serverId"
     private fun oauthKey(serverId: String): String = "oauth_$serverId"
 
-    private fun envKey(serverId: String): String = "env_$serverId"
-
-    private fun headersKey(serverId: String): String = "headers_$serverId"
-
-    private fun oauthKey(serverId: String): String = "oauth_$serverId"
-
-    private fun urlKeyKey(serverId: String): String = "urlkey_$serverId"
-
     private companion object {
         const val PREFERENCES_NAME = "eta_mcp_secrets"
         const val KEYSTORE_PROVIDER = "AndroidKeyStore"

@@ -63,14 +63,16 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Folder
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class DiffVisualPalette(
@@ -296,7 +298,7 @@ internal fun FileActivityInlineCard(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
                         contentDescription = stringResource(
                             if (copied) R.string.copy_copied else R.string.file_activity_copy_content,
                         ),
@@ -403,7 +405,7 @@ internal fun FileActivityInlineCard(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
                     contentDescription = null,
                     modifier = Modifier.size(13.dp),
                     tint = colors.primary,
@@ -932,7 +934,7 @@ private fun GrepResultBlock(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Description,
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Document),
                             contentDescription = null,
                             modifier = Modifier.size(12.dp),
                             tint = colors.onSurfaceVariantActions,
@@ -1050,7 +1052,9 @@ private fun FileEntriesBlock(items: List<InlineEntryItem>) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = if (isDir) Icons.Rounded.Folder else Icons.Rounded.Description,
+                            painter = rememberSymbolPainter(
+                                if (isDir) MiuixIcons.Symbol.Folder else MiuixIcons.Symbol.File,
+                            ),
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = if (isDir) colors.primary.copy(alpha = 0.85f) else colors.onSurfaceVariantActions,

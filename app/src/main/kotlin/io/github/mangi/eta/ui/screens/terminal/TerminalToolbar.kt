@@ -24,11 +24,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -50,12 +44,19 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
-import io.github.mangi.eta.agent.terminal.TerminalEnvironmentOption
+import io.github.mangi.eta.ui.state.displayName
 import io.github.mangi.eta.ui.components.StatusSuccess
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import top.yukonga.miuix.kmp.icon.symbol.Layers
+import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.squircle.squircleBackground
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 终端两种视图互相切换的目标；工具栏只显示目标模式的图标，避免文字按钮挤占空间。 */
@@ -67,9 +68,9 @@ internal enum class TerminalModeTarget { CONSOLE, BLOCKS }
  */
 @Composable
 internal fun TerminalToolbar(
-    profileId: String,
-    environmentOptions: List<TerminalEnvironmentOption>,
-    onSwitchEnvironment: (String) -> Unit,
+    environment: TerminalEnvironment,
+    linuxEnvironment: TerminalEnvironment,
+    onSwitchEnvironment: (TerminalEnvironment) -> Unit,
     sessionCount: Int,
     daemonRunning: Boolean,
     onOpenSessions: () -> Unit,
@@ -86,8 +87,8 @@ internal fun TerminalToolbar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         EnvironmentSegments(
-            options = environmentOptions,
-            selectedProfileId = profileId,
+            options = listOf(TerminalEnvironment.ANDROID, linuxEnvironment),
+            selected = environment,
             onSelect = onSwitchEnvironment,
         )
         Spacer(modifier = Modifier.weight(1f))
@@ -96,20 +97,20 @@ internal fun TerminalToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ToolbarIcon(
-                icon = Icons.Rounded.Layers,
+                icon = MiuixIcons.Symbol.Layers,
                 contentDescription = stringResource(R.string.terminal_sessions),
                 badge = sessionCount.takeIf { it > 1 }?.toString(),
                 onClick = onOpenSessions,
             )
             ToolbarIcon(
-                icon = Icons.Rounded.Insights,
+                icon = MiuixIcons.Symbol.DigitalStatistics,
                 contentDescription = stringResource(R.string.terminal_daemon_tasks),
                 dot = daemonRunning,
                 onClick = onOpenTasks,
             )
             if (modeTarget != null) {
                 ToolbarIcon(
-                    icon = if (modeTarget == TerminalModeTarget.CONSOLE) Icons.Rounded.Terminal else Icons.Rounded.ViewAgenda,
+                    icon = if (modeTarget == TerminalModeTarget.CONSOLE) MiuixIcons.Symbol.Computer else MiuixIcons.Symbol.ListView,
                     contentDescription = stringResource(
                         if (modeTarget == TerminalModeTarget.CONSOLE) R.string.terminal_console_mode else R.string.terminal_block_mode,
                     ),
@@ -122,9 +123,9 @@ internal fun TerminalToolbar(
 
 @Composable
 private fun EnvironmentSegments(
-    options: List<TerminalEnvironmentOption>,
-    selectedProfileId: String,
-    onSelect: (String) -> Unit,
+    options: List<TerminalEnvironment>,
+    selected: TerminalEnvironment,
+    onSelect: (TerminalEnvironment) -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
@@ -213,7 +214,7 @@ private fun EnvironmentSegments(
 
 @Composable
 private fun ToolbarIcon(
-    icon: ImageVector,
+    icon: VariableSymbol,
     contentDescription: String,
     onClick: () -> Unit,
     badge: String? = null,
@@ -291,14 +292,14 @@ internal fun StatusDot(color: Color, modifier: Modifier = Modifier) {
 /** 列表行尾的紧凑图标操作。 */
 @Composable
 internal fun RowIconAction(
-    icon: ImageVector,
+    icon: VariableSymbol,
     contentDescription: String,
     onClick: () -> Unit,
     tint: Color = MiuixTheme.colorScheme.onSurfaceVariantActions,
 ) {
     IconButton(onClick = onClick, minWidth = 36.dp, minHeight = 36.dp) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = contentDescription,
             modifier = Modifier.size(19.dp),
             tint = tint,

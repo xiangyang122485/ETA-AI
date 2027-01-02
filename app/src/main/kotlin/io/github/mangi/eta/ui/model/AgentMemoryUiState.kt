@@ -126,32 +126,5 @@ internal data class AgentMemoryUiState(
 
     val canSave: Boolean
         get() = !isLoading && !isSaving && hasUnsavedChanges &&
-            draftBytes <= maxBytes &&
-            loadedRevision.isNotEmpty()
+            draftBytes <= maxBytes
 }
-
-/**
- * 只更新核心记忆这一半，资源列表与它的加载状态原样保留。
- *
- * 资源列表是另一条异步链路（[io.github.mangi.eta.ui.app.AgentMemoryStore.refreshMemory] 里先起的
- * `loadResources`），两条回执谁先到没有保证；曾经这里直接 new 一份新状态，晚到的这条回执会把已经
- * 读到的资源整份抹掉，磁盘有记录、页面却显示「已保存 0 条」。
- */
-internal fun AgentMemoryUiState.mergeCurated(
-    enabled: Boolean,
-    draft: String,
-    savedContent: String,
-    draftBytes: Int,
-    coreBudgetChars: Int,
-    loadedRevision: String,
-): AgentMemoryUiState = copy(
-    enabled = enabled,
-    isLoading = false,
-    isSaving = false,
-    draft = draft,
-    savedContent = savedContent,
-    draftBytes = draftBytes,
-    coreBudgetChars = coreBudgetChars,
-    loadedRevision = loadedRevision,
-    overwriteArmed = false,
-)

@@ -1,4 +1,4 @@
-# ETA AI
+# Eta
 
 **简体中文** | [English](README_EN.md)
 
@@ -8,7 +8,7 @@
 ![ColorOS & HyperOS](https://img.shields.io/badge/ROM%20Integrations-ColorOS%20%26%20HyperOS-1677FF)
 [![GPL-3.0 License](https://img.shields.io/github/license/Mangi-11/Eta?color=1677FF)](LICENSE)
 
-> 以下为上游 Eta 的详细能力说明，随 Fork 保留以方便阅读。
+<a href="https://trendshift.io/repositories/116433"><img src="https://trendshift.io/api/badge/trendshift/repositories/116433/daily?language=Kotlin" alt="Eta · Trendshift Kotlin 日榜" width="250" height="55"></a>
 
 **大模型时代的 AI 助手，也是 Android 原生 Harness。**
 
@@ -115,9 +115,7 @@
 
 <img src="docs/Screenshots/donate_wechat.png" alt="微信赞赏码" width="240">
 
-- **在 Eta 内**：插件市场右上角的上传图标可以选择插件（`.etap`）或 Skill（`.zip` / `.md`）；校验后 App 只把文件与 `submission.json` 暂存到本地并交给聊天里的模型。模型复用你在「连接器」里配置好的 GitHub 远程连接器，向本仓库的 `submissions/` 目录提交文件并创建 Pull Request，不需要在 App 里填写 GitHub 令牌。也可以直接把文件发到聊天里，说“帮我上传一下这个插件”或“帮我上传一下这个 Skill”。
-- **手动 PR**：把同样的目录结构放进 `submissions/plugins/<pluginId>/` 或 `submissions/skills/<slug>/`，再提 PR。校验通过并合并到 `main` 后，工作流会自动把投稿同步到 `market` 分支。PR 校验结果会自动评论在 PR 上。
-- **不经过 PR**：仍然支持 npm（`eta-plugin` / `eta-skill` 关键词）与 GitHub 公开仓库自动扫描，无需任何 PR。
+## Star History
 
 <p align="center">
   <a href="https://www.star-history.com/#Mangi-11/Eta&amp;Date">

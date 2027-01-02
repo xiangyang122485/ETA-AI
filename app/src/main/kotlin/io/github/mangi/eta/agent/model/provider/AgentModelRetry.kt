@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.core.AndroidAgentLogger
 
 /** 重试只包围模型请求；完整响应返回前不提交历史或执行本地工具。 */
 internal class AgentModelRetry(
@@ -11,7 +10,7 @@ internal class AgentModelRetry(
         controller.awaitRetryDelay(delay)
     },
 ) {
-    data class Result(val round: Int, val response: ProviderResponse, val request: ProviderRequest)
+    data class Result(val round: Int, val response: ProviderResponse)
 
     fun complete(
         initialRound: Int,
@@ -21,20 +20,16 @@ internal class AgentModelRetry(
         onEvent: (AgentEvent) -> Unit,
         onProviderEvent: (Int, ProviderEvent) -> Unit,
         discardAttemptReasoning: () -> Unit,
-        beforeAttempt: () -> Unit = {},
-        transformRequest: (ProviderRequest, Int, Int) -> ProviderRequest = { request, _, _ -> request },
     ): Result {
         var round = initialRound
         var retries = 0
         while (true) {
             controller.throwIfCancelled()
-            beforeAttempt()
+            onEvent(AgentEvent.RoundStarted(round, request.messages.size))
             var hostedToolStarted = false
             var callbackFailed = false
             try {
-                val activeRequest = transformRequest(request, round, retries + 1)
-                onEvent(AgentEvent.RoundStarted(round, activeRequest.messages.length()))
-                val response = provider.complete(activeRequest, controller) { event ->
+                val response = provider.complete(request, controller) { event ->
                     if (event is ProviderEvent.HostedToolStarted) hostedToolStarted = true
                     try {
                         onProviderEvent(round, event)
@@ -43,14 +38,13 @@ internal class AgentModelRetry(
                         throw failure
                     }
                 }
-                return Result(round, response, activeRequest)
+                return Result(round, response)
             } catch (failure: Exception) {
                 controller.throwIfCancelled()
                 if (callbackFailed || Thread.currentThread().isInterrupted) throw failure
                 val classified = AgentModelFailure.transport(failure) ?: throw failure
                 if (hostedToolStarted) throw AgentModelFailure(
                     classified.code, false, classified.message.orEmpty(), classified,
-                    diagnostic = classified.diagnostic,
                 )
                 if (!classified.retryable) throw classified
                 val retryLimit = maxRetries.coerceAtLeast(0)
@@ -60,7 +54,6 @@ internal class AgentModelRetry(
                         classified.code, false,
                         "${classified.message} 已重试 $retryLimit 次仍未恢复，已保留此前完成的工具结果。",
                         classified,
-                        diagnostic = classified.diagnostic,
                     )
                 }
                 retries += 1

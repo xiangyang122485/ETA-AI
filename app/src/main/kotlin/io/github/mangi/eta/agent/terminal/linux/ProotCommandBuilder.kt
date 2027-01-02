@@ -35,14 +35,6 @@ internal object ProotCommandBuilder {
             args += listOf("-b", "$source:$destination")
         }
         listOf("/dev", "/proc", "/sys").filter { File(it).isDirectory }.forEach { bind(it) }
-        // bionic 可执行文件（Termux aapt2）在 guest 内运行时依赖宿主 system 分区与 linker 命名空间配置。
-        listOf("/system", "/apex", "/vendor", "/product", "/system_ext")
-            .filter { File(it).isDirectory }
-            .forEach { bind(it) }
-        val linkerConfig = File("/linkerconfig/ld.config.txt")
-        if (linkerConfig.isFile && linkerConfig.canRead()) {
-            bind(linkerConfig.absolutePath, "/linkerconfig/ld.config.txt")
-        }
         bind(workspace, "/workspace")
         bind(tempDirectory.absolutePath, "/dev/shm")
         if (publicStorageGranted && File("/storage/emulated/0").canRead()) bind("/storage/emulated/0")

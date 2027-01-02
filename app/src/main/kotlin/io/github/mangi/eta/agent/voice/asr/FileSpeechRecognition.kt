@@ -22,12 +22,6 @@ import io.github.mangi.eta.agent.voice.audio.SpeechFailure
 import io.github.mangi.eta.agent.voice.audio.SpeechHttp
 import io.github.mangi.eta.agent.voice.audio.isLocalOrPrivateSpeechHost
 import io.github.mangi.eta.agent.voice.audio.speechBaseUrl
-import io.github.mangi.eta.agent.voice.audio.speechFailure
-import io.github.mangi.eta.core.AndroidAgentLogger
-import io.github.mangi.eta.plugin.AsrProviders
-import io.github.mangi.eta.plugin.PluginAsrRequest
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 
 internal suspend fun recognizeSpeechFile(
     context: Context,
@@ -37,37 +31,11 @@ internal suspend fun recognizeSpeechFile(
     onProgress: (String) -> Unit,
 ): String = withContext(Dispatchers.IO) {
     withTimeout(300_000) {
-        val pluginKey = settings.asrPluginKey.trim()
-        if (pluginKey.isNotEmpty()) {
-            val binding = AsrProviders.find(pluginKey)
-            if (binding != null) {
-                onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
-                try {
-                    return@withTimeout binding.second.provider.transcribe(
-                        PluginAsrRequest(audio = wav, language = settings.language),
-                        { false },
-                    )
-                } catch (error: Exception) {
-                    if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                    AndroidAgentLogger.warn(
-                        "Eta plugin ASR failed: plugin=${binding.first}/${binding.second.id} type=${error.javaClass.simpleName}",
-                    )
-                    if (!supportsFileRecognitionFallback(settings.asr)) {
-                        throw if (error is SpeechFailure) error
-                        else SpeechFailure(SpeechErrorCode.PROTOCOL, error.message?.take(200).orEmpty().ifBlank { "插件语音识别失败" })
-                    }
-                }
-            } else if (!supportsFileRecognitionFallback(settings.asr)) {
-                throw SpeechFailure(SpeechErrorCode.CONFIGURATION, "所选插件语音识别服务当前不可用")
-            }
-        }
         when (settings.asr) {
             AsrProvider.MIMO -> {
                 onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
                 recognizeMimoSpeech(settings.mimoAsr, credentials.mimoAsr, wav)
             }
-            AsrProvider.SILICONFLOW, AsrProvider.CLOUDFLARE, AsrProvider.GROQ ->
-                recognizeFreeCloudSpeech(settings, credentials, wav, onProgress)
             AsrProvider.DEEPSEEK -> {
                 onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
                 recognizeDeepSeekSpeech(settings.deepseekAsr, credentials.deepseekAsr, wav)
@@ -81,11 +49,7 @@ internal suspend fun recognizeSpeechFile(
                 recognizeQwenShortAudio(settings, credentials, wav)
             }
             AsrProvider.QWEN_FILE -> recognizeQwenFile(context, settings, credentials, wav, onProgress)
-            AsrProvider.LOCAL_SENSEVOICE, AsrProvider.LOCAL_WHISPER, AsrProvider.LOCAL_MODEL -> {
-                onProgress(AppStrings.get(R.string.voice_i18n_progress_recognizing, "正在识别"))
-                recognizeLocalSpeech(context, settings, wav)
-            }
-            AsrProvider.QWEN_REALTIME, AsrProvider.DOUBAO, AsrProvider.SYSTEM_NATIVE ->
+            AsrProvider.QWEN_REALTIME, AsrProvider.DOUBAO ->
                 throw SpeechFailure(
                     SpeechErrorCode.CONFIGURATION,
                     AppStrings.get(R.string.voice_i18n_asr_requires_streaming, "当前语音服务需要流式识别"),
@@ -213,6 +177,3 @@ internal fun fileTranscript(result: JSONObject): String {
     val transcripts = result.getJSONArray("transcripts")
     return (0 until transcripts.length()).map { transcripts.getJSONObject(it).getString("text") }.joinToString("\n").trim()
 }
-
-private fun supportsFileRecognitionFallback(asr: AsrProvider): Boolean =
-    asr != AsrProvider.SYSTEM_NATIVE && asr != AsrProvider.QWEN_REALTIME && asr != AsrProvider.DOUBAO

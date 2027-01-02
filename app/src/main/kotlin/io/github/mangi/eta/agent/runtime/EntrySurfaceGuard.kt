@@ -35,11 +35,10 @@ internal class EntrySurfaceGuard private constructor(
             val waitedMillis = (System.nanoTime() - startedAt) / NANOS_PER_MILLISECOND
             if (completed) {
                 dismissalCompleted.set(true)
-                // 成功也落盘：每个前台工具前都要付这一段，不写下来他就只能看见"工具慢了十几秒"却不知慢在哪。
-                logger.info(
+                logger.debug {
                     "Agent runtime owned entry surface dismissed before foreground operation " +
-                        "waited_ms=$waitedMillis"
-                )
+                        "waitedMs=$waitedMillis"
+                }
             } else {
                 // 自有入口关闭是幂等定向操作，失败后允许再次确认，不会误退底层 App。
                 triggered.set(false)
@@ -62,23 +61,19 @@ internal class EntrySurfaceGuard private constructor(
         val visibility = packageName?.let(service::packageWindowVisibility)
         when (EntrySurfaceDismissPolicy.decide(packageName, visibility)) {
             EntrySurfaceDismissPolicy.Decision.ALREADY_GONE -> {
-                val confirmStartedAt = SystemClock.elapsedRealtime()
-                val gone = service.awaitPackageWindowGone(packageName!!)
-                val confirmMillis = SystemClock.elapsedRealtime() - confirmStartedAt
-                if (!gone) {
+                if (!service.awaitPackageWindowGone(packageName!!)) {
                     triggered.set(false)
                     logger.warn(
                         "Agent runtime entry surface absence was not stable; keep screenshot " +
-                            "exclusion and retry later: package=$packageName " +
-                            "waited_ms=$confirmMillis",
+                            "exclusion and retry later: package=$packageName",
                     )
                     return false
                 }
                 dismissalCompleted.set(true)
-                logger.info(
+                logger.debug {
                     "Agent runtime entry surface already gone before foreground operation " +
-                        "package=$packageName waited_ms=$confirmMillis"
-                )
+                        "package=$packageName"
+                }
                 return true
             }
             EntrySurfaceDismissPolicy.Decision.DEFER -> {
@@ -99,10 +94,10 @@ internal class EntrySurfaceGuard private constructor(
 
         if (completed) {
             dismissalCompleted.set(true)
-            logger.info(
+            logger.debug {
                 "Agent runtime entry surface dismissed before foreground operation " +
-                    "package=$packageName visibilityBefore=$visibility waited_ms=$waitedMillis"
-            )
+                    "package=$packageName visibilityBefore=$visibility waitedMs=$waitedMillis"
+            }
         } else {
             logger.warn(
                 "Agent runtime entry surface dismiss incomplete before foreground operation: " +
@@ -130,8 +125,7 @@ internal class EntrySurfaceGuard private constructor(
         ): EntrySurfaceGuard? {
             if (handoff?.dismissEntrySurfaceOnForegroundOperation != true) return null
             val packageName = when (handoff.source) {
-                // 守护排除的是"本 App 自己"：岛名单构建会把 applicationId 换成宿主包名，不能写死默认包名。
-                AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE -> BuildConfig.APPLICATION_ID
+                AgentRuntimeWire.ETA_VOICE_HANDOFF_SOURCE -> ETA_PACKAGE_NAME
                 else -> null
             }
             val ownedSurfaceDismissal = etaVoiceSurfaceDismissal.takeIf {

@@ -1,34 +1,35 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import okhttp3.Headers
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.ProviderHttp
 import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderRequestHeaders
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import okhttp3.Headers
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
+/**
+ * 标准 Gemini `models/{model}:streamGenerateContent?alt=sse`（`/v1beta`）协议适配器。
+ *
+ * 适用于 Google AI Studio 原生 `generateContent` 接口以及提供 `@ai-sdk/google` 兼容路由的聚合网关。
+ */
 internal object GeminiGenerateContentProvider : AgentProviderClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     override val id: String = "gemini_generate_content"
     override val capabilities = ProviderCapabilities(
         endpoint = EndpointKind.GEMINI_GENERATE_CONTENT,
-        streamingText = true,
-        streamingToolCalls = true,
-        imageInput = true,
         toolResultImages = true,
-        strictTools = false,
-        parallelToolCalls = true,
     )
 
     override fun complete(
@@ -43,7 +44,8 @@ internal object GeminiGenerateContentProvider : AgentProviderClient {
                 ProviderRequestHeaders.mergeInto(this, config.baseUrl, config.customHeaders, request.sessionId)
                 set("Content-Type", "application/json; charset=utf-8")
                 set("Accept", "text/event-stream")
-            }.build()
+            }
+            .build()
         val url = ProviderUrls.geminiStreamGenerateContentUrl(
             baseUrl = config.baseUrl,
             model = config.model,

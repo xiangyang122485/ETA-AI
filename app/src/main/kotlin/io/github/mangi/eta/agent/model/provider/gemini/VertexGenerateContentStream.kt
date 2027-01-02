@@ -10,15 +10,21 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.model.AgentAssistantBlock
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
+import io.github.mangi.eta.agent.model.provider.AssistantStopReason
+import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 
 /** 解析 Vertex AI `streamGenerateContent?alt=sse` 响应，完整保留同轮回放所需的 `thoughtSignature`。 */
 internal class VertexGenerateContentStream(
     private val onEvent: (ProviderEvent) -> Unit,
-    private val requireFirstToolSignature: Boolean = true,
+    private val origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.VERTEX_GENERATE_CONTENT),
 ) {
     private data class RecordedCall(
         val id: String,
@@ -37,6 +43,8 @@ internal class VertexGenerateContentStream(
     private val calls = mutableListOf<RecordedCall>()
     private val upstreamCallIds = mutableSetOf<String>()
     private val callIdPrefix = "vertex-${UUID.randomUUID()}"
+    private val requireFirstToolSignature = origin.endpoint == EndpointKind.VERTEX_GENERATE_CONTENT
+    private var sawSignedToolCall = false
 
     private var nextBlockIndex = 0
     private var activeThinkingIndex: Int? = null
@@ -48,7 +56,7 @@ internal class VertexGenerateContentStream(
     private var usage = AgentTokenUsage()
     private var receivedChars = 0L
 
-    fun read(stream: InputStream, controller: AgentRunController): JSONObject {
+    fun read(stream: InputStream, controller: AgentRunController): AgentMessage.Assistant {
         readProviderSse(stream, controller, dispatchPartialFrameAtEof = false, onEvent = ::accept)
         return finish()
     }
@@ -107,6 +115,7 @@ internal class VertexGenerateContentStream(
                     functionCall.has("args") && functionCall.optJSONObject("args") == null ||
                     requireFirstToolSignature && calls.isEmpty() && !hasSignature
                 ) malformed("GEMINI_INVALID_TOOL_CALL")
+                if (hasSignature) sawSignedToolCall = true
                 val argsJson = (functionCall.optJSONObject("args") ?: JSONObject()).toString()
                 val upstreamId = functionCall.optString("id")
                 if (upstreamId.isNotBlank() && !upstreamCallIds.add(upstreamId)) malformed("GEMINI_INVALID_TOOL_CALL")
@@ -194,7 +203,7 @@ internal class VertexGenerateContentStream(
         activeTextBlock = null
     }
 
-    private fun finish(): JSONObject {
+    private fun finish(): AgentMessage.Assistant {
         closeActiveThinking()
         closeActiveText()
         if (!usage.isEmpty) onEvent(ProviderEvent.Usage(usage))
@@ -244,31 +253,30 @@ internal class VertexGenerateContentStream(
                 )
             }
         }
-        if (calls.isNotEmpty()) {
-            result.put(
-                "tool_calls",
-                JSONArray().also { target ->
-                    calls.forEach { call ->
-                        target.put(
-                            JSONObject()
-                                .put("id", call.id)
-                                .put("type", "function")
-                                .put(
-                                    "function",
-                                    JSONObject()
-                                        .put("name", call.name)
-                                        .put("arguments", call.argumentsJson),
-                                ),
-                        )
-                    }
-                },
-            )
+        val replayState = if (rawParts.isNotEmpty()) {
+            if (origin.endpoint == EndpointKind.GEMINI_GENERATE_CONTENT) {
+                ProviderReplayState.GeminiGenerateContent(
+                    partsJson = rawParts.map(JSONObject::toString),
+                    hasFunctionCall = calls.isNotEmpty(),
+                    hasSignedFunctionCall = sawSignedToolCall,
+                    origin = origin,
+                )
+            } else {
+                ProviderReplayState.VertexGenerateContent(
+                    partsJson = rawParts.map(JSONObject::toString),
+                    hasFunctionCall = calls.isNotEmpty(),
+                    origin = origin,
+                )
+            }
+        } else {
+            null
         }
-        if (rawParts.isNotEmpty()) {
-            val serializedParts = JSONArray().also { array -> rawParts.forEach(array::put) }
-            GeminiEphemeralState.attachVertexParts(result, serializedParts)
-        }
-        return result
+        return AgentMessage.Assistant(
+            blocks = blocks,
+            stopReason = AssistantStopReason.fromWireValue(reason),
+            rawStopReason = reason,
+            replayState = replayState,
+        )
     }
 
     private fun mergeUsage(raw: JSONObject) {

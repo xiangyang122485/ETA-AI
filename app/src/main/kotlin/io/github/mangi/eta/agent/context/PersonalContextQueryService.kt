@@ -1,7 +1,5 @@
 package io.github.mangi.eta.agent.context
 
-import io.github.mangi.eta.agent.tool.putCursor
-import io.github.mangi.eta.core.DeviceLocalTime
 import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
@@ -78,15 +76,6 @@ internal class PersonalContextQueryService(
                     else -> value
                 }
                 item.put(field.logicalName, mapped)
-                // 登记了单位的裸 epoch 一律配一个本家写法的本地值：这里只声明单位不换算，
-                // 等于把时区心算留给模型，算错它自己看不出来。原始列照旧保留。
-                field.timeUnit?.let { unit ->
-                    DeviceLocalTime.attach(
-                        item,
-                        field.logicalName,
-                        if (unit.unitsPerSecond == 1L) DeviceLocalTime.Unit.SECONDS else DeviceLocalTime.Unit.MILLISECONDS,
-                    )
-                }
             }
             row["instance_id"]?.let { item.put("instance_id", it) }
             if (source.id == "calendar" || source.id == "calendar_todos") {
@@ -118,7 +107,7 @@ internal class PersonalContextQueryService(
             .put("count", items.length())
             .put("has_more", hasMore)
             .put("offset", if (isRead) 0 else request.offset)
-            .putCursor(hasMore, nextOffset, PersonalContextRequest.MAX_OFFSET)
+            .put("next_offset", if (hasMore && !paginationLimited) nextOffset else JSONObject.NULL)
             .put("pagination_limited", paginationLimited)
             .put("truncated", payloadLimited || cellTruncations.isNotEmpty())
             .put("truncated_fields", JSONArray(cellTruncations.toList()))
@@ -218,9 +207,7 @@ internal class PersonalContextQueryService(
         .put("action", request.action.wireName)
         .put("backend", "coloros_dmp")
         .put("freshness", "indexed")
-        // 这一条是模型判断"这份索引有多新"的依据：给 UTC 的 ISO 就得它自己加时区，
-        // 而它在这一轮里看到的其它时间列都是设备时区——同一轮两种口径最容易讲错。
-        .put("queried_at", DeviceLocalTime.of(now()))
+        .put("queried_at", now().toString())
         .put("index_updated_at", JSONObject.NULL)
 
     private fun describe(source: PersonalContextSource, resolved: ResolvedPersonalContextSource? = null): JSONObject = JSONObject()

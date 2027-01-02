@@ -2,30 +2,11 @@ package io.github.mangi.eta.agent.model.catalog
 
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.AgentIdentitySchema
 
 internal object AgentTerminalToolCatalog {
-    val names = setOf("terminal", "terminal_job", "terminal_daemon", "termux_run")
+    val names = setOf("terminal", "terminal_job", "terminal_daemon")
 
     fun appendTo(tools: JSONArray) {
-        tools.put(
-            AgentToolSchema.function(
-                name = "termux_run",
-                description = "Run one-shot commands in the user's installed Termux environment. Termux usually has tools the app sandbox lacks; use it when the user asks for Termux or a command needs their Termux packages." +
-                    "No PTY and no stdin: for interactive sessions use terminal, for long-running services use terminal_job or terminal_daemon." +
-                    "Strict by default: when Termux is not installed, not authorized or not accepting external commands, this tool fails and does not run the command anywhere else. Only after the user explicitly agrees to fall back, retry with allow_fallback=true; the result then reports backend=android and fallback_reason." +
-                    "When permission is missing the app also asks the user for Termux authorization; if permission_requested is true, tell the user to approve it and retry, and never claim the command ran in Termux." +
-                    "stdout/stderr are capped at 16000 characters each; truncated=true means content was cut.",
-                parameters = parameters(
-                    JSONObject()
-                        .put("command", text("Command to run with Termux bash."))
-                        .put("cwd", text("Optional working directory inside Termux; defaults to the Termux home directory."))
-                        .put("timeout_ms", integer("Command timeout in milliseconds, default 60000, max 1800000. On timeout the command may still be running and only current output is returned."))
-                        .put("allow_fallback", bool("Default false. Set true only when the user explicitly agrees to run the command outside Termux; otherwise an unavailable Termux returns an error without executing.")),
-                    "command",
-                ),
-            ),
-        )
         tools.put(
             AgentToolSchema.function(
                 name = "terminal",

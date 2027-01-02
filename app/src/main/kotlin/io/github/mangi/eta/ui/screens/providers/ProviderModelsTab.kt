@@ -38,7 +38,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,7 +75,6 @@ import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
-import io.github.mangi.eta.ui.components.reasoningEffortLabel
 import io.github.mangi.eta.ui.model.ModelSearchQuery
 import io.github.mangi.eta.ui.model.formatCompactTokenCount
 import io.github.mangi.eta.ui.navigation.AppRoute
@@ -97,7 +95,8 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Tune
+import top.yukonga.miuix.kmp.icon.symbol.Tune
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -186,7 +185,7 @@ internal fun ProviderModelsTab(
                         R.plurals.provider_i18n_synced_remote_models,
                         sync.fetchedCount,
                         sync.fetchedCount,
-                    ) + removedModelsNotice(context, sync)
+                    )
                     return@launch
                 }
                 val candidates = ModelRepository.newRemoteModels(provider.id, catalog.models)
@@ -199,7 +198,7 @@ internal fun ProviderModelsTab(
                     RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
                 }
                 message = if (sync.applied) {
-                    context.getString(R.string.provider_models_up_to_date) + removedModelsNotice(context, sync)
+                    context.getString(R.string.provider_models_up_to_date)
                 } else {
                     context.getString(R.string.page_the_remote_end_did_not_return_a_usable_conversation__781487)
                 }
@@ -226,6 +225,8 @@ internal fun ProviderModelsTab(
         { scrollState?.overscrollOffset = it }
     }
 
+    val providerProtocol = provider.effectiveProtocol()
+    val allowProtocolOverride = provider.supportsModelProtocolOverride()
     val modelListTitle = if (normalizedModelSearchQuery.isBlank()) {
         stringResource(R.string.provider_model_list_count, provider.models.size)
     } else {
@@ -382,6 +383,9 @@ internal fun ProviderModelsTab(
                     ) {
                         ModelListItem(
                             model = model,
+                            protocolBadge = model.effectiveApiProtocolOverride
+                                ?.takeIf { allowProtocolOverride && it != providerProtocol }
+                                ?.shortLabel,
                             enabled = !isFetching,
                             isSelected = model.id == selectedModelId,
                             selectionMode = selectionMode,
@@ -520,13 +524,12 @@ internal fun ProviderModelsTab(
                     }
                     message = when {
                         !sync.applied -> context.getString(R.string.page_the_remote_end_did_not_return_a_usable_conversation__781487)
-                        adopted.isEmpty() -> context.getString(R.string.provider_models_up_to_date) +
-                            removedModelsNotice(context, sync)
+                        adopted.isEmpty() -> context.getString(R.string.provider_models_up_to_date)
                         else -> context.resources.getQuantityString(
                             R.plurals.provider_models_added,
                             sync.addedCount,
                             sync.addedCount,
-                        ) + removedModelsNotice(context, sync)
+                        )
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -630,6 +633,7 @@ private fun ModelDeleteBar(
 @Composable
 private fun ModelListItem(
     model: Model,
+    protocolBadge: String?,
     enabled: Boolean,
     isSelected: Boolean,
     selectionMode: Boolean,
@@ -674,11 +678,12 @@ private fun ModelListItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp),
             )
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(top = 6.dp),
             ) {
-                capabilityTags(model).forEach { tag ->
+                capabilityTags(model, protocolBadge).forEach { tag ->
                     TagChip(text = tag)
                 }
                 if (isSelected) {
@@ -696,7 +701,7 @@ private fun ModelListItem(
         } else {
             IconButton(onClick = onEdit, enabled = enabled) {
                 Icon(
-                    imageVector = MiuixIcons.Glass.Tune,
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Tune),
                     contentDescription = stringResource(R.string.ui_edit_model_parameters_ba4864),
                     modifier = Modifier.size(22.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -718,16 +723,4 @@ private fun capabilityTags(model: Model, protocolBadge: String?): List<String> =
         } ?: stringResource(R.string.page_context_unknown_b6ae7b)
     )
     if (model.supportsReasoning) add(stringResource(R.string.page_support_thinking_5b9e4c))
-}
-
-/**
- * 远端同步把本地模型删掉时，在结果提示后面补一行条数：只显示"已同步"会让用户以为模型凭空消失。
- */
-private fun removedModelsNotice(
-    context: android.content.Context,
-    sync: io.github.mangi.eta.data.repository.RemoteModelSyncResult,
-): String = if (sync.applied && sync.removedCount > 0) {
-    "\n" + context.getString(R.string.provider_models_removed_notice, sync.removedCount)
-} else {
-    ""
 }

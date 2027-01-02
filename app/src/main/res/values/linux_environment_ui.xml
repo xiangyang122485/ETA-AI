@@ -2,12 +2,6 @@
 <resources>
     <string name="linux_environment_configuration">Environment configuration</string>
     <string name="linux_environment_files">Files and directories</string>
-    <string name="linux_package_history">Package installs</string>
-    <string name="linux_package_history_more">+%1$d more</string>
-    <string name="linux_package_history_succeeded">Completed</string>
-    <string name="linux_package_history_failed">Failed (exit %1$d)</string>
-    <string name="linux_package_history_source">mirror %1$s</string>
-    <string name="linux_package_history_action_update">Repository index update</string>
     <string name="linux_environment_base_ready">Base environment ready; install the base tools next</string>
     <string name="linux_environment_tools_ready">Base tools ready; install extension tools as needed</string>
     <string name="linux_environment_shared_folders_summary">Mount Android directories in the Linux environment</string>

@@ -38,9 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.TtsProvider
-import io.github.mangi.eta.data.model.broadcastMaster
-import io.github.mangi.eta.data.model.migrateLegacyBroadcasts
-import io.github.mangi.eta.data.model.withBroadcastMaster
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.components.AdaptiveTopAppBar
 import io.github.mangi.eta.ui.components.AgentTopBarChatHeader
@@ -56,11 +53,12 @@ import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.progressiveTopBarBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
+import io.github.mangi.eta.ui.layout.DockedConversationPaneMinWidth
 import io.github.mangi.eta.ui.layout.rememberIsWideScreen
+import io.github.mangi.eta.ui.layout.rememberWindowWidthDp
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
-import io.github.mangi.eta.ui.model.RoleChatBadgeUi
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
@@ -77,17 +75,17 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Computer
-import top.yukonga.miuix.kmp.icon.glass.GlobalVpn
-import top.yukonga.miuix.kmp.icon.glass.Contacts
-import top.yukonga.miuix.kmp.icon.glass.GridView
-import top.yukonga.miuix.kmp.icon.glass.More
-import top.yukonga.miuix.kmp.icon.glass.NewMessage
-import top.yukonga.miuix.kmp.icon.glass.Processor
-import top.yukonga.miuix.kmp.icon.glass.Sidebar
-import top.yukonga.miuix.kmp.icon.glass.VolumeOff
-import top.yukonga.miuix.kmp.icon.glass.VolumeUp
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.NewMessage
+import top.yukonga.miuix.kmp.icon.symbol.Sidebar
+import top.yukonga.miuix.kmp.icon.symbol.VolumeOff
+import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -109,25 +107,20 @@ internal fun AgentAppShell(
     onBack: () -> Unit,
     onSearchConversations: (String) -> Unit,
     onNewConversation: () -> Unit,
-    onInviteRole: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
-    onOpenVirtualScreen: () -> Unit,
-    onOpenDeviceSpace: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onConversationTogglePin: (ConversationSummaryUi) -> Unit,
     onConversationRename: (ConversationSummaryUi) -> Unit,
     onConversationExport: (ConversationSummaryUi) -> Unit,
     onConversationCopyId: (ConversationSummaryUi) -> Unit = {},
     onConversationDelete: (ConversationSummaryUi) -> Unit,
-    onConversationQuickDelete: (ConversationSummaryUi) -> Unit = onConversationDelete,
     onConversationsDelete: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
     onCreateProject: () -> Unit = {},
     onProjectNewConversation: (String) -> Unit = {},
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
-    onOpenProjectFiles: (String) -> Unit = {},
-    onOpenProjectTerminal: (String) -> Unit = {},
+    onOpenWorkspaceFiles: () -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
     onConversationsMoveToProject: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
@@ -135,17 +128,18 @@ internal fun AgentAppShell(
     onOpenPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenModelProviders: () -> Unit,
-    onOpenHomeModelPicker: () -> Unit = {},
-    homeModelPickerRequest: Int = 0,
     modifier: Modifier = Modifier,
     homeTitle: String? = null,
     homeCharacter: RoleplayChatUi? = null,
-    homeRole: RoleChatBadgeUi? = null,
     homeModelPickerState: AgentModelPickerUiState? = null,
     isHomeStreaming: Boolean = false,
     hasPermissionAttention: Boolean = false,
     onHomeModelSelected: (String) -> Unit = {},
     onOpenCharacter: () -> Unit = {},
+    onHomeNewConversationInContext: (() -> Unit)? = null,
+    onEditCurrentProject: (() -> Unit)? = null,
+    isDockedPaneExpanded: Boolean = true,
+    onToggleDockedPane: (() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val isDockedMode = conversationPaneState != null &&
@@ -174,10 +168,11 @@ internal fun AgentAppShell(
             MiuixScrollBehavior()
         }
         val pageBackdrop = rememberGlassBackdrop()
+        val horizontalCutoutSides = LocalHorizontalCutoutSides.current
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets.safeDrawing.only(
-                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                WindowInsetsSides.Top + horizontalCutoutSides,
             ),
             topBar = {
                 if (currentRoute !is AppRoute.Settings) {
@@ -200,16 +195,13 @@ internal fun AgentAppShell(
                         onNewConversation = onHomeNewConversationInContext ?: onNewConversation,
                         onOpenTerminal = onOpenTerminal,
                         onOpenBrowser = onOpenBrowser,
-                        onOpenVirtualScreen = onOpenVirtualScreen,
-                        onOpenDeviceSpace = onOpenDeviceSpace,
                         homeTitle = homeTitle,
                         homeCharacter = homeCharacter,
-                        homeRole = homeRole,
                         homeModelPickerState = homeModelPickerState,
-                        homeModelPickerRequest = homeModelPickerRequest,
                         isHomeStreaming = isHomeStreaming,
                         onHomeModelSelected = onHomeModelSelected,
                         onOpenCharacter = onOpenCharacter,
+                        onEditCurrentProject = onEditCurrentProject,
                     )
                 }
             },
@@ -238,21 +230,19 @@ internal fun AgentAppShell(
                 backHandlerEnabled = isCurrentRoute,
                 onSearchChange = onSearchConversations,
                 onNewConversation = onNewConversation,
-                onInviteRole = onInviteRole,
                 onConversationSelected = onSelectConversation,
                 onConversationTogglePin = onConversationTogglePin,
                 onConversationRename = onConversationRename,
                 onConversationExport = onConversationExport,
                 onConversationCopyId = onConversationCopyId,
                 onConversationDelete = onConversationDelete,
-                onConversationQuickDelete = onConversationQuickDelete,
                 onConversationsDelete = onConversationsDelete,
                 onCreateProject = onCreateProject,
                 onProjectNewConversation = onProjectNewConversation,
                 onProjectEdit = onProjectEdit,
                 onProjectDelete = onProjectDelete,
-                onOpenProjectFiles = onOpenProjectFiles,
-                onOpenProjectTerminal = onOpenProjectTerminal,
+                onOpenWorkspaceFiles = onOpenWorkspaceFiles,
+                onOpenTerminal = onOpenTerminal,
                 onConversationMoveToProject = onConversationMoveToProject,
                 onConversationRemoveFromProject = onConversationRemoveFromProject,
                 onConversationsMoveToProject = onConversationsMoveToProject,
@@ -261,6 +251,8 @@ internal fun AgentAppShell(
                 onOpenScheduledTasks = onOpenScheduledTasks,
                 onOpenPermissions = onOpenPermissions,
                 hasPermissionAttention = hasPermissionAttention,
+                dockedExpanded = isDockedPaneExpanded,
+                onToggleDocked = onToggleDockedPane,
             ) {
                 pageContent()
             }
@@ -293,16 +285,13 @@ private fun AgentTopBar(
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
-    onOpenVirtualScreen: () -> Unit,
-    onOpenDeviceSpace: () -> Unit,
     homeTitle: String?,
     homeCharacter: RoleplayChatUi?,
-    homeRole: RoleChatBadgeUi?,
     homeModelPickerState: AgentModelPickerUiState?,
-    homeModelPickerRequest: Int,
     isHomeStreaming: Boolean,
     onHomeModelSelected: (String) -> Unit,
     onOpenCharacter: () -> Unit,
+    onEditCurrentProject: (() -> Unit)? = null,
 ) {
     val isHome = route is AppRoute.Home
     if (isHome && homeModelPickerState != null) {
@@ -320,10 +309,8 @@ private fun AgentTopBar(
             AgentTopBarChatHeader(
                 conversationTitle = homeTitle,
                 character = homeCharacter,
-                role = homeRole,
                 state = homeModelPickerState,
                 isStreaming = isHomeStreaming,
-                openRequest = homeModelPickerRequest,
                 onModelSelected = onHomeModelSelected,
                 onOpenCharacter = onOpenCharacter,
                 backdrop = topBarBackdrop,
@@ -356,15 +343,26 @@ private fun HomeTopBar(
     centerContent: @Composable (Backdrop?) -> Unit,
 ) {
     val surfaceColor = MiuixTheme.colorScheme.surface
+    val horizontalCutoutSides = LocalHorizontalCutoutSides.current
+    val sidebarIconTint by animateColorAsState(
+        targetValue = if (isDockedSidebarExpanded) {
+            MiuixTheme.colorScheme.primary
+        } else {
+            MiuixTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "HomeSidebarButtonTint",
+    )
     val progressiveSource = progressiveTopBarBackdrop(backdrop)
     val bandBrush = remember(surfaceColor) { GlassTopAppBarDefaults.bandBrush(surfaceColor) }
     var backgroundCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val progressiveBackdrop = if (progressiveSource != null) {
-        rememberLayerBackdrop {
-            val coordinates = backgroundCoordinates?.takeIf { it.isAttached }
-            with(progressiveSource) { drawBackdrop(this@rememberLayerBackdrop, coordinates) }
-            drawContent()
-        }
+        rememberLayerBackdrop(
+            onDrawUnderlay = {
+                val coordinates = backgroundCoordinates?.takeIf { it.isAttached }
+                with(progressiveSource) { drawBackdrop(this@rememberLayerBackdrop, coordinates) }
+            },
+        )
     } else {
         null
     }
@@ -386,8 +384,8 @@ private fun HomeTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                .windowInsetsPadding(WindowInsets.displayCutout.only(horizontalCutoutSides))
+                .windowInsetsPadding(WindowInsets.navigationBars.only(horizontalCutoutSides))
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
                 .height(60.dp)
                 .pointerInput(Unit) {
@@ -431,8 +429,7 @@ private fun HomeTopBar(
                 onNewConversation = onNewConversation,
                 onOpenTerminal = onOpenTerminal,
                 onOpenBrowser = onOpenBrowser,
-                onOpenVirtualScreen = onOpenVirtualScreen,
-                onOpenDeviceSpace = onOpenDeviceSpace,
+                onEditCurrentProject = onEditCurrentProject,
             )
         }
     }
@@ -445,8 +442,7 @@ private fun TopBarOverflowMenu(
     onNewConversation: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenBrowser: () -> Unit,
-    onOpenVirtualScreen: () -> Unit,
-    onOpenDeviceSpace: () -> Unit,
+    onEditCurrentProject: (() -> Unit)? = null,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     LaunchedEffect(isCurrentRoute) {
@@ -456,12 +452,10 @@ private fun TopBarOverflowMenu(
     val scope = rememberCoroutineScope()
     val speechSettings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsStateWithLifecycle(initialValue = null)
     val hasSpeechPlayback = speechSettings?.let { it.tts != TtsProvider.NONE } == true
-    val autoReadEnabled = speechSettings?.broadcastMaster == true
+    val autoReadEnabled = speechSettings?.chatAutoSpeak == true
     val newConversationText = stringResource(R.string.action_new_conversation)
     val openTerminalText = stringResource(R.string.action_open_terminal)
     val openBrowserText = stringResource(R.string.action_open_browser)
-    val openVirtualScreenText = stringResource(R.string.action_open_virtual_screen)
-    val openDeviceSpaceText = stringResource(R.string.route_device_space)
     val autoReadText = stringResource(
         if (autoReadEnabled) R.string.speech_disable_auto_read else R.string.speech_enable_auto_read,
     )
@@ -477,7 +471,7 @@ private fun TopBarOverflowMenu(
         ),
     ) {
         Icon(
-            imageVector = MiuixIcons.Glass.More,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
             modifier = Modifier
                 .size(28.dp)
                 .glassPopupAnchorContent(moreAnchor),
@@ -495,7 +489,7 @@ private fun TopBarOverflowMenu(
                 backdrop = overlayBackdrop,
                 anchorContent = {
                     Icon(
-                        imageVector = MiuixIcons.Glass.More,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
                         contentDescription = null,
                         modifier = Modifier.size(28.dp),
                         tint = MiuixTheme.colorScheme.onSurface,
@@ -504,15 +498,25 @@ private fun TopBarOverflowMenu(
             ) {
                 GlassPopupItem(
                     text = newConversationText,
-                    icon = MiuixIcons.Glass.NewMessage,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.NewMessage),
                     onClick = {
                         showMenu = false
                         onNewConversation()
                     },
                 )
+                if (onEditCurrentProject != null) {
+                    GlassPopupItem(
+                        text = stringResource(R.string.project_edit),
+                        icon = rememberSymbolVector(MiuixIcons.Symbol.Edit),
+                        onClick = {
+                            showMenu = false
+                            onEditCurrentProject()
+                        },
+                    )
+                }
                 GlassPopupItem(
                     text = openTerminalText,
-                    icon = MiuixIcons.Glass.Computer,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.Computer),
                     onClick = {
                         showMenu = false
                         onOpenTerminal()
@@ -520,41 +524,23 @@ private fun TopBarOverflowMenu(
                 )
                 GlassPopupItem(
                     text = openBrowserText,
-                    icon = MiuixIcons.Glass.GlobalVpn,
+                    icon = rememberSymbolVector(MiuixIcons.Symbol.GlobalVpn),
                     onClick = {
                         showMenu = false
                         onOpenBrowser()
                     },
                 )
-                // 代理在虚拟屏上干活时，用户唯一能看见它的地方就是这块屏本身。
-                // 没有这一项，光效、悬浮球、点击涟漪和结果卡片就全在一个看不见的屏幕上演。
-                GlassPopupItem(
-                    text = openVirtualScreenText,
-                    icon = MiuixIcons.Glass.Processor,
-                    onClick = {
-                        showMenu = false
-                        onOpenVirtualScreen()
-                    },
-                )
-                GlassPopupItem(
-                    text = openDeviceSpaceText,
-                    icon = MiuixIcons.Glass.GridView,
-                    onClick = {
-                        showMenu = false
-                        onOpenDeviceSpace()
-                    },
-                )
                 if (hasSpeechPlayback) {
                     GlassPopupItem(
                         text = autoReadText,
-                        icon = if (autoReadEnabled) MiuixIcons.Glass.VolumeUp else MiuixIcons.Glass.VolumeOff,
+                        icon = rememberSymbolVector(
+                            if (autoReadEnabled) MiuixIcons.Symbol.VolumeUp else MiuixIcons.Symbol.VolumeOff,
+                        ),
                         onClick = {
                             showMenu = false
                             speechSettings?.let { current ->
                                 scope.launch {
-                                    SpeechSettingsRepository.save(
-                                        current.migrateLegacyBroadcasts().withBroadcastMaster(!autoReadEnabled),
-                                    )
+                                    SpeechSettingsRepository.save(current.copy(chatAutoSpeak = !current.chatAutoSpeak))
                                 }
                             }
                         },
@@ -570,16 +556,9 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.Home, is AppRoute.Browser -> ""
     is AppRoute.Terminal -> stringResource(R.string.route_terminal)
     is AppRoute.Tools -> stringResource(R.string.route_tools)
-    is AppRoute.DeveloperOptions -> stringResource(R.string.settings_developer_options)
-    is AppRoute.Doctor -> stringResource(R.string.doctor_title)
-    is AppRoute.DeveloperPrompt -> stringResource(R.string.developer_prompt_entry_title)
-    is AppRoute.VirtualScreenSettings -> stringResource(R.string.virtual_screen_settings_title)
-    is AppRoute.VirtualScreenViewer -> stringResource(R.string.virtual_screen_viewer_title)
-    is AppRoute.MultimodalSettings -> stringResource(R.string.multimodal_settings_title)
-    is AppRoute.AudioGenSettings -> stringResource(R.string.multimodal_settings_title)
-    is AppRoute.ImageGenSettings -> stringResource(R.string.multimodal_settings_title)
+    is AppRoute.WebToolsSettings -> stringResource(R.string.web_tools_settings_title)
+    is AppRoute.ImageGenSettings -> stringResource(R.string.image_gen_settings_title)
     is AppRoute.ImageGenGallery -> stringResource(R.string.image_gen_gallery_title)
-    is AppRoute.VideoGenSettings -> stringResource(R.string.multimodal_settings_title)
     is AppRoute.Skills -> stringResource(R.string.route_skills)
     is AppRoute.ScheduledTasks -> stringResource(R.string.route_scheduled_tasks)
     is AppRoute.ScheduledTaskDetail -> stringResource(R.string.route_scheduled_task_detail)
@@ -587,8 +566,6 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
         if (route.taskId.isNullOrBlank()) R.string.route_scheduled_task_new else R.string.route_scheduled_task_edit,
     )
     is AppRoute.Subagents -> stringResource(R.string.ui_misc_route_subagents)
-    is AppRoute.AgentTeam -> stringResource(R.string.agent_team_title)
-    is AppRoute.RoleLibrary -> stringResource(R.string.role_library_title)
     is AppRoute.ConversationTitleSettings -> stringResource(R.string.conversation_title_settings_title)
     is AppRoute.AssistantOverlaySettings -> stringResource(R.string.assistant_overlay_settings_title)
     is AppRoute.Characters -> stringResource(R.string.conversation_dock_characters)
@@ -599,18 +576,10 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.Permissions -> stringResource(R.string.route_permissions)
     is AppRoute.SystemEnhance -> stringResource(R.string.route_system_enhancements)
     is AppRoute.Settings -> stringResource(R.string.route_settings)
-    is AppRoute.SecuritySettings -> stringResource(R.string.settings_security_entry_title)
-    is AppRoute.PetSettings -> "宠物"
-    is AppRoute.TokenUsage -> stringResource(R.string.route_token_usage)
-    is AppRoute.ConversationFlowSettings -> stringResource(R.string.conversation_flow_title)
-    is AppRoute.WebSearchSettings -> stringResource(R.string.web_search_settings_title)
     is AppRoute.SpeechSettings -> stringResource(R.string.speech_settings_title)
     is AppRoute.SpeechRecognition -> stringResource(R.string.speech_recognition_title)
     is AppRoute.SpeechSynthesis -> stringResource(R.string.speech_synthesis_title)
-    is AppRoute.SpeechBroadcastTypes -> stringResource(R.string.speech_broadcast_title)
     is AppRoute.SpeechOss -> stringResource(R.string.speech_oss_title)
-    is AppRoute.SpeechAsrMarket -> stringResource(R.string.speech_model_download)
-    is AppRoute.SpeechTtsMarket -> stringResource(R.string.speech_voice_download)
     is AppRoute.AppearanceSettings -> stringResource(R.string.appearance_title)
     is AppRoute.DataBackup -> stringResource(R.string.data_backup_title)
     is AppRoute.Memory -> stringResource(R.string.mind_studio_title)
@@ -623,11 +592,6 @@ private fun titleForRoute(route: AppRoute?): String = when (route) {
     is AppRoute.CommunityCatalog -> stringResource(R.string.catalog_i18n_title)
     is AppRoute.CommunityCatalogProvider -> stringResource(R.string.catalog_i18n_select_models)
     is AppRoute.McpServers -> stringResource(R.string.route_mcp_servers)
-    is AppRoute.PluginSettings, is AppRoute.PluginPage, is AppRoute.PluginSettingsTarget -> stringResource(R.string.route_plugins)
-    is AppRoute.SidecarSettings -> stringResource(R.string.eta_sidecar_settings_title)
-    is AppRoute.PluginMarket -> stringResource(R.string.plugins_market_eta_title)
-    is AppRoute.SkillMarket -> "Skill 市场"
-    is AppRoute.McpConnectorMarket, is AppRoute.McpConnectorPrompt -> stringResource(R.string.mcp_catalog_title)
     is AppRoute.McpServerDetail -> stringResource(R.string.route_mcp_server_detail)
     is AppRoute.McpServerHost -> stringResource(R.string.mcp_host_title)
     is AppRoute.McpServerCalls -> stringResource(R.string.mcp_host_calls)

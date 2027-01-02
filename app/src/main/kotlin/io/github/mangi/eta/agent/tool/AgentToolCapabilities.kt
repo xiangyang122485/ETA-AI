@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import io.github.mangi.eta.EtaApp
-import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
 import io.github.mangi.eta.agent.appfunctions.AppFunctionNativeBridge
@@ -13,30 +12,17 @@ import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
 import io.github.mangi.eta.agent.device.RootAccessState
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.model.AgentCloudDriveToolCatalog
-import io.github.mangi.eta.agent.model.AgentMainScreenReturnToolCatalog
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.mangi.eta.agent.tool.device.SystemStateControls
 import io.github.mangi.eta.agent.tool.personal.AgentPersonalContextTools
-import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
-import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
-import io.github.mangi.eta.plugin.builtin.NativeFeatures
-import io.github.mangi.eta.plugin.builtin.NativeKnowledgeFeature
-import io.github.mangi.eta.plugin.builtin.NativeMemoryFeature
-import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature
-import io.github.mangi.eta.plugin.builtin.NativeSkillsFeature
-import io.github.mangi.eta.plugin.builtin.NativeSubagentFeature
-import io.github.mangi.eta.plugin.builtin.NativeWebFeature
 
 /** 每轮冻结的运行条件；不包含用户开关，也不触发授权请求。 */
 internal data class AgentToolCapabilities(
-    // 默认没有 root：su 的代码路径保留但入口已关，新的调用点不必再逐个声明它。capture() 仍如实带上实测状态。
-    val rootAvailable: Boolean = false,
+    val rootAvailable: Boolean,
     val rootState: RootAccessState? = null,
     val lsposedAvailable: Boolean = false,
-    val adbAvailable: Boolean = false,
     val accessibilityAvailable: Boolean = true,
     val accessibilityRecoveryAvailable: Boolean = false,
     val notificationsAllowed: Boolean = true,
@@ -65,23 +51,6 @@ internal data class AgentToolCapabilities(
                 ?: codes.firstOrNull { it == "ROOT_REQUIRED" }
                 ?: codes.firstOrNull()
         }
-        val feature = when {
-            name.startsWith("skills_") -> NativeSkillsFeature::class.java
-            name.startsWith("memory_") || name.startsWith("character_memory_") -> NativeMemoryFeature::class.java
-            name.startsWith("knowledge_") -> NativeKnowledgeFeature::class.java
-            name == "web_search" || name == "fetch_url" -> NativeWebFeature::class.java
-            name in AgentSubagentToolCatalog.names || name == "agent_team" || name == "super_agent" ->
-                NativeSubagentFeature::class.java
-            name in ScheduledTaskToolCatalog.manageNames || name in ScheduledTaskToolCatalog.selfRunNames -> NativeSchedulerFeature::class.java
-            else -> null
-        }
-        if (feature != null && !NativeFeatures.isEnabled(feature)) return "FEATURE_DISABLED"
-        if (name == AppFunctionsTool.TOOL_NAME) {
-            if (!appFunctionsSdkSupported) return "DEVICE_UNSUPPORTED"
-            if (!privilegedAvailable && !appFunctionsNativeReady) return "ROOT_REQUIRED"
-            if (appFunctionProviders != null && appFunctionProviders.isEmpty()) return "NO_APP_FUNCTION_PROVIDERS"
-            return null
-        }
         if (name in setOf("get_flashlight", "set_flashlight") && !flashlightAvailable) return "DEVICE_UNSUPPORTED"
         if (name in setOf("get_hotspot", "set_hotspot") && !hotspotAvailable) return "DEVICE_UNSUPPORTED"
         if (name == AppFunctionsTool.TOOL_NAME) {
@@ -91,20 +60,18 @@ internal data class AgentToolCapabilities(
             return null
         }
         val requirement = AgentToolRequirements.find(name) ?: return "UNKNOWN_TOOL"
-        // 归属看实测表，不看"必须 root"这个旧标签：见 ToolAccessMap 的三档判据。
-        val appReadable = ToolAccessMap.canonicalName(name) in appReadableTools
-        ToolAccessMap.unavailableCode(name, privilegedAvailable, appReadable)?.let { return it }
+        if (requirement.rootRequirement == RootRequirement.REQUIRED && !rootAvailable) return "ROOT_REQUIRED"
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
         if (requirement.colorOs && !colorOs) return "DEVICE_UNSUPPORTED"
         if (requirement.accessibility && !accessibilityAvailable && !accessibilityRecoveryAvailable) {
             return "ACCESSIBILITY_UNAVAILABLE"
         }
         return when (requirement.systemAccess) {
-            ToolSystemAccess.CALENDAR_READ -> if (calendarReadable) null else "CALENDAR_PERMISSION_REQUIRED"
-            ToolSystemAccess.CALENDAR_WRITE -> if (calendarWritable) null else "CALENDAR_PERMISSION_REQUIRED"
+            ToolSystemAccess.CALENDAR_READ -> if (rootAvailable || calendarReadable) null else "CALENDAR_PERMISSION_REQUIRED"
+            ToolSystemAccess.CALENDAR_WRITE -> if (rootAvailable || calendarWritable) null else "CALENDAR_PERMISSION_REQUIRED"
             ToolSystemAccess.NONE -> null
             ToolSystemAccess.NOTIFICATIONS -> if (notificationsAllowed ||
-                (privilegedAvailable && (name == "recent_notifications" ||
+                (rootAvailable && (name == "recent_notifications" ||
                     (name == "search_personal_orders" && colorOs)))
             ) null else "NOTIFICATION_ACCESS_REQUIRED"
             ToolSystemAccess.USAGE -> if (usageAllowed) null else "APP_USAGE_ACCESS_REQUIRED"
@@ -124,10 +91,10 @@ internal data class AgentToolCapabilities(
     }
 
     fun project(tools: JSONArray): JSONArray {
-        val projected = AgentToolRequirements.project(tools, privilegedAvailable, appReadableTools, rootAvailable)
+        val rootProjected = AgentToolRequirements.project(tools, rootAvailable)
         return JSONArray().also { visible ->
-            for (index in 0 until projected.length()) {
-                val tool = projected.getJSONObject(index)
+            for (index in 0 until rootProjected.length()) {
+                val tool = rootProjected.getJSONObject(index)
                 val name = tool.getJSONObject("function").getString("name")
                 val projectedTool = if (AgentConsolidatedTools.find(name) != null) {
                     AgentConsolidatedTools.filterTool(tool) { member ->
@@ -199,12 +166,7 @@ internal data class AgentToolCapabilities(
             "APP_USAGE_ACCESS_REQUIRED",
             "LOCATION_PERMISSION_REQUIRED",
             "CALENDAR_PERMISSION_REQUIRED",
-            "HEALTH_CONNECT_PERMISSION_REQUIRED",
-            "NOTES_CLI_ACCESS_REQUIRED",
-            "CLOUD_DRIVE_NOT_CONFIGURED",
-            "PERSONAL_DATA_PERMISSION_REQUIRED",
         )
-
         fun isColorOsDevice(): Boolean = Build.MANUFACTURER.lowercase(Locale.ROOT) in
             setOf("oppo", "oneplus", "realme")
 
@@ -214,7 +176,6 @@ internal data class AgentToolCapabilities(
                 rootAvailable = root.isGranted,
                 rootState = root,
                 lsposedAvailable = EtaApp.serviceInstance != null,
-                adbAvailable = AdbAccess.isEnabled,
                 accessibilityAvailable = AgentAccessibilityService.isAvailable(),
                 accessibilityRecoveryAvailable = EtaApp.serviceInstance != null &&
                     AccessibilityProtectionClient.isEnabled(context),
@@ -230,12 +191,6 @@ internal data class AgentToolCapabilities(
                 flashlightAvailable = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH),
                 hotspotAvailable = Build.VERSION.SDK_INT >= 36,
                 nfcAvailable = context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC),
-                appReadableTools = ToolAccessMap.appFallbackPermissions.keys
-                    .filterTo(mutableSetOf()) { tool ->
-                        ToolAccessMap.appReadable(tool) { permission ->
-                            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-                        }
-                    },
                 nightLightAvailable = context.resources.getIdentifier("config_nightDisplayAvailable", "bool", "android").let { it != 0 && context.resources.getBoolean(it) },
                 appFunctionsSdkSupported = Build.VERSION.SDK_INT >= 36,
                 appFunctionsNativeReady = AppFunctionNativeBridge.isNativeReady(context),

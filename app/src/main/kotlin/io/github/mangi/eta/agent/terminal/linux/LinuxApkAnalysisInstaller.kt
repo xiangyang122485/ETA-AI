@@ -4,9 +4,6 @@ import android.content.Context
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Paths
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
@@ -14,18 +11,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.ar.ArArchiveInputStream
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.tukaani.xz.XZInputStream
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.shellQuote
-import io.github.mangi.eta.agent.terminal.AndroidSdkPackages
-import io.github.mangi.eta.agent.terminal.RuntimeInstallResult
-import io.github.mangi.eta.agent.terminal.RuntimeCatalog
-import io.github.mangi.eta.agent.terminal.TermuxPackages
-import io.github.mangi.eta.agent.terminal.RuntimeInstaller
 import io.github.mangi.eta.agent.terminal.terminalEnvironment
 
 internal enum class ApkAnalysisInstallStage {
@@ -182,15 +171,6 @@ internal class LinuxApkAnalysisInstaller(
         artifacts.getValue(APKTOOL_ARTIFACT).copyTo(File(libraryDir, "apktool.jar"), overwrite = true)
         artifacts.getValue(SMALI_ARTIFACT).copyTo(File(libraryDir, "smali.jar"), overwrite = true)
         artifacts.getValue(BAKSMALI_ARTIFACT).copyTo(File(libraryDir, "baksmali.jar"), overwrite = true)
-        val frameworkDir = File(staging, "framework").apply { check(mkdirs()) }
-        check(extractPlatformJar(artifacts.getValue(AndroidSdkPackages.PLATFORM_37), File(frameworkDir, "1.apk")))
-        val execDir = File(staging, "libexec").apply { check(mkdirs()) }
-        val aapt2 = File(execDir, "aapt2")
-        val remainingBytes = longArrayOf(MAX_TERMUX_EXTRACTED_BYTES)
-        for (artifact in TermuxPackages.AAPT2_WITH_LIBRARIES) {
-            check(extractTermuxDebPackage(artifacts.getValue(artifact), libraryDir, aapt2, remainingBytes))
-        }
-        check(aapt2.isFile && aapt2.length() > 0L && aapt2.setExecutable(true, false))
         val binDir = File(staging, "bin").apply { check(mkdirs()) }
         File(binDir, "java").writeText(JAVA_WRAPPER)
         File(binDir, "aapt2").writeText(AAPT2_WRAPPER)
@@ -260,31 +240,6 @@ internal class LinuxApkAnalysisInstaller(
         return extracted == targets.keys
     }
 
-    private fun extractPlatformJar(archive: File, target: File): Boolean {
-        val entryName = "${AndroidSdkPackages.PLATFORM_DIR}/android.jar"
-        var extractedBytes = 0L
-        target.parentFile?.mkdirs()
-        ZipInputStream(archive.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: return false
-                if (entry.name == entryName && !entry.isDirectory) {
-                    target.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            val count = zip.read(buffer)
-                            if (count < 0) break
-                            extractedBytes += count.toLong()
-                            check(extractedBytes <= MAX_PLATFORM_JAR_BYTES)
-                            output.write(buffer, 0, count)
-                        }
-                    }
-                    return extractedBytes > 0
-                }
-                zip.closeEntry()
-            }
-        }
-    }
-
     private suspend fun installJava(rootfs: File): Boolean {
         val result = InstallerShellRunner.run(
             command = linuxApkJavaInstallCommand(distribution),
@@ -299,26 +254,7 @@ internal class LinuxApkAnalysisInstaller(
                 "exitCode=${result.exitCode} outputChars=${result.output.length}" +
                 (launchFailure?.let { " failure=$it" }.orEmpty()),
         )
-        if (result.exitCode == 0) return true
-        // 发行版仓库不一定带 openjdk-25（Debian trixie 主线只有 21），退回市场里钉死的 Temurin 25，
-        // 它会把自己链接到 /usr/local/bin/java，验证脚本按 PATH 找得到。
-        val pinned = RuntimeCatalog.version(JDK_RUNTIME_FAMILY, JDK_RUNTIME_VERSION) ?: return false
-        val fallback = RuntimeInstaller(context, distribution).install(pinned)
-        AndroidAgentLogger.info(
-            "APK analysis profile action=install_java source=runtime_market " +
-                "outcome=${fallback::class.simpleName}",
-        )
-        if (fallback !is RuntimeInstallResult.Installed && fallback !is RuntimeInstallResult.AlreadyInstalled) {
-            return false
-        }
-        // wrapper 固定 exec /usr/bin/java，而市场 JDK 落在 /usr/local/bin，补一个发行版惯用的入口。
-        val link = InstallerShellRunner.run(
-            command = "ln -sf /opt/eta/runtimes/jdk/current/bin/java /usr/bin/java",
-            timeoutSeconds = 60,
-            environment = distribution.terminalEnvironment,
-            linuxRootfsPath = rootfs.absolutePath,
-        )
-        return link.exitCode == 0
+        return result.exitCode == 0
     }
 
     private suspend fun activateStaging(rootfs: File, staging: File): Boolean {
@@ -341,8 +277,6 @@ internal class LinuxApkAnalysisInstaller(
               ${shellQuote(File(installing, "bin/java").absolutePath)} \
               ${shellQuote(File(installing, "bin/aapt2").absolutePath)} \
               ${shellQuote(File(installing, "bin/apktool").absolutePath)} \
-              ${shellQuote(File(installing, "bin/aapt2").absolutePath)} \
-              ${shellQuote(File(installing, "libexec/aapt2").absolutePath)} \
               ${shellQuote(File(installing, "bin/smali").absolutePath)} \
               ${shellQuote(File(installing, "bin/baksmali").absolutePath)} || exit 72
             "${'$'}eta_busybox" chmod 0644 \
@@ -407,8 +341,6 @@ internal class LinuxApkAnalysisInstaller(
             profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}
             jadx=$JADX_VERSION
             apktool=$APKTOOL_VERSION
-            aapt2=$AAPT2_VERSION
-            platform=android-${AndroidSdkPackages.PLATFORM_API}
             smali=$SMALI_VERSION
             aapt2=$AAPT2_VERSION
             ETA_APK_ANALYSIS_EOF
@@ -416,16 +348,14 @@ internal class LinuxApkAnalysisInstaller(
         """.trimIndent()
         val result = InstallerShellRunner.run(
             command = command,
-            timeoutSeconds = 180,
+            timeoutSeconds = 90,
             environment = distribution.terminalEnvironment,
             linuxRootfsPath = rootfs.absolutePath,
         )
-        val outputTail = result.output.takeLast(VERIFY_OUTPUT_TAIL_CHARS).replace('\n', ' ').trim()
         AndroidAgentLogger.info(
             "APK analysis profile action=verify " +
                 "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
-                if (result.exitCode == 0) "" else " outputTail=$outputTail",
+                "exitCode=${result.exitCode} outputChars=${result.output.length}",
         )
         return result.exitCode == 0
     }
@@ -496,7 +426,6 @@ internal class LinuxApkAnalysisInstaller(
 
     companion object {
         private const val PROFILE_ID = "apk-analysis"
-        private const val VERIFY_OUTPUT_TAIL_CHARS = 600
         private const val JADX_VERSION = "1.5.6"
         private const val APKTOOL_VERSION = "3.0.3"
         private const val SMALI_VERSION = "3.0.10"

@@ -2,31 +2,70 @@ package io.github.mangi.eta.ui.screens.characters
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.roleplay.CharacterCardFormat
 import io.github.mangi.eta.agent.roleplay.CharacterMacros
+import io.github.mangi.eta.agent.roleplay.CharacterProfile
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
-import io.github.mangi.eta.ui.state.CharacterLibraryStore
+import io.github.mangi.eta.ui.app.LocalPlatformDensity
+import io.github.mangi.eta.ui.components.CharacterAvatar
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ItemDescriptionDialog
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.monogramGradient
+import io.github.mangi.eta.ui.components.rememberCharacterImage
 import io.github.mangi.eta.ui.navigation.AppRoute
+import io.github.mangi.eta.ui.state.CharacterLibraryStore
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
@@ -34,6 +73,10 @@ import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.Camera
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -146,20 +189,42 @@ internal fun CharacterDetailScreen(
             return@ScaffoldPage
         }
         item(key = "hero") {
-            CharacterHero(
-                profile = profile,
-                busy = store.busy,
-                onChangeAvatar = { avatarPicker.launch("image/*") },
-                onToggleFavorite = { store.toggleFavorite(id) },
-                onStart = { store.startConversation(id, onStart) },
-                onReadDescription = {
-                    preview = CharacterTextPreview(
-                        CharacterPreviewTitle.Description,
-                        CharacterMacros.expand(profile.card.description, profile.card, userName),
+            val openDescriptionPreview = {
+                preview = CharacterTextPreview(
+                    CharacterPreviewTitle.Description,
+                    CharacterMacros.expand(profile.card.description, profile.card, userName),
+                )
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val containerSize = LocalWindowInfo.current.containerSize
+                val platformDensity = LocalPlatformDensity.current ?: LocalDensity.current
+                val windowHeightDp = with(platformDensity) { containerSize.height.toDp() }
+                val compactLandscape = windowHeightDp in 1.dp..CompactLandscapeMaxHeight
+                val useHorizontalHero = maxWidth >= HeroHorizontalMinWidth ||
+                    (compactLandscape && maxWidth >= HeroCompactLandscapeMinWidth)
+                if (useHorizontalHero) {
+                    WideCharacterHero(
+                        profile = profile,
+                        busy = store.busy,
+                        compactHeight = compactLandscape,
+                        onChangeAvatar = { avatarPicker.launch("image/*") },
+                        onToggleFavorite = { store.toggleFavorite(id) },
+                        onStart = { store.startConversation(id, onStart) },
+                        onReadDescription = openDescriptionPreview,
+                        userName = userName,
                     )
-                },
-                userName = userName,
-            )
+                } else {
+                    CharacterHero(
+                        profile = profile,
+                        busy = store.busy,
+                        onChangeAvatar = { avatarPicker.launch("image/*") },
+                        onToggleFavorite = { store.toggleFavorite(id) },
+                        onStart = { store.startConversation(id, onStart) },
+                        onReadDescription = openDescriptionPreview,
+                        userName = userName,
+                    )
+                }
+            }
         }
         item(key = "persona") {
             Card(

@@ -19,24 +19,13 @@ sealed interface AppRoute : NavKey {
     data object Tools : AppRoute
 
     @Serializable
-    data object VirtualScreenSettings : AppRoute
-
-    /** 代理那块屏现在长什么样——光效、悬浮球、点击涟漪、结果卡片都落在那上面。 */
-    @Serializable
-    data object VirtualScreenViewer : AppRoute
+    data object WebToolsSettings : AppRoute
 
     @Serializable
     data object ImageGenSettings : AppRoute
 
     @Serializable
     data object ImageGenGallery : AppRoute
-
-    @Serializable
-    data object VideoGenSettings : AppRoute
-
-    @Serializable
-    data object MultimodalSettings : AppRoute
-    data object AudioGenSettings : AppRoute
 
     @Serializable
     data object Skills : AppRoute
@@ -55,14 +44,6 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object Subagents : AppRoute
-
-    /** 智能体团队与 Super Agent：共享任务板、团队模式与总控任务入口。 */
-    @Serializable
-    data object AgentTeam : AppRoute
-
-    /** 内置角色库：按部门分组的专家角色，用于直接派发或绑定到会话。 */
-    @Serializable
-    data object RoleLibrary : AppRoute
 
     @Serializable
     data object ConversationTitleSettings : AppRoute
@@ -94,56 +75,6 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object Settings : AppRoute
 
-    /** 设备安全保护：独立于访问审批的三档设备伤害防护规则。 */
-    @Serializable
-    data object SecuritySettings : AppRoute
-
-    /** 桌面宠物与多源宠物市场。 */
-    @Serializable
-    data object PetSettings : AppRoute
-
-    /** 插件管理：已安装插件、安全模式与插件贡献的页面/功能。 */
-    @Serializable
-    data object PluginSettings : AppRoute
-
-    @Serializable
-    data class PluginSettingsTarget(val pluginId: String) : AppRoute
-
-    /** 可选辅内核（Node 侧车）配置与探活。 */
-    @Serializable
-    data object SidecarSettings : AppRoute
-
-    /** 插件下载市场。 */
-    @Serializable
-    data object PluginMarket : AppRoute
-
-    /** 从 Skill 页直达市场并自动切到 Skill 视图。 */
-    @Serializable
-    data object SkillMarket : AppRoute
-
-    /** 插件贡献的声明式页面。 */
-    @Serializable
-    data class PluginPage(val pageId: String) : AppRoute
-
-    /** 开发者选项：调试项一级菜单。 */
-    @Serializable
-    data object Doctor : AppRoute
-
-    @Serializable
-    data object DeveloperOptions : AppRoute
-
-    /** 开发者选项 → 编辑提示词：编辑、导入、导出与重置身份/规则段。 */
-    @Serializable
-    data object DeveloperPrompt : AppRoute
-
-    /** 对话流：思考、上下文压缩、回答风格与记忆/角色入口。 */
-    @Serializable
-    data object ConversationFlowSettings : AppRoute
-
-    /** 联网与搜索：链接打开方式与网页搜索、读取。 */
-    @Serializable
-    data object WebSearchSettings : AppRoute
-
     @Serializable
     data object AppearanceSettings : AppRoute
 
@@ -156,38 +87,14 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object SpeechSynthesis : AppRoute
 
-    /** 播报类型：总开关与按类型独立配置。 */
-    @Serializable
-    data object SpeechBroadcastTypes : AppRoute
-
     @Serializable
     data object SpeechOss : AppRoute
-
-    /** 本地识别模型下载页。 */
-    @Serializable
-    data object SpeechAsrMarket : AppRoute
-
-    /** 本地音色下载页。 */
-    @Serializable
-    data object SpeechTtsMarket : AppRoute
 
     @Serializable
     data object DataBackup : AppRoute
 
     @Serializable
     data object Memory : AppRoute
-
-    /** 知识资料库：用户导入立即生效，Agent 收录待确认；按块召回，不进系统提示前缀。 */
-    @Serializable
-    data object KnowledgeLibrary : AppRoute
-
-    /** 单个云盘的连接引导、账号与容量。 */
-    @Serializable
-    data class CloudDriveProviderDetail(val providerId: String) : AppRoute
-
-    /** 进化：总开关、已提炼教训与逐条撤销。 */
-    @Serializable
-    data object Evolution : AppRoute
 
     @Serializable
     data object LinuxEnvironment : AppRoute
@@ -208,9 +115,6 @@ sealed interface AppRoute : NavKey {
     data object ModelProviders : AppRoute
 
     @Serializable
-    data object TokenUsage : AppRoute
-
-    @Serializable
     data object CommunityCatalog : AppRoute
 
     @Serializable
@@ -218,14 +122,6 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object McpServers : AppRoute
-
-    /** 连接器市场直接作为一级页打开，返回即回对话。 */
-    @Serializable
-    data object McpConnectorMarket : AppRoute
-
-    /** 从对话推荐点进来的连接器市场：定位到指定条目并直接打开它的连接流程。 */
-    @Serializable
-    data class McpConnectorPrompt(val connectorId: String) : AppRoute
 
     @Serializable
     data class McpServerDetail(val serverId: String) : AppRoute
@@ -247,4 +143,4 @@ sealed interface AppRoute : NavKey {
 }
 
 @Serializable
-enum class NewProviderType { OpenAiCompatible, Anthropic, Gemini }
+enum class NewProviderType { Custom, OpenAiCompatible, Anthropic, Gemini }

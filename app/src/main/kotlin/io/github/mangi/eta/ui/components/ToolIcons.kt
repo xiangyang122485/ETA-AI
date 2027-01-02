@@ -121,29 +121,26 @@ internal fun iconForTool(toolId: String): VariableSymbol = when (toolId) {
         MiuixIcons.Symbol.Image
     "search_audio" -> MiuixIcons.Symbol.Music
     "search_recordings", "search_coloros_recordings", "search_recording_summaries" ->
-        Icons.Rounded.Mic
-    "search_files" -> Icons.Rounded.FolderOpen
-    "search_downloads" -> Icons.Rounded.Download
-    "search_clipboard_history" -> Icons.Rounded.ContentPaste
-    "search_notes", "search_coloros_notes" -> Icons.AutoMirrored.Rounded.StickyNote2
-    "search_system_memories", "search_coloros_memories" -> Icons.Rounded.Psychology
-    "search_personal_orders" -> Icons.Rounded.ShoppingBag
-    "terminal", "terminal_job", "terminal_daemon", "termux_run", "run_command" -> Icons.Rounded.Terminal
-    "linux_environment" -> Icons.Rounded.Computer
-    "frida", "frida_instrument" -> Icons.Rounded.BugReport
-    "subagent", "subagent_profile" -> Icons.Rounded.JoinLeft
-    "read_file", "stat_file" -> Icons.Rounded.Description
-    "write_file", "edit_file", "write_document", "edit_document" -> Icons.Rounded.EditNote
-    "list_directory", "glob_files", "grep_files" -> Icons.Rounded.FolderOpen
+        MiuixIcons.Symbol.Mic
+    "search_files" -> MiuixIcons.Symbol.Folder
+    "search_downloads" -> MiuixIcons.Symbol.Download
+    "search_clipboard_history" -> MiuixIcons.Symbol.Paste
+    "search_system_memories", "search_coloros_memories" -> MiuixIcons.Symbol.MemoryFunction
+    "search_personal_orders" -> MiuixIcons.Symbol.Store
+    "terminal", "terminal_job", "terminal_daemon", "run_command" -> MiuixIcons.Symbol.Computer
+    "subagent", "subagent_profile" -> MiuixIcons.Symbol.SharedMembers
+    "read_file", "stat_file" -> MiuixIcons.Symbol.File
+    "write_file", "edit_file" -> MiuixIcons.Symbol.Edit
+    "list_directory", "glob_files", "grep_files" -> MiuixIcons.Symbol.Folder
     else -> when {
-        toolId in io.github.mangi.eta.agent.context.PersonalSearchTools.names -> Icons.Rounded.Insights
+        toolId in io.github.mangi.eta.agent.context.PersonalSearchTools.names -> MiuixIcons.Symbol.DigitalStatistics
         toolId in io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog.names -> when {
-            "calendar" in toolId -> Icons.Rounded.CalendarMonth
-            "alarm" in toolId -> Icons.Rounded.Alarm
-            "note" in toolId -> Icons.AutoMirrored.Rounded.StickyNote2
-            else -> Icons.Rounded.Smartphone
+            "calendar" in toolId -> MiuixIcons.Symbol.Date
+            "alarm" in toolId -> MiuixIcons.Symbol.Alarm
+            "note" in toolId -> MiuixIcons.Symbol.Notes
+            else -> MiuixIcons.Symbol.MyDevice
         }
-        toolId.startsWith("mcp_") -> Icons.Rounded.Extension
-        else -> Icons.Rounded.Build
+        toolId.startsWith("mcp_") -> MiuixIcons.Symbol.MoreConnections
+        else -> MiuixIcons.Symbol.Maintenance
     }
 }

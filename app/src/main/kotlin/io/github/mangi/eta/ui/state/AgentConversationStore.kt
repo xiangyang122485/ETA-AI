@@ -20,13 +20,12 @@ import io.github.mangi.eta.data.db.ConversationDao
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
-import io.github.mangi.eta.data.db.TokenUsageEntity
-import io.github.mangi.eta.data.db.tokenUsageDayKey
 import io.github.mangi.eta.data.db.openTextStream
 import io.github.mangi.eta.data.model.Project
-import io.github.mangi.eta.data.model.toDomain
 import io.github.mangi.eta.data.model.ReasoningEffort
+import io.github.mangi.eta.data.model.toDomain
 import io.github.mangi.eta.data.repository.ConversationSearchRepository
+import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.core.safeStackTrace
@@ -55,6 +54,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
+import org.json.JSONObject
 
 internal object AgentConversationStore {
     private val json = Json {
@@ -77,20 +77,26 @@ internal object AgentConversationStore {
         val unalignedConversationIds: Set<String> = emptySet(),
     )
 
+    /** 启动或重载会话快照时的初始选区策略。 */
+    sealed interface InitialSelection {
+        /** 恢复库中持久化的上次选中会话；无选区记录（如退出前新建了空对话）时保持空白新对话。 */
+        data object Persisted : InitialSelection
+
+        /** 直接进入空白新对话，跳过历史会话正文与上下文反序列化。 */
+        data object Blank : InitialSelection
+
+        /** 恢复指定会话（用于系统后台回收重建），不存在时回到空白新对话。 */
+        data class Specific(val conversationId: String) : InitialSelection
+    }
+
     private val saveMutex = Mutex()
 
-    fun load(context: Context): Snapshot =
+    fun load(
+        context: Context,
+        initialSelection: InitialSelection = InitialSelection.Persisted,
+    ): Snapshot =
         runBlocking(Dispatchers.IO) {
-            loadSnapshot(context.applicationContext)
-        }
-
-    /**
-     * 只加载会话索引与角色摘要，不读取选中会话的 history/journal。
-     * 冷启动用它避免在主线程上解码大会话；选中会话由调用方异步加载。
-     */
-    fun loadMetadata(context: Context): Snapshot =
-        runBlocking(Dispatchers.IO) {
-            loadSnapshot(context.applicationContext, includeSelectedConversation = false)
+            loadSnapshot(context.applicationContext, initialSelection)
         }
 
     suspend fun save(
@@ -112,14 +118,6 @@ internal object AgentConversationStore {
         previous: Map<String, AgentConversationPersistence.Content>,
     ) {
         val appContext = context.applicationContext
-        current.forEach { (id, content) ->
-            if (content.isConversationLoaded) {
-                AgentPresetStore.set(appContext, id, content.agentPresetId)
-                AgentControlStore.set(appContext, id, content.enabledAgentControlIds)
-                AgentSessionExtrasStore.setGoal(appContext, id, content.goal)
-                AgentSessionExtrasStore.setReferences(appContext, id, content.composerReferences)
-            }
-        }
         saveMutex.withLock {
             withContext(Dispatchers.IO) {
                 var phase = "read_metadata"
@@ -140,9 +138,7 @@ internal object AgentConversationStore {
                                 if (row.title != state.title || row.updatedAt != state.updatedAt ||
                                     row.isPinned != state.isPinned || row.projectId != state.projectId
                                 ) {
-                                    dao.updateConversationTitleWithProject(
-                                        id, state.title, state.updatedAt, state.isPinned, state.projectId,
-                                    )
+                                    dao.updateConversationTitle(id, state.title, state.updatedAt, state.isPinned, state.projectId)
                                 }
                                 continue
                             }
@@ -159,11 +155,7 @@ internal object AgentConversationStore {
                                     createdAt = stored[id]?.createdAt ?: state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
                                     updatedAt = state.updatedAt.takeIf { it != 0L } ?: System.currentTimeMillis(),
                                     modelId = state.modelId,
-                                    roleId = state.roleId,
                                     isPinned = state.isPinned,
-                                    // Runtime owns this column; preserve its latest value inside the save transaction.
-                                    workflowStatesJson = if (id in stored) dao.workflowStatesJson(id) ?: "{}" else "{}",
-                                    workflowId = state.workflowId,
                                     projectId = state.projectId,
                                 )
                                 phase = "write_metadata"
@@ -201,7 +193,6 @@ internal object AgentConversationStore {
                                     val row = state.messages[index].toEntityOrNull(id, state.messageStartIndex + index) ?: continue
                                     phase = "write_message"
                                     dao.insertMessages(listOf(row))
-                                    recordTokenUsage(database, row, id, state.title, state.modelId)
                                 }
                             }
                             if (state.roleplay != null && state.roleplayMessages.revisions != old?.roleplayMessages?.revisions) {
@@ -216,8 +207,9 @@ internal object AgentConversationStore {
                             }
                         }
                         phase = "write_selection"
+                        // selectedConversationId == null 代表用户主动停在未落盘的新建空对话；
+                        // 清空 conversation_state 而非回写最近历史会话，既能记住空对话也符合备份校验约束。
                         val selected = selectedConversationId?.takeIf { it in current }
-                            ?: current.maxByOrNull { it.value.updatedAt }?.key
                         if (selected == null) dao.deleteState()
                         else dao.insertState(ConversationStateEntity(selectedConversationId = selected))
                     }
@@ -239,7 +231,7 @@ internal object AgentConversationStore {
 
     private suspend fun loadSnapshot(
         context: Context,
-        includeSelectedConversation: Boolean = true,
+        initialSelection: InitialSelection,
     ): Snapshot {
         val database = EtaDatabase.get(context)
         val dao = database.conversationDao()
@@ -273,13 +265,7 @@ internal object AgentConversationStore {
                     ).toMessageOrNull()
                 }),
                 input = "", isStreaming = false, thinkingEnabled = effort.enablesReasoning,
-                reasoningEffort = effort, modelId = conversation.modelId, roleId = conversation.roleId,
-                workflowId = conversation.workflowId,
-                agentPresetId = AgentPresetStore.get(context, conversation.id),
-                enabledAgentControlIds = AgentControlStore.get(context, conversation.id),
-                goal = AgentSessionExtrasStore.getGoal(context, conversation.id),
-                composerReferences = AgentSessionExtrasStore.getReferences(context, conversation.id),
-                isConversationLoaded = false,
+                reasoningEffort = effort, modelId = conversation.modelId, isConversationLoaded = false,
                 conversationCharacterId = character?.id,
                 conversationCharacterName = character?.name, conversationCharacterAvatarPath = character?.avatarPath,
             )
@@ -289,17 +275,22 @@ internal object AgentConversationStore {
             conversation.projectId?.takeIf { it in validProjectIds }?.let { projectIds[conversation.id] = it }
         }
 
-        val selected = dao.state()?.selectedConversationId
-            ?.takeIf { it in states }
-            ?: states.keys.first()
-        val loaded = if (includeSelectedConversation) loadConversation(context, selected) else null
-        if (loaded != null) states[selected] = loaded
-        val unaligned = if (includeSelectedConversation && loaded != null &&
-            dao.nextMessageIndex(selected) != loaded.messageStartIndex + loaded.messages.size
-        ) setOf(selected) else emptySet()
+        val selected = when (initialSelection) {
+            InitialSelection.Blank -> null
+            InitialSelection.Persisted -> dao.state()?.selectedConversationId?.takeIf { it in states }
+            is InitialSelection.Specific -> initialSelection.conversationId.takeIf { it in states }
+        }
+        val loaded = selected?.let { loadConversation(context, it) }
+        if (selected != null && loaded != null) {
+            states[selected] = loaded
+        }
+        val effectiveSelected = selected.takeIf { loaded != null }
+        val unaligned = if (effectiveSelected != null && loaded != null &&
+            dao.nextMessageIndex(effectiveSelected) != loaded.messageStartIndex + loaded.messages.size
+        ) setOf(effectiveSelected) else emptySet()
 
         return Snapshot(
-            selectedConversationId = selected,
+            selectedConversationId = effectiveSelected,
             conversationsById = states,
             titles = titles,
             updatedAt = updatedAt,
@@ -324,17 +315,14 @@ internal object AgentConversationStore {
             val conversation = dao.conversation(conversationId) ?: return@withTransaction null
             val page = loadMessagePage(dao, conversationId, Int.MAX_VALUE)
             val checkpoint = dao.contextCheckpointRow(conversationId)
-            val journal = decodeJournalCheckpoint(dao, conversationId, checkpoint?.journalJson)
+            val journal = decodeCheckpoint(dao, conversationId, "journal", checkpoint?.journalJson)
             val history = if (checkpoint != null && checkpoint.historyJson == checkpoint.journalJson &&
                 !checkpoint.historyJson.startsWith(ChunkedTextDao.REFERENCE_PREFIX)
             ) journal else decodeCheckpoint(dao, conversationId, "history", checkpoint?.historyJson)
             val state = AgentChatHomeUiState(
-                // 库里的一行坏 JSON 不该让整页会话都打不开：解不开就退回没有角色绑定/没有修订的状态。
-                roleplay = conversation.roleplayJson.takeIf(String::isNotBlank)?.let {
-                    runCatching { json.decodeFromString<RoleplayBinding>(it) }.getOrNull()
-                },
+                roleplay = conversation.roleplayJson.takeIf(String::isNotBlank)?.let { json.decodeFromString<RoleplayBinding>(it) },
                 roleplayMessages = conversation.revisionsJson.takeIf(String::isNotBlank)?.let {
-                    runCatching { json.decodeFromString<RoleplayMessageState>(it) }.getOrNull()
+                    json.decodeFromString<RoleplayMessageState>(it)
                 } ?: RoleplayMessageState(),
                 journal = journal,
                 messages = page.messages,
@@ -344,12 +332,6 @@ internal object AgentConversationStore {
                 thinkingEnabled = conversation.reasoningEffortValue.enablesReasoning,
                 reasoningEffort = conversation.reasoningEffortValue,
                 modelId = conversation.modelId,
-                roleId = conversation.roleId,
-                workflowId = conversation.workflowId,
-                agentPresetId = AgentPresetStore.get(context, conversationId),
-                enabledAgentControlIds = AgentControlStore.get(context, conversationId),
-                goal = AgentSessionExtrasStore.getGoal(context, conversationId),
-                composerReferences = AgentSessionExtrasStore.getReferences(context, conversationId),
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
                 earlierStatsPrefix = page.earlierStatsPrefix,
@@ -525,28 +507,6 @@ internal object AgentConversationStore {
             }
         }
 
-    /**
-     * 逐页流式读取全部消息，供导出等不需要同时持有整份列表的场景使用。
-     * 分页偏移按数据库原始行数推进，避免个别坏行被跳过时提前结束。
-     */
-    suspend fun forEachMessagePage(
-        context: Context,
-        conversationId: String,
-        action: suspend (List<AgentChatMessageUi>) -> Unit,
-    ) = withContext(Dispatchers.IO) {
-        val database = EtaDatabase.get(context.applicationContext)
-        var offset = 0
-        while (true) {
-            val rows = database.withTransaction {
-                database.conversationDao().messagesPage(conversationId, MESSAGE_LOAD_PAGE_SIZE, offset)
-            }
-            val messages = rows.mapNotNull { it.toMessageOrNull() }
-            if (messages.isNotEmpty()) action(messages)
-            if (rows.size < MESSAGE_LOAD_PAGE_SIZE) break
-            offset += rows.size
-        }
-    }
-
     suspend fun searchConversationIds(
         context: Context,
         query: String,
@@ -556,11 +516,22 @@ internal object AgentConversationStore {
     fun unloadConversation(state: AgentChatHomeUiState): AgentChatHomeUiState = state.copy(
         messages = listOfNotNull(state.messages.lastOrNull()?.let { message -> when (message) {
             is UserMessageUi -> message.copy(content = message.content.take(256), images = emptyList())
-            is AgentMessageUi -> message.copy(content = message.content.take(256), searchSuggestionsHtml = emptyList())
+            is AgentMessageUi -> message.copy(content = message.content.take(256), sources = emptyList())
             is ThinkingMessageUi -> message.copy(content = message.content.take(256))
             is ToolActivityMessageUi -> message.copy(
-                argumentsSummary = message.argumentsSummary.take(256), command = message.command?.take(256),
+                argumentsSummary = message.argumentsSummary.take(256),
+                command = message.command?.let { raw ->
+                    if (FileActivityPayload.isEncoded(raw)) {
+                        FileActivityPayload.sanitizeForWire(raw, 512)
+                    } else {
+                        raw.take(256)
+                    }
+                },
                 resultSummary = message.resultSummary?.take(256),
+            )
+            is SystemNoticeMessageUi -> message.copy(
+                detail = message.detail?.take(256),
+                summaryText = null,
             )
             else -> message
         } }),
@@ -635,59 +606,10 @@ internal object AgentConversationStore {
         }
     }
 
-    /**
-     * journal 只解尾部窗口：41MB 级旧 checkpoint 也能打开，峰值内存与保留量相关，与历史总量无关。
-     * 一行坏数据不再阻断整个会话，退回空 journal（模型上下文仍由 history 承载）。
-     */
-    private fun decodeJournalCheckpoint(
-        dao: ConversationDao,
-        conversationId: String,
-        stored: String?,
-    ): List<AgentModelClient.ConversationMessage> {
+    private fun decodeCheckpoint(dao: ConversationDao, conversationId: String, field: String, stored: String?): List<AgentModelClient.ConversationMessage> {
         if (stored.isNullOrBlank()) return emptyList()
-        return runCatching {
-            dao.openTextStream("conversation_context_checkpoints", conversationId, "journal", stored)
-                .use { stream -> AgentConversationCodec.decodeTranscriptTail(stream) }
-        }.getOrElse { failure ->
-            AndroidAgentLogger.error("Conversation journal decode failed: type=${failure.safeLogType()}")
-            emptyList()
-        }
-    }
-
-    private fun decodeHistoryCheckpoint(
-        dao: ConversationDao,
-        conversationId: String,
-        stored: String?,
-    ): List<AgentModelClient.ConversationMessage> {
-        if (stored.isNullOrBlank()) return emptyList()
-        return runCatching {
-            dao.openTextStream("conversation_context_checkpoints", conversationId, "history", stored)
-                .use { stream -> AgentConversationCodec.decodeTranscript(stream) }
-        }.getOrElse { failure ->
-            AndroidAgentLogger.error("Conversation history decode failed: type=${failure.safeLogType()}")
-            emptyList()
-        }
-    }
-
-    /** 旧版本写下的超大 journal 在首次打开时原地收缩，避免之后每次保存都重新面对 41MB。 */
-    private suspend fun shrinkStoredJournalIfNeeded(
-        dao: ConversationDao,
-        conversationId: String,
-        stored: String?,
-        journal: List<AgentModelClient.ConversationMessage>,
-    ) {
-        if (stored.isNullOrBlank() || journal.isEmpty()) return
-        val storedChars = runCatching { dao.parseReference(stored)?.length ?: stored.length }
-            .getOrNull() ?: return
-        if (storedChars <= AgentConversationCodec.MAX_JOURNAL_CHARS) return
-        runCatching {
-            dao.updateContextCheckpoint(
-                conversationId = conversationId,
-                historyJson = null,
-                journalJson = AgentConversationCodec.encodeTranscriptForStorage(journal),
-            )
-        }.onFailure { failure ->
-            AndroidAgentLogger.error("Conversation journal shrink failed: type=${failure.safeLogType()}")
+        return dao.openTextStream("conversation_context_checkpoints", conversationId, field, stored).use { stream ->
+            AgentConversationCodec.decodeTranscript(stream)
         }
     }
 
@@ -705,65 +627,6 @@ internal object AgentConversationStore {
 
     private val ConversationMetadata.reasoningEffortValue: ReasoningEffort
         get() = ReasoningEffort.fromWireValue(reasoningEffort) ?: ReasoningEffort.DEFAULT
-
-    /** 将带用量的助手回复或上下文压缩折入全局账本；同一消息重复保存是更新用量，留下最早时间。 */
-    private suspend fun recordTokenUsage(
-        database: EtaDatabase,
-        row: ConversationMessageEntity,
-        conversationId: String,
-        conversationTitle: String,
-        modelId: String?,
-    ) {
-        val requestKind = when {
-            row.type == TYPE_ASSISTANT -> AgentTokenUsage.REQUEST_KIND_CHAT
-            row.type == TYPE_SYSTEM_NOTICE &&
-                row.content == SystemNoticeCode.ContextCompaction.wireValue -> AgentTokenUsage.REQUEST_KIND_COMPACTION
-            else -> return
-        }
-        val recordedTokens = listOf(
-            row.inputTokens,
-            row.outputTokens,
-            row.reasoningTokens,
-            row.cachedTokens,
-            row.cacheWriteTokens,
-        ).sumOf { (it ?: 0).coerceAtLeast(0) }
-        if (recordedTokens <= 0) return
-        val entryKey = "${row.id}:$requestKind"
-        val usageDao = database.tokenUsageDao()
-        val existing = usageDao.byKey(entryKey)
-        val timestampMs = existing?.timestampMs ?: System.currentTimeMillis()
-        val modelInfo = modelId?.takeIf { it.isNotBlank() }?.let { database.providerDao().providerByModelId(it) }
-        val provider = modelInfo?.provider
-        val model = modelInfo?.models?.firstOrNull { it.id == modelId }
-        usageDao.upsert(
-            TokenUsageEntity(
-                entryKey = entryKey,
-                conversationId = conversationId,
-                conversationTitle = conversationTitle,
-                messageId = row.id,
-                providerId = provider?.id.orEmpty(),
-                providerName = provider?.name.orEmpty(),
-                modelId = model?.modelId ?: modelId.orEmpty(),
-                modelName = model?.displayName?.takeIf { it.isNotBlank() } ?: model?.modelId ?: modelId.orEmpty(),
-                requestKind = requestKind,
-                inputTokens = row.inputTokens?.coerceAtLeast(0) ?: 0,
-                outputTokens = row.outputTokens?.coerceAtLeast(0) ?: 0,
-                reasoningTokens = row.reasoningTokens?.coerceAtLeast(0) ?: 0,
-                cachedTokens = row.cachedTokens?.coerceAtLeast(0) ?: 0,
-                cacheWriteTokens = row.cacheWriteTokens?.coerceAtLeast(0) ?: 0,
-                contextTokens = row.contextTokens?.coerceAtLeast(0) ?: 0,
-                stepCount = row.stepCount?.coerceAtLeast(0) ?: 0,
-                llmMs = row.llmMs?.coerceAtLeast(0) ?: 0,
-                toolMs = row.toolMs?.coerceAtLeast(0) ?: 0,
-                ttftMs = row.ttftMs?.coerceAtLeast(0) ?: 0,
-                ttftSteps = row.ttftSteps?.coerceAtLeast(0) ?: 0,
-                decodeMs = row.decodeMs?.coerceAtLeast(0) ?: 0,
-                decodeTokens = row.decodeTokens?.coerceAtLeast(0) ?: 0,
-                timestampMs = timestampMs,
-                dayKey = tokenUsageDayKey(timestampMs),
-            )
-        )
-    }
 
     private fun AgentChatMessageUi.toEntityOrNull(
         conversationId: String,
@@ -804,6 +667,7 @@ internal object AgentConversationStore {
                         ttftSteps = usage?.ttftSteps,
                         decodeMs = usage?.decodeMs,
                         decodeTokens = usage?.decodeTokens,
+                        sourcesJson = sources.toSourcesJsonString(),
                     )
                 }
             }
@@ -918,6 +782,7 @@ internal object AgentConversationStore {
                     decodeMs = decodeMs,
                     decodeTokens = decodeTokens,
                 ).takeUnless { it.isEmpty },
+                sources = sourcesJson.toSourceList(),
             )
 
             TYPE_SYSTEM_NOTICE -> SystemNoticeCode.fromWireValue(content)?.let { code ->
@@ -1018,6 +883,39 @@ internal object AgentConversationStore {
                 }
             }
         }.getOrDefault(emptyList())
+
+    private fun List<MessageSourceUi>.toSourcesJsonString(): String =
+        if (isEmpty()) {
+            "[]"
+        } else {
+            JSONArray().also { array ->
+                forEach { source ->
+                    array.put(
+                        org.json.JSONObject()
+                            .put("url", source.url)
+                            .put("title", source.title),
+                    )
+                }
+            }.toString()
+        }
+
+    private fun String.toSourceList(): List<MessageSourceUi> =
+        if (isBlank() || this == "[]") {
+            emptyList()
+        } else {
+            runCatching {
+                val array = JSONArray(this)
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val url = item.optString("url").trim()
+                        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+                            add(MessageSourceUi(url = url, title = item.optString("title").trim()))
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
 
     private fun List<ConversationMessageEntity>.toLegacyHistory(): List<AgentModelClient.ConversationMessage> =
         mapNotNull { message ->

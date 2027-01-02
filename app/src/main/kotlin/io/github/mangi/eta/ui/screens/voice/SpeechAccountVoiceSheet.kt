@@ -138,7 +138,7 @@ private fun SpeechAccountVoiceSheetContent(
                 ) {
                     ListEmptyState(
                         title = stringResource(R.string.speech_account_voices_empty),
-                        icon = Icons.Rounded.Search,
+                        icon = MiuixIcons.Symbol.Search,
                     )
                     TextButton(
                         text = stringResource(R.string.speech_account_voices_refresh),
@@ -199,7 +199,7 @@ private fun SpeechAccountVoiceSheetContent(
                     ) {
                         ListEmptyState(
                             title = stringResource(R.string.speech_account_voices_no_match),
-                            icon = Icons.Rounded.Search,
+                            icon = MiuixIcons.Symbol.Search,
                         )
                     }
                 } else {
@@ -232,7 +232,7 @@ private fun SpeechAccountVoiceSheetContent(
                                 endActions = if (selected) {
                                     {
                                         Icon(
-                                            imageVector = Icons.Rounded.Check,
+                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                                             contentDescription = stringResource(R.string.speech_account_voice_selected),
                                             tint = MiuixTheme.colorScheme.primary,
                                         )

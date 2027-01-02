@@ -27,16 +27,8 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.pet.PetMoodBus
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.display.AdbDisplayState
-import io.github.mangi.eta.agent.display.MirrorStreamState
-import io.github.mangi.eta.agent.display.RootScreenOffBridge
-import io.github.mangi.eta.agent.display.ScreenOffExecutionPolicy
-import io.github.mangi.eta.agent.display.VirtualDisplayIdentity
-import io.github.mangi.eta.agent.display.VirtualScreenCapture
-import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.overlay.AgentHapticFeedback
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
@@ -71,7 +63,6 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeImageTransfer
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.agent.runtime.ipc.AgentUiHandoffPayload
 import io.github.mangi.eta.agent.runtime.ipc.AgentWireText
-import io.github.mangi.eta.core.ModuleConfig
 
 /**
  * 模块进程内的通用 Agent Runtime。
@@ -89,12 +80,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val resultIo = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "agent-result-io") }
-
-    /** eta-vd 的截帧泵单独一条线程：一次抓屏可能几十毫秒，不能跟结果落盘抢同一队。 */
-    private val adbFrameIo = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "eta-vd-frame-pump") }
-    @Volatile private var adbFramePumpToken: Any? = null
-    @Volatile private var adbFramePumpIdentity: VirtualDisplayIdentity? = null
-    @Volatile private var adbFrameSeedFailedIdentity: VirtualDisplayIdentity? = null
     private val serviceMessenger = Messenger(IncomingHandler())
 
     private val runs = RuntimeRunRegistry()
@@ -122,11 +107,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             onOpenEtaFromResult = ::openEtaFromResult,
         )
     }
-    /** 并发运行的轮数：虚拟屏与屏幕常亮按它开合，见 [enterRun]。 */
-    private val activeRuns = java.util.concurrent.atomic.AtomicInteger(0)
-    private var screenAwake: AgentScreenAwakeLease? = null
-    @Volatile
-    private var screenOffRunRequested = false
     private val hideToken = Any()
 
     override fun onCreate() {
@@ -155,22 +135,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 }
             }
         }
-        // eta-vd 那套屏不走上面的快照流：账本、推流状态单独喂给浮窗，
-        // 小窗才能知道"有没有屏、屏多大、画面到没到"。
-        serviceScope.launch {
-            VirtualScreenCoordinator.displayState.collect { state ->
-                syncAdbCanvas(state)
-                // 账本里的屏内包名直接决定通知文案与图标：它一变就得重发一次执行通知，
-                // 否则要等下一次 overlay 状态变化才从「思考中」切成「正在进行 GUI 任务」。
-                publishExecutionState()
-            }
-        }
-        // 虚拟屏开关一开，主屏上不许再有氛围光：可能光效窗口比开关先建出来，这里补一刀。
-        serviceScope.launch {
-            VirtualScreenCoordinator.settingsState.collect { settings ->
-                if (settings.enabled) overlayHost.removeAmbientGlow()
-            }
-        }
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -194,14 +158,17 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         return false
     }
 
-    override fun onDestroy() {
-        destroyed = true
-        synchronized(this) {
-            screenOffRunRequested = false
-            RootScreenOffBridge.stop()
-            screenAwake?.release()
-            screenAwake = null
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!destroyed) {
+            mainHandler.post { overlayHost.onConfigurationChanged() }
         }
+    }
+
+    override fun onDestroy() {
+        // 须在取消本服务的运行之前判断，取消后注册表里查不到自己的运行
+        val keepVirtualDisplay = guiOwnedOutsideRuntime()
+        destroyed = true
         if (activeInstance === this) activeInstance = null
         localPrefsListener?.let { listener ->
             Prefs.localAgentPreferences()?.unregisterOnSharedPreferenceChangeListener(listener)
@@ -214,118 +181,17 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 AppStrings.get(R.string.runtime_err_service_stopped, "Agent Runtime 服务已停止")
             )
         }
+        // 暂停只由本服务发起，而操作权协调器是进程级的：遗留的暂停会让 Eta MCP 服务的屏幕操作一直等待
+        guiControl.resumeForUser()
         displayedRun = null
         serviceScope.cancel()
-        stopAdbFramePump()
-        VirtualDisplayController.clearExternalDisplay()
-        adbFrameIo.shutdownNow()
         AgentExecutionService.updateRunStatus(this, null, activeRunCount = 0)
         resultIo.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
         overlayHost.detachAndDestroy()
-        VirtualDisplayController.release(this)
+        if (!keepVirtualDisplay) VirtualDisplayController.release(this)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
-    }
-
-    /**
-     * 把 adb 虚拟屏接进官方画布的快照流。
-     *
-     * 只有账本确认屏真在（holding、未降载、屏号有效）才发布；屏一没就清空并停泵——画布宁可回到
-     * "没有屏"，也不能继续贴一张已经不存在的屏的旧帧。抓帧只在"需要看"的时候跑：
-     * 胶囊小窗模式，或画布正展开；推流 LIVE 时整条让路，把系统截图门留给代理。
-     */
-    private fun syncAdbCanvas(state: AdbDisplayState?) {
-        val identity = VirtualScreenCoordinator.identityFor(state)
-        val usable = identity != null && state != null && state.isHolding && state.isAlive() && !state.parked &&
-            state.displayId > 0 && state.width > 0 && state.height > 0
-        if (!usable) {
-            stopAdbFramePump()
-            VirtualDisplayController.clearExternalDisplay()
-            return
-        }
-        VirtualDisplayController.publishExternalDisplay(state.displayId, state.width, state.height, identity)
-        if (adbFrameSeedFailedIdentity != identity) adbFrameSeedFailedIdentity = null
-        if (adbFrameSeedFailedIdentity == identity) return
-        if (adbFramePumpToken != null && adbFramePumpIdentity == identity) return
-        stopAdbFramePump()
-        val token = Any()
-        adbFramePumpToken = token
-        adbFramePumpIdentity = identity
-        adbFrameIo.execute { runAdbFramePump(token, identity) }
-    }
-
-    private fun stopAdbFramePump() {
-        adbFramePumpToken = null
-        adbFramePumpIdentity = null
-    }
-
-    private fun runAdbFramePump(token: Any, identity: VirtualDisplayIdentity) {
-        var seeded = false
-        var seedAttempts = 0
-        try {
-            while (!destroyed && adbFramePumpToken === token) {
-                val state = VirtualScreenCoordinator.displayState.value
-                if (state == null || VirtualScreenCoordinator.identityFor(state) != identity ||
-                    !state.isHolding || !state.isAlive() || state.parked
-                ) {
-                    return
-                }
-                // 只有胶囊实际挂出来或画廊展开时才抓；推流 ATTACHING/LIVE 时把截图门完整让开。
-                val expanded = VirtualDisplayController.isStageExpanded()
-                val visible = overlayHost.isCapsuleVisible || expanded
-                if (!visible) return
-                val stream = VirtualScreenCoordinator.mirrorStreamState.value
-                val streamBusy = stream == MirrorStreamState.LIVE || stream == MirrorStreamState.ATTACHING
-                if (visible && !streamBusy && (expanded || !seeded) && (expanded || seedAttempts < 3)) {
-                    if (!seeded) seedAttempts++
-                    val frame = runCatching {
-                        VirtualScreenCapture.capture(
-                            this,
-                            identity.displayId,
-                            sampleSize = 2,
-                            expectedIdentity = identity,
-                        )
-                    }.getOrNull()
-                    val bitmap = frame?.bitmap
-                    if (bitmap != null && !bitmap.isRecycled && frame.identity == identity) {
-                        VirtualDisplayController.publishExternalFrame(
-                            bitmap = bitmap,
-                            appPackage = frame.appPackage.orEmpty(),
-                            appName = adbAppLabel(frame.appPackage),
-                            identity = identity,
-                        )
-                        seeded = true
-                    } else if (!expanded && seedAttempts >= 3) {
-                        adbFrameSeedFailedIdentity = identity
-                        AndroidAgentLogger.info(
-                            "ADB canvas seed stopped identity=$identity error=${frame?.error ?: "capture_failed"}",
-                        )
-                        return
-                    } else if (bitmap != null && frame?.identity != identity && !bitmap.isRecycled) {
-                        bitmap.recycle()
-                    }
-                }
-                try {
-                    Thread.sleep(ADB_FRAME_INTERVAL_MS)
-                } catch (_: InterruptedException) {
-                    return
-                }
-            }
-        } finally {
-            if (adbFramePumpToken === token) {
-                adbFramePumpToken = null
-                adbFramePumpIdentity = null
-            }
-        }
-    }
-
-    private fun adbAppLabel(packageName: String?): String {
-        if (packageName.isNullOrBlank()) return ""
-        return runCatching {
-            val pm = packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-        }.getOrDefault("")
     }
 
     private inner class IncomingHandler : Handler(Looper.getMainLooper()) {
@@ -372,7 +238,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         )
                         return
                     }
-                    ingestRunRequest(incoming, msg.replyTo, msg.sendingUid == android.os.Process.myUid())
+                    ingestRunRequest(incoming, msg.replyTo)
                 }
 
                 AgentRuntimeWire.MSG_CANCEL -> {
@@ -441,16 +307,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         replyTo = msg.replyTo,
                     )
                 }
-
-                AgentRuntimeWire.MSG_SUPPLEMENT_RUN -> {
-                    val runId = AgentRuntimeWire.runIdFromBundle(msg.data ?: return)
-                    val accepted = supplementChatRun(runId, msg.data?.getString("supplement_text").orEmpty())
-                    runCatching {
-                        msg.replyTo?.send(Message.obtain(null, AgentRuntimeWire.MSG_SUPPLEMENT_RUN_RESPONSE).apply {
-                            data = AgentRuntimeWire.attachRunResponseBundle(runId, accepted)
-                        })
-                    }
-                }
             }
         }
     }
@@ -458,16 +314,13 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     private fun ingestRunRequest(
         incoming: AgentRuntimeWire.IncomingRunRequest,
         replyTo: Messenger?,
-        isEtaProcess: Boolean,
     ) {
         val run = admitRun(incoming.request, replyTo, incoming) ?: return
         thread(name = "agent-runtime-image-ingest") {
             val prepared = runCatching {
                 run.session.controller.throwIfCancelled()
                 run.awaitPredecessors()
-                val request = AgentRuntimeRequestConfigResolver.constrainPresentation(
-                    AgentRuntimeImageTransfer.materialize(incoming), isEtaProcess,
-                )
+                val request = AgentRuntimeImageTransfer.materialize(incoming)
                 if (!AgentRuntimeRequestConfigResolver.requiresRuntimeConfig(request)) {
                     request
                 } else {
@@ -506,7 +359,22 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         }
                         failBeforeExecution(
                             run,
-                            runtimePreparationFailureMessage(throwable),
+                            when (throwable) {
+                                is AgentRuntimeImageTransfer.ImageTransferException ->
+                                    throwable.message ?: AppStrings.get(
+                                        R.string.runtime_err_read_image_failed,
+                                        "Agent Runtime 无法读取图片",
+                                    )
+                                is RuntimeConfigUnavailableException ->
+                                    AppStrings.get(
+                                        R.string.runtime_err_no_model_configured,
+                                        "请先在 Eta 中配置可用的模型",
+                                    )
+                                else -> AppStrings.get(
+                                    R.string.runtime_err_prepare_failed,
+                                    "Agent Runtime 无法准备请求",
+                                )
+                            },
                         )
                     },
                 )
@@ -670,82 +538,14 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
 
     private fun executePreparedRun(run: RuntimeRunRegistry.Run) {
         if (!runs.contains(run)) return
-        enterRun()
-        // enterRun 与 leaveRun 必须成对：工作线程真正跑起来之前任一步失败，这里要自己还回去，
-        // 否则 activeRuns 停在 1（之后每轮都不再建屏、不再拿锁），常亮锁与虚拟屏留到进程死亡。
-        val screenOnBinding = runCatching {
-            run.session.controller.register { mainHandler.post(::updateKeepScreenOn) }
-        }.getOrElse { throwable ->
-            leaveRun()
-            AndroidAgentLogger.error("Agent runtime screen binding failed: type=${throwable.safeLogType()}")
-            failBeforeExecution(run, "无法启动代理执行，请重试")
-            return
-        }
-        try {
-            thread(name = "agent-runtime") {
-                try {
-                    executeRun(run)
-                } finally {
-                    leaveRun()
-                    screenOnBinding.close()
-                }
-            }
-        } catch (throwable: Throwable) {
-            screenOnBinding.close()
-            leaveRun()
-            AndroidAgentLogger.error("Agent runtime thread start failed: type=${throwable.safeLogType()}")
-            failBeforeExecution(run, "无法启动代理执行，请重试")
-        }
-    }
-
-    /**
-     * 多会话并发时虚拟屏与屏幕常亮都只有一份：第一轮负责建屏、拿锁，最后一轮负责还。
-     *
-     * 不按轮次各拿一份的理由：屏幕常亮锁按 tag 生效且不计引用，任何一轮先释放都会让还在跑的另一轮
-     * 失去保护；虚拟屏同理，第一轮结束就把屏拆掉，后面几轮的动作会落回用户主屏。
-     */
-    @Synchronized
-    private fun enterRun() {
-        if (activeRuns.incrementAndGet() != 1) return
-        // 一次运行是"该有虚拟屏"的唯一信号：屏建在主屏之外，代理的动作才不会落到用户正在看的屏上。
-        // 这里只是发个异步请求（建屏约 1 秒），不占运行启动的时间。
-        VirtualScreenCoordinator.onRunStarted()
-        // 拿锁与释放必须落在一起：中间任一步抛异常就再也没人还锁，屏幕会一直亮到进程死。
-        // 系统到点自己熄屏会把代理屏一起打灭，观察与动作双双退回用户主屏（2026-10-27 实测）；
-        // 用户自己按电源键不受影响——那种情况由工具层的 DISPLAY_OFF 闸停手。
-        // Root 息屏执行开启时改走另一条路：CPU 只拿 PARTIAL 锁，由 root 助手熄灭物理背光并让
-        // 逻辑显示保持唤醒，虚拟屏与 GUI 在息屏下继续可用。助手启动失败则回退原有的亮屏 + 拦截。
-        val allowScreenOff = ScreenOffExecutionPolicy.shouldEnable(
-            allowSetting = VirtualScreenCoordinator.settingsState.value.allowScreenOffExecution,
-            rootGranted = RootAccess.isGranted,
-        )
-        screenOffRunRequested = allowScreenOff
-        screenAwake = AgentScreenAwakeLease(this).also { it.acquire(screenOffMode = allowScreenOff) }
-        if (allowScreenOff) {
-            RootScreenOffBridge.start(this) { ready ->
-                if (ready) return@start
-                AndroidAgentLogger.warn("Root screen-off helper unavailable; falling back to screen-awake policy")
-                synchronized(this) {
-                    if (activeRuns.get() > 0 && screenOffRunRequested) {
-                        val lease = AgentScreenAwakeLease(this)
-                        if (lease.acquire()) {
-                            screenAwake?.release()
-                            screenAwake = lease
-                        }
-                    }
-                }
+        val screenOnBinding = run.session.controller.register { mainHandler.post(::updateKeepScreenOn) }
+        thread(name = "agent-runtime") {
+            try {
+                executeRun(run)
+            } finally {
+                screenOnBinding.close()
             }
         }
-    }
-
-    @Synchronized
-    private fun leaveRun() {
-        if (activeRuns.decrementAndGet() != 0) return
-        screenOffRunRequested = false
-        RootScreenOffBridge.stop()
-        screenAwake?.release()
-        screenAwake = null
-        VirtualScreenCoordinator.onRunFinished()
     }
 
     private fun executeRun(run: RuntimeRunRegistry.Run) {
@@ -757,6 +557,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             onAcceptedEvent = { event, _ ->
                 handleAcceptedRunEvent(run, event)
             },
+            onFinalizing = run::markFinalizing,
             persistArtifacts = ::persistRunArtifacts,
         ).execute(run.session, run.request)
         val completedRequest = outcome.completedRequest
@@ -793,7 +594,10 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     ) {
         if (event is AgentEvent.GuiControlChanged) {
             run.guiStatus = event.status
-            if (event.status == GuiControlStatus.Acquired) lastGuiOwnerRunId = run.runId
+            if (event.status == GuiControlStatus.Acquired) {
+                run.hasUsedGuiOverlay = true
+                lastGuiOwnerRunId = run.runId
+            }
         }
         mainHandler.post {
             if (destroyed) return@post
@@ -804,8 +608,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 !guiState.userPaused && lastGuiOwnerRunId == run.runId && (ownsGui || guiState.ownerRunId == null)) {
                 bindDisplayedRun(run)
             }
-            if (AgentOverlayVisibilityPolicy.shouldRecordForegroundExecution(event, true)) {
+            if (AgentOverlayVisibilityPolicy.shouldRecordForegroundExecution(event, true, run.hasUsedGuiOverlay)) {
                 run.hasExecutedForegroundTool = true
+                run.hasUsedGuiOverlay = true
             }
             runCatching {
                 run.overlayState = run.overlayState.applyEvent(event)
@@ -835,15 +640,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     "Agent runtime archive persistence failed: type=${throwable.safeLogType()}"
                 )
             }
-        // 用户不在 App 里时，这一轮的终态只有通知能告诉他；失败同样要叫到人。
-        if (AgentTaskCompletionNotification.shouldNotify(request, MainActivity.isInForeground)) {
-            runCatching { AgentTaskCompletionNotification.show(this, request, result) }
-                .onFailure { throwable ->
-                    AndroidAgentLogger.warn(
-                        "Agent task completion notification failed: type=${throwable.safeLogType()}"
-                    )
-                }
-        }
     }
 
     private fun postTerminalOverlay(
@@ -1194,21 +990,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         guiControl.resumeForUser()
     }
 
-    /**
-     * 对话页的引导发送：只把补充交给聊天运行，不碰悬浮胶囊的输入模式。
-     * 运行已进入终态或不是聊天任务时返回 false，让入口退回排队。
-     */
-    private fun supplementChatRun(runId: String, text: String): Boolean {
-        val supplementText = text.trim()
-        if (runId.isBlank() || supplementText.isBlank()) return false
-        val active = runs.get(runId) ?: return false
-        val event = active.supplement(supplementText) ?: return false
-        AndroidAgentLogger.info(
-            "Agent runtime chat supplement accepted: index=${event.index}, chars=${event.text.length}"
-        )
-        return true
-    }
-
     private fun requestSupplement(runId: String?, text: String) {
         val supplementText = text.trim()
         if (supplementText.isBlank()) return
@@ -1304,9 +1085,12 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     private fun applyGuiControlState(guiState: GuiControlCoordinator.State) {
         if (destroyed) return
         val owner = guiState.ownerRunId?.let(runs::get)
-        if (owner != null && displayedRun !== owner) {
-            bindDisplayedRun(owner)
-            AgentHapticFeedback.perform(this, AgentHapticFeedback.Type.RUN_STARTED)
+        if (owner != null) {
+            owner.hasUsedGuiOverlay = true
+            if (displayedRun !== owner) {
+                bindDisplayedRun(owner)
+                AgentHapticFeedback.perform(this, AgentHapticFeedback.Type.RUN_STARTED)
+            }
         }
         when {
             guiState.userPaused -> {
@@ -1348,7 +1132,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         val activeRuns = runs.all().filterNot { it.session.isTerminal }
         val visibleRuns = activeRuns.filterNot { isSilentBackgroundRun(it.request) }
         val owner = activeRuns.firstOrNull { it.runId == guiState.ownerRunId }
-        val targetRun = owner ?: visibleRuns.firstOrNull() ?: activeRuns.firstOrNull()
+        val promotableBackgroundRun = visibleRuns.firstOrNull { !it.hasUsedGuiOverlay && !it.isEnding }
+        val targetRun = owner ?: promotableBackgroundRun ?: visibleRuns.firstOrNull() ?: activeRuns.firstOrNull()
         val allActiveRunsSilent = activeRuns.isNotEmpty() && visibleRuns.isEmpty() && owner == null
         val status = if (owner != null && guiState.userPaused) {
             AgentOverlayStatus.Paused
@@ -1363,17 +1148,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         val archive = handoff
             ?.takeIf { it.source != AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
             ?.let { item -> AgentExternalArchivePayload.from(item.payload)?.conversationKey?.let { item.source to it } }
-        // GUI 任务运行期把被操作的应用报给执行通知：原子岛文案换成「正在进行 GUI 任务」，
-        // 左侧挂该应用的图标。读不到包名（无障碍没起、屏里还没窗口）就只显示文案。
-        val guiRunActive = owner != null && !owner.session.isTerminal
-        val guiTargetPackage = if (guiRunActive) {
-            runCatching { AgentAccessibilityService.current()?.currentPackageName() }.getOrNull()
-                ?.takeIf { it.isNotBlank() && it != packageName }
-                ?: VirtualScreenCoordinator.displayState.value
-                    ?.packages?.firstOrNull { it != packageName }.orEmpty()
-        } else {
-            null
-        }
+        val suppressLiveUpdate = AgentOverlayVisibilityPolicy.shouldSuppressLiveUpdate(
+            capsuleVisible = overlayHost.isCapsuleVisible,
+            resultCardVisible = overlayHost.isResultCardVisible,
+            virtualDisplayActive = overlayHost.virtualDisplayActive,
+            hasActiveGuiOwner = owner != null && !owner.session.isTerminal,
+            allActiveRunsSilent = allActiveRunsSilent,
+            targetRunUsedGuiOverlay = targetRun?.hasUsedGuiOverlay == true,
+            targetRunFinalizing = targetRun?.isEnding == true,
+        )
         AgentExecutionService.updateRunStatus(
             this,
             if (allActiveRunsSilent) null else status,
@@ -1406,8 +1189,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         return AgentExternalArchivePayload.from(handoff.payload)
             ?.adapterPayload
             ?.let(ScheduledTaskRunContext::fromAdapterPayload)
-            ?: return false
-        return !scheduled.showRunningNotification
     }
 
     @SuppressLint("WakelockTimeout")
@@ -1486,20 +1267,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 etaUiInForeground = MainActivity.isInForeground,
             )
         ) {
-            // 撤掉胶囊和边缘光，改显半屏结果卡片；无交互时由卡片自身延时退场并回调关闭
+            // 先挂出半屏结果卡片再发布执行态，确保 isResultCardVisible 紧接胶囊退场，不露出灵动岛空窗
             overlayHost.resetExpansion()
             removeAmbientWindows()
-            // 卡片只在"这一轮动作真的落在用户看得见的那块屏"时出现：代理在虚拟屏里跑完的活，
-            // 不该把结果卡片弹到用户主屏上（2026-10-25 他问的「它在虚拟屏操作，它在我主屏显示这个弹窗是什么意思」）。
-            // 降载到主屏的那一轮不一样：迁移那一刻浮层已经跟着挂回主屏，卡片照常出现。
-            val parkedOnMain = VirtualScreenCoordinator.displayState.value?.parked == true
-            publishExecutionState()
-            if (overlayHost.virtualDisplayActive && !parkedOnMain) {
-                AndroidAgentLogger.info("Agent runtime result card skipped: run worked on virtual display")
-            } else if (!overlayHost.showResultCard()) {
+            if (overlayHost.showResultCard()) {
+                publishExecutionState()
+                mainHandler.removeCallbacksAndMessages(hideToken)
+            } else {
                 dismissAndStop()
             }
-            mainHandler.removeCallbacksAndMessages(hideToken)
         } else {
             dismissAndStop()
         }
@@ -1513,35 +1289,26 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         // stopSelf 不会销毁仍被客户端绑定的服务；窗口关闭后不再保留完整请求与结果历史。
         displayedRun?.completedContext = null
         displayedRun = null
-        PetMoodBus.publishIdle()
         removeOverlayWindows()
         if (runs.all().isEmpty() && !guiControl.state.value.userPaused) {
-            VirtualDisplayController.release(this)
+            if (!guiOwnedOutsideRuntime()) VirtualDisplayController.release(this)
             stopSelf()
+        } else {
+            publishExecutionState()
         }
     }
+
+    /** 手机操作权在本服务之外的运行手中（Eta MCP 服务的外部会话）时，虚拟屏归它使用，不能随本服务回收。 */
+    private fun guiOwnedOutsideRuntime(): Boolean =
+        guiControl.state.value.ownerRunId?.let { runs.get(it) == null } == true
 
     private fun removeOverlayWindows() {
         mainHandler.removeCallbacksAndMessages(hideToken)
         overlayHost.removeAllWindows()
     }
 
-    private fun isMessageSenderAllowed(msg: Message): Boolean {
-        val uid = msg.sendingUid
-        if (uid == Process.myUid()) return true
-        val packages = runCatching {
-            packageManager.getPackagesForUid(uid)
-        }.getOrNull().orEmpty()
-        // 只认系统预装的入口应用：同名包可被普通应用抢占安装，单看包名等于没有信任边界。
-        return packages.any { packageName ->
-            packageName in ModuleConfig.AGENT_RUNTIME_ENTRY_PACKAGES && isSystemPackage(packageName, uid)
-        }
-    }
-
-    private fun isSystemPackage(packageName: String, uid: Int): Boolean = runCatching {
-        val info = packageManager.getApplicationInfo(packageName, 0)
-        info.uid == uid && (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-    }.getOrDefault(false)
+    private fun isMessageSenderAllowed(msg: Message): Boolean =
+        msg.sendingUid == Process.myUid()
 
     private fun isNightMode(): Boolean {
         val mode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -1605,34 +1372,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         private const val RESULT_REVIEW_DELAY_MS = 120_000L
         private const val RESULT_OPEN_REQUEST_CODE = 1108
         private const val MAX_ARCHIVED_USER_IMAGE_PREVIEWS = 4
-        /**
-         * 兜底帧的节拍，和观看页的 `SCREENCAP_FRAME_INTERVAL_MS` 对齐。
-         *
-         * 这不是后台心跳：只在前台画布展开、推流主路不在时才跑；两条路同时开着才是抢读屏。
-         */
-        private const val ADB_FRAME_INTERVAL_MS = 1_500L
     }
 
-    internal class RuntimeConfigUnavailableException : IllegalStateException()
-}
-
-/**
- * 准备阶段失败的可见归因。诊断日志按异常类型节流，同一原因只留头一条，
- * 固定串会让用户报障时分不清是图片读不到、模型没配置还是别的，因此兜底分支带上异常类型名。
- */
-internal fun runtimePreparationFailureMessage(throwable: Throwable): String = when (throwable) {
-    is AgentRuntimeImageTransfer.ImageTransferException ->
-        throwable.message ?: AppStrings.get(
-            R.string.runtime_err_read_image_failed,
-            "Agent Runtime 无法读取图片",
-        )
-    is AgentRuntimeService.RuntimeConfigUnavailableException ->
-        AppStrings.get(
-            R.string.runtime_err_no_model_configured,
-            "请先在 Eta 中配置可用的模型",
-        )
-    else -> AppStrings.get(
-        R.string.runtime_err_prepare_failed,
-        "Agent Runtime 无法准备请求",
-    ) + "（${throwable.safeLogType()}）"
+    private class RuntimeConfigUnavailableException : IllegalStateException()
 }

@@ -21,7 +21,6 @@ import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
 import io.github.mangi.eta.agent.terminal.shellQuote
-import io.github.mangi.eta.agent.terminal.ExecutionIdentity
 
 internal enum class AlpineEnvironmentState {
     NOT_INSTALLED,
@@ -454,19 +453,8 @@ internal class AlpineEnvironmentInstaller(
 
         private fun apkMirrorScriptBody(): String = buildString {
             append("set -u; ")
-            append(PACKAGE_LOG_BLOCK)
             append("case \"${'$'}{1:-}\" in ")
-            append("install) eta_action=install; shift ;; ")
-            append("download) eta_action=download; shift ;; ")
-            append("install-offline) eta_action=install_offline; shift ;; ")
-            append("update) eta_action=update ;; ")
-            append("*) echo \"usage: eta-apk install PACKAGE... | download PACKAGE... | install-offline PACKAGE... | update\" >&2; exit 64 ;; esac; ")
-            append("eta_log_action=\"${'$'}eta_action\"; ")
-            append("if [ \"${'$'}eta_action\" != update ]; then eta_log_packages=\"${'$'}*\"; fi; ")
-            append("[ \"${'$'}eta_action\" = update ] || [ \"${'$'}#\" -gt 0 ] || exit 64; ")
-            append("trap 'eta_log_write \"${'$'}?\"' EXIT; ")
-            append("if [ \"${'$'}eta_action\" = install_offline ]; then ")
-            append("apk add --no-network --cache-dir /var/cache/apk \"${'$'}@\" || exit ${'$'}?; exit 0; fi; ")
+            append("install) shift; [ \"${'$'}#\" -gt 0 ] || exit 64; ")
             append("for eta_apk_mirror in ${APK_MIRROR_BASE_URLS.joinToString(" ")}; do ")
             append("printf '%s\\n' \"${'$'}eta_apk_mirror/v3.24/main\" \"${'$'}eta_apk_mirror/v3.24/community\" > /etc/apk/repositories || exit 65; ")
             append("if apk add --no-cache --timeout 30 \"${'$'}@\"; then exit 0; fi; ")
@@ -518,10 +506,6 @@ internal data class InstallerCommandResult(
     val output: String,
 )
 
-/** 这两个负值由本 runner 自己造，不是命令的退出码；归因文案必须认得它们，否则超时会被讲成"命令失败"。 */
-internal const val INSTALLER_EXIT_NOT_STARTED = -1
-internal const val INSTALLER_EXIT_TIMEOUT = -2
-
 internal object InstallerShellRunner {
     private const val MAX_OUTPUT_BYTES = 64 * 1024
 
@@ -530,16 +514,16 @@ internal object InstallerShellRunner {
         timeoutSeconds: Long,
         environment: TerminalEnvironment,
         linuxRootfsPath: String? = null,
-        identity: ExecutionIdentity? = null,
+        identity: String? = null,
     ): InstallerCommandResult = runInterruptible(Dispatchers.IO) {
         val supervisor = ShellProcessSupervisor()
         val process = supervisor.startShellProcess(
-            identity = identity ?: TerminalRuntime.localIdentity(environment, linuxRootfsPath),
+            identity = identity ?: TerminalRuntime.defaultIdentity(environment, linuxRootfsPath),
             command = command,
             mergeStderr = true,
             environment = environment,
             linuxRootfsPath = linuxRootfsPath,
-        ) ?: return@runInterruptible InstallerCommandResult(exitCode = INSTALLER_EXIT_NOT_STARTED, output = "")
+        ) ?: return@runInterruptible InstallerCommandResult(exitCode = -1, output = "")
         val output = ByteArrayOutputStream()
         val reader = thread(name = "eta-alpine-installer-output", isDaemon = true) {
             runCatching {
@@ -562,7 +546,7 @@ internal object InstallerShellRunner {
             if (!finished) {
                 supervisor.terminateProcessTree(process)
                 reader.join(1_000)
-                InstallerCommandResult(exitCode = INSTALLER_EXIT_TIMEOUT, output = output.text())
+                InstallerCommandResult(exitCode = -2, output = output.text())
             } else {
                 reader.join(1_000)
                 InstallerCommandResult(exitCode = process.exitValue(), output = output.text())

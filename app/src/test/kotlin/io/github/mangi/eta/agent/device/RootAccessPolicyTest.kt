@@ -16,11 +16,9 @@ class RootAccessPolicyTest {
         assertTrue(shouldRequestRoot(explicit = false, attempted = true, wasGranted = true))
     }
 
-    @Test fun rootManagerPackagesCoverMainstreamManagers() {
-        assertEquals(
-            setOf("me.weishu.kernelsu", "com.rifsxd.ksunext", "com.topjohnwu.magisk", "me.bmax.apatch"),
-            ROOT_MANAGER_PACKAGES.toSet(),
-        )
+    @Test fun denialStaysQuietUntilUserRequestsAgain() {
+        assertFalse(shouldRequestRoot(explicit = false, attempted = true, wasGranted = false))
+        assertTrue(shouldRequestRoot(explicit = true, attempted = true, wasGranted = false))
     }
 
     @Test fun availabilityDoesNotGrantRootWhileWaiting() {

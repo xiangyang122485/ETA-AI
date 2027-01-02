@@ -54,9 +54,6 @@ internal class OAuthHttpClient(private val client: OkHttpClient = defaultClient(
         return execute(request, controller)
     }
 
-    fun postJson(url: String, body: JSONObject, controller: AgentRunController): OAuthHttpResponse =
-        execute(Request.Builder().url(url).post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build(), controller)
-
     private fun execute(request: Request, controller: AgentRunController): OAuthHttpResponse {
         val call = client.newCall(request.newBuilder().header("Accept", "application/json").header("User-Agent", "Eta").build())
         val binding = controller.register(call::cancel)

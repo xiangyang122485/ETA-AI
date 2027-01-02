@@ -28,6 +28,7 @@ import io.github.mangi.eta.ui.app.AgentAppTheme
 import io.github.mangi.eta.ui.model.ConversationModeUi
 import io.github.mangi.eta.ui.model.ConversationPaneUiState
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
+import io.github.mangi.eta.ui.model.ProjectSummaryUi
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -121,10 +122,7 @@ class ConversationPanePanelTest {
         var newChatCount = 0
         var selectedConversation: String? = null
         var modelsClicks = 0
-        var charactersClicks = 0
-        var toolsClicks = 0
-        var skillsClicks = 0
-        var knowledgeClicks = 0
+        var scheduledTasksClicks = 0
         var permissionsClicks = 0
         var settingsClicks = 0
 
@@ -158,14 +156,20 @@ class ConversationPanePanelTest {
                 }
             }
 
+            val modelsLabel = activity.getString(R.string.conversation_dock_models)
+            val scheduledLabel = activity.getString(R.string.route_scheduled_tasks)
             for (theme in listOf(AppearanceThemeMode.LIGHT, AppearanceThemeMode.DARK)) {
                 appearance = AppearanceSettings(themeMode = theme)
                 pumpFrames(activity, frameClock)
 
                 val allTexts = collectAllTexts(activity)
                 assertTrue(
-                    "Expected workbench models entry for $theme",
-                    allTexts.any { it.contains("claude-sonnet-4") },
+                    "Expected shortcuts models entry for $theme",
+                    allTexts.any { it == modelsLabel },
+                )
+                assertTrue(
+                    "Expected shortcuts scheduled tasks entry for $theme",
+                    allTexts.any { it == scheduledLabel },
                 )
                 assertTrue(
                     "Expected conversation title for $theme",
@@ -173,33 +177,25 @@ class ConversationPanePanelTest {
                 )
             }
 
-            // 切回浅色验证工作台、底栏与新建按钮交互
+            // 切回浅色验证快捷入口、底栏与新建按钮交互
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)
             pumpFrames(activity, frameClock)
 
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
-            pumpFrames(activity, frameClock)
-            clickByTextLabel(activity, activity.getString(R.string.action_new_conversation))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
-            clickByLabel(activity, activity.getString(R.string.route_skills))
-            clickByLabel(activity, activity.getString(R.string.route_knowledge))
+            clickByLabel(activity, modelsLabel)
+            clickByLabel(activity, scheduledLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_permission_attention))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             clickByLabel(activity, "置顶系统调试")
 
             assertEquals(1, newChatCount)
             assertEquals(1, modelsClicks)
-            assertEquals(1, charactersClicks)
-            assertEquals(1, toolsClicks)
-            assertEquals(1, skillsClicks)
-            assertEquals(1, knowledgeClicks)
+            assertEquals(1, scheduledTasksClicks)
             assertEquals(1, permissionsClicks)
             assertEquals(1, settingsClicks)
             assertEquals("conv-pinned", selectedConversation)
 
-            // 权限全部就绪后描述切换为正常“权限”，搜索时工作台收起以聚焦结果
+            // 权限全部就绪后描述切换为正常“权限”，搜索时快捷入口收起以聚焦结果
             hasPermissionAttention = false
             paneState = paneState.copy(searchQuery = "咖啡")
             pumpFrames(activity, frameClock)
@@ -209,43 +205,35 @@ class ConversationPanePanelTest {
 
             val searchTexts = collectAllTexts(activity)
             assertFalse(
-                "Workbench should hide while searching: $searchTexts",
-                searchTexts.any { it == "claude-sonnet-4" },
+                "Shortcuts should hide while searching: $searchTexts",
+                searchTexts.any { it == scheduledLabel },
             )
             assertTrue(
                 "Healthy permission button should use default label",
                 searchTexts.any { it == activity.getString(R.string.route_permissions) },
             )
 
-            // 点击清空按钮恢复工作台展示
+            // 点击清空按钮恢复快捷入口展示
             clickByLabel(activity, activity.getString(R.string.page_clear_84fcd7))
             pumpFrames(activity, frameClock)
             assertEquals("", paneState.searchQuery)
             val restoredTexts = collectAllTexts(activity)
             assertTrue(
-                "Workbench should reappear after clearing search",
-                restoredTexts.any { it == "claude-sonnet-4" },
+                "Shortcuts should reappear after clearing search",
+                restoredTexts.any { it == scheduledLabel },
             )
 
-            // 深色模式下同样验证新建对话、工作台入口与底栏圆形按钮点击
+            // 深色模式下同样验证新建对话、快捷入口与底栏圆形按钮点击
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.DARK)
             pumpFrames(activity, frameClock)
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
-            pumpFrames(activity, frameClock)
-            clickByTextLabel(activity, activity.getString(R.string.action_new_conversation))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
-            clickByLabel(activity, activity.getString(R.string.route_skills))
-            clickByLabel(activity, activity.getString(R.string.route_knowledge))
+            clickByLabel(activity, modelsLabel)
+            clickByLabel(activity, scheduledLabel)
             clickByLabel(activity, activity.getString(R.string.route_permissions))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             assertEquals(2, newChatCount)
             assertEquals(2, modelsClicks)
-            assertEquals(2, charactersClicks)
-            assertEquals(2, toolsClicks)
-            assertEquals(2, skillsClicks)
-            assertEquals(2, knowledgeClicks)
+            assertEquals(2, scheduledTasksClicks)
             assertEquals(2, permissionsClicks)
             assertEquals(2, settingsClicks)
         } finally {
@@ -793,17 +781,6 @@ class ConversationPanePanelTest {
             (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }) +
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
         }
-
-    /** 只匹配 Text，避免点到带同一 contentDescription 的触发按钮。 */
-    private fun clickByTextLabel(activity: ComponentActivity, label: String) {
-        val nodes = collectSemanticsNodes(activity.window.decorView)
-        val target = nodes.firstOrNull { node ->
-            node.config.contains(SemanticsActions.OnClick) &&
-                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
-        } ?: error("Expected clickable text node with label '$label'")
-        val clicked = target.config[SemanticsActions.OnClick].action?.invoke()
-        assertEquals(true, clicked)
-    }
 
     private fun clickByLabel(activity: ComponentActivity, label: String) {
         val nodes = collectSemanticsNodes(activity.window.decorView)

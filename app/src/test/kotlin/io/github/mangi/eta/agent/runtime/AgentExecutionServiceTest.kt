@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.runtime
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -40,12 +39,9 @@ class AgentExecutionServiceTest {
             val notification = requireNotNull(shadowOf(controller.get()).lastForegroundNotification)
             assertEquals(Build.VERSION.SDK_INT >= 36, notification.extras.getBoolean("android.requestPromotedOngoing"))
             if (Build.VERSION.SDK_INT >= 36) {
-                assertEquals(Notification.ProgressStyle::class.java.name, notification.extras.getString(Notification.EXTRA_TEMPLATE))
+                assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
+                assertLiveUpdateEligible(notification)
                 assertEquals(context.getString(R.string.overlay_reasoning), notification.extras.getString("android.shortCriticalText"))
-                assertEquals(
-                    context.getString(R.string.overlay_reasoning),
-                    notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
-                )
                 assertNull(notification.getLargeIcon())
             }
 
@@ -53,63 +49,12 @@ class AgentExecutionServiceTest {
             shadowOf(Looper.getMainLooper()).idle()
             val remaining = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
             assertFalse(remaining.extras.getBoolean("android.requestPromotedOngoing"))
-            assertFalse(remaining.extras.containsKey("android.shortCriticalText"))
+            assertNull(remaining.extras.getString("android.shortCriticalText"))
             assertNull(remaining.getLargeIcon())
             assertTrue(remaining.flags and Notification.FLAG_ONGOING_EVENT != 0)
         } finally {
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
-            controller.destroy()
-        }
-    }
-
-    @Test
-    @Config(sdk = [36])
-    fun capsuleFollowsTheActualTaskState() {
-        val context = RuntimeEnvironment.getApplication()
-        val leaseId = "test:state-text"
-        assertTrue(AgentExecutionService.acquire(context, leaseId) {})
-        val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
-        try {
-            fun notification(): Notification =
-                context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
-
-            AgentExecutionService.updateRunStatus(context, AgentOverlayStatus.RunningTool("tap"), activeRunCount = 1)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(context.getString(R.string.tool_tap), notification().extras.getString("android.shortCriticalText"))
-
-            AgentExecutionService.updateRunStatus(context, AgentOverlayStatus.Paused, activeRunCount = 1)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(context.getString(R.string.overlay_paused), notification().extras.getString("android.shortCriticalText"))
-
-            AgentExecutionService.updateRunStatus(context, AgentOverlayStatus.ResultReady, activeRunCount = 1)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(context.getString(R.string.execution_chip_done), notification().extras.getString("android.shortCriticalText"))
-        } finally {
-            AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
-            shadowOf(Looper.getMainLooper()).idle()
-            AgentExecutionService.release(leaseId)
-            shadowOf(Looper.getMainLooper()).idle()
-            controller.destroy()
-        }
-    }
-
-    @Test
-    fun everyStartRequestRenewsTheForegroundObligation() {
-        val context = RuntimeEnvironment.getApplication()
-        val leaseId = "test:fgs-renew"
-        assertTrue(AgentExecutionService.acquire(context, leaseId) {})
-        val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
-        try {
-            val service = controller.get()
-            assertNotNull(shadowOf(service).lastForegroundNotification)
-            // 真实系统对每次 startForegroundService 单独计时；用清空通知模拟上一笔义务已被消费。
-            service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
-            assertNull(shadowOf(service).lastForegroundNotification)
-            service.onStartCommand(Intent(), 0, 2)
-            assertNotNull(shadowOf(service).lastForegroundNotification)
-        } finally {
-            AgentExecutionService.release(leaseId)
             controller.destroy()
         }
     }
@@ -131,7 +76,7 @@ class AgentExecutionServiceTest {
 
     @Test
     @Config(sdk = [36])
-    fun liveUpdateUsesMinimalProgressWithChronometerAndTargetConversationIntent() {
+    fun liveUpdateSeparatesTaskProgressAndChipWithTargetConversationIntent() {
         val context = RuntimeEnvironment.getApplication()
         val leaseId = "test:title-run"
         assertTrue(AgentExecutionService.acquire(context, leaseId) {})
@@ -165,7 +110,7 @@ class AgentExecutionServiceTest {
             assertEquals(MainActivity.ACTION_OPEN_CONVERSATION_ID, launchIntent.action)
             assertEquals("conv-42", launchIntent.getStringExtra(MainActivity.EXTRA_CONVERSATION_ID))
 
-            // GUI 悬浮胶囊与原子岛是两个位置，状态刷新不能撤销 Live Update 提升。
+            // GUI 悬浮胶囊接管顶部时，撤销 Live Update 提升，仅保留普通前台通知。
             AgentExecutionService.updateRunStatus(
                 context = context,
                 status = AgentOverlayStatus.RunningTool("tap_element"),
@@ -288,12 +233,18 @@ class AgentExecutionServiceTest {
                 listOf(context.getString(R.string.execution_action_open), context.getString(R.string.execution_action_stop)),
                 notification.actions.map { it.title.toString() },
             )
+            assertEquals(context.getString(R.string.execution_bg_cmd_open_hint), requireNotNull(notification.publicVersion).text())
+
+            // 还有其他任务时停止按钮会一并结束它们，退回通用文案。
+            assertTrue(AgentExecutionService.acquire(context, "test:terminal-session") {})
             shadowOf(Looper.getMainLooper()).idle()
-            val refreshed = context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
-            assertTrue(refreshed.extras.getBoolean("android.requestPromotedOngoing"))
-            assertTrue(refreshed.extras.containsKey("android.shortCriticalText"))
-            assertTrue(refreshed.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            controller.startCommand(0, 2)
+            val mixed = activeNotification(context)
+            assertEquals(context.getString(R.string.execution_title), mixed.title())
+            assertEquals(context.getString(R.string.execution_stop), mixed.actions.single().title.toString())
         } finally {
+            AgentExecutionService.updateBackgroundCommands(emptyList())
+            AgentExecutionService.release("test:terminal-session")
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()

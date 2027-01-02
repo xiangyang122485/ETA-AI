@@ -12,8 +12,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,10 +30,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,14 +64,10 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
-import io.github.mangi.eta.data.provider.DshSidecarModelSync
 import io.github.mangi.eta.ui.app.LocalGlassPageBackdrop
 import io.github.mangi.eta.ui.model.AgentModelOptionUi
-import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
-import io.github.mangi.eta.ui.model.RoleChatBadgeUi
 import io.github.mangi.eta.ui.model.filterGroups
-import io.github.mangi.eta.ui.model.groupsWithoutFreeTier
 import io.github.mangi.eta.ui.model.modelCount
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -97,8 +87,11 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.glass.Ok
+import top.yukonga.miuix.kmp.icon.symbol.ExpandList
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Router
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
@@ -115,10 +108,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun AgentTopBarChatHeader(
     conversationTitle: String?,
     character: RoleplayChatUi?,
-    role: RoleChatBadgeUi? = null,
     state: AgentModelPickerUiState,
     isStreaming: Boolean,
-    openRequest: Int = 0,
     onModelSelected: (String) -> Unit,
     onOpenCharacter: () -> Unit,
     modifier: Modifier = Modifier,
@@ -155,11 +146,7 @@ internal fun AgentTopBarChatHeader(
                 sheetSession += 1
                 showSheet = true
             }
-            pickerScope.launch { runCatching { DshSidecarModelSync.syncIfStale() } }
         }
-    }
-    LaunchedEffect(openRequest) {
-        if (openRequest > 0) triggerModelPicker()
     }
 
     Box(modifier = modifier) {
@@ -197,8 +184,7 @@ internal fun AgentTopBarChatHeader(
                     Spacer(modifier = Modifier.width(4.dp))
                     Column(
                         modifier = Modifier
-                            .weight(1f, fill = true)
-                            .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .glassPopupAnchor(
                                 anchor = popupAnchor,
                                 cornerRadius = 10.dp,
@@ -238,12 +224,10 @@ internal fun AgentTopBarChatHeader(
                 }
             }
 
-            !conversationTitle.isNullOrBlank() || role != null -> {
-                val headerTitle = conversationTitle?.takeIf(String::isNotBlank) ?: role?.name.orEmpty()
+            !conversationTitle.isNullOrBlank() -> {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .fillMaxWidth()
                         .glassPopupAnchor(
                             anchor = popupAnchor,
                             cornerRadius = 12.dp,
@@ -261,8 +245,7 @@ internal fun AgentTopBarChatHeader(
                         .padding(horizontal = 10.dp, vertical = 3.dp),
                 ) {
                     Text(
-                        text = role?.emoji?.let { "$it $headerTitle" } ?: headerTitle,
-                        modifier = Modifier.fillMaxWidth(),
+                        text = conversationTitle,
                         style = MiuixTheme.textStyles.body1.copy(
                             fontSize = 15.5.sp,
                             lineHeight = 19.sp,
@@ -330,8 +313,8 @@ internal fun AgentTopBarChatHeader(
                 backdrop = overlayBackdrop,
                 sizing = GlassPopupSizing(
                     minWidth = ModelPopupWidth,
-                    maxWidth = 340.dp,
-                    maxHeight = 400.dp,
+                    maxWidth = 300.dp,
+                    maxHeight = 380.dp,
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 anchorContent = {
@@ -497,23 +480,18 @@ private fun GlassModelPopupItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            ModelCapabilityBadgeRow(
-                model = model,
-                modifier = Modifier.padding(top = 3.dp),
-            )
             if (summary != null) {
                 Text(
                     text = summary,
-                    style = MiuixTheme.textStyles.footnote2,
+                    style = MiuixTheme.textStyles.body2,
                     color = summaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 1.dp),
                 )
             }
         }
         Icon(
-            imageVector = MiuixIcons.Basic.Check,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok, weight = SymbolWeights.Max),
             contentDescription = null,
             modifier = Modifier
                 .padding(start = GlassPopupDefaults.ItemIconGap)
@@ -615,7 +593,7 @@ private fun ModelSubtitleRow(
         )
         if (showChevron) {
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                 contentDescription = null,
                 modifier = Modifier.size(13.dp),
                 tint = chevronColor,
@@ -630,15 +608,6 @@ internal data class ModelPickerFollowOption(
     val modelId: String?,
     val sourceType: String?,
 )
-
-/** 免费档是内部聚合组，标题走界面语言，不沿用服务商原名。 */
-@Composable
-internal fun providerGroupLabel(providerId: String, providerName: String): String =
-    if (providerId == AgentModelPickerProjector.FREE_TIER_GROUP_ID) {
-        stringResource(R.string.model_picker_free_tier)
-    } else {
-        providerName
-    }
 
 private sealed interface ModelSheetEntry {
     val key: String
@@ -687,15 +656,7 @@ internal fun ModelPickerSheetContent(
             emptyList()
         }
         val groupEntries = pickerState.filterGroups(query)
-            .filter { group ->
-                // 「全部」视图不再重复列免费档：那些模型已经挂在各自服务商下面，
-                // 两份的 key（providerId+id）完全一样，同屏渲染会直接触发 LazyColumn 重复 key 崩溃。
-                if (providerFilter != null) {
-                    group.providerId == providerFilter
-                } else {
-                    group.providerId != AgentModelPickerProjector.FREE_TIER_GROUP_ID
-                }
-            }
+            .filter { providerFilter == null || it.providerId == providerFilter }
             .flatMap { group ->
                 // 只看一个服务商时，筛选标签已经说明了归属，分组标题只会重复。
                 val header = if (providerFilter == null) {
@@ -705,8 +666,7 @@ internal fun ModelPickerSheetContent(
                 }
                 header + group.models.map(ModelSheetEntry::Option)
             }
-        // 最后兜一道：同 providerId + id 的模型只留一条，绝不让重复 key 进 LazyColumn。
-        (followEntries + groupEntries).distinctBy(ModelSheetEntry::key)
+        followEntries + groupEntries
     }
     val selectedIndex = entries.indexOfFirst { entry ->
         when (entry) {
@@ -763,7 +723,7 @@ internal fun ModelPickerSheetContent(
                 }
                 items(pickerState.providerGroups, key = { it.providerId }) { group ->
                     ChoiceChip(
-                        text = providerGroupLabel(group.providerId, group.providerName),
+                        text = group.providerName,
                         selected = providerFilter == group.providerId,
                         onClick = {
                             providerFilter = if (providerFilter == group.providerId) null else group.providerId
@@ -811,7 +771,6 @@ internal fun ModelPickerSheetContent(
                         modelId = entry.model.modelId,
                         sourceType = entry.model.providerSourceType,
                         selected = entry.model.id == effectiveSelectedId,
-                        option = entry.model,
                         onClick = { select(entry.model.id) },
                     )
                 }
@@ -880,7 +839,6 @@ private fun ModelPickerOptionRow(
     selected: Boolean,
     onClick: () -> Unit,
     horizontalPadding: Dp = 12.dp,
-    option: AgentModelOptionUi? = null,
 ) {
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val containerColor = if (selected) {
@@ -889,7 +847,7 @@ private fun ModelPickerOptionRow(
         Color.Transparent
     }
     val contentColor = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-    val checkIcon = MiuixIcons.Glass.Ok
+    val checkPainter = rememberSymbolPainter(MiuixIcons.Symbol.Ok)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -931,88 +889,17 @@ private fun ModelPickerOptionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (option != null) {
-                ModelCapabilityBadgeRow(
-                    model = option,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
         }
         if (selected) {
             Spacer(modifier = Modifier.width(8.dp))
             Icon(
-                imageVector = checkIcon,
+                painter = checkPainter,
                 contentDescription = stringResource(R.string.ui_current_model_a0af8f),
                 modifier = Modifier.size(18.dp),
                 tint = contentColor,
             )
         }
     }
-}
-
-/**
- * 模型能力与上下文徽标：借鉴 AiCode 模型列表的紧凑信息条。
- * 只展示已解析出的能力与窗口，没有数据的项不占位，避免给未知模型编造徽标。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ModelCapabilityBadgeRow(
-    model: AgentModelOptionUi,
-    modifier: Modifier = Modifier,
-) {
-    val visionLabel = stringResource(R.string.model_badge_vision)
-    val toolsLabel = stringResource(R.string.model_badge_tools)
-    val reasoningLabel = stringResource(R.string.model_badge_reasoning)
-    val badges = buildList {
-        if (model.supportsVision) add(visionLabel)
-        if (model.supportsTools) add(toolsLabel)
-        if (model.supportsReasoning) add(reasoningLabel)
-        model.contextWindow?.takeIf { it > 0 }?.let {
-            add("↑ " + formatModelTokenWindow(it))
-        }
-        model.maxOutputTokens?.takeIf { it > 0 }?.let {
-            add("↓ " + formatModelTokenWindow(it))
-        }
-    }
-    if (badges.isEmpty()) return
-    val colors = MiuixTheme.colorScheme
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        badges.forEach { badge ->
-            Text(
-                text = badge,
-                style = MiuixTheme.textStyles.footnote2.copy(
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.primary.copy(alpha = 0.92f),
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(colors.primary.copy(alpha = 0.10f))
-                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
-            )
-        }
-    }
-}
-
-internal fun formatModelTokenWindow(tokens: Int): String {
-    if (tokens <= 0) return "0"
-    if (tokens >= 1_000_000) {
-        val whole = tokens / 1_000_000
-        val tenth = (tokens % 1_000_000) / 100_000
-        return if (tenth == 0) "${whole}M" else "$whole.${tenth}M"
-    }
-    if (tokens >= 1_000) {
-        val whole = tokens / 1_000
-        val tenth = (tokens % 1_000) / 100
-        return if (tenth == 0) "${whole}K" else "$whole.${tenth}K"
-    }
-    return tokens.toString()
 }
 
 @Composable
@@ -1036,20 +923,20 @@ internal fun ModelBrandMark(
         Box(
             modifier = Modifier
                 .size(size)
-                .background(MiuixTheme.colorScheme.primaryContainer, CircleShape),
+                .background(MiuixTheme.colorScheme.secondaryContainer, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Dns,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Router),
                 contentDescription = null,
                 modifier = Modifier.size(size * 0.56f),
-                tint = MiuixTheme.colorScheme.primary,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
     }
 }
 
-private val ModelPopupWidth = 300.dp
+private val ModelPopupWidth = 248.dp
 
 /** 不超过这个数量时弹窗一眼就能看完，不需要搜索。 */
 private const val ModelPopupLimit = 8

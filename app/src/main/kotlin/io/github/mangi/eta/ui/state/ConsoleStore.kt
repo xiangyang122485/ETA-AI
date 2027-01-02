@@ -24,6 +24,7 @@ import io.github.mangi.eta.agent.terminal.isLinux
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
 import io.github.mangi.eta.agent.terminal.ptySupported
+import io.github.mangi.eta.agent.terminal.terminalEnvironment
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.ui.app.TerminalSessionLease
@@ -94,7 +95,6 @@ internal data class ConsoleFrame(
 internal data class ConsoleSessionUi(
     val id: String,
     val environment: TerminalEnvironment,
-    val profileId: String = environment.wireName,
     val exited: Boolean = false,
     /** 从项目进入终端时创建的会话所属项目；再次从该项目进入时优先复用。 */
     val projectId: String? = null,
@@ -179,8 +179,10 @@ internal class ConsoleStore(
     private val sessionLeases = ConcurrentHashMap<String, TerminalSessionLease>()
     private val controller = ConsoleSessionController(
         logger = AndroidAgentLogger,
-        linuxRootfsPathProvider = { environment, profileId ->
-            LinuxEnvironmentPaths.rootfsDir(appContext, environment, profileId)?.absolutePath
+        linuxRootfsPathProvider = { environment ->
+            environment.linuxDistribution?.let { distribution ->
+                LinuxEnvironmentPaths.rootfsDir(appContext, distribution).absolutePath
+            }
         },
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
     )
@@ -188,13 +190,6 @@ internal class ConsoleStore(
     private val flushLock = Any()
     private val initialLinuxEnvironment =
         LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
-    private val initialLinuxProfileId = terminalProfileIdFor(initialLinuxEnvironment, supportsConsole = true)
-    private val initialEnvironment = if (isReady(initialLinuxEnvironment, initialLinuxProfileId)) {
-        initialLinuxEnvironment
-    } else {
-        TerminalEnvironment.ANDROID
-    }
-    private val initialProfileId = terminalProfileIdFor(initialEnvironment, supportsConsole = true)
 
     /** 每个会话独立的终端引擎；销毁、重启或关闭 Store 时确定性调用 `close()` 释放原生资源。 */
     private val engines = mutableMapOf<String, TerminalEngine>()
@@ -227,8 +222,11 @@ internal class ConsoleStore(
 
     private val _uiState = MutableStateFlow(
         ConsoleUiState(
-            environment = initialEnvironment,
-            profileId = initialProfileId,
+            environment = if (isReady(initialLinuxEnvironment)) {
+                initialLinuxEnvironment
+            } else {
+                TerminalEnvironment.ANDROID
+            },
             linuxEnvironment = initialLinuxEnvironment,
         ),
     )
@@ -238,8 +236,6 @@ internal class ConsoleStore(
      * 会话启动期间网格尺寸仍会随软键盘变化；这期间只记录最新尺寸，就绪后再同步，只在主线程读写。
      */
     private var creatingSession = false
-    private var creatingProfileId: String? = null
-    private var pendingProfileId: String? = null
     private var projectTarget: TerminalProjectTarget? = null
 
     @Volatile private var lastFlushMs = 0L
@@ -259,53 +255,14 @@ internal class ConsoleStore(
     }
 
     fun refreshLinuxEnvironment() {
-        val selectedLinux = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
+        val selected = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
         _uiState.update { state ->
-            val active = if (state.activeSessionId == null && state.environment.isLinux) {
-                resolveTerminalProfile(state.profileId)
-                    ?.takeIf {
-                        it.profile.supportsConsole &&
-                            (it.environment == TerminalEnvironment.CUSTOM_LINUX || it.environment == selectedLinux)
-                    }
-            } else null
-            val environment = if (state.activeSessionId == null && state.environment.isLinux) {
-                active?.environment ?: selectedLinux
-            } else {
-                state.environment
-            }
-            val profileId = if (state.activeSessionId == null && state.environment.isLinux) {
-                active?.profileId ?: terminalProfileIdFor(environment, supportsConsole = true)
-            } else {
-                state.profileId
-            }
             state.copy(
-                linuxEnvironment = selectedLinux,
-                environment = environment,
-                profileId = profileId,
-                environmentOptions = environmentOptions(
-                    selectedLinux,
-                    environment,
-                    profileId,
-                ),
+                linuxEnvironment = selected,
+                environment = if (state.environment.isLinux) selected else state.environment,
             )
         }
     }
-
-    private fun environmentOptions(
-        linuxEnvironment: TerminalEnvironment = _uiState.value.linuxEnvironment,
-        selectedEnvironment: TerminalEnvironment = _uiState.value.environment,
-        selectedProfileId: String = _uiState.value.profileId,
-    ): List<TerminalEnvironmentOption> = terminalEnvironmentOptions(
-        profiles = EtaKernel.terminalProfileBindings(),
-        linuxEnvironment = linuxEnvironment,
-        selectedEnvironment = selectedEnvironment,
-        selectedProfileId = selectedProfileId,
-        supportsConsole = true,
-        profileAvailable = { binding ->
-            binding.profile.kind != io.github.mangi.eta.plugin.TerminalProfileKind.LINUX_ROOTFS ||
-                LinuxEnvironmentPaths.rootfsReady(appContext, binding)
-        },
-    )
 
     /**
      * 确保当前有存活会话；网格尺寸或单元格像素尺寸变化重入时只同步尺寸，不重建会话。
@@ -319,25 +276,6 @@ internal class ConsoleStore(
         cellHeightPx: Int = 0,
     ) {
         if (cols <= 0 || rows <= 0) return
-        val selected = resolveTerminalProfile(profileId)
-            ?.takeIf { it.profile.supportsConsole }
-        val usingAndroidDefault = selected == null && profileId == TerminalEnvironment.ANDROID.wireName
-        if (selected == null && !usingAndroidDefault) {
-            val state = _uiState.value
-            val activeId = state.activeSessionId
-            val activeClosed = activeId != null && !controller.sessionAlive(activeId)
-            _uiState.update { current ->
-                current.copy(
-                    sessions = if (activeClosed) current.sessions.map {
-                        if (it.id == activeId) it.copy(exited = true) else it
-                    } else current.sessions,
-                    connected = if (activeClosed) false else current.connected,
-                    exited = if (activeClosed) true else current.exited,
-                    failMessage = appContext.getString(R.string.terminal_environment_unavailable, profileId),
-                )
-            }
-            return
-        }
         lastCols = cols
         lastRows = rows
         if (cellWidthPx > 0) lastCellWidthPx = cellWidthPx
@@ -348,14 +286,11 @@ internal class ConsoleStore(
             resizeSession(activeId, cols, rows, lastCellWidthPx, lastCellHeightPx)
             return
         }
-        if (creatingSession) {
-            pendingProfileId = profileId.takeIf { it != creatingProfileId }
-            return
-        }
+        if (creatingSession) return
         if (activeId == null) {
             val target = projectTarget
             val reusable = state.sessions.lastOrNull {
-                !it.exited && it.profileId == profileId && (target == null || it.projectId == target.projectId)
+                !it.exited && it.environment == environment && (target == null || it.projectId == target.projectId)
             }
             if (reusable != null && controller.sessionAlive(reusable.id)) {
                 switchSession(reusable.id)
@@ -383,7 +318,7 @@ internal class ConsoleStore(
         }
     }
 
-    /** 以当前 profile 与最近一次网格尺寸新建会话。 */
+    /** 以当前环境与最近一次网格尺寸新建会话。 */
     fun newSession() {
         if (lastCols <= 0 || lastRows <= 0) return
         createSession(_uiState.value.environment, lastCols, lastRows, lastCellWidthPx, lastCellHeightPx)
@@ -404,11 +339,6 @@ internal class ConsoleStore(
             state.copy(
                 activeSessionId = sessionId,
                 environment = session.environment,
-                profileId = session.profileId,
-                environmentOptions = environmentOptions(
-                    selectedEnvironment = session.environment,
-                    selectedProfileId = session.profileId,
-                ),
                 connected = !session.exited,
                 exited = session.exited,
                 failMessage = null,
@@ -445,11 +375,6 @@ internal class ConsoleStore(
                     sessions = sessions,
                     activeSessionId = next?.id,
                     environment = next?.environment ?: state.environment,
-                    profileId = next?.profileId ?: state.profileId,
-                    environmentOptions = environmentOptions(
-                        selectedEnvironment = next?.environment ?: state.environment,
-                        selectedProfileId = next?.profileId ?: state.profileId,
-                    ),
                     connected = next != null && !next.exited,
                     exited = next?.exited == true,
                     failMessage = null,
@@ -472,15 +397,6 @@ internal class ConsoleStore(
         scope.launch(Dispatchers.IO) {
             controller.closeSession(sessionId)
             sessionLeases.remove(sessionId)?.release()
-            synchronized(bufferLock) { buffers.remove(sessionId) }
-            sessionSizes.remove(sessionId)
-            withContext(Dispatchers.Main) {
-                _uiState.update { state ->
-                    state.copy(sessions = state.sessions.filterNot { it.id == sessionId })
-                }
-                creatingSession = false
-                createSession(session.profileId, size.first, size.second)
-            }
         }
         val removed = synchronized(engineLock) { engines.remove(sessionId) }
         removed?.close()
@@ -492,37 +408,20 @@ internal class ConsoleStore(
         createSession(session.environment, size.cols, size.rows, size.cellWidthPx, size.cellHeightPx)
     }
 
-    /** 切换 profile：有该 profile 的存活会话则切过去，否则由网格回调新建。 */
-    fun switchEnvironment(profileId: String) {
+    /** 切换环境 tab：只改目标环境；有该环境的存活会话则切过去，否则由网格回调新建。 */
+    fun switchEnvironment(environment: TerminalEnvironment) {
         val state = _uiState.value
-        val currentOptions = environmentOptions(selectedProfileId = state.profileId)
-        val option = currentOptions.firstOrNull { it.profileId == profileId && it.available }
-        val selected = resolveTerminalProfile(profileId)
-            ?.takeIf { it.profile.supportsConsole }
-        val usingAndroidDefault = selected == null && profileId == TerminalEnvironment.ANDROID.wireName && option?.available == true
-        if (option == null || !option.available || (selected == null && !usingAndroidDefault)) {
-            _uiState.update { it.copy(environmentOptions = currentOptions) }
-            return
-        }
-        if (state.profileId == profileId && state.activeSessionId != null) return
+        if (state.environment == environment && state.activeSessionId != null) return
         val target = projectTarget
         val reusable = state.sessions.lastOrNull {
-            !it.exited && it.profileId == profileId &&
-                (target == null || it.projectId == target.projectId) && controller.sessionAlive(it.id)
+            !it.exited && it.environment == environment && (target == null || it.projectId == target.projectId)
         }
         if (reusable != null) {
             switchSession(reusable.id)
         } else {
-            val selectedEnvironment = selected?.environment ?: TerminalEnvironment.ANDROID
-            val selectedProfileId = selected?.profileId ?: TerminalEnvironment.ANDROID.wireName
             _uiState.update {
                 it.copy(
-                    environment = selectedEnvironment,
-                    profileId = selectedProfileId,
-                    environmentOptions = environmentOptions(
-                        selectedEnvironment = selectedEnvironment,
-                        selectedProfileId = selectedProfileId,
-                    ),
+                    environment = environment,
                     activeSessionId = null,
                     connected = false,
                     exited = false,
@@ -820,7 +719,6 @@ internal class ConsoleStore(
         val capturedCellWidthPx = lastCellWidthPx
         val capturedCellHeightPx = lastCellHeightPx
         creatingSession = true
-        creatingProfileId = profileId
         _uiState.update { it.copy(connected = false, exited = false, failMessage = null) }
         scope.launch(Dispatchers.IO) {
             try {
@@ -859,6 +757,7 @@ internal class ConsoleStore(
             controller.open(
                 environment = environment,
                 identity = identity,
+                cwd = target?.cwdFor(environment),
                 cols = cols,
                 rows = rows,
                 onOutput = ::onOutput,
@@ -866,9 +765,6 @@ internal class ConsoleStore(
                     lease?.release()
                     onExit(sessionId)
                 },
-                profileId = resolved?.profileId ?: TerminalEnvironment.ANDROID.wireName,
-                terminalProfileId = resolved?.profileId,
-                cwd = target?.cwdFor(environment),
             )
         } catch (failure: Throwable) {
             lease?.release()
@@ -915,23 +811,6 @@ internal class ConsoleStore(
                         frame = initialFrame,
                         fontSizeSp = sessionFontSizes[result.sessionId] ?: state.fontSizeSp,
                     )
-                    if (state.profileId != selectedProfileId) {
-                        state.copy(sessions = sessions)
-                    } else {
-                        state.copy(
-                            sessions = sessions,
-                            activeSessionId = result.sessionId,
-                            environment = environment,
-                            profileId = selectedProfileId,
-                            environmentOptions = environmentOptions(
-                                selectedEnvironment = environment,
-                                selectedProfileId = selectedProfileId,
-                            ),
-                            connected = true,
-                            exited = false,
-                            frame = ConsoleFrame(),
-                        )
-                    }
                 }
             }
             is ConsoleSessionController.OpenResult.Failed -> {

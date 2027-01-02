@@ -242,7 +242,6 @@ internal object CacheUsageDiagnostics {
                 active?.let { it.turnsAfter += 1 }
             }
         }
-    }
 
         fun toCursor(): CacheDiagnosticsCursor = CacheDiagnosticsCursor(
             totalInput = totalInput,

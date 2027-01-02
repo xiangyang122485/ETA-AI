@@ -3,15 +3,10 @@ package io.github.mangi.eta.agent.model.format
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
-import io.github.mangi.eta.agent.videogen.GeneratedVideoActivityPayload
-import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
-import io.github.mangi.eta.agent.audiogen.GeneratedAudioActivityPayload
-import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.mcp.McpCatalogTools
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
-import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.core.AppStrings
 import java.net.URI
 import java.util.Locale
@@ -20,10 +15,11 @@ import io.github.mangi.eta.agent.model.AgentScreenObservationContract
 import io.github.mangi.eta.agent.model.AgentToolLoadout
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
-import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
+import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
+import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 
 /** 工具摘要面向用户展示，不包含敏感参数；终端命令通过独立字段提供给用户核对。 */
 internal class AgentTraceFormatter {
@@ -42,13 +38,11 @@ internal class AgentTraceFormatter {
                 return summarizeArguments(
                     toolCall.copy(name = resolved.legacyName, argumentsJson = resolved.legacyArgs.toString()),
                 )
-                is AgentConsolidatedTools.Resolution.InvalidSelector ->
-                    AgentToolHumanLabels.titleOf(toolCall.name).orEmpty()
             }
+            CONSOLIDATED_FALLBACK_LABELS[toolCall.name]?.let { return it.resolve() }
         }
         return when (toolCall.name) {
             BROWSER_TOOL_NAME -> summarizeBrowserArguments(toolCall.argumentsJson)
-            "browser_devtools" -> summarizeBrowserDevtoolsArguments(toolCall.argumentsJson)
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)
             "open_uri" -> summarizeOpenUriArguments(toolCall.argumentsJson)
@@ -120,41 +114,21 @@ internal class AgentTraceFormatter {
                 toolCall.argumentsJson,
                 withIndex = true,
             )
-            "scroll_find" -> summarizeScrollFindArguments(toolCall.argumentsJson)
-            "set_wheel" -> summarizeSetWheelArguments(toolCall.argumentsJson)
             "press_key" -> summarizePressKeyArguments(toolCall.argumentsJson)
             "wait" -> summarizeWaitArguments(toolCall.argumentsJson)
             "wait_for_text" -> AppStrings.get(R.string.trace_arg_wait_for_text, "等待文本出现")
             "wait_for_package" -> AppStrings.get(R.string.trace_arg_wait_for_package, "等待应用就绪")
             "open_system_panel" -> AppStrings.get(R.string.trace_arg_open_system_panel, "打开系统面板")
-            "do_steps" -> summarizeDoStepsArguments(toolCall.argumentsJson)
             "read_image" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
             "show_image" -> AppStrings.get(R.string.trace_arg_show_image, "展示图片")
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
-            VideoGenToolCatalog.TOOL_NAME -> summarizeVideoGenArguments(toolCall.argumentsJson)
-            AudioGenToolCatalog.TOOL_NAME -> summarizeVideoGenArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
-            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
+            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_arg_read_history, "读取会话历史")
             in AgentPersonalResultFormatter.MEMORY_AND_MIND_TOOLS ->
                 AgentPersonalResultFormatter.summarizeArguments(toolCall.name, toolCall.argumentsJson)
                     ?: AppStrings.get(R.string.trace_arg_memory_fallback, "记忆")
-            // 档案层的正文是用户跨会话的事实，只报长度与分类，不进折叠行；query 与其他检索工具同一口径。
-            "memory_recall" -> summarizeQueryArguments("检索档案记忆", toolCall.argumentsJson)
-            "memory_remember" -> summarizeMemoryArchiveArguments(toolCall.argumentsJson)
-            "memory_forget" -> "删除档案记忆"
-            "knowledge_search" -> summarizeQueryArguments("检索知识库", toolCall.argumentsJson)
-            "knowledge_list" -> "列出知识库资料"
-            "knowledge_ingest" -> summarizeKnowledgeIngestArguments(toolCall.argumentsJson)
-            "knowledge_delete" -> "删除知识库资料"
-            "evolution_status" -> "查看进化记录"
-            "evolution_delete" -> "撤销进化记录"
-            "connector_recommend" -> if (toolCall.argumentsJson.contains("\"suggest\"")) "推荐连接器" else "搜索连接器目录"
-            "ask_user" -> "向用户提问"
-            "scheduled_tasks" -> summarizeScheduledTaskArguments(toolCall.argumentsJson)
-            in io.github.mangi.eta.agent.model.AgentCloudDriveToolCatalog.names ->
-                summarizeCloudDriveArguments(toolCall.name, toolCall.argumentsJson)
             "skills_list" -> AppStrings.get(R.string.trace_arg_skills_list, "查看技能列表")
             "skills_read" -> AppStrings.get(R.string.trace_arg_skills_read, "读取技能")
             "skills_read_resource" -> AppStrings.get(R.string.trace_arg_skills_read_resource, "读取技能资源")
@@ -168,25 +142,26 @@ internal class AgentTraceFormatter {
             McpCatalogTools.CALL_TOOL -> AppStrings.get(R.string.trace_arg_mcp_call_tool, "调用 MCP 工具")
             else -> {
                 val label = DEVICE_ACTION_LABELS[toolCall.name]?.resolve()
-                    ?: io.github.mangi.eta.agent.model.AgentToolHumanLabels.titleOf(toolCall.name)
+                    ?: AgentPhoneToolCatalog.entries.firstOrNull { it.name == toolCall.name }?.title
+                    ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == toolCall.name }?.title
+                    ?: when (toolCall.name) {
+                        "search_notes" -> AppStrings.get(R.string.trace_arg_search_notes, "查询便签")
+                        "search_system_memories" ->
+                            AppStrings.get(R.string.trace_arg_search_system_memories, "查询系统记忆")
+                        "read_personal_item" ->
+                            AppStrings.get(R.string.trace_arg_read_personal_item, "读取检索详情")
+                        "summarize_bills" ->
+                            AppStrings.get(R.string.trace_arg_summarize_bills, "汇总账单")
+                        else -> null
+                    }
                 when {
-                    // 没有可读名时不拿占位词冒充动作：留空由界面回退到工具名。
-                    label == null -> ""
+                    label == null -> AppStrings.get(R.string.trace_arg_preparing, "准备执行")
                     toolCall.name.startsWith("search_") ->
                         summarizeQueryArguments(label, toolCall.argumentsJson)
                     else -> label
                 }
             }
         }
-    }
-
-    fun summarizeResult(
-        toolCall: AgentModelClient.ToolCall,
-        result: AgentModelClient.ToolResult,
-    ): String {
-        val effectiveName = AgentConsolidatedTools.resolveName(toolCall.name, toolCall.argumentsJson)
-            ?: toolCall.name
-        return summarizeResult(effectiveName, result)
     }
 
     /** 命令以脱敏后的用户可见投影进入运行轨迹；日志仍只记录长度。 */
@@ -201,10 +176,6 @@ internal class AgentTraceFormatter {
             SubagentActivitySnapshot.initialFromArguments(toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name == ImageGenToolCatalog.TOOL_NAME) {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
-        } else if (toolCall.name == VideoGenToolCatalog.TOOL_NAME) {
-            GeneratedVideoActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
-        } else if (toolCall.name == AudioGenToolCatalog.TOOL_NAME) {
-            GeneratedAudioActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name in AgentFileToolCatalog.names) {
             FileActivityPayload.initialFromArguments(toolCall.name, toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name in AgentPersonalResultFormatter.EXPANDABLE_PREVIEW_TOOLS) {
@@ -236,13 +207,6 @@ internal class AgentTraceFormatter {
                 "${match.groupValues[1]}${match.groupValues[2]}$redacted"
             }
     }
-
-    private fun summarizeVideoGenArguments(argumentsJson: String): String =
-        runCatching {
-            val args = JSONObject(argumentsJson)
-            val duration = args.optInt("duration", 0)
-            if (duration > 0) "生成视频 · ${duration}秒" else "生成视频"
-        }.getOrDefault("生成视频")
 
     /** 外部 URI 摘要不记录 path、query、fragment 或用户信息。 */
     private fun summarizeImageGenArguments(argumentsJson: String): String =
@@ -464,46 +428,31 @@ internal class AgentTraceFormatter {
     ): String {
         val json = parseResultJson(result)
         val effectiveName = if (AgentConsolidatedTools.find(toolName) != null) {
-            json?.optString("tool")?.trim()
-                ?.takeIf { it.isNotEmpty() && AgentConsolidatedTools.find(it) == null }
-                ?: toolName
+            json?.optString("tool")?.takeIf { it.isNotBlank() } ?: toolName
         } else {
             toolName
         }
         if (effectiveName == "web_search" || effectiveName == "fetch_url") return summarizeWebResult(effectiveName, json)
         if (effectiveName == "app_functions") return summarizeAppFunctionsResult(json)
         // 终端 exit_code != 0 时 ok=false 但没有 code 字段，必须走专用分支保留退出码与输出
-        if (toolName in AgentTerminalToolCatalog.names || toolName == "run_command") {
-            return summarizeTerminalResult(toolName, json)
+        if (effectiveName in AgentTerminalToolCatalog.names || effectiveName == "run_command") {
+            return summarizeTerminalResult(effectiveName, json)
         }
         if (json?.optString("status") == "unconfirmed") {
             return AppStrings.get(R.string.trace_res_unconfirmed, "操作已提交，效果未确认")
         }
         if (!isSuccessResult(result)) return summarizeFailure(json)
-        if (toolName in io.github.mangi.eta.agent.model.AgentCloudDriveToolCatalog.names) {
-            return json?.let(::summarizeCloudDriveResult) ?: "云盘操作完成"
-        }
-        if (toolName.startsWith("mcp_")) {
-            return json?.let { summarizeMcpResult(it, result) } ?: "完成"
-        }
-        // 订单查询分两路，通用检索摘要只报总数，看不出哪一路回来了几条。
-        if (toolName == "search_personal_orders" && json != null) {
-            return summarizePersonalOrdersResult(json)
-        }
         if (json != null) {
-            val summary = AgentDeviceResultFormatter.summarize(toolName, json)
-                ?: AgentPhoneResultFormatter.summarize(toolName, json)
-                ?: AgentPersonalResultFormatter.summarize(toolName, json)
-                ?: AgentFileResultFormatter.summarize(toolName, json)
+            val summary = AgentDeviceResultFormatter.summarize(effectiveName, json)
+                ?: AgentPhoneResultFormatter.summarize(effectiveName, json)
+                ?: AgentPersonalResultFormatter.summarize(effectiveName, json)
+                ?: AgentFileResultFormatter.summarize(effectiveName, json)
             if (summary != null) return summary
         }
         val done = AppStrings.get(R.string.trace_res_done, "完成")
-        return when (toolName) {
+        return when (effectiveName) {
             BROWSER_TOOL_NAME -> json?.let(::summarizeBrowserResult)
                 ?: AppStrings.get(R.string.trace_res_browser_done, "浏览器操作完成")
-            "browser_devtools" -> json?.let(::summarizeBrowserDevtoolsResult) ?: "浏览器调试完成"
-            io.github.mangi.eta.agent.model.AgentUserAssistanceToolCatalog.NAME ->
-                if (json?.optBoolean("ok") == true) "用户已完成协助" else "用户未完成协助"
             ImageGenToolCatalog.TOOL_NAME -> {
                 val count = json?.optInt("count", 0) ?: 0
                 if (count > 0) {
@@ -518,24 +467,8 @@ internal class AgentTraceFormatter {
                     AppStrings.get(R.string.trace_res_image_gen_done, "图片生成完成")
                 }
             }
-            VideoGenToolCatalog.TOOL_NAME -> {
-                val duration = json?.optInt("duration_seconds", 0) ?: 0
-                if (json?.optBoolean("ok") == true) {
-                    if (duration > 0) "已生成 ${duration} 秒视频" else "视频生成完成"
-                } else {
-                    json?.optString("message")?.takeIf { it.isNotBlank() } ?: "视频生成完成"
-                }
-            }
-            AudioGenToolCatalog.TOOL_NAME -> {
-                if (json?.optBoolean("ok") == true) {
-                    val duration = json.optInt("duration_seconds", 0)
-                    if (duration > 0) "已生成 ${duration} 秒音频" else "音频生成完成"
-                } else {
-                    json?.optString("message")?.takeIf { it.isNotBlank() } ?: "音频生成完成"
-                }
-            }
             AgentSubagentToolCatalog.TOOL_NAME -> json?.let(::summarizeSubagentResult) ?: done
-            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
+            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_res_history_read, "已读取历史分页")
             "show_image" -> {
@@ -590,98 +523,6 @@ internal class AgentTraceFormatter {
      * 网页错误正文、搜索词和页面标题可能回显私密 URL，只保留计数。动作与主机已在参数摘要中，
      * 结果只给出结论，避免工作过程同一行重复。
      */
-    /** AppFunctions 轨迹摘要只保留动作、包名、短函数名与计数，不暴露原始参数、返回值或第三方异常正文。 */
-    private fun summarizeUseToolArguments(toolCall: AgentModelClient.ToolCall): String {
-        val args = runCatching { JSONObject(toolCall.argumentsJson.ifBlank { "{}" }) }.getOrNull()
-            ?: return AppStrings.get(R.string.trace_arg_use_tool, "扩展工具")
-        val action = args.optString("action").trim().lowercase(java.util.Locale.ROOT)
-        if (action == "call" || action == "execute") {
-            val target = args.optString("name").trim()
-            if (target.isNotEmpty() && target != "use_tool") {
-                val rawArgs = args.opt("arguments")
-                val innerArgs = when (rawArgs) {
-                    null, JSONObject.NULL -> "{}"
-                    is JSONObject -> rawArgs.toString()
-                    is String -> rawArgs
-                    else -> "{}"
-                }
-                return summarizeArguments(toolCall.copy(name = target, argumentsJson = innerArgs))
-            }
-            return AppStrings.get(R.string.trace_arg_use_tool_call, "调用扩展工具")
-        }
-        val query = args.optString("query").trim()
-        val domain = args.optString("domain").trim()
-        val names = buildList {
-            args.optJSONArray("names")?.let { arr ->
-                for (index in 0 until arr.length()) arr.optString(index).trim().takeIf(String::isNotEmpty)?.let(::add)
-            }
-        }
-        return buildList {
-            add(AppStrings.get(R.string.trace_arg_use_tool_search, "检索扩展工具"))
-            if (domain.isNotEmpty()) add(domain)
-            if (names.isNotEmpty()) add(names.joinToString(", "))
-            else if (query.isNotEmpty()) add(query.take(40))
-        }.joinToString(" · ")
-    }
-
-    private fun summarizeAppFunctionsArguments(argumentsJson: String): String {
-        val json = runCatching { JSONObject(argumentsJson) }.getOrNull()
-        val action = json?.optString("action")?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        val pkg = json?.optString("package_name")?.let(::sanitizeSummaryValue).orEmpty()
-        val shortFn = json?.optString("function_id")
-            ?.substringAfterLast('#')
-            ?.substringAfterLast('/')
-            ?.substringAfterLast('.')
-            ?.let(::sanitizeSummaryValue)
-            .orEmpty()
-        return when (action) {
-            "execute" -> {
-                val base = AppStrings.get(R.string.trace_arg_app_functions_execute, "调用 AppFunction")
-                val target = listOf(pkg, shortFn).filter(String::isNotBlank).joinToString("#")
-                if (target.isNotEmpty()) "$base · $target" else base
-            }
-            "list" -> {
-                val base = AppStrings.get(R.string.trace_arg_app_functions_list, "发现 AppFunctions")
-                if (pkg.isNotEmpty()) "$base · $pkg" else base
-            }
-            else -> AppStrings.get(R.string.tool_app_functions, "AppFunctions")
-        }
-    }
-
-    private fun summarizeAppFunctionsResult(json: JSONObject?): String {
-        val done = AppStrings.get(R.string.trace_res_done, "完成")
-        if (json == null) return done
-        if (!json.optBoolean("ok", true)) {
-            val code = json.optString("code").takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
-            val failed = AppStrings.get(R.string.trace_res_failed, "失败")
-            return listOfNotNull(failed, code?.let { "code=$it" }).joinToString(" · ")
-        }
-        val action = json.optString("action")
-        if (action == "list") {
-            val returned = json.optInt("returned", -1)
-            return when {
-                returned == 0 -> AppStrings.get(R.string.trace_res_no_results, "未找到相关结果")
-                returned > 0 -> AppStrings.quantity(
-                    R.plurals.trace_res_app_functions_found,
-                    returned,
-                    "已发现 %1\$d 个 AppFunction",
-                    "已发现 %1\$d 个 AppFunction",
-                    returned,
-                )
-                else -> done
-            }
-        }
-        if (action == "execute") {
-            val shortFn = json.optString("function_id")
-                .substringAfterLast('#')
-                .substringAfterLast('/')
-                .substringAfterLast('.')
-                .let(::sanitizeSummaryValue)
-            return if (shortFn.isNotBlank()) "$done · $shortFn" else done
-        }
-        return done
-    }
-
     private fun summarizeWebResult(toolName: String, json: JSONObject?): String {
         val done = AppStrings.get(R.string.trace_res_done, "完成")
         if (json == null) return done
@@ -732,400 +573,17 @@ internal class AgentTraceFormatter {
         }.joinToString(" · ")
     }
 
-    /** 注入结果只报状态与对象；类名列表、字段值都留在工具结果里，不进折叠行。 */
-    private fun summarizeFridaResult(json: JSONObject): String {
-        if (!json.optBoolean("ok", true)) return summarizeFailure(json)
-        val target = json.optString("target_package").ifBlank { json.optString("id") }
-        val method = json.optString("method")
-        return when {
-            method.isNotBlank() -> "已调用 · $method"
-            json.optBoolean("deleted") -> "会话已删除"
-            json.has("sessions") -> "共 ${json.optJSONArray("sessions")?.length() ?: 0} 个会话"
-            json.has("ready") && !json.has("state") ->
-                if (json.optBoolean("ready")) "注入环境就绪"
-                else "注入环境未就绪：" + (json.optJSONArray("blocking")?.let { array ->
-                    (0 until array.length()).map { array.optString(it) }.joinToString("、")
-                }.orEmpty())
-            json.optString("state") == "running" -> "已连接 · $target"
-            json.optString("state") == "prepared" -> "注入包已生成 · $target"
-            json.optString("state") == "stopped" -> "已停止 · $target"
-            else -> AppStrings.get(R.string.trace_res_done, "完成")
-        }
-    }
-
-    private fun summarizeFridaArguments(toolName: String, argumentsJson: String): String = runCatching {
-        val args = JSONObject(argumentsJson)
-        val action = args.optString("action").trim()
-            .ifBlank { if (toolName == AgentFridaToolCatalog.READ_ONLY_NAME) "status" else "prepare" }
-        val label = when (action) {
-            "status" -> "查看注入环境"
-            "list" -> "列出注入会话"
-            "prepare" -> "重打包并注入"
-            "start" -> "启动注入会话"
-            "call" -> "调用注入方法"
-            "stop" -> "停止注入会话"
-            "delete" -> "删除注入会话"
-            else -> "动态注入"
-        }
-        listOfNotNull(
-            label,
-            args.optString("package").trim().ifBlank { args.optString("id").trim() }.ifBlank { null },
-            args.optString("method").trim().ifBlank { null },
-        ).joinToString(" · ")
-    }.getOrDefault("动态注入")
-
-    private fun summarizeBrowserDevtoolsArguments(argumentsJson: String): String =
-        runCatching {
-            val arguments = JSONObject(argumentsJson)
-            val rawAction = arguments.optString("action")
-            val action = rawAction.browserActionLabel()
-            val selector = arguments.optString("selector").takeIf { it.isNotBlank() }
-            val operation = arguments.optString("operation")
-                .takeIf { rawAction == "act" && it.isNotBlank() }
-            val method = arguments.optString("method").uppercase()
-                .takeIf { rawAction == "request" && it.isNotBlank() }
-            val host = arguments.optString("url")
-                .takeIf { rawAction == "request" }
-                ?.let(::safeHttpHost)
-                ?.removePrefix("www.")
-            listOfNotNull(action, operation, method, host, selector).joinToString(" · ")
-        }.getOrElse { "浏览器调试" }
-
-    private fun summarizeLinuxEnvironmentArguments(argumentsJson: String): String = runCatching {
-        val args = JSONObject(argumentsJson)
-        val action = args.optString("action").trim().ifBlank { "status" }
-        val target = args.optString("target").trim()
-        when (action) {
-            "install" -> if (target.isBlank()) "安装 Linux 组件" else "安装 Linux 组件 · $target"
-            "wait" -> "等待 Linux 组件安装"
-            else -> "查看 Linux 环境"
-        }
-    }.getOrDefault("Linux 环境")
-
-    private fun summarizeLinuxEnvironmentResult(json: JSONObject): String {
-        val job = json.optJSONObject("job")
-        if (job != null) {
-            val profile = job.optString("profile")
-            return when (job.optString("state")) {
-                "succeeded" -> "已安装 · $profile"
-                "cancelled" -> "安装已停止 · $profile"
-                "failed" -> listOfNotNull(
-                    "安装失败",
-                    job.optJSONObject("failure")?.optString("code")?.takeIf { it.isNotBlank() }?.let { "code=$it" },
-                ).joinToString(" · ")
-                else -> "安装中 · $profile"
-            }
-        }
-        if (!json.optBoolean("ok", true)) return summarizeFailure(json)
-        val targets = json.optJSONArray("targets") ?: return "Linux 环境"
-        val installed = (0 until targets.length()).count { targets.optJSONObject(it)?.optBoolean("installed") == true }
-        return "Linux 环境 · $installed 个组件就绪"
-    }
-
-    /** 只报容器与三种内容的条目数：标题、正文与路径都不进折叠行，理由同 [summarizeTextLength]。 */
-    private fun summarizeDocumentWriteArguments(argumentsJson: String): String =
-        runCatching {
-            val args = JSONObject(argumentsJson)
-            val format = args.optString("format").ifBlank { args.optString("path").substringAfterLast('.', "") }
-            val counts = listOfNotNull(
-                args.optJSONArray("blocks")?.let { "正文 ${it.length()} 段" },
-                args.optJSONArray("slides")?.let { "幻灯片 ${it.length()} 页" },
-                args.optJSONArray("sheets")?.let { "工作表 ${it.length()} 张" },
-                // 请求侧的处数（含容器不收的那些与同一路径的重复引用），与回执里真写出的张数是两件事，措辞分开。
-                imageReferences(args).takeIf { it > 0 }?.let { "引用图片 $it 处" },
-            )
-            val label = if (format.isBlank()) "生成文档" else "生成 $format 文档"
-            if (counts.isEmpty()) label else "$label · ${counts.joinToString(" · ")}"
-        }.getOrDefault("生成文档")
-
-    /** 只数处数，不回显路径：图片路径可能是私人文件名。 */
-    private fun imageReferences(args: JSONObject): Int {
-        val blocks = args.optJSONArray("blocks")
-        val inBlocks = if (blocks == null) 0 else (0 until blocks.length()).count { blocks.optJSONObject(it)?.optString("type") == "image" }
-        val slides = args.optJSONArray("slides")
-        val inSlides = if (slides == null) 0 else (0 until slides.length()).count { slides.optJSONObject(it)?.has("image") == true }
-        return inBlocks + inSlides
-    }
-
-    /**
-     * 只报替换条数与是否落盘：old_text 与 new_text 是文档正文，可能含私人内容，不进折叠行，
-     * 理由与 [summarizeTypeText] 相同。
-     */
-    private fun summarizeDocumentEditArguments(argumentsJson: String): String =
-        runCatching {
-            val args = JSONObject(argumentsJson)
-            val count = args.optJSONArray("edits")?.length() ?: 0
-            val label = if (count == 0) "改文档" else "改文档 · $count 条替换"
-            if (args.optBoolean("dry_run")) "$label · 未落盘" else label
-        }.getOrDefault("改文档")
-
-    private fun summarizeDoStepsArguments(argumentsJson: String): String =
-        runCatching {
-            val steps = JSONObject(argumentsJson).optJSONArray("steps")?.length() ?: return@runCatching "连续界面操作"
-            "连续界面操作 · $steps 步"
-        }.getOrDefault("连续界面操作")
-
-    /** 用户看的是"走了几步、停在哪"，不是每一步的坐标。 */
-    private fun summarizeDoStepsResult(json: JSONObject): String {
-        val completed = json.optInt("completed", 0)
-        val total = json.optInt("total", completed)
-        val stopped = json.optJSONObject("stopped")
-        return if (stopped == null) {
-            "已连续执行 $completed/$total 步"
-        } else {
-            "执行 $completed/$total 步后停下 · ${stopped.optString("code")}"
-        }
-    }
-
-    private fun summarizeScrollFindArguments(argumentsJson: String): String =
-        runCatching {
-            val arguments = JSONObject(argumentsJson)
-            val query = arguments.optString("text").ifBlank { arguments.optString("view_id") }.take(24)
-            listOfNotNull(
-                "滚动查找",
-                query.takeIf { it.isNotBlank() }?.let { "「$it」" },
-                arguments.optString("direction").scrollDirectionLabel(),
-            ).joinToString(" · ")
-        }.getOrDefault("滚动查找")
-
-    private fun summarizeSetWheelArguments(argumentsJson: String): String =
-        runCatching {
-            val value = JSONObject(argumentsJson).optString("value").trim().take(24)
-            listOfNotNull("拨动滚轮", value.takeIf { it.isNotBlank() }?.let { "→ 「$it」" })
-                .joinToString(" · ")
-        }.getOrDefault("拨动滚轮")
-
-    private fun summarizeSetWheelResult(json: JSONObject): String {
-        val value = json.optString("value").trim()
-        return when {
-            json.optBoolean("ok") && value.isNotBlank() -> "滚轮到「$value」"
-            json.optBoolean("ok") -> "已拨动滚轮"
-            value.isNotBlank() -> "停在「$value」"
-            else -> "已尝试拨动滚轮"
-        }
-    }
-
-    /** 档案正文是用户跨会话的事实，折叠行只报分类与长度；字节数用 UTF-8，与 memory_write 同一口径。 */
-    private fun summarizeMemoryArchiveArguments(argumentsJson: String): String =
-        runCatching {
-            val arguments = JSONObject(argumentsJson)
-            val kind = arguments.optString("kind").trim().ifBlank { "fact" }
-            buildList {
-                add("存入档案记忆")
-                add(kind)
-                add("${arguments.optString("text").toByteArray(Charsets.UTF_8).size} 字节")
-            }.joinToString(" · ")
-        }.getOrDefault("存入档案记忆")
-
-    /**
-     * 档案层的行只报计数：正文是用户跨会话的事实，不进折叠行也不进落盘摘要。
-     * 「档案 N 条」是整份档案的在用条数，与「符合 M 条」（这次筛选命中）刻意分开写，
-     * 免得模型把一页的数量读成档案的全部。
-     */
-    private fun summarizeMemoryArchiveResult(toolName: String, json: JSONObject): String = buildList {
-        add(
-            when (toolName) {
-                "memory_recall" -> "已检索档案记忆"
-                "memory_remember" -> "已存入档案记忆"
-                else -> "已删除档案记忆"
-            }
-        )
-        if (json.has("count")) add("${json.optInt("count")} 条")
-        val matched = json.optInt("matched_total", -1)
-        if (matched >= 0 && matched != json.optInt("count", -1)) add("命中 $matched 条")
-        if (json.has("archive_entries")) add("档案 ${json.optInt("archive_entries")} 条")
-    }.joinToString(" · ")
-
-    private fun summarizeKnowledgeIngestArguments(argumentsJson: String): String = runCatching {
-        val args = JSONObject(argumentsJson)
-        val title = sanitizeSummaryValue(args.optString("title"), MAX_QUERY_SUMMARY_CHARS)
-        val source = args.optString("path").trim().ifEmpty { args.optString("url").trim() }
-        val subject = sanitizeSummaryValue(title.ifBlank { source }, MAX_QUERY_SUMMARY_CHARS)
-        if (subject.isNotBlank()) "收录知识库资料 · $subject" else "收录知识库资料"
-    }.getOrDefault("收录知识库资料")
-
-    /** 知识库的行只报计数与状态：正文是用户的资料，不进折叠行也不进落盘摘要。 */
-    private fun summarizeKnowledgeResult(toolName: String, json: JSONObject): String = buildList {
-        add(
-            when (toolName) {
-                "knowledge_search" -> "已检索知识库"
-                "knowledge_list" -> "已列出知识库资料"
-                "knowledge_ingest" -> "已收录进知识库（待确认）"
-                else -> "已删除知识库资料"
-            }
-        )
-        if (json.has("count")) add("${json.optInt("count")} 条")
-        val matched = json.optInt("matched_total", -1)
-        if (matched >= 0 && matched != json.optInt("count", -1)) add("命中 $matched 条")
-        if (json.has("knowledge_documents")) add("库内 ${json.optInt("knowledge_documents")} 份")
-        val pending = json.optInt("knowledge_pending", 0)
-        if (pending > 0) add("待确认 $pending 份")
-    }.joinToString(" · ")
-
-    private fun summarizeEvolutionResult(toolName: String, json: JSONObject): String? {
-        if (toolName == "evolution_delete") {
-            val target = json.optString("target")
-            val id = json.optString("id")
-            return (if (json.optBoolean("changed")) "已撤销" else "无需改动") + " · $target · $id"
-        }
-        val parts = buildList {
-            json.optJSONObject("lessons")?.optInt("total")?.let { add("$it 条教训") }
-            json.optJSONObject("self_rules")?.optInt("total")?.let { add("$it 版自附加规则") }
-            json.optJSONObject("skill_drafts")?.optInt("total")?.let { add("$it 个技能草稿") }
-        }
-        return if (parts.isEmpty()) null else parts.joinToString(" · ")
-    }
-
-    private fun summarizeScheduledTaskArguments(argumentsJson: String): String {
-        val action = runCatching { JSONObject(argumentsJson).optString("action") }.getOrNull()
-        return when (action) {
-            "create" -> "创建定时任务"
-            "list" -> "查看定时任务"
-            "update" -> "修改定时任务"
-            "delete" -> "删除定时任务"
-            "run_now" -> "立即运行定时任务"
-            else -> "定时任务"
-        }
-    }
-
-    private fun summarizeScheduledTaskResult(json: JSONObject): String? = when {
-        json.has("tasks") -> "共 ${json.optJSONArray("tasks")?.length() ?: 0} 条定时任务"
-        json.has("task") -> "已保存"
-        json.optString("message").isNotBlank() -> json.optString("message")
-        json.has("id") -> "完成"
-        else -> null
-    }
-
-    private fun summarizeCloudDriveArguments(toolName: String, argumentsJson: String): String =
-        runCatching {
-            val arguments = JSONObject(argumentsJson)
-            val provider = arguments.optString("provider").trim().takeIf(String::isNotEmpty)
-            when (toolName) {
-                "cloud_drive_account" -> "查看云盘账号"
-                "cloud_drive_list" -> listOfNotNull("列出云盘目录", provider).joinToString(" · ")
-                "cloud_drive_download_url" ->
-                    listOfNotNull("获取云盘下载地址", provider).joinToString(" · ")
-                "cloud_drive_offline_add" -> listOfNotNull(
-                    "添加云盘离线任务",
-                    arguments.optJSONArray("urls")?.length()?.takeIf { it > 0 }?.let { "$it 条链接" },
-                    provider,
-                ).joinToString(" · ")
-                "cloud_drive_offline_list" ->
-                    listOfNotNull("查看云盘离线任务", provider).joinToString(" · ")
-                else -> "云盘操作"
-            }
-        }.getOrDefault("云盘操作")
-
-    private fun summarizeCloudDriveResult(json: JSONObject): String {
-        val provider = json.optString("provider").trim().takeIf(String::isNotEmpty)
-        json.optJSONArray("accounts")?.let { accounts ->
-            val disconnected = json.optJSONArray("disconnected")?.length() ?: 0
-            return buildList {
-                add("已连接 ${accounts.length()} 个云盘")
-                if (disconnected > 0) add("$disconnected 个未连接")
-            }.joinToString(" · ")
-        }
-        json.optJSONArray("entries")?.let { entries ->
-            return listOfNotNull(
-                provider,
-                "${entries.length()} 项",
-                if (json.has("next_cursor")) "还有下一页" else null,
-            ).joinToString(" · ")
-        }
-        if (json.has("url")) return listOfNotNull(provider, "已取得下载链接").joinToString(" · ")
-        json.optJSONArray("results")?.let { results ->
-            // 结果条目没写 ok 视为已受理；旧版适配器不一定带这个字段。
-            val submitted = (0 until results.length()).count { index ->
-                val item = results.optJSONObject(index)
-                item == null || !item.has("ok") || item.optBoolean("ok")
-            }
-            return listOfNotNull(
-                provider,
-                "已提交 $submitted 条",
-                (results.length() - submitted).takeIf { it > 0 }?.let { "失败 $it 条" },
-            ).joinToString(" · ")
-        }
-        json.optJSONArray("tasks")?.let { tasks ->
-            return listOfNotNull(provider, "${tasks.length()} 个离线任务").joinToString(" · ")
-        }
-        if (json.has("task_id")) {
-            return listOfNotNull(
-                provider,
-                "${json.optInt("progress", 0)}%",
-                json.optString("status").takeIf(String::isNotEmpty),
-            ).joinToString(" · ")
-        }
-        return "完成"
-    }
-
-    /** MCP 结果正文可能带私密数据，折叠行只报段数与截断情况。 */
-    private fun summarizeMcpResult(
-        json: JSONObject,
-        result: AgentModelClient.ToolResult,
-    ): String = buildList {
-        val contentCount = json.optJSONArray("content")?.length() ?: 0
-        if (contentCount > 0) add("返回 $contentCount 段内容")
-        if (result.images.isNotEmpty()) add("${result.images.size} 张图片")
-        val omitted = json.optInt("omitted_items", 0)
-        if (omitted > 0) add("略过 $omitted 项")
-        if (isEmpty()) add("完成")
-        if (json.optBoolean("truncated")) add("内容已截断")
-    }.joinToString(" · ")
-
-    /** 订单查询分两路，各自可能失败；折叠行至少要说清每路回来了几条，否则「完成」看不出查没查到。 */
-    private fun summarizePersonalOrdersResult(json: JSONObject): String {
-        fun count(source: String): Int? =
-            json.optJSONObject(source)
-                ?.takeIf { it.optBoolean("ok") }
-                ?.optJSONArray("items")
-                ?.length()
-        val memory = count("system_memory")
-        val notifications = count("notification_history")
-        if (memory == null && notifications == null) return "完成"
-        return listOfNotNull(
-            memory?.let { "系统记忆 $it 条" },
-            notifications?.let { "通知 $it 条" },
-        ).joinToString(" · ")
-    }
-
-    private fun summarizeBrowserDevtoolsResult(json: JSONObject): String =
-        when (json.optString("action")) {
-            "console" -> browserListSummary("读取网页控制台", json, "条")
-            "network" -> browserListSummary("查看网页网络", json, "条")
-            "network_body" -> if (json.optBoolean("available", false)) "读取响应正文" else "没有留存正文"
-            "dom" -> "查看网页 DOM · ${json.optInt("matched")} 个节点"
-            "query" -> browserListSummary("查询网页元素", json, "个")
-            "act" -> "已操作网页元素"
-            "request" -> "页面请求 · 状态 ${json.optInt("status")}"
-            "eval" -> "执行网页脚本 · ${json.optString("type").ifBlank { "完成" }}"
-            "media" -> browserListSummary("查找网页媒体", json, "个")
-            "download" -> "下载 · " + json.optString("name").ifBlank {
-                when (json.optString("status")) {
-                    "accepted" -> "已在后台合并"
-                    "queued" -> "已交给系统下载器"
-                    else -> "完成"
-                }
-            }
-            "download_status" -> "查看下载进度 · ${json.optInt("returned")} 个任务"
-            "download_cancel" -> "停止网页下载"
-            else -> "浏览器调试完成"
-        }
-
-    private fun browserListSummary(prefix: String, json: JSONObject, unit: String): String {
-        val returned = json.optInt("returned", json.optInt("total", 0))
-        val total = json.optInt("total", returned)
-        return if (total > returned) "$prefix · $returned/$total $unit" else "$prefix · $returned $unit"
-    }
-
     private fun summarizeSubagentArguments(argumentsJson: String): String = runCatching {
         val args = JSONObject(argumentsJson)
-        val resumeId = sanitizeSummaryValue(args.optString("resume"), 32)
-        val subagentType = sanitizeSummaryValue(args.optString("subagent_type"), 32)
-            .lowercase()
-            .ifBlank { if (resumeId.isNotBlank()) "subagent" else SubagentProfile.DEFAULT_TYPE }
+        val readonly = args.optBoolean("readonly", false)
+        val forked = args.optBoolean("fork", false)
+        val legacyType = sanitizeSummaryValue(args.optString("subagent_type"), 32).lowercase()
+        val modeTag = legacyType.ifBlank {
+            SubagentActivitySnapshot.modeLabel(readonly = readonly, forked = forked)
+        }
         val description = sanitizeSummaryValue(args.optString("description"), MAX_QUERY_SUMMARY_CHARS)
         listOfNotNull(
-            subagentType,
+            modeTag,
             description.takeIf { it.isNotBlank() },
         ).joinToString(" · ").ifBlank { "Subagent" }
     }.getOrDefault("Subagent")
@@ -1820,6 +1278,17 @@ internal class AgentTraceFormatter {
             "set_setting" to LocalizedLabel(R.string.trace_act_set_setting, "修改系统设置"),
             "set_device_state" to LocalizedLabel(R.string.trace_act_set_device_state, "修改设备状态"),
             "app_state_control" to LocalizedLabel(R.string.trace_act_app_state_control, "管理应用状态"),
+        )
+
+        val CONSOLIDATED_FALLBACK_LABELS = mapOf(
+            "device_info" to LocalizedLabel(R.string.ui_misc_tool_device_info, "设备信息"),
+            "device_control" to LocalizedLabel(R.string.ui_misc_tool_device_control, "设备控制"),
+            "calendar" to LocalizedLabel(R.string.ui_misc_tool_calendar, "日历日程"),
+            "alarm" to LocalizedLabel(R.string.ui_misc_tool_alarm, "闹钟与计时器"),
+            "note" to LocalizedLabel(R.string.ui_misc_tool_note, "系统便签"),
+            "personal_search" to LocalizedLabel(R.string.ui_misc_tool_personal_search, "个人数据检索"),
+            "personal_activity" to LocalizedLabel(R.string.ui_misc_tool_personal_activity, "个人活动与状态"),
+            "read_credentials" to LocalizedLabel(R.string.ui_misc_tool_read_credentials, "凭据与验证码"),
         )
     }
 }

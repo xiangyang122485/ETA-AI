@@ -121,43 +121,6 @@ internal object ScheduledTaskToolCatalog {
                     .put("description", "Standard 5-field cron expression (min hour dom mon dow, e.g. '0 9 * * 1-5') for cron."),
             )
             .put(
-                "event_key",
-                JSONObject()
-                    .put("type", "string")
-                    .put(
-                        "enum",
-                        JSONArray(
-                            listOf(
-                                "power_connected",
-                                "power_disconnected",
-                                "battery_low",
-                                "boot_completed",
-                                "notification_posted",
-                            ),
-                        ),
-                    )
-                    .put(
-                        "description",
-                        "事件触发源，用于 event：power_connected 开始充电、power_disconnected 停止充电、" +
-                            "battery_low 系统低电量广播、boot_completed 开机后、notification_posted 收到指定应用的通知。" +
-                            "事件任务保持启用，每次命中都会执行；没有固定排期。",
-                    ),
-            )
-            .put(
-                "event_package",
-                JSONObject()
-                    .put("type", "string")
-                    .put("maxLength", 200)
-                    .put("description", "用于 notification_posted：通知来源应用包名，精确匹配，如 com.tencent.mm。"),
-            )
-            .put(
-                "event_keyword",
-                JSONObject()
-                    .put("type", "string")
-                    .put("maxLength", 100)
-                    .put("description", "用于 notification_posted：可选关键词，对通知标题与正文做不区分大小写的包含匹配；留空表示该应用任意通知。"),
-            )
-            .put(
                 "delivery_mode",
                 JSONObject()
                     .put("type", "string")

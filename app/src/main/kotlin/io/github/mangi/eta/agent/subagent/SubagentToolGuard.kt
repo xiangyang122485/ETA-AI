@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.subagent
 
-import io.github.mangi.eta.agent.audiogen.AudioGenToolCatalog
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.AgentToolLoadout
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
@@ -76,7 +75,7 @@ internal object SubagentToolGuard {
             )
         }
         if (normalized == AgentSubagentToolCatalog.TOOL_NAME ||
-            normalized == AgentSubagentToolCatalog.PROFILE_TOOL_NAME
+            normalized == AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME
         ) {
             return ToolExecutionDecision.Reject(
                 code = "SUBAGENT_DEPTH_EXCEEDED",

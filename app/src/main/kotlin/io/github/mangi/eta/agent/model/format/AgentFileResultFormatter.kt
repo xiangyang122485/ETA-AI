@@ -34,9 +34,6 @@ internal object AgentFileResultFormatter {
                 json,
             )
         }
-        "read_document" -> summarizeDocument(json)
-        "write_document" -> summarizeDocumentWrite(json)
-        "edit_document" -> summarizeDocumentEdit(json)
         "glob_files", "grep_files" -> json.optJSONArray("matches")?.let { matches ->
             val count = matches.length()
             val label = when {

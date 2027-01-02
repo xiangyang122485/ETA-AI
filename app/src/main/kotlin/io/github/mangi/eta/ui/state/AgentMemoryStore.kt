@@ -23,8 +23,6 @@ import io.github.mangi.eta.data.mind.MindVolumeSnapshot
 import io.github.mangi.eta.data.mind.MindWriteResult
 import io.github.mangi.eta.data.repository.AgentMemoryException
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
-import io.github.mangi.eta.data.repository.AgentMemoryWriteResult
-import io.github.mangi.eta.data.repository.MemoryArchiveRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
 import io.github.mangi.eta.ui.model.MindBriefReaderUi
@@ -85,7 +83,6 @@ internal class AgentMemoryStore(
         if (!hasLoadedOnce) {
             memoryState = memoryState.copy(isLoading = true, notice = null, callbacks = callbacks)
         }
-        loadResources()
         scope.launch(Dispatchers.IO) {
             runCatching {
                 SettingsDataStore.init(appContext)
@@ -145,8 +142,6 @@ internal class AgentMemoryStore(
                         "Agent mind studio load failed: type=${throwable.safeLogType()}"
                     }
                     withContext(Dispatchers.Main) {
-                        // 没读到内容就没有可比的 revision：留着上一条读到的那个，保存会拿它去比一份
-                        // 已经变化过的磁盘内容，比中了就整份覆盖。这轮先把保存关掉。
                         memoryState = memoryState.copy(
                             isLoading = false,
                             notice = appContext.getString(
@@ -844,194 +839,6 @@ internal class AgentMemoryStore(
         }
     }
 
-    fun addResource(reason: String, type: MemoryResourceType, uri: String?, link: String?, title: String? = null) {
-        val trimmedReason = reason.trim()
-        val trimmedLink = link?.trim()?.takeIf { it.isNotEmpty() }
-        val localUri = uri?.trim()?.takeIf { it.isNotEmpty() }
-        if (memoryState.resourcesLoading) return
-        if (trimmedReason.count { !it.isWhitespace() } < MemoryResourcePolicy.MIN_DESCRIPTION_CHARS) {
-            memoryState = memoryState.copy(notice = appContext.getString(R.string.memory_resources_error_reason))
-            return
-        }
-        if (type == MemoryResourceType.Link) {
-            if (trimmedLink == null) {
-                memoryState = memoryState.copy(notice = appContext.getString(R.string.memory_resources_error_link))
-                return
-            }
-        } else if (localUri == null) {
-            memoryState = memoryState.copy(notice = appContext.getString(R.string.memory_resources_error_unreadable))
-            return
-        }
-        memoryState = memoryState.copy(notice = null, resourcesLoading = true)
-        scope.launch(Dispatchers.IO) {
-            val failure = runCatching {
-                if (type == MemoryResourceType.Link) {
-                    MemoryArchiveRepository.addUserLink(trimmedReason, trimmedLink!!, title)
-                } else {
-                    val parsed = Uri.parse(localUri!!)
-                    val displayName = queryDisplayName(parsed)
-                        ?: parsed.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                        ?: if (type == MemoryResourceType.Image) "image" else "file"
-                    val mime = runCatching { appContext.contentResolver.getType(parsed) }.getOrNull()
-                    MemoryArchiveRepository.addUserResource(trimmedReason, type, displayName, mime, open = {
-                        appContext.contentResolver.openInputStream(parsed)
-                            ?: throw IOException("所选文件已无法读取")
-                    })
-                }
-            }.exceptionOrNull()
-            if (failure != null) {
-                reportResourceFailure("agent_memory_resource_add_failed", failure, R.string.memory_resources_add_failed)
-            } else {
-                reloadAfterResourceChange("agent_memory_resource_add_reload_failed")
-            }
-        }
-    }
-
-    fun confirmResource(id: String) = mutateResource(id, R.string.memory_resources_confirm_failed) {
-        MemoryArchiveRepository.confirmPending(it)
-    }
-
-    fun removeResource(id: String) = mutateResource(id, R.string.memory_resources_remove_failed) {
-        MemoryArchiveRepository.forget(it)
-    }
-
-    private fun mutateResource(id: String, fallbackRes: Int, action: (String) -> Unit) {
-        if (memoryState.resourcesLoading) return
-        memoryState = memoryState.copy(notice = null, resourcesLoading = true)
-        scope.launch(Dispatchers.IO) {
-            val failure = runCatching { action(id) }.exceptionOrNull()
-            if (failure != null) {
-                reportResourceFailure("agent_memory_resource_update_failed", failure, fallbackRes)
-            } else {
-                reloadAfterResourceChange("agent_memory_resource_reload_failed")
-            }
-        }
-    }
-
-    private suspend fun reportResourceFailure(logKey: String, throwable: Throwable, fallbackRes: Int) {
-        AndroidAgentLogger.warnThrottled(logKey) {
-            "Agent memory resource operation failed: type=${throwable.safeLogType()} " +
-                "code=${(throwable as? MemoryArchiveException)?.code.orEmpty()}"
-        }
-        withContext(Dispatchers.Main) {
-            memoryState = memoryState.copy(
-                resourcesLoading = false,
-                notice = resourceErrorText(throwable, fallbackRes),
-            )
-        }
-    }
-
-    /** 资源已经写成功，读列表失败只能说"没读到"，不能反过来讲成刚才那次没写进去。 */
-    private suspend fun reloadAfterResourceChange(logKey: String) {
-        runCatching { loadResourceSnapshot() }.fold(
-            onSuccess = { snapshot -> withContext(Dispatchers.Main) { applyResourceSnapshot(snapshot) } },
-            onFailure = { throwable ->
-                AndroidAgentLogger.warnThrottled(logKey) {
-                    "Agent memory resource reload failed: type=${throwable.safeLogType()}"
-                }
-                withContext(Dispatchers.Main) {
-                    memoryState = memoryState.copy(
-                        resourcesLoading = false,
-                        notice = appContext.getString(R.string.memory_resources_load_failed),
-                    )
-                }
-            },
-        )
-    }
-
-    private fun loadResources() {
-        if (memoryState.resourcesLoading) return
-        memoryState = memoryState.copy(resourcesLoading = true)
-        scope.launch(Dispatchers.IO) {
-            runCatching { loadResourceSnapshot() }.fold(
-                onSuccess = { snapshot -> withContext(Dispatchers.Main) { applyResourceSnapshot(snapshot) } },
-                onFailure = { throwable ->
-                    AndroidAgentLogger.warnThrottled("agent_memory_resources_load_failed") {
-                        "Agent memory resources load failed: type=${throwable.safeLogType()}"
-                    }
-                    withContext(Dispatchers.Main) {
-                        memoryState = memoryState.copy(
-                            resourcesLoading = false,
-                            notice = memoryState.notice ?: appContext.getString(
-                                R.string.memory_resources_load_failed,
-                            ),
-                        )
-                    }
-                },
-            )
-        }
-    }
-
-    private fun loadResourceSnapshot(): ResourceSnapshot {
-        val pending = ArrayList<MemoryResourceUi>()
-        val active = ArrayList<MemoryResourceUi>()
-        MemoryArchiveRepository.entries().forEach { entry ->
-            val ui = entry.toResourceUi() ?: return@forEach
-            if (ui.pending) pending += ui else active += ui
-        }
-        pending.sortByDescending { it.createdAtMillis }
-        active.sortByDescending { it.createdAtMillis }
-        return ResourceSnapshot(active, pending, MemoryArchiveRepository.usage().bytes)
-    }
-
-    private fun applyResourceSnapshot(snapshot: ResourceSnapshot) {
-        memoryState = memoryState.copy(
-            resourcesLoading = false,
-            resources = snapshot.active,
-            pendingResources = snapshot.pending,
-            resourceBytes = snapshot.bytes,
-        )
-    }
-
-    private fun MemoryArchiveEntry.toResourceUi(): MemoryResourceUi? {
-        val resource = resource ?: return null
-        val missing = resource.type != MemoryResourceType.Link && runCatching {
-            val file = File(resource.locator)
-            !file.isFile || !file.canRead()
-        }.getOrDefault(true)
-        return MemoryResourceUi(
-            id = id,
-            type = resource.type,
-            title = resource.title,
-            reason = text,
-            link = resource.locator.takeIf { resource.type == MemoryResourceType.Link },
-            pending = status == MemoryArchiveStatus.Pending,
-            missing = missing,
-            sizeBytes = resource.sizeBytes,
-            createdAtMillis = createdAtMillis,
-        )
-    }
-
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-    }.getOrNull()
-
-    private fun resourceErrorText(throwable: Throwable, fallbackRes: Int): String {
-        val res = when ((throwable as? MemoryArchiveException)?.code) {
-            "MEMORY_RESOURCE_NEEDS_REASON" -> R.string.memory_resources_error_reason
-            "MEMORY_SENSITIVE_CONTENT" -> R.string.memory_resources_error_sensitive
-            "MEMORY_DUPLICATE" -> R.string.memory_resources_error_duplicate
-            "MEMORY_RESOURCE_TOO_LARGE" -> R.string.memory_resources_error_too_large
-            "MEMORY_RESOURCE_EMPTY" -> R.string.memory_resources_error_empty
-            "MEMORY_RESOURCE_NOT_IMAGE" -> R.string.memory_resources_error_not_image
-            "MEMORY_RESOURCE_STORAGE_FULL" -> R.string.memory_resources_error_storage_full
-            "MEMORY_RESOURCE_INVALID", "MEMORY_RESOURCE_UNAVAILABLE", "MEMORY_RESOURCE_NOT_IMPORTED",
-            "MEMORY_RESOURCE_WRITE_FAILED",
-            -> R.string.memory_resources_error_unreadable
-            else -> fallbackRes
-        }
-        return appContext.getString(res)
-    }
-
-    private data class ResourceSnapshot(
-        val active: List<MemoryResourceUi>,
-        val pending: List<MemoryResourceUi>,
-        val bytes: Long,
-    )
-
     fun dismissMemoryNotice() {
         memoryState = memoryState.copy(notice = null, callbacks = callbacks)
     }
@@ -1238,10 +1045,3 @@ internal class AgentMemoryStore(
         }
     }
 }
-
-private data class MemoryLoadSnapshot(
-    val snapshot: io.github.mangi.eta.data.repository.AgentMemorySnapshot,
-    val enabled: Boolean,
-    val coreBudget: Int,
-    val pluginKey: String,
-)

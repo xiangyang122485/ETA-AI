@@ -7,8 +7,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
-import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.TerminalProfileBinding
 
 /**
  * 控制台会话控制器：PTY 字节流原样透传，无状态行协议、无输出截断。
@@ -20,7 +18,7 @@ import io.github.mangi.eta.plugin.TerminalProfileBinding
 internal class ConsoleSessionController(
     private val logger: AgentLogger,
     private val linuxRootfsPath: String? = null,
-    private val linuxRootfsPathProvider: ((TerminalEnvironment, String?) -> String?)? = null,
+    private val linuxRootfsPathProvider: ((TerminalEnvironment) -> String?)? = null,
     private val processSupervisor: ShellProcessSupervisor = ShellProcessSupervisor(),
     private val linuxSharedMountsProvider: () -> List<SharedFolderMount> = { emptyList() },
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
@@ -59,7 +57,6 @@ internal class ConsoleSessionController(
         val id: String,
         val environment: TerminalEnvironment,
         val alive: Boolean,
-        val profileId: String = environment.wireName,
     )
 
     private val sessionLock = Any()
@@ -72,26 +69,12 @@ internal class ConsoleSessionController(
                 id = id,
                 environment = session.environment,
                 alive = !session.closed && session.process.isAlive,
-                profileId = session.profileId,
             )
         }
     }
 
-    fun sessionAlive(sessionId: String): Boolean {
-        val session = synchronized(sessionLock) { sessions[sessionId] } ?: return false
-        if (session.closed || !session.process.isAlive) return false
-        if (!terminalProfileIsActive(
-            session.terminalProfileId,
-            session.environment,
-            supportsConsole = true,
-            expectedOwnerId = session.profileOwnerId,
-            expectedGeneration = session.profileGeneration,
-            expectedActivationGeneration = session.profileActivationGeneration,
-        )) {
-            closeSession(sessionId)
-            return false
-        }
-        return true
+    fun sessionAlive(sessionId: String): Boolean = synchronized(sessionLock) {
+        sessions[sessionId]?.let { !it.closed && it.process.isAlive } == true
     }
 
     fun open(
@@ -100,40 +83,20 @@ internal class ConsoleSessionController(
         rows: Int,
         onOutput: (sessionId: String, chunk: ByteArray) -> Unit,
         onExit: (sessionId: String) -> Unit,
-        identity: ExecutionIdentity? = null,
-        profileId: String = environment.wireName,
-        terminalProfileId: String? = null,
+        identity: String? = null,
         cwd: String? = null,
     ): OpenResult {
-        val resolvedProfile = if (terminalProfileId != null) {
-            if (terminalProfileId != profileId) {
-                return OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境已不可用")
-            }
-            resolveTerminalProfile(profileId)
-                ?.takeIf { it.environment == environment && it.profile.supportsConsole }
-                ?: return OpenResult.Failed("TERMINAL_PROFILE_UNAVAILABLE", "所选终端环境不支持控制台模式")
-        } else {
-            null
-        }
         synchronized(sessionLock) {
             pruneDeadSessionsLocked()
             if (sessions.size >= MAX_SESSIONS) {
                 return OpenResult.Failed("SESSION_LIMIT_REACHED", "会话数量已达上限")
             }
-            val environmentRootfsPath = rootfsPath(environment, terminalProfileId)
-            val identity = identity ?: TerminalRuntime.localIdentity(environment, environmentRootfsPath)
-            if (identity == ExecutionIdentity.ADB) {
-                return OpenResult.Failed("ADB_CONSOLE_UNSUPPORTED", "控制台会话由本地进程承载，不支持 adb 身份")
-            }
-            if (environment.isLinux && identity == ExecutionIdentity.USER &&
-                LinuxEnvironmentPaths.backendOf(environmentRootfsPath) != LinuxExecutionBackend.PROOT) {
-                return OpenResult.Failed("LINUX_ENVIRONMENT_REQUIRES_ROOT", "所选 Linux 环境需要 Root")
-            }
-            if (environment.isLinux && identity == ExecutionIdentity.ROOT &&
-                LinuxEnvironmentPaths.backendOf(environmentRootfsPath) == LinuxExecutionBackend.PROOT) {
-                return OpenResult.Failed("INVALID_IDENTITY", "免 Root Linux 使用普通应用身份")
-            }
-            if (identity == ExecutionIdentity.ROOT && !rootAvailable()) return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
+            val environmentRootfsPath = rootfsPath(environment)
+            val identity = identity ?: if (environment.isLinux) TerminalRuntime.defaultIdentity(environment, environmentRootfsPath) else if (rootAvailable()) "root" else "user"
+            if (identity !in setOf("root", "user")) return OpenResult.Failed("INVALID_ARGUMENT", "执行身份无效")
+            if (environment.isLinux && identity == "user" && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) != LinuxExecutionBackend.PROOT) return OpenResult.Failed("LINUX_ENVIRONMENT_REQUIRES_ROOT", "所选 Linux 环境需要 Root")
+            if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(environmentRootfsPath) == LinuxExecutionBackend.PROOT) return OpenResult.Failed("INVALID_IDENTITY", "免 Root Linux 使用普通应用身份")
+            if (identity == "root" && !rootAvailable()) return OpenResult.Failed("ROOT_REQUIRED", "Root 授权不可用")
             if (environment.isLinux &&
                 !LinuxEnvironmentPaths.rootfsReady(environmentRootfsPath)
             ) {
@@ -244,15 +207,7 @@ internal class ConsoleSessionController(
     private fun sendFrames(sessionId: String, frames: ByteArray) {
         val current = synchronized(sessionLock) { sessions[sessionId] } ?: return
         if (current.closed || !current.process.isAlive) return
-        if (!terminalProfileIsActive(
-                current.terminalProfileId,
-                current.environment,
-                supportsConsole = true,
-                expectedOwnerId = current.profileOwnerId,
-                expectedGeneration = current.profileGeneration,
-                expectedActivationGeneration = current.profileActivationGeneration,
-            ) || current.identity == ExecutionIdentity.ROOT && !rootAvailable()
-        ) {
+        if (current.identity == "root" && !rootAvailable()) {
             closeSession(sessionId)
             return
         }
@@ -286,7 +241,6 @@ internal class ConsoleSessionController(
         processSupervisor.terminateAndReap(current.process)
         runCatching { current.readerThread.join(500) }
         runCatching { current.waiterThread.join(500) }
-        current.profileLease?.close()
         processSupervisor.unregisterProcess(current.process)
     }
 
@@ -296,26 +250,18 @@ internal class ConsoleSessionController(
         deadIds.forEach { closeSessionLocked(it) }
     }
 
-    private fun rootfsPath(environment: TerminalEnvironment, profileId: String?): String? =
-        resolveTerminalRootfsPath(environment, profileId, linuxRootfsPathProvider, linuxRootfsPath)
+    private fun rootfsPath(environment: TerminalEnvironment): String? =
+        linuxRootfsPathProvider?.invoke(environment) ?: linuxRootfsPath
 
     private class PtySession(
         val environment: TerminalEnvironment,
-        val profileId: String,
-        val terminalProfileId: String?,
-        val profileOwnerId: String?,
-        val profileActivationGeneration: Long?,
-        val profileGeneration: Long?,
         val process: Process,
-        val identity: ExecutionIdentity,
+        val identity: String,
     ) {
         val stdinLock = Any()
 
         @Volatile
         var closed: Boolean = false
-
-        @Volatile
-        var profileLease: AutoCloseable? = null
 
         lateinit var readerThread: Thread
         lateinit var waiterThread: Thread

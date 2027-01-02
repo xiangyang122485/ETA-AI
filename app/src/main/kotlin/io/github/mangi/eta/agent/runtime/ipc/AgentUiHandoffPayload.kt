@@ -32,7 +32,6 @@ internal data class AgentUiHandoffPayload(
             .put("type", TYPE)
             .put("version", VERSION)
             .put("conversationId", conversationId)
-            .put("autoResumeCount", autoResumeCount)
             .also { json ->
                 promptSupplement?.let { json.put("promptSupplement", it.toJson()) }
             }
@@ -96,14 +95,7 @@ internal data class AgentUiHandoffPayload(
                     explicitSkillIds = explicitSkills,
                     contextReferences = contextReferences,
                 )
-            }.getOrElse { failure ->
-                // 解不开时 conversationId 会落成整段原文，调用方按"会话不存在"处理并 ACK 掉已完成的回答；
-                // 没有这一行日志，这样的丢失在设备上看不到任何痕迹。正文不进日志，只留异常类型与长度。
-                AndroidAgentLogger.warnThrottled("handoff_payload_decode_failed") {
-                    "Agent UI handoff payload decode failed: type=${failure.safeLogType()} length=${trimmed.length}"
-                }
-                AgentUiHandoffPayload(conversationId = trimmed)
-            }
+            }.getOrDefault(AgentUiHandoffPayload(conversationId = trimmed))
         }
 
         private fun JSONObject.toSupplement(defaultIndex: Int): Supplement? {

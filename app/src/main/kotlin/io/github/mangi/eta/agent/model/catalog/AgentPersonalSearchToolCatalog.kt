@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.model.catalog
 
 import io.github.mangi.eta.agent.context.PersonalSearchTools
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
-import io.github.mangi.eta.core.DeviceLocalTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,8 +17,7 @@ internal object AgentPersonalSearchToolCatalog {
                         searchProperties(),
                     ),
                 )
-            )
-        }
+            }
         tools.put(
             function(
                 "read_personal_item",

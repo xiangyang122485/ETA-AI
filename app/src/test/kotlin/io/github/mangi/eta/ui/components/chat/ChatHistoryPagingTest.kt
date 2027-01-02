@@ -426,19 +426,13 @@ class ChatHistoryPagingTest {
         private var loadState by mutableStateOf(ConversationHistoryLoadState.Idle)
         private var keepBottomAnchored by mutableStateOf(true)
         private lateinit var view: ComposeView
-        // 自建 Recomposer + BroadcastFrameClock：预取依赖逐帧重组，不能依赖系统帧时钟。
-        private val frameClock = BroadcastFrameClock()
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + frameClock)
-        private val recomposer = Recomposer(scope.coroutineContext)
 
         val hasEarlier: Boolean
             get() = startIndex > 0
 
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
-            scope.launch { recomposer.runRecomposeAndApplyChanges() }
             view = ComposeView(this)
-            view.setParentCompositionContext(recomposer)
             setContentView(view)
             view.setContent {
                 androidx.compose.runtime.key(sessionKey) {

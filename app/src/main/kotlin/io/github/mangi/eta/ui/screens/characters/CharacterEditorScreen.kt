@@ -22,8 +22,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +82,7 @@ internal fun CharacterEditorScreen(
         modifier = Modifier.imePadding(),
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Glass.Ok,
+                icon = MiuixIcons.Symbol.Ok,
                 contentDescription = saveActionDesc,
                 enabled = canSave,
                 onClick = { store.saveEditor(onSaved) },
@@ -124,8 +122,8 @@ internal fun CharacterEditorScreen(
                             store.updateDraft { it.withEdits(alternateGreetings = it.alternateGreetings.filterIndexed { i, _ -> i != index }) }
                         },
                         enabled = !store.busy,
-                        minWidth = 48.dp,
-                        minHeight = 48.dp,
+                        minWidth = 36.dp,
+                        minHeight = 36.dp,
                     ) {
                         Icon(
                             painter = rememberSymbolPainter(MiuixIcons.Symbol.Close),

@@ -56,8 +56,8 @@ internal object AgentSkillToolCatalog {
                                         .put("description", "Max characters to return (512-64000, default 16000)."),
                                 ),
                         )
-                        .put("required", JSONArray().put("skillId"))
-                )
+                        .put("required", JSONArray().put("skillId")),
+                ),
             )
             .put(
                 AgentToolSchema.function(

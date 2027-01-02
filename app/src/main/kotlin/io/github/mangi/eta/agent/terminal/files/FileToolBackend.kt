@@ -30,11 +30,7 @@ internal class FileToolException(val code: String, message: String) : Exception(
 /** 统一文件后端抽象，按各自命名空间解析路径并执行读写。 */
 internal interface FileToolBackend {
     val environment: String
-    val identity: ExecutionIdentity
-
-    /** 一次 [write] 能交出去的字节上限；超出这个数的内容必须自己分块。 */
-    val maxWriteBytes: Int
-
+    val identity: String
     fun checkActive() = Unit
     fun resolve(path: String): String
     fun stat(path: String): FileToolStat

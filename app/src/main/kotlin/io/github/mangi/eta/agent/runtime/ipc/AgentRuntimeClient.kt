@@ -11,7 +11,6 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
-import io.github.mangi.eta.core.toSafeLogToken
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -159,33 +158,21 @@ internal class AgentRuntimeClient(
         }
     }
 
-    /**
-     * 请求服务停止某一次运行，并返回取消消息是否真的交给了服务。
-     *
-     * 绑定超时或通道已失效时调用方仍会认为自己已经发出停止，服务却会继续跑完这一轮、继续操作设备；
-     * 这种情况必须在诊断日志里留一条痕迹，否则用户按下停止之后什么都查不到。
-     */
-    fun cancelRun(runId: String): Boolean {
-        if (runId.isBlank()) return false
-        val delivered = withRuntimeMessenger(false) { serviceMessenger ->
+    fun cancelRun(runId: String) {
+        if (runId.isBlank()) return
+        withRuntimeMessenger(Unit) { serviceMessenger ->
             val msg = Message.obtain(null, AgentRuntimeWire.MSG_CANCEL)
             msg.data = AgentRuntimeWire.ackBundle(runId)
             serviceMessenger.send(msg)
-            true
         }
-        if (!delivered) {
-            logger.warn("Agent runtime cancel undelivered: runId=${runId.toSafeLogToken()}")
-        }
-        return delivered
     }
 
-    fun cancelSubagent(runId: String, toolCallId: String, subagentId: String): Boolean {
-        if (toolCallId.isBlank() && subagentId.isBlank()) return false
-        return withRuntimeMessenger(false) { serviceMessenger ->
+    fun cancelSubagent(runId: String, toolCallId: String, subagentId: String) {
+        if (toolCallId.isBlank() && subagentId.isBlank()) return
+        withRuntimeMessenger(Unit) { serviceMessenger ->
             val msg = Message.obtain(null, AgentRuntimeWire.MSG_CANCEL_SUBAGENT)
             msg.data = AgentRuntimeWire.cancelSubagentBundle(runId, toolCallId, subagentId)
             serviceMessenger.send(msg)
-            true
         }
     }
 
@@ -241,32 +228,6 @@ internal class AgentRuntimeClient(
             msg.data = AgentRuntimeWire.ackBundle(runId)
             serviceMessenger.send(msg)
             true
-        }
-    }
-
-    /**
-     * 把一段用户输入交给正在运行的一轮作为补充，不取消它。
-     *
-     * 返回 false 表示该运行已经结束、不是聊天任务或通道不可用；调用方据此退回排队，
-     * 避免用户以为消息已经送达而实际上什么都没发生。
-     */
-    fun supplementRun(runId: String, text: String): Boolean {
-        if (runId.isBlank() || text.isBlank()) return false
-        val responseLatch = CountDownLatch(1)
-        val acceptedRef = AtomicReference(false)
-        val clientMessenger = Messenger(object : Handler(Looper.getMainLooper()) {
-            override fun handleMessage(msg: Message) {
-                if (msg.what != AgentRuntimeWire.MSG_SUPPLEMENT_RUN_RESPONSE) return
-                acceptedRef.set(AgentRuntimeWire.attachRunSucceeded(msg.data ?: Bundle()))
-                responseLatch.countDown()
-            }
-        })
-        return withRuntimeMessenger(false) { serviceMessenger ->
-            val msg = Message.obtain(null, AgentRuntimeWire.MSG_SUPPLEMENT_RUN)
-            msg.replyTo = clientMessenger
-            msg.data = AgentRuntimeWire.ackBundle(runId).apply { putString("supplement_text", text) }
-            serviceMessenger.send(msg)
-            responseLatch.await(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS) && acceptedRef.get()
         }
     }
 
@@ -535,15 +496,3 @@ internal class AgentRuntimeClient(
         const val RESPONSE_TIMEOUT_SECONDS = 8L
     }
 }
-
-/**
- * 等待被打断时的说法要分清「停止请求已交给服务」与「没能联系上服务」。
- *
- * 客户端线程被中断不代表服务收到取消：通道已失效时这一条消息发不出去，
- * 那一轮仍在继续执行、继续按模型指令操作设备。只报「等待被中断」会把仍在干活描述成已经停止。
- * 只取异常类型名，不取异常消息，避免自由文本进入界面。
- */
-internal fun runtimeInterruptedMessage(cancellation: Result<Unit>): String =
-    cancellation.exceptionOrNull()?.let {
-        "Agent Runtime 等待被中断，停止请求未能送达（${it.safeLogType()}），该次运行可能仍在继续。"
-    } ?: "Agent Runtime 等待被中断，停止请求已交给该次运行。"

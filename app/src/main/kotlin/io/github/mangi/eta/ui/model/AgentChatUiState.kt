@@ -35,18 +35,6 @@ internal data class AgentChatUiState(
     val roleplayOriginalContents: Map<String, String> = emptyMap(),
     /** 会话最近一次发送使用的本地 Model.id；null 表示尚未绑定，跟随默认模型。 */
     val modelId: String? = null,
-    /** 绑定的角色库角色 id；null 表示普通会话（不注入角色系统提示）。 */
-    val roleId: String? = null,
-    /** Selected owner/workflow instance key; null means automatic aggregation across all active workflows. */
-    val workflowId: String? = null,
-    /** 会话级 Agent 预设 id（标准/创造/聊天），会话内保持稳定。 */
-    val agentPresetId: String = "standard",
-    /** 会话级启用的插件 Agent 控制项 id（计划/目标/省 Token 等），由 agent.controls 扩展点声明。 */
-    val enabledAgentControlIds: Set<String> = emptySet(),
-    /** 目标模式下登记的当前会话目标；开启目标模式后的首条输入写入这里，完成后清空。 */
-    val goal: String = "",
-    /** 输入框上方快速引用的 Skill / 插件（点击 Skill 与插件面板行添加）。 */
-    val composerReferences: List<ComposerReferenceUi> = emptyList(),
     /** 未打开的会话仅保留侧栏预览，不能把占位状态写回消息和上下文。 */
     val isConversationLoaded: Boolean = true,
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */
@@ -72,13 +60,6 @@ internal data class AgentChatUiState(
 }
 
 @Immutable
-data class ComposerReferenceUi(
-    val kind: String,
-    val id: String,
-    val name: String,
-)
-
-@Immutable
 sealed interface AgentChatMessageUi {
     val id: String
 }
@@ -92,6 +73,12 @@ data class UserMessageUi(
 ) : AgentChatMessageUi
 
 @Immutable
+data class MessageSourceUi(
+    val url: String,
+    val title: String = "",
+)
+
+@Immutable
 data class AgentMessageUi(
     override val id: String,
     val content: String,
@@ -101,8 +88,7 @@ data class AgentMessageUi(
     val characterEditable: Boolean = false,
     val candidateCount: Int = 1,
     val selectedCandidate: Int = 0,
-    /** 仅当前内存会话展示，不进入消息存储、归档与导出。 */
-    val searchSuggestionsHtml: List<String> = emptyList(),
+    val sources: List<MessageSourceUi> = emptyList(),
 ) : AgentChatMessageUi
 
 enum class SystemNoticeCode(val wireValue: String) {
@@ -111,8 +97,7 @@ enum class SystemNoticeCode(val wireValue: String) {
     RuntimeFailed("runtime_failed"),
     ModelRetry("model_retry"),
     ContextCompaction("context_compaction"),
-    Interrupted("interrupted"),
-    Resumed("resumed");
+    Interrupted("interrupted");
 
     companion object {
         fun fromWireValue(value: String): SystemNoticeCode? = entries.firstOrNull {
@@ -285,7 +270,6 @@ internal data class QueuedMessageUi(
     val content: String,
     val pendingImages: List<PendingImageUi> = emptyList(),
     val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
-    val composerReferences: List<ComposerReferenceUi> = emptyList(),
     val immediateInterrupt: Boolean = false,
     val explicitSkills: List<AgentExplicitSkillInvocation> = emptyList(),
     val contextReferences: List<AgentContextReference> = emptyList(),
@@ -297,7 +281,6 @@ data class MessageEditUiState(
     val previousInput: String,
     val previousImages: List<PendingImageUi>,
     val previousFileReferences: List<PendingFileReferenceUi>,
-    val previousComposerReferences: List<ComposerReferenceUi> = emptyList(),
     val hasLaterTurns: Boolean,
     val preserveFollowingMessages: Boolean = false,
     val previousInlineTokens: List<ComposerInlineToken> = emptyList(),

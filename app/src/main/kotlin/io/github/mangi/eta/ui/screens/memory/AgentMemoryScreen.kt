@@ -32,8 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -1199,31 +1197,6 @@ private fun BriefSummaryRow(
             modifier = Modifier.size(14.dp),
             tint = colors.onSurfaceVariantActions,
         )
-        val host = remember { EtaKernel.pluginHost() }
-        val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
-        val revision by revisionFlow.collectAsState()
-        val providers = remember(host, revision) { MemoryProviders.active() }
-        val labels = buildList {
-            add(stringResource(R.string.memory_plugin_none))
-            providers.forEach { add(it.label) }
-        }
-        val selectedIndex = providers.indexOfFirst { it.key == state.memoryPluginKey }
-            .let { if (it >= 0) it + 1 else 0 }
-        GlassDropdownPreference(
-            title = stringResource(R.string.memory_plugin_title),
-            items = labels,
-            selectedIndex = selectedIndex,
-            backdrop = currentGlassOverlayBackdrop(),
-            onSelectedIndexChange = { index ->
-                if (index == 0) {
-                    onAction(AgentMemoryAction.SetPluginKey(""))
-                } else {
-                    providers.getOrNull(index - 1)?.let { provider ->
-                        onAction(AgentMemoryAction.SetPluginKey(provider.key))
-                    }
-                }
-            },
-        )
     }
 }
 
@@ -1247,7 +1220,7 @@ private fun MemoryRawDocumentCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.Notes,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Notes),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = colors.primary,

@@ -4,13 +4,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.voice.local.LocalSpeechModelSpec
-import io.github.mangi.eta.agent.voice.local.SpeechModelFamily
-import io.github.mangi.eta.agent.voice.local.ttsSpec
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.data.provider.SpeechVoiceCatalog
@@ -20,62 +19,14 @@ import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 @Composable
 internal fun SpeechVoiceSection(store: SpeechSettingsStore) {
     val settings = store.settings
-    if (settings.tts == TtsProvider.PIPER || settings.tts == TtsProvider.MATCHA) {
-        SpeechGroupCard(title = stringResource(R.string.speech_group_voice)) {
-            SpeechDeliveryFields(store, SpeechModelCatalog.resolveTts(store.settings))
-        }
-        return
-    }
-    if (settings.tts == TtsProvider.KOKORO) {
-        KokoroVoiceSection(store)
-        return
-    }
-    if (settings.tts == TtsProvider.LOCAL_MODEL) {
-        val spec = ttsSpec(settings)
-        when {
-            spec.family == SpeechModelFamily.KOKORO -> KokoroVoiceSection(store)
-            spec.voices > 1 -> LocalMarketVoiceSection(store, spec)
-            else -> SpeechGroupCard(title = stringResource(R.string.speech_group_voice)) {
-                SpeechDeliveryFields(store, SpeechModelCatalog.resolveTts(store.settings))
-            }
-        }
-        return
-    }
-    val voice = when (settings.tts) {
-        TtsProvider.NONE -> return
-        TtsProvider.SYSTEM -> {
-            SystemVoiceSection(store)
-            SpeechGroupCard(title = stringResource(R.string.speech_group_voice)) {
-                SpeechDeliveryFields(store, SpeechModelCatalog.resolveTts(store.settings))
-            }
-            return
-        }
-        TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-            store.settings.localSpeech.ttsVoice
-        TtsProvider.EDGE -> store.settings.edgeTts.voice.apiId
-        TtsProvider.QWEN -> settings.qwenVoice
-        TtsProvider.DOUBAO -> settings.doubaoVoice
-        TtsProvider.GEMINI -> settings.geminiTts.voice
-        TtsProvider.MINIMAX -> settings.minimaxTts.voice
-        TtsProvider.MIMO -> settings.mimoTts.voice
-        TtsProvider.DEEPSEEK -> settings.deepseekTts.voice
-        TtsProvider.OPENAI_COMPATIBLE -> settings.openaiTts.voice
-    }
+    if (settings.tts == TtsProvider.NONE) return
     val resolved = SpeechModelCatalog.resolveTts(settings)
-    val presets: List<io.github.mangi.eta.data.provider.SpeechVoicePreset> =
-        if (settings.tts == TtsProvider.EDGE) {
-            SpeechVoicePresets.forProvider(settings.tts).map {
-                io.github.mangi.eta.data.provider.SpeechVoicePreset(it.id, it.name, it.summary)
-            }
-        } else {
-            SpeechVoiceCatalog.presetsForGroup(resolved.voiceGroup)
-        }
+    val voice = SpeechModelCatalog.voiceFor(settings, settings.tts)
+    val presets = SpeechVoiceCatalog.presetsForGroup(resolved.voiceGroup)
     val presetIndex = presets.indexOfFirst { it.id == voice }
     var editingCustom by rememberSaveable(settings.tts, resolved.voiceGroup) { mutableStateOf(false) }
     LaunchedEffect(store.accountVoicePickCount) {
@@ -84,25 +35,8 @@ internal fun SpeechVoiceSection(store: SpeechSettingsStore) {
         }
     }
     val custom = presets.isEmpty() || editingCustom || presetIndex < 0
-    val change: (String) -> Unit = {
-        store.edit(
-            when (settings.tts) {
-                TtsProvider.NONE -> settings
-                TtsProvider.KOKORO, TtsProvider.PIPER, TtsProvider.MATCHA, TtsProvider.LOCAL_MODEL ->
-                    settings.copy(localSpeech = settings.localSpeech.copy(ttsVoice = it))
-                TtsProvider.EDGE -> settings.copy(edgeTts = settings.edgeTts.copy(voice = it.let { _ ->
-                    io.github.mangi.eta.data.model.EdgeVoice.entries.firstOrNull { voice -> voice.apiId == it }
-                        ?: io.github.mangi.eta.data.model.EdgeVoice.XIAOXIAO
-                }))
-                TtsProvider.QWEN -> settings.copy(qwenVoice = it)
-                TtsProvider.DOUBAO -> settings.copy(doubaoVoice = it)
-                TtsProvider.GEMINI -> settings.copy(geminiTts = settings.geminiTts.copy(voice = it))
-                TtsProvider.MINIMAX -> settings.copy(minimaxTts = settings.minimaxTts.copy(voice = it))
-                TtsProvider.MIMO -> settings.copy(mimoTts = settings.mimoTts.copy(voice = it))
-                TtsProvider.DEEPSEEK -> settings.copy(deepseekTts = settings.deepseekTts.copy(voice = it))
-                TtsProvider.OPENAI_COMPATIBLE -> settings.copy(openaiTts = settings.openaiTts.copy(voice = it))
-            },
-        )
+    val change: (String) -> Unit = { next ->
+        store.edit(SpeechModelCatalog.withVoice(settings, settings.tts, next))
     }
     val customLabel = stringResource(
         if (settings.tts == TtsProvider.MIMO) R.string.speech_voice_manual else R.string.speech_voice_custom,
@@ -183,52 +117,5 @@ private fun voiceNoteText(provider: TtsProvider, modelId: String, voiceGroup: St
     TtsProvider.MIMO -> stringResource(R.string.speech_mimo_voice_note)
     TtsProvider.DEEPSEEK -> stringResource(R.string.speech_deepseek_voice_note)
     TtsProvider.OPENAI_COMPATIBLE -> stringResource(R.string.speech_openai_voice_note)
-    TtsProvider.NONE, TtsProvider.SYSTEM, TtsProvider.KOKORO, TtsProvider.PIPER,
-    TtsProvider.MATCHA, TtsProvider.EDGE, TtsProvider.LOCAL_MODEL -> ""
-}
-
-@Composable
-private fun LocalMarketVoiceSection(store: SpeechSettingsStore, spec: LocalSpeechModelSpec) {
-    val settings = store.settings
-    val selected = settings.localSpeech.ttsVoice.trim().toIntOrNull()
-        ?.takeIf { it in 0 until spec.voices } ?: 0
-    SpeechGroupCard(title = stringResource(R.string.speech_group_voice)) {
-        GlassSpinnerPreference(
-            title = stringResource(R.string.speech_voice),
-            items = (0 until spec.voices).map {
-                DropdownItem(text = stringResource(R.string.speech_voice_number, it + 1))
-            },
-            selectedIndex = selected,
-            onSelectedIndexChange = { index ->
-                if (index in 0 until spec.voices) {
-                    store.edit(
-                        settings.copy(localSpeech = settings.localSpeech.copy(ttsVoice = index.toString())),
-                    )
-                }
-            },
-        )
-        SpeechDeliveryFields(store, SpeechModelCatalog.resolveTts(store.settings))
-    }
-}
-
-@Composable
-private fun KokoroVoiceSection(store: SpeechSettingsStore) {
-    val settings = store.settings
-    val voices = SpeechVoicePresets.kokoroVoices
-    val selected = settings.localSpeech.ttsVoice.toIntOrNull()?.takeIf { it in voices.indices } ?: 3
-    SpeechGroupCard(title = stringResource(R.string.speech_group_voice)) {
-        GlassSpinnerPreference(
-            title = stringResource(R.string.speech_voice),
-            items = voices.mapIndexed { index, voice ->
-                DropdownItem(text = voice, summary = stringResource(R.string.speech_voice_number, index))
-            },
-            selectedIndex = selected,
-            onSelectedIndexChange = { index ->
-                voices.getOrNull(index)?.let {
-                    store.edit(settings.copy(localSpeech = settings.localSpeech.copy(ttsVoice = index.toString())))
-                }
-            },
-        )
-        SpeechDeliveryFields(store, SpeechModelCatalog.resolveTts(store.settings))
-    }
+    TtsProvider.NONE -> ""
 }

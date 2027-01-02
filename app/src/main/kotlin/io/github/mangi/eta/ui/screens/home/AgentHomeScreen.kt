@@ -10,6 +10,8 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.chat.AgentChatBody
 import io.github.mangi.eta.ui.components.chat.AgentConversationLoadState
+import io.github.mangi.eta.ui.components.chat.LocalCompactionHistorySummaries
+import io.github.mangi.eta.ui.components.chat.extractCompactionHistoryIndex
 import io.github.mangi.eta.ui.components.LocalRoleplayChat
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
@@ -19,7 +21,6 @@ import io.github.mangi.eta.ui.model.AgentHomeAction
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.UserMessageUi
 import io.github.mangi.eta.ui.model.roleplayChatUi
-import io.github.mangi.eta.plugin.AgentWorkflowDescriptor
 
 /**
  * AgentChatHome：首屏为聊天主舞台。
@@ -33,32 +34,15 @@ internal fun AgentHomeScreen(
     modelPickerState: AgentModelPickerUiState,
     conversationKey: String?,
     onAction: (AgentHomeAction) -> Unit,
-    contextSources: List<io.github.mangi.eta.plugin.ContextSourceDescriptor> = emptyList(),
-    selectedContextSource: io.github.mangi.eta.plugin.ContextSourceDescriptor? = null,
-    workflowDescriptors: List<AgentWorkflowDescriptor> = emptyList(),
-    selectedWorkflowId: String? = null,
-    agentPreset: io.github.mangi.eta.agent.model.AgentPresetProfile = io.github.mangi.eta.agent.model.AgentPresetCatalog.find(null),
-    onSelectAgentPreset: (String) -> Unit = {},
-    enabledAgentControlIds: Set<String> = emptySet(),
-    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
-    goal: String = "",
-    onClearGoal: () -> Unit = {},
-    composerReferences: List<io.github.mangi.eta.ui.model.ComposerReferenceUi> = emptyList(),
-    onToggleComposerReference: (String, String, String) -> Unit = { _, _, _ -> },
-    onRemoveComposerReference: (String, String) -> Unit = { _, _ -> },
     isLoadingConversation: Boolean = false,
     conversationLoadFailed: Boolean = false,
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
     isDrawerOpen: Boolean = false,
     isBranching: Boolean = false,
-    onInviteRole: (() -> Unit)? = null,
     topInset: Dp = 0.dp,
     onBrowserCompanionVisibilityChanged: (Boolean) -> Unit = {},
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
-    connectorSuggestion: io.github.mangi.eta.ui.model.ConnectorSuggestionUi? = null,
-    onOpenConnectorSuggestion: () -> Unit = {},
-    onDismissConnectorSuggestion: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (!state.isConversationLoaded) {

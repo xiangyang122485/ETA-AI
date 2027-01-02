@@ -1,23 +1,17 @@
 package io.github.mangi.eta.ui.state
 
-import android.app.Application
 import android.content.Context
-import android.os.Looper
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.CharacterCardCodec
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageLink
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
-import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
-import io.github.mangi.eta.config.Prefs
-import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMessageEntity
 import io.github.mangi.eta.data.db.ConversationStateEntity
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.CompactionOutcome
@@ -37,38 +31,21 @@ import org.junit.Test
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "en-rUS", application = Application::class)
+@Config(sdk = [36], qualifiers = "en-rUS")
 class AgentConversationStoreTest {
     private lateinit var context: Context
 
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        shadowOf(RuntimeEnvironment.getApplication()).declareActionUnbindable(AgentRuntimeWire.ACTION_BIND)
-        clearDatabase()
-        Prefs.initLocal(context)
-        SettingsDataStore.init(context)
-        ProviderRepository.init(context)
-    }
-
-    @After
-    fun tearDown() {
-        shadowOf(Looper.getMainLooper()).idle()
-        clearDatabase()
-    }
-
-    private fun clearDatabase() {
         EtaDatabase.closeForTests()
         context.deleteDatabase("eta.db")
     }
@@ -168,6 +145,8 @@ class AgentConversationStoreTest {
                     ),
                     archiveId = "fold-1",
                     tokensBefore = 92,
+                    summaryText = "### 摘要\n- 已完成屏幕检查",
+                    coveredUserTurns = 6,
                 ),
             ),
             history = listOf(
@@ -541,6 +520,7 @@ class AgentConversationStoreTest {
                     )
                 )
             )
+            dao.insertState(ConversationStateEntity(selectedConversationId = "conv-legacy-large"))
         }
 
         val restored = AgentConversationStore.load(context)
@@ -593,7 +573,6 @@ class AgentConversationStoreTest {
 
             state.createConversation()
             state.createConversation()
-            awaitPersistence(state)
 
             assertEquals(null, state.conversationPaneState.selectedConversationId)
             assertTrue(state.conversationPaneState.conversations.isEmpty())
@@ -604,7 +583,6 @@ class AgentConversationStoreTest {
             )
         } finally {
             scope.cancel()
-            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
@@ -637,14 +615,6 @@ class AgentConversationStoreTest {
         val snapshot = AgentConversationStore.load(context)
         assertTrue(snapshot.conversationsById.isEmpty())
         assertEquals(null, snapshot.selectedConversationId)
-    }
-
-    private fun awaitPersistence(state: AgentAppState) {
-        val field = AgentAppState::class.java.getDeclaredField("persistenceJob").apply { isAccessible = true }
-        repeat(4) {
-            shadowOf(Looper.getMainLooper()).idle()
-            (field.get(state) as? Job)?.let { job -> runBlocking { job.join() } }
-        }
     }
 
     @Test

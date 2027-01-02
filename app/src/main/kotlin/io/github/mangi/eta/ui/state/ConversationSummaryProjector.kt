@@ -10,7 +10,6 @@ import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ConversationModeUi
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
-import io.github.mangi.eta.ui.model.RoleChatBadgeUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -25,7 +24,6 @@ internal class ConversationSummaryProjector(
     private val appContext: Context,
     private val noticeText: (SystemNoticeCode) -> String,
     private val guiStatus: (String) -> GuiControlStatus?,
-    private val roleIdentity: (String) -> RoleChatBadgeUi?,
 ) {
     // 内容匹配按（查询词, 会话状态引用）缓存：刷新摘要时未变化的会话不重复全文扫描。
     private val contentMatchCache = mutableMapOf<String, ContentMatchCacheEntry>()
@@ -61,10 +59,7 @@ internal class ConversationSummaryProjector(
                 ConversationSummaryUi(
                     id = id,
                     title = titles[id].orEmpty().ifBlank {
-                        role?.name
-                            ?: roleId
-                            ?: state.roleplay?.characterName
-                            ?: appContext.getString(R.string.conversation_unnamed)
+                        appContext.getString(R.string.conversation_unnamed)
                     },
                     preview = when (lastMessage) {
                         is UserMessageUi -> AgentFileReferencePromptCodec
@@ -104,9 +99,6 @@ internal class ConversationSummaryProjector(
                     isPinned = id in pinnedIds,
                     characterName = state.roleplay?.characterName ?: state.conversationCharacterName,
                     characterAvatarPath = state.roleplay?.avatarPath ?: state.conversationCharacterAvatarPath,
-                    roleId = roleId,
-                    roleName = role?.name,
-                    roleEmoji = role?.emoji,
                     projectId = projectIds[id],
                     projectName = projectIds[id]?.let(projectNames::get),
                     isActiveRun = state.isStreaming,

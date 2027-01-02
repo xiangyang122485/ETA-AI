@@ -8,23 +8,6 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.plugin.TerminalProfileBinding
-
-private const val WATCH_QUICK_MS = 1_000L
-private const val WATCH_IDLE_MS = 30_000L
-
-/**
- * 下一轮巡检等多久。
- *
- * 读到实况的那一轮，状态随时可能变化，按秒巡检才能及时发完成通知。这一轮一条实况都没读到（该身份整组
- * 没被探测、或探测命令没有返回）时，我们无从知道状态有没有变化，按同一个秒级节拍重发同一条探测只是把
- * 同一次失败摊成每秒一次。
- */
-internal fun watchDelayMs(
-    statuses: List<DetachedTaskStatus>,
-    quickMs: Long = WATCH_QUICK_MS,
-    idleMs: Long = WATCH_IDLE_MS,
-): Long = if (statuses.any { it.running && it.liveness.isObserved }) quickMs else idleMs
 
 /** App 持有后台命令；Agent run 只提交和查询，结束回复不会释放任务。 */
 internal class BackgroundTerminalJobs(
@@ -34,6 +17,9 @@ internal class BackgroundTerminalJobs(
     private val releaseLease: () -> Unit = {},
     private val onCompleted: (DetachedTask) -> Unit = {},
     private val completionNotificationsEnabled: () -> Boolean = { true },
+    /** 可观测的运行中任务变化时回调，用于前台通知展示；只在任务集合变化时触发。 */
+    private val onActiveChanged: (List<DetachedTask>) -> Unit = {},
+    private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "eta-background-commands").apply { isDaemon = true }
@@ -43,14 +29,14 @@ internal class BackgroundTerminalJobs(
     private var monitor: ScheduledFuture<*>? = null
     private var leased = false
     private var closed = false
-    private var nextWatchMs = WATCH_QUICK_MS
+    private var publishedActiveIds: List<String> = emptyList()
 
     @Synchronized
     fun start(
         launcher: DetachedTaskSupervisor,
         command: String,
         cwd: String,
-        identity: ExecutionIdentity,
+        identity: String,
         environment: TerminalEnvironment,
         description: String,
         timeoutMs: Long,
@@ -86,26 +72,18 @@ internal class BackgroundTerminalJobs(
 
     fun list(activeOnly: Boolean): String {
         refresh()
-        val statuses = supervisor.list().filter { it.task.commandTask && (!activeOnly || it.task.completedAt == null) }
-        return base("list").put("tasks", JSONArray(statuses.map { taskJson(it.task, it.liveness) })).toString()
+        val tasks = supervisor.list().filter { it.task.commandTask && (!activeOnly || it.task.completedAt == null) }
+        return base("list").put("tasks", JSONArray(tasks.map { taskJson(it.task) })).toString()
     }
 
     fun read(id: String, maxBytes: Int = DEFAULT_LOG_READ_BYTES): String {
         refresh()
-        // 按记录写状态等于把「上次探到的」当成「现在还在跑」；重新巡检一次，进程没了就能落到 interrupted。
-        val status = supervisor.list().firstOrNull { it.task.id == id && it.task.commandTask }
+        val task = supervisor.findTask(id)?.takeIf { it.commandTask }
             ?: return failure("JOB_NOT_FOUND", "未找到后台命令，请用 terminal_job 的 list 查看任务")
-        val task = status.task
-        val logs = supervisor.readLogs(id, maxBytes, offsetBytes)
-        val result = taskJson(task, status.liveness).put("action", "read")
+        val logs = supervisor.readLogs(id, maxBytes)
+        val result = taskJson(task).put("action", "read")
         if (!logs.ok) return result.put("ok", false).put("code", logs.code).put("message", logs.message).toString()
-        // 后台命令的正文写在设备上的日志文件里，翻页就按字节续读，不许把窗口外的那段说成不存在。
-        return TerminalOutputPager.attachBytePage(
-            result.put("output", logs.text),
-            key = "output",
-            window = logs.window,
-            totalBytes = logs.totalBytes,
-        ).toString()
+        return result.put("output", logs.text).put("output_truncated", logs.truncated).toString()
     }
 
     fun stop(id: String): String {
@@ -113,8 +91,7 @@ internal class BackgroundTerminalJobs(
             ?: return failure("JOB_NOT_FOUND", "未找到后台命令")
         if (!supervisor.stopCommand(task.id)) return failure("JOB_STOP_FAILED", "无法停止后台命令，请检查当前身份授权")
         refresh()
-        // 停止脚本已确认进程不在。
-        return taskJson(supervisor.findTask(id) ?: task, LivenessOutcome.CONFIRMED_EXITED).put("action", "stop").toString()
+        return taskJson(supervisor.findTask(id) ?: task).put("action", "stop").toString()
     }
 
     fun waitFor(id: String, timeoutMs: Long, isCancelled: () -> Boolean): String {
@@ -122,13 +99,7 @@ internal class BackgroundTerminalJobs(
         if (supervisor.findTask(id)?.commandTask != true) return failure("JOB_NOT_FOUND", "未找到后台命令")
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceIn(0, MAX_WAIT_MS))
         waitLock.withLock {
-            while (true) {
-                val task = supervisor.findTask(id)
-                    ?: return failure("JOB_NOT_FOUND", "后台命令已清理")
-                if (task.completedAt != null) break
-                if (!task.terminalProfileActive()) {
-                    return failure("TERMINAL_PROFILE_UNAVAILABLE", "任务所选环境插件当前不可用")
-                }
+            while (supervisor.findTask(id)?.completedAt == null) {
                 if (isCancelled()) return failure("CANCELLED", "已取消等待；后台命令仍保留，可单独停止")
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0) break
@@ -149,27 +120,18 @@ internal class BackgroundTerminalJobs(
     fun resume() {
         if (closed) return
         refresh()
-        if (supervisor.list().any {
-                it.task.commandTask && it.task.completedAt == null && it.liveness != LivenessOutcome.PROFILE_UNAVAILABLE
-            } && lease()
-        ) monitor()
+        if (publishedActiveIds.isNotEmpty() && lease()) monitor()
     }
 
     @Synchronized
     private fun refresh() {
         if (closed) return
         try {
-            var tasks = supervisor.list().filter {
-                it.task.commandTask && (it.task.completedAt != null || it.liveness != LivenessOutcome.PROFILE_UNAVAILABLE)
-            }
+            var tasks = supervisor.list().filter { it.task.commandTask }
             val now = System.currentTimeMillis()
             val expired = tasks.filter { it.running && it.task.timeoutMs > 0 && now - it.task.startedAt >= it.task.timeoutMs }
-            // 停止没成功（例如该身份的授权已不可用）时记录一个字都没变，再扫一遍只是把同一份状态读两次。
-            var stoppedOne = false
-            expired.forEach { if (supervisor.stopCommand(it.task.id, "timed_out")) stoppedOne = true }
-            if (stoppedOne) tasks = supervisor.list().filter {
-                it.task.commandTask && (it.task.completedAt != null || it.liveness != LivenessOutcome.PROFILE_UNAVAILABLE)
-            }
+            expired.forEach { supervisor.stopCommand(it.task.id, "timed_out") }
+            if (expired.isNotEmpty()) tasks = supervisor.list().filter { it.task.commandTask }
             tasks.filter { it.task.completedAt != null && !it.task.completionNotified }.forEach { status ->
                 try {
                     onCompleted(status.task)
@@ -179,8 +141,11 @@ internal class BackgroundTerminalJobs(
                 }
             }
             waitLock.withLock { changed.signalAll() }
-            nextWatchMs = watchDelayMs(tasks)
-            if (tasks.none { it.running }) {
+            // Root 不可用时 root 任务既无法探活也无法停止，只能保守地视为运行中；
+            // 不为它们持有前台通知，否则用户会得到一条无法消除的通知。Root 恢复后由下次 resume 重新认领。
+            val active = tasks.filter { it.running && (it.task.identity != "root" || rootAvailable()) }.map { it.task }
+            publishActive(active)
+            if (active.isEmpty()) {
                 monitor?.cancel(false)
                 monitor = null
                 release()
@@ -190,15 +155,15 @@ internal class BackgroundTerminalJobs(
         }
     }
 
-    private fun monitor() {
-        if (monitor == null && !closed) monitor = executor.schedule(::tick, WATCH_QUICK_MS, TimeUnit.MILLISECONDS)
+    private fun publishActive(tasks: List<DetachedTask>) {
+        val ids = tasks.map { it.id }
+        if (ids == publishedActiveIds) return
+        publishedActiveIds = ids
+        onActiveChanged(tasks)
     }
 
-    /** 看护循环自己续期：节拍按上一轮能不能探测到实况来定，而不是无论结果都固定一秒。 */
-    @Synchronized
-    private fun tick() {
-        refresh()
-        if (!closed && monitor != null) monitor = executor.schedule(::tick, nextWatchMs, TimeUnit.MILLISECONDS)
+    private fun monitor() {
+        if (monitor == null) monitor = executor.scheduleWithFixedDelay(::refresh, 0, 1, TimeUnit.SECONDS)
     }
 
     private fun lease(): Boolean {
@@ -215,8 +180,7 @@ internal class BackgroundTerminalJobs(
 
     @Synchronized
     fun stopAll() {
-        supervisor.list().filter { it.task.commandTask && it.running }
-            .forEach { supervisor.stopCommand(it.task.id) }
+        supervisor.list().filter { it.task.commandTask && it.running }.forEach { supervisor.stopCommand(it.task.id) }
         refresh()
     }
 
@@ -227,17 +191,15 @@ internal class BackgroundTerminalJobs(
         monitor?.cancel(false)
         monitor = null
         executor.shutdownNow()
+        publishActive(emptyList())
         release()
         waitLock.withLock { changed.signalAll() }
     }
 
-    private fun taskJson(task: DetachedTask, liveness: LivenessOutcome): JSONObject = base("status")
+    private fun taskJson(task: DetachedTask): JSONObject = base("status")
         .put("job_id", task.id).put("description", task.description)
-        .put("environment", task.environment.wireName).put("terminal_profile_id", task.terminalProfileId)
-        .put("identity", task.identity.wireName).put("cwd", task.cwd)
+        .put("environment", task.environment.wireName).put("identity", task.identity).put("cwd", task.cwd)
         .put("status", task.commandStatus).put("running", task.completedAt == null)
-        .put("liveness", liveness.wireName)
-        .apply { liveness.note?.let { put("liveness_note", it) } }
         .put("started_at", task.startedAt).put("completed_at", task.completedAt ?: JSONObject.NULL)
         .put("exit_code", task.exitCode ?: JSONObject.NULL).put("end_reason", task.endReason ?: JSONObject.NULL)
         .put("output_path", supervisor.hostDaemonPath(task, task.logPath)).put("output_environment", "android")

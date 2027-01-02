@@ -1,6 +1,5 @@
 package io.github.mangi.eta.data.repository
 
-import android.app.Application
 import android.content.Context
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.config.Prefs
@@ -23,7 +22,6 @@ import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
-import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,30 +30,21 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = Application::class)
+@Config(sdk = [36])
 class ProviderRepositoryTest {
     private lateinit var context: Context
 
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        clearDatabase()
+        EtaDatabase.closeForTests()
+        context.deleteDatabase("eta.db")
         SettingsDataStore.init(context)
         ProviderRepository.init(context)
         runBlocking {
             SettingsDataStore.setSelection(providerId = null, modelId = null)
             SettingsDataStore.setOfficialModelCatalogRevision(0)
         }
-    }
-
-    @After
-    fun tearDown() {
-        clearDatabase()
-    }
-
-    private fun clearDatabase() {
-        EtaDatabase.closeForTests()
-        if (context.getDatabasePath("eta.db").exists()) check(context.deleteDatabase("eta.db"))
     }
 
     @Test
@@ -187,14 +176,13 @@ class ProviderRepositoryTest {
     }
 
     @Test
-    fun providerOrUserConfiguredWindowReachesRuntimeAndChat() = runBlocking {
+    fun configuredWindowOverridesCatalogWindowForRuntimeAndChat() = runBlocking {
         ProviderRepository.ensureBuiltInsMerged()
         val id = BuiltinProviders.DEEPSEEK_ID
         val model = Model(id = "manual-flash", modelId = "deepseek-flash", displayName = "我的模型")
         val cases = listOf(
-            // 供应商没给窗口时按模型名兜底：deepseek 家族 → 128K，否则压缩和上下文占比永远是关的。
-            model to 128_000,
-            model.copy(contextWindow = 32_000) to 32_000,
+            model to null,
+            model.copy(contextWindow = 128_000) to 128_000,
             model.copy(contextWindow = 128_000, contextWindowOverride = 64_000) to 64_000,
         )
         for ((stored, expected) in cases) {

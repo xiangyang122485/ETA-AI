@@ -1,6 +1,5 @@
 package io.github.mangi.eta.data.repository
 
-import android.app.Application
 import io.github.mangi.eta.agent.model.provider.gemini.GeminiInteractionsProvider
 import io.github.mangi.eta.agent.model.provider.ProviderClientFactory
 import io.github.mangi.eta.agent.model.provider.gemini.VertexGenerateContentProvider
@@ -25,7 +24,7 @@ import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.ui.screens.providers.ProviderConfigDraft
 import io.github.mangi.eta.ui.screens.providers.providerAccountAuthMode
 import io.github.mangi.eta.ui.screens.providers.toProvider
-import io.github.mangi.eta.ui.screens.providers.withGeminiEndpointMode
+import io.github.mangi.eta.ui.screens.providers.withProtocol
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
@@ -36,7 +35,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,13 +45,14 @@ import io.github.mangi.eta.data.repository.backup.EtaBackupDocument
 import io.github.mangi.eta.data.repository.backup.EtaBackupRepository
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = Application::class)
+@Config(sdk = [36])
 class GeminiProviderConfigurationTest {
     private val context = RuntimeEnvironment.getApplication()
 
     @Before
     fun setUp() {
-        clearDatabase()
+        EtaDatabase.closeForTests()
+        context.deleteDatabase("eta.db")
         SettingsDataStore.init(context)
         ProviderRepository.init(context)
         AgentMemoryRepository.init(context)
@@ -61,16 +60,6 @@ class GeminiProviderConfigurationTest {
             SettingsDataStore.setSelection(null, null)
             SettingsDataStore.setOfficialModelCatalogRevision(3)
         }
-    }
-
-    @After
-    fun tearDown() {
-        clearDatabase()
-    }
-
-    private fun clearDatabase() {
-        EtaDatabase.closeForTests()
-        if (context.getDatabasePath("eta.db").exists()) check(context.deleteDatabase("eta.db"))
     }
 
     @Test
@@ -180,7 +169,7 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val providers = ProviderRepository.allProviders()
         assertEquals(source, providers.first())
-        val gemini = providers.single { it.id == BuiltinProviders.GEMINI_ID }
+        val gemini = providers.first { it.id == BuiltinProviders.GEMINI_ID }
         assertTrue(gemini is GeminiProviderSetting)
         assertEquals(source.id, SettingsDataStore.settings().selectedProviderId)
         assertEquals(source.models.single().id, SettingsDataStore.settings().selectedModelId)
@@ -204,15 +193,15 @@ class GeminiProviderConfigurationTest {
         val updated = draft.toProvider(source)
         assertTrue(updated is GeminiProviderSetting)
         assertEquals(draft, ProviderConfigDraft.from(updated))
-        assertEquals(GeminiEndpointMode.AI_STUDIO, draft.endpointMode)
+        assertEquals(ApiProtocol.GEMINI_INTERACTIONS, draft.protocol)
         assertNull(providerAccountAuthMode(updated))
 
-        val switchedVertex = ProviderConfigDraft.from(source).withGeminiEndpointMode(GeminiEndpointMode.VERTEX_AI)
-        assertEquals(GeminiEndpointMode.VERTEX_AI, switchedVertex.endpointMode)
+        val switchedVertex = ProviderConfigDraft.from(source).withProtocol(ApiProtocol.GEMINI_VERTEX_AI)
+        assertEquals(ApiProtocol.GEMINI_VERTEX_AI, switchedVertex.protocol)
         assertEquals(GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL, switchedVertex.baseUrl)
         assertEquals(GeminiProviderSetting.DEFAULT_VERTEX_LOCATION, switchedVertex.vertexLocation)
 
-        val customProxySwitched = draft.withGeminiEndpointMode(GeminiEndpointMode.VERTEX_AI)
+        val customProxySwitched = draft.withProtocol(ApiProtocol.GEMINI_VERTEX_AI)
         assertEquals("https://proxy.example/v1beta", customProxySwitched.baseUrl)
     }
 

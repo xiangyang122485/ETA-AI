@@ -143,15 +143,13 @@ internal class FileToolSearch(
         val hasMore = state.pending != null || state.frames.isNotEmpty()
         if (hasMore && stopReason == "complete") stopReason = "result_limit"
         JSONObject().put("ok", true).put("tool", if (query == null) "glob_files" else "grep_files")
-            .put("environment", backend.environment).put("identity", backend.identity.wireName).put("path", root)
+            .put("environment", backend.environment).put("identity", backend.identity).put("path", root)
             .put("matches", matches).put("count", matches.length()).put("truncated", hasMore)
             .put("partial", hasMore || state.skipped > 0)
             .put("complete", !hasMore && state.skipped == 0).put("stop_reason", stopReason)
             .put("entries_scanned", MAX_ENTRIES - entryBudget).put("bytes_scanned", MAX_BYTES - byteBudget)
             .put("skipped_files", state.skipped - skippedBefore).put("total_skipped", state.skipped).put("skipped", skipped)
-            // 没有下一页就让游标键不出现（同 #177）：键在值为空，模型会把它当"还有一个游标"传回来，
-            // 而 `optString` 读成空串等于从头再扫一遍，却以为自己翻到了下一页。
-            .apply { if (hasMore) put("next_cursor", encodeCursor(state, signature)) }
+            .put("next_cursor", if (hasMore) encodeCursor(state, signature) else JSONObject.NULL)
     }
 
     private fun nextFile(root: String, state: State, matcher: FileToolGlob, includeHidden: Boolean, budget: Int, skipped: JSONArray, pages: MutableMap<String, CachedPage>, timeExpired: () -> Boolean): NextFile {

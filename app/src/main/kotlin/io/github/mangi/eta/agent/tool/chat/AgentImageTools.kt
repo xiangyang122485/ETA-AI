@@ -1,4 +1,4 @@
-package io.github.mangi.eta.agent.tool
+package io.github.mangi.eta.agent.tool.chat
 
 import android.content.Context
 import android.net.Uri
@@ -277,31 +277,9 @@ internal class AgentImageTools internal constructor(
                         declaredBytes = declaredBytes,
                         maxBytes = maxSourceBytes,
                     )
-                    if (image == null) {
-                        logger.info(
-                            "Agent read_image stage=${staged.route} outcome=undecodable " +
-                                "bytes=${file.length()} ms=${SystemClock.elapsedRealtime() - startedAt}",
-                        )
-                        sensitive(error("IMAGE_UNSUPPORTED", "文件不是可识别的图片"))
-                    } else {
-                        logger.info(
-                            "Agent read_image stage=${staged.route} outcome=ok " +
-                                "bytes=${file.length()} ms=${SystemClock.elapsedRealtime() - startedAt}",
-                        )
-                        sensitive(
-                            content = JSONObject()
-                                .put("ok", true)
-                                .put("tool", "read_image")
-                                .put("path", source)
-                                .put("image_attached", true)
-                                .toString(),
-                            images = listOf(image),
-                        )
-                    }
-                } finally {
-                    staged.temporaryFile?.delete()
                 }
             }
+            true
         }
     } catch (tooLarge: BoundedFileCopy.TooLargeException) {
         throw tooLarge
@@ -372,7 +350,7 @@ internal class AgentImageTools internal constructor(
     private fun error(code: String, message: String): String =
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
-    private fun sensitive(
+    private fun result(
         content: String,
         images: List<AgentModelClient.ModelImage> = emptyList(),
     ) = AgentModelClient.ToolResult(content = content, images = images)

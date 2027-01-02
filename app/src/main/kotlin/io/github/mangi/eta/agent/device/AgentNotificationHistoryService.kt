@@ -7,8 +7,6 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
-import kotlin.concurrent.thread
-import kotlinx.coroutines.runBlocking
 
 class AgentNotificationHistoryService : NotificationListenerService() {
     private val repository by lazy { NotificationHistoryRepository(this) }
@@ -35,13 +33,11 @@ class AgentNotificationHistoryService : NotificationListenerService() {
 
     private fun record(sbn: StatusBarNotification, notifyPulse: Boolean = false) {
         val extras = sbn.notification.extras
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         repository.record(
             key = sbn.key,
             packageName = sbn.packageName,
-            title = title,
-            text = text,
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
             subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
             postedAt = sbn.postTime,
         )

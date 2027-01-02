@@ -1,12 +1,8 @@
 package io.github.mangi.eta.ui.screens.terminal
 
 import android.content.Context
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
 import android.text.format.Formatter
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -16,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -25,8 +20,6 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
 import io.github.mangi.eta.agent.magpie.MagpieRunState
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentInstaller
-import io.github.mangi.eta.agent.terminal.linux.CustomRootfsImporter
-import io.github.mangi.eta.agent.terminal.linux.CustomRootfsImportResult
 import io.github.mangi.eta.agent.terminal.linux.AlpineEnvironmentState
 import io.github.mangi.eta.agent.terminal.linux.AlpineInstallProgress
 import io.github.mangi.eta.agent.terminal.linux.AlpineInstallResult
@@ -46,10 +39,6 @@ import io.github.mangi.eta.agent.terminal.linux.LinuxAndroidBuildInstaller
 import io.github.mangi.eta.agent.terminal.linux.LinuxApkAnalysisInstaller
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
-import io.github.mangi.eta.agent.terminal.TerminalEnvironment
-import io.github.mangi.eta.agent.terminal.rootfsBackendOrNull
-import io.github.mangi.eta.agent.terminal.terminalEnvironmentOrNull
-import io.github.mangi.eta.agent.terminal.LinuxPackageInstallLog
 import io.github.mangi.eta.agent.terminal.linux.LinuxPackageProfile
 import io.github.mangi.eta.agent.terminal.linux.LinuxPackageProfileInstaller
 import io.github.mangi.eta.agent.terminal.linux.LinuxPackageProfiles
@@ -60,9 +49,6 @@ import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
 import io.github.mangi.eta.ui.app.launchForegroundExecution
 import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
 import io.github.mangi.eta.ui.app.rememberExecutionNotificationRequest
-import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.EtaPreferenceGroupTitle
-import io.github.mangi.eta.ui.components.EtaWindowDialog
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
@@ -73,8 +59,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
-import androidx.compose.runtime.LaunchedEffect
 
 private enum class InstallTarget {
     BASE,
@@ -84,12 +68,6 @@ private enum class InstallTarget {
     PYTHON,
     NODE,
     SSH,
-    CUSTOM_ROOTFS,
-}
-
-private enum class ComponentTarget {
-    JADX_ENGINE,
-    FRIDA_GADGET,
 }
 
 private data class PackageProfileUi(
@@ -103,13 +81,6 @@ private data class PackageProfileUi(
 )
 
 private val packageProfileUis = listOf(
-    PackageProfileUi(
-        target = InstallTarget.TOOLCHAIN,
-        profile = LinuxPackageProfiles.TOOLCHAIN,
-        titleRes = R.string.linux_toolchain_tools,
-        summaryRes = R.string.linux_toolchain_tools_summary,
-        readyRes = R.string.linux_toolchain_tools_ready,
-    ),
     PackageProfileUi(
         target = InstallTarget.PYTHON,
         profile = LinuxPackageProfiles.PYTHON,
@@ -155,15 +126,7 @@ internal fun LinuxEnvironmentScreen(
     }
     val backend by backendFlow.collectAsStateWithLifecycle(initialValue = LinuxEnvironmentSettingsRepository.backend(appContext, selectedDistribution),
     )
-    val rootChecking = backend == LinuxExecutionBackend.CHROOT && capabilities.root.isChecking
-    val requiresRoot = backend == LinuxExecutionBackend.CHROOT && !capabilities.root.isGranted && !rootChecking
-    // 页面进入时补一次前台复探：RootAccess 的自动探测可能停在启动时的 NOT_GRANTED，
-    // 而工具侧的 check_root 会自己重试，于是出现"工具说已授权、页面说没授权"。
-    LaunchedEffect(backend) {
-        if (backend == LinuxExecutionBackend.CHROOT && !capabilities.root.isGranted) {
-            RootAccess.refreshOnForeground(appContext)
-        }
-    }
+    val requiresRoot = backend == LinuxExecutionBackend.CHROOT && !capabilities.root.isGranted
     val installer = remember(appContext, backend) { AlpineEnvironmentInstaller(appContext) }
     val debianInstaller = remember(appContext, backend) { DebianEnvironmentInstaller(appContext) }
     val apkAnalysisInstaller = remember(appContext, selectedDistribution, backend) {
@@ -240,50 +203,6 @@ internal fun LinuxEnvironmentScreen(
         }
     }
 
-    fun launchComponentDownload(
-        target: ComponentTarget,
-        title: String,
-        download: suspend (onProgress: (Long, Long) -> Unit) -> Boolean,
-    ) {
-        if (componentBusy != null || busyTarget != null) return
-        componentBusy = target
-        componentProgress = null
-        resultMessage = null
-        val onProgress: (Long, Long) -> Unit = { done, total ->
-            coroutineScope.launch(Dispatchers.Main.immediate) {
-                componentProgress = if (total > 0) {
-                    context.getString(R.string.linux_component_progress, (done * 100 / total).toInt())
-                } else {
-                    context.getString(R.string.linux_component_downloading)
-                }
-            }
-        }
-        val operation: suspend () -> Unit = {
-            val ok = download(onProgress)
-            resultMessage = if (ok) {
-                context.getString(R.string.linux_component_download_done, title)
-            } else {
-                context.getString(R.string.linux_component_download_failed, title)
-            }
-            componentBusy = null
-            componentProgress = null
-        }
-        if (backend == LinuxExecutionBackend.PROOT) {
-            requestExecutionNotifications()
-            coroutineScope.launchForegroundExecution(
-                context = appContext,
-                onUnavailable = {
-                    componentBusy = null
-                    componentProgress = null
-                    resultMessage = context.getString(R.string.capability_background_failed)
-                },
-                block = operation,
-            )
-        } else {
-            coroutineScope.launch { operation() }
-        }
-    }
-
     fun installBase() {
         if (busyTarget != null || requiresRoot) return
         busyTarget = InstallTarget.BASE
@@ -334,40 +253,6 @@ internal fun LinuxEnvironmentScreen(
     ScaffoldPage(
         title = stringResource(R.string.ui_linux_tool_environment_314d22),
         onBack = onBack,
-        overlay = {
-            confirmImportProfileId?.let { profileId ->
-                val binding = customRootfsProfiles.singleOrNull { it.profile.id == profileId }
-                val dismiss = { confirmImportProfileId = null }
-                if (binding != null) {
-                    EtaWindowDialog(
-                        show = true,
-                        title = stringResource(R.string.linux_custom_rootfs_confirm_title),
-                        summary = stringResource(R.string.linux_custom_rootfs_confirm_summary),
-                        onDismissRequest = dismiss,
-                    ) {
-                        DialogActions(
-                            confirmText = stringResource(R.string.linux_custom_rootfs_import),
-                            onCancel = dismiss,
-                            onConfirm = {
-                                confirmImportProfileId = null
-                                val activeBinding = EtaKernel.terminalProfileBindings().singleOrNull {
-                                    it.ownerId == binding.ownerId && it.profile.id == binding.profile.id &&
-                                        it.terminalEnvironmentOrNull() == TerminalEnvironment.CUSTOM_LINUX &&
-                                        it.rootfsBackendOrNull() == LinuxExecutionBackend.PROOT
-                                }
-                                if (busyTarget == null && activeBinding != null) {
-                                    pendingImportProfileId = activeBinding.profile.id
-                                    busyTarget = InstallTarget.CUSTOM_ROOTFS
-                                    rootfsArchivePicker.launch(arrayOf("*/*"))
-                                } else {
-                                    resultMessage = context.getString(R.string.linux_custom_rootfs_unsupported_backend)
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        },
     ) {
         item(key = "status-card") {
             val version = when (selectedDistribution) {
@@ -388,7 +273,6 @@ internal fun LinuxEnvironmentScreen(
                     .joinToString(" "),
                 mode = backend.displayName(),
                 summary = when {
-                    rootChecking -> stringResource(R.string.capability_root_checking)
                     requiresRoot -> stringResource(R.string.capability_linux_root_lost)
                     busyTarget != null -> activeProgress ?: stringResource(R.string.linux_installing)
                     selectedToolsReady -> stringResource(R.string.linux_environment_tools_ready)
@@ -404,7 +288,6 @@ internal fun LinuxEnvironmentScreen(
                 busy = busyTarget != null,
                 message = resultMessage,
                 actionText = when {
-                    rootChecking -> null
                     requiresRoot -> stringResource(R.string.capability_enhancements)
                     selectedToolsReady -> null
                     busyTarget != null -> stringResource(R.string.linux_installing)
@@ -444,51 +327,6 @@ internal fun LinuxEnvironmentScreen(
                     }
                 },
             )
-        }
-        if (customRootfsProfiles.isNotEmpty()) {
-            item(key = "custom-rootfs-title") {
-                SmallTitle(stringResource(R.string.linux_custom_rootfs_title))
-            }
-            item(key = "custom-rootfs-card") {
-                Card(
-                    modifier = Modifier
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
-                    customRootfsProfiles.forEach { binding ->
-                        val ready = customRootfsReady[binding.profile.id] == true
-                        val importing = importingProfile == binding
-                        BasicComponent(
-                            title = binding.profile.label,
-                            summary = when {
-                                importing -> stringResource(R.string.linux_custom_rootfs_importing)
-                                ready -> stringResource(R.string.linux_custom_rootfs_ready)
-                                else -> stringResource(R.string.linux_custom_rootfs_not_installed)
-                            },
-                            endActions = {
-                                TextButton(
-                                    text = stringResource(
-                                        when {
-                                            ready -> R.string.linux_installed
-                                            importing -> R.string.linux_custom_rootfs_importing
-                                            else -> R.string.linux_custom_rootfs_import
-                                        },
-                                    ),
-                                    enabled = !ready && !importing && busyTarget == null,
-                                    minWidth = 0.dp,
-                                    minHeight = 32.dp,
-                                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    onClick = {
-                                        if (!ready && busyTarget == null) {
-                                            confirmImportProfileId = binding.profile.id
-                                        }
-                                    },
-                                )
-                            },
-                        )
-                    }
-                }
-            }
         }
         item(key = "files-title") {
             SmallTitle(stringResource(R.string.linux_environment_files))
@@ -614,9 +452,6 @@ internal fun LinuxEnvironmentScreen(
                                     }
                                 }
                                 apkAnalysisReady = apkAnalysisInstaller.isReady()
-                                if (apkAnalysisReady) {
-                                    runCatching { BuiltinJadxMcp.seedIfNeeded(context) }
-                                }
                                 apkAnalysisProgress = null
                                 busyTarget = null
                                 resultMessage = result.toMessage(context)
@@ -699,45 +534,6 @@ internal fun LinuxEnvironmentScreen(
                     )
                 }
             }
-            item(key = "runtime-market-title") {
-                EtaPreferenceGroupTitle(stringResource(R.string.linux_market_entry_title), modifier = Modifier.animateItem())
-            }
-            item(key = "runtime-market-card") {
-                Box(modifier = Modifier.animateItem()) {
-                    RuntimeMarketEntry(onClick = { onNavigate(AppRoute.RuntimeMarket()) })
-                }
-            }
-        }
-        item(key = "frida-title") {
-            SmallTitle(stringResource(R.string.linux_frida_entry_title), modifier = Modifier.animateItem())
-        }
-        item(key = "frida-card") {
-            // 与 FridaSessions.status() 的判定同源：特权身份 root 或 adb 任一可用即可，apk_analysis 就绪即带 JDK。
-            val fridaBlocking = buildList {
-                if (!capabilities.adb.enabled && !capabilities.root.isGranted) {
-                    add(stringResource(R.string.linux_frida_dependency_adb))
-                }
-                if (!selectedToolsReady) add(stringResource(R.string.linux_frida_dependency_linux))
-                if (!apkAnalysisReady) add(stringResource(R.string.linux_frida_dependency_apk))
-                if (FridaSessions.DEVICE_ABI !in Build.SUPPORTED_ABIS) {
-                    add(stringResource(R.string.linux_frida_dependency_abi))
-                }
-            }
-            val fridaSummary = if (fridaBlocking.isEmpty()) {
-                stringResource(R.string.linux_frida_entry_ready)
-            } else {
-                stringResource(R.string.linux_frida_entry_blocked, fridaBlocking.joinToString("、"))
-            }
-            val rowTitle = stringResource(R.string.linux_frida_entry_row_title)
-            val onFridaClick: () -> Unit = { onNavigate(AppRoute.Tools) }
-            Card(
-                modifier = Modifier
-                    .animateItem()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                ArrowPreference(title = rowTitle, summary = fridaSummary, onClick = onFridaClick)
-            }
         }
     }
 }
@@ -786,8 +582,6 @@ private fun ApkAnalysisInstallProgress.summary(context: Context): String {
     val name = when (artifactName) {
         "jadx" -> "JADX"
         "apktool" -> "Apktool"
-        "aapt2" -> "aapt2"
-        "android-platform" -> "Android 37"
         "smali" -> "smali"
         "baksmali" -> "baksmali"
         "aapt2" -> "AAPT2"
@@ -839,8 +633,6 @@ private fun PackageProfileInstallResult.toMessage(
 ): String = when (this) {
     PackageProfileInstallResult.AlreadyReady ->
         context.getString(R.string.linux_profile_already_ready, profileTitle)
-    PackageProfileInstallResult.UnsupportedDistribution ->
-        context.getString(R.string.linux_market_build_debian_only)
     PackageProfileInstallResult.EnvironmentNotReady -> context.getString(R.string.linux_base_required)
     is PackageProfileInstallResult.DependencyMissing -> {
         val dependencyTitle = packageProfileUis

@@ -17,9 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Article
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -176,7 +173,7 @@ private fun DaemonTaskRow(
                 )
             }
             RowIconAction(
-                icon = Icons.AutoMirrored.Rounded.Article,
+                icon = MiuixIcons.Symbol.Document,
                 contentDescription = stringResource(
                     if (logsExpanded) R.string.terminal_daemon_hide_logs else R.string.terminal_daemon_view_logs,
                 ),
@@ -190,7 +187,7 @@ private fun DaemonTaskRow(
             )
             if (task.running) {
                 RowIconAction(
-                    icon = Icons.Rounded.Stop,
+                    icon = MiuixIcons.Symbol.Prohibit,
                     contentDescription = stringResource(R.string.terminal_stop),
                     tint = colors.error,
                     onClick = { onStop(task.id) },
@@ -235,7 +232,7 @@ private fun DaemonTaskRow(
 private fun daemonStatusColor(task: DaemonTaskUi) = when {
     task.running -> StatusSuccess
     task.status == "failed" || task.status == "timed_out" -> MiuixTheme.colorScheme.error
-    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
+    else -> MiuixTheme.colorScheme.onSurfaceVariantActions
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
 import io.github.mangi.eta.core.toSafeLogToken
+import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
 
@@ -44,6 +45,7 @@ internal sealed interface AgentEvent {
             append(", after=").append(tokensAfter)
             append(", code=").append(reasonCode.toSafeLogToken())
             if (archiveId.isNotBlank()) append(", archive_id=").append(archiveId.toSafeLogToken())
+            if (coveredUserTurns > 0) append(", covered=").append(coveredUserTurns)
             usage?.let { u ->
                 append(", in=").append(u.inputTokens)
                 append(", cache=").append(u.cachedTokens)
@@ -141,19 +143,12 @@ internal sealed interface AgentEvent {
         val contentChars: Int,
         val replacementContent: String? = null,
         val elapsedMs: Long? = null,
+        val sources: List<CitationSource> = emptyList(),
     ) : AgentEvent {
         override fun toLogLine(): String =
             "assistant_block_end round=$round, kind=$kind, index=$index, " +
-                "name=${name.toSafeLogToken()}, chars=$contentChars"
-    }
-
-    data class SearchSuggestions(
-        val round: Int,
-        val index: Int,
-        val html: String,
-    ) : AgentEvent {
-        override fun toLogLine(): String =
-            "search_suggestions round=$round, index=$index, chars=${html.length}"
+                "name=${name.toSafeLogToken()}, chars=$contentChars" +
+                if (sources.isNotEmpty()) ", sources=${sources.size}" else ""
     }
 
     data class AssistantReceived(
@@ -206,22 +201,13 @@ internal sealed interface AgentEvent {
         val resultSummary: String,
         val imageCount: Int,
         val imageBytes: Int,
-        /**
-         * 交给模型的那份工具结果有多长。
-         *
-         * 和 resultSummary 是两个数，也各管各的问题：摘要只是聊天行上那一句，
-         * 真机上出现过摘要 27 字、模型实际读到 10 万字的情况——拿摘要长度当"模型看到多少"会判错。
-         * 可选：旧版本 Runtime 不发送，缺省 null 表示这条通道不知道。
-         */
-        val resultChars: Int? = null,
         /** 可选：旧版本 Runtime 不发送，消费端缺省时回退到摘要文本判断。 */
         val success: Boolean? = null,
         val command: String? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
             "tool_finished round=$round, name=${name.toSafeLogToken()}, " +
-                "${resultSummary.toSafeResultLogFields()}, payload_chars=${resultChars ?: "unknown"}, " +
-                "images=$imageCount, image_bytes=$imageBytes"
+                "${resultSummary.toSafeResultLogFields()}, images=$imageCount, image_bytes=$imageBytes"
     }
 
     data class SubagentProgress(

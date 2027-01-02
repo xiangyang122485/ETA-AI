@@ -23,13 +23,9 @@ import io.github.mangi.eta.data.model.ScheduledTaskDeliveryMode
 import io.github.mangi.eta.data.model.ScheduledTaskRun
 import io.github.mangi.eta.data.model.ScheduledTaskRunStatus
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
-import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import io.github.mangi.eta.data.model.ScheduledTaskTriggerSource
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
-import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.builtin.NativeFeatures
-import io.github.mangi.eta.plugin.builtin.NativeSchedulerFeature
 import io.github.mangi.eta.ui.MainActivity
 import java.time.ZoneId
 import java.util.UUID
@@ -60,8 +56,6 @@ import kotlinx.coroutines.withContext
  *   单次硬超时守护、连续失败熔断与结果通知。
  */
 internal object ScheduledTaskRunner {
-    private const val NOTIFICATION_EVENT_COOLDOWN_MS = 5 * 60_000L
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val alarmDispatchMutex = Mutex()
 
@@ -107,13 +101,6 @@ internal object ScheduledTaskRunner {
 
     fun isTaskRunning(taskId: String): Boolean = activeByTaskId.containsKey(taskId)
 
-    private fun taskBindingActive(task: ScheduledTask): Boolean = when {
-        task.pluginOwnerId == null && task.pluginActivationGeneration == null -> true
-        task.pluginOwnerId != null && task.pluginActivationGeneration != null ->
-            EtaKernel.isSchedulerTaskActive(task.pluginOwnerId, task.pluginActivationGeneration)
-        else -> false
-    }
-
     /** 取消某个正在运行的定时任务，并同步通知 AgentRuntimeService 停止模型流与工具资源。 */
     fun cancelRunningTask(context: Context, taskId: String): Boolean {
         val active = activeByTaskId[taskId] ?: return false
@@ -139,20 +126,6 @@ internal object ScheduledTaskRunner {
         val appContext = context.applicationContext
         val dueTasks = ScheduledTaskRepository.dueTasks(nowMs, appContext)
         for (task in dueTasks) {
-            if (!taskBindingActive(task)) {
-                val ownerId = task.pluginOwnerId
-                val generation = task.pluginActivationGeneration
-                if (ownerId != null && generation != null &&
-                    EtaKernel.isSchedulerTaskLeaseCurrent(ownerId, generation) == false
-                ) {
-                    ScheduledTaskRepository.disablePluginTasks(
-                        ownerId,
-                        generation,
-                        context = appContext,
-                    )
-                }
-                continue
-            }
             val scheduledFor = task.nextRunAt ?: nowMs
             val decision = ScheduledTaskScheduleCalculator.evaluateMisfire(
                 task = task,
@@ -202,11 +175,9 @@ internal object ScheduledTaskRunner {
 
     /** 立即试跑（不修改原计划排期，也不受安静时段限制）。 */
     suspend fun triggerManualRun(context: Context, taskId: String): ManualTriggerResult {
-        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return ManualTriggerResult.NotFound
         val appContext = context.applicationContext
         val task = ScheduledTaskRepository.getTask(taskId, appContext)
             ?: return ManualTriggerResult.NotFound
-        if (!taskBindingActive(task)) return ManualTriggerResult.NotFound
         if (isTaskRunning(taskId)) {
             return ManualTriggerResult.AlreadyRunning
         }
@@ -222,155 +193,10 @@ internal object ScheduledTaskRunner {
         return if (launched) ManualTriggerResult.Started else ManualTriggerResult.AlreadyRunning
     }
 
-    internal suspend fun triggerPluginRun(
-        context: Context,
-        taskId: String,
-        ownerId: String,
-        generation: Long,
-        isCurrent: () -> Boolean,
-        runtime: ScheduledTaskRuntime? = null,
-        isBindingActive: (() -> Boolean)? = null,
-    ): ManualTriggerResult {
-        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return ManualTriggerResult.NotFound
-        if (!isCurrent()) return ManualTriggerResult.NotFound
-        val task = ScheduledTaskRepository.getPluginTask(taskId, ownerId, context)
-            ?.takeIf { it.pluginActivationGeneration == generation }
-            ?: return ManualTriggerResult.NotFound
-        val launched = launchExecution(
-            context = context.applicationContext,
-            task = task,
-            triggerSource = ScheduledTaskTriggerSource.MANUAL,
-            scheduledForAt = null,
-            advanceSchedule = false,
-            pluginOwnerId = ownerId,
-            pluginActivationGeneration = generation,
-            isPluginBindingCurrent = isCurrent,
-            runtime = runtime,
-            isBindingActive = isBindingActive,
-        )
-        return if (launched) ManualTriggerResult.Started else ManualTriggerResult.AlreadyRunning
-    }
-
-    internal fun cancelPluginExecution(context: Context, ownerId: String, generation: Long) {
-        activeByTaskId.values.filter {
-            it.pluginOwnerId == ownerId && it.pluginActivationGeneration == generation
-        }.forEach { active ->
-            active.userCancelled.set(true)
-            scope.launch {
-                runCatching { active.runtime.cancel(active.runId) }
-                active.job.cancel()
-            }
-        }
-    }
-
-    internal fun revokePluginTasks(context: Context, ownerId: String, generation: Long) {
-        activeByTaskId.values.filter {
-            it.pluginOwnerId == ownerId && it.pluginActivationGeneration == generation
-        }.forEach { active ->
-            active.userCancelled.set(true)
-            scope.launch {
-                runCatching { active.runtime.cancel(active.runId) }
-                active.job.cancel()
-            }
-        }
-        scope.launch {
-            runCatching {
-                ScheduledTaskRepository.disablePluginTasks(ownerId, generation, context = context.applicationContext)
-            }
-        }
-    }
-
     sealed interface ManualTriggerResult {
         data object Started : ManualTriggerResult
         data object AlreadyRunning : ManualTriggerResult
         data object NotFound : ManualTriggerResult
-    }
-
-    /**
-     * 事件触发入口：充电、断电、电量低、开机、收到指定应用的通知。
-     *
-     * 事件任务没有排期点，每次命中都直接执行一次且不推进 `next_run_at`；任务保持启用。
-     * 通知触发沿用旧行为做 5 分钟冷却，避免同一应用连续通知把任务刷爆。
-     */
-    suspend fun onEventFired(
-        context: Context,
-        eventKey: String,
-        packageName: String? = null,
-        title: String? = null,
-        text: String? = null,
-        eventRegistry: PluginBackgroundEventRegistry = PluginBackgroundEventBus.instance,
-        isPluginBindingActive: ((String, Long) -> Boolean)? = null,
-        runtime: ScheduledTaskRuntime? = null,
-    ) {
-        if (!NativeFeatures.isEnabled(NativeSchedulerFeature::class.java)) return
-        val appContext = context.applicationContext
-        val nowMs = System.currentTimeMillis()
-        fun isBindingActive(task: ScheduledTask): Boolean {
-            val ownerId = task.pluginOwnerId
-            val generation = task.pluginActivationGeneration
-            return if (ownerId != null && generation != null) {
-                isPluginBindingActive?.invoke(ownerId, generation) ?: taskBindingActive(task)
-            } else {
-                taskBindingActive(task)
-            }
-        }
-        // 插件后台事件订阅：载荷只有事件键、来源包名与发生时间，通知标题/正文只留在下面
-        // 宿主自己的任务匹配里。登记处为空时这一步直接返回，宿主行为与没有插件时完全一致；
-        // 订阅侧的异常同样不允许冒到宿主任务路径。
-        runCatching {
-            eventRegistry.dispatch(
-                eventKey = eventKey,
-                sourcePackageName = packageName,
-                occurredAtEpochMs = nowMs,
-            )
-        }.onFailure { failure ->
-            AndroidAgentLogger.warn("Background event dispatch failed: type=${failure.safeLogType()}")
-        }
-        val isNotification = eventKey == ScheduledTaskEvents.NOTIFICATION_POSTED
-        val allTasks = ScheduledTaskRepository.allTasks(appContext)
-        allTasks.asSequence()
-            .filter { it.enabled && it.schedule.kind == ScheduledTaskTriggerKind.EVENT }
-            .filter { it.pluginOwnerId != null && !isBindingActive(it) }
-            .mapNotNull { task -> task.pluginOwnerId?.let { it to task.pluginActivationGeneration } }
-            .distinct()
-            .forEach { (ownerId, generation) ->
-                if (generation != null) {
-                    ScheduledTaskRepository.disablePluginTasks(ownerId, generation, context = appContext)
-                }
-            }
-        val matched = allTasks.filter { task ->
-            if (!isBindingActive(task)) return@filter false
-            if (!task.enabled || task.schedule.kind != ScheduledTaskTriggerKind.EVENT) return@filter false
-            if (task.schedule.eventKey != eventKey) return@filter false
-            if (isNotification) {
-                if (packageName == null ||
-                    !ScheduledTaskEvents.notificationMatches(task.schedule, packageName, title, text)
-                ) {
-                    return@filter false
-                }
-                val lastRunAt = task.lastRunAt
-                if (lastRunAt != null && nowMs - lastRunAt < NOTIFICATION_EVENT_COOLDOWN_MS) {
-                    return@filter false
-                }
-            }
-            true
-        }
-        matched.forEach { task ->
-            launchExecution(
-                context = appContext,
-                task = task,
-                triggerSource = ScheduledTaskTriggerSource.EVENT,
-                scheduledForAt = nowMs,
-                advanceSchedule = false,
-                isPluginBindingCurrent = if (task.pluginOwnerId != null && task.pluginActivationGeneration != null) {
-                    { isPluginBindingActive?.invoke(task.pluginOwnerId, task.pluginActivationGeneration) ?: taskBindingActive(task) }
-                } else null,
-                runtime = runtime,
-                isBindingActive = if (task.pluginOwnerId != null && task.pluginActivationGeneration != null) {
-                    { isPluginBindingActive?.invoke(task.pluginOwnerId, task.pluginActivationGeneration) ?: taskBindingActive(task) }
-                } else null,
-            )
-        }
     }
 
     private suspend fun launchExecution(
@@ -451,9 +277,6 @@ internal object ScheduledTaskRunner {
                     defaultZone = defaultZone,
                     rescheduleAlarm = !advanceSchedule,
                     context = context,
-                    expectedPluginOwnerId = task.pluginOwnerId,
-                    expectedPluginActivationGeneration = task.pluginActivationGeneration,
-                    isCurrentBinding = commitBindingActive,
                 )
                 if (commit != null) {
                     ScheduledTaskNotificationManager.notifyFailureOrAutoDisabled(
@@ -631,7 +454,6 @@ internal object ScheduledTaskRunner {
             memo = task.memo,
             scheduledForAt = scheduledForAt,
             startedAt = startedAt,
-            roleId = task.roleId,
         )
         val archivePayload = AgentExternalArchivePayload(
             userText = task.prompt,
@@ -711,10 +533,6 @@ internal object ScheduledTaskRunner {
                 )
             }
         }
-        if (task.pluginOwnerId != null && execution?.userCancelled?.get() == true) {
-            persistPluginCancellation(context, task, runId, triggerSource, scheduledForAt, startedAt, archiveKey, modelLabel)
-            return
-        }
 
         val finishedAt = currentDriver.nowMs()
         val reported = ScheduledTaskRunReportRegistry.consume(runId)
@@ -756,15 +574,6 @@ internal object ScheduledTaskRunner {
             )
         }
 
-        val pluginGeneration = task.pluginActivationGeneration
-        val finalStatus = if (task.pluginOwnerId != null &&
-            (pluginGeneration == null ||
-                bindingActive?.invoke() != true ||
-                ScheduledTaskRepository.getPluginTask(task.id, task.pluginOwnerId, context)?.pluginActivationGeneration != pluginGeneration)
-        ) ScheduledTaskRunStatus.CANCELLED else status
-        val finalSummary = if (finalStatus == ScheduledTaskRunStatus.CANCELLED && status != finalStatus) {
-            context.getString(R.string.scheduled_run_cancelled_summary)
-        } else summary
         val finalRun = ScheduledTaskRun(
             id = runId,
             taskId = task.id,
@@ -772,14 +581,13 @@ internal object ScheduledTaskRunner {
             scheduledForAt = scheduledForAt,
             startedAt = startedAt,
             finishedAt = finishedAt,
-            status = finalStatus,
-            summary = finalSummary.take(300),
+            status = status,
+            summary = summary.take(300),
             notified = false,
             archiveConversationKey = archiveKey,
             modelLabel = modelLabel,
         )
         val notified = when {
-            finalStatus != status -> false
             shouldNotifySuccess -> ScheduledTaskNotificationManager.notifyResult(
                 context = context,
                 task = task,
@@ -840,8 +648,6 @@ internal object ScheduledTaskRunner {
             summary = reason,
             notified = false,
         )
-        val pluginOwnerId = task.pluginOwnerId
-        val pluginGeneration = task.pluginActivationGeneration
         ScheduledTaskRepository.recordRunFinished(
             run = skippedRun,
             advanceSchedule = advanceSchedule,
@@ -849,11 +655,6 @@ internal object ScheduledTaskRunner {
             defaultZone = defaultZone,
             rescheduleAlarm = false,
             context = context,
-            expectedPluginOwnerId = pluginOwnerId,
-            expectedPluginActivationGeneration = pluginGeneration,
-            isCurrentBinding = if (pluginOwnerId != null && pluginGeneration != null) {
-                { EtaKernel.isSchedulerTaskActive(pluginOwnerId, pluginGeneration) }
-            } else null,
         )
     }
 
@@ -862,7 +663,7 @@ internal object ScheduledTaskRunner {
         return applyTaskPolicyToModelConfig(
             base = base,
             task = task,
-            globalThinkingEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED),
+            defaultReasoningEffort = Prefs.defaultReasoningEffort(),
             globalBrowserTools = Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS),
             globalTerminalTools = Prefs.isEnabled(Prefs.Keys.AGENT_TERMINAL_TOOLS),
             globalDeviceDirectTools = Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
@@ -881,7 +682,7 @@ internal object ScheduledTaskRunner {
     internal fun applyTaskPolicyToModelConfig(
         base: AgentModelClient.ModelConfig,
         task: ScheduledTask,
-        globalThinkingEnabled: Boolean,
+        defaultReasoningEffort: ReasoningEffort = Prefs.defaultReasoningEffort(),
         globalBrowserTools: Boolean,
         globalTerminalTools: Boolean,
         globalDeviceDirectTools: Boolean,
@@ -889,15 +690,11 @@ internal object ScheduledTaskRunner {
         globalDeviceSensitiveActionTools: Boolean,
         globalSubagentTools: Boolean,
     ): AgentModelClient.ModelConfig {
-        val explicitEffort = task.resolvedReasoningEffort
+        val requestedEffort = task.resolvedReasoningEffort ?: defaultReasoningEffort
         val capabilities = base.reasoningCapabilities
         val effort = when {
-            explicitEffort != null -> when {
-                capabilities != null -> capabilities.normalize(explicitEffort)
-                explicitEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
-                else -> base.effectiveReasoningEffort
-            }
-            !globalThinkingEnabled -> capabilities?.normalize(ReasoningEffort.OFF) ?: ReasoningEffort.OFF
+            capabilities != null -> capabilities.normalize(requestedEffort)
+            requestedEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
             else -> base.effectiveReasoningEffort
         }
         return base.copy(

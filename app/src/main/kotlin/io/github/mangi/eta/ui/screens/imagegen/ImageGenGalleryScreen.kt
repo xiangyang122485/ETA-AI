@@ -10,15 +10,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.imagegen.GeneratedImageRecord
 import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
+import io.github.mangi.eta.ui.app.LocalHorizontalCutoutSides
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
@@ -109,15 +114,6 @@ internal fun ImageGenGalleryScreen(
     LaunchedEffect(Unit) { reload() }
 
     val imagePaths = remember(records) { records.map { it.filePath } }
-    val openAt: (Int) -> Unit = { idx ->
-        previewer?.open(
-            images = imagePaths,
-            initialIndex = idx,
-            groupKey = "image_gen_gallery",
-            sourceBoundsProvider = { page -> itemBounds[page] },
-            sourceCornerRadius = 14.dp,
-        )
-    }
 
     val saveSingle: (GeneratedImageRecord) -> Unit = { rec ->
         scope.launch {
@@ -279,18 +275,25 @@ internal fun ImageGenGalleryScreen(
                         records.size,
                         formatImageStorageSize(totalBytes),
                     ),
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            items(rows.size, key = { idx -> rows[idx].first().id }) { rowIdx ->
-                val rowItems = rows[rowIdx]
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    backdrop = backdrop,
+                    onDismissRequest = { confirmClearAll = false },
+                ) {
+                    DialogActions(
+                        cancelText = stringResource(R.string.action_cancel),
+                        confirmText = stringResource(R.string.imagegen_action_clear),
+                        destructive = true,
+                        onCancel = { confirmClearAll = false },
+                        onConfirm = clearAll,
+                    )
+                }
+                val activeDelete = pendingDelete ?: retainedDelete
+                GlassDialog(
+                    show = pendingDelete != null,
+                    title = stringResource(R.string.imagegen_gallery_delete_title),
+                    summary = stringResource(R.string.imagegen_gallery_delete_message),
+                    backdrop = backdrop,
+                    onDismissRequest = { pendingDelete = null },
+                    onDismissFinished = { if (pendingDelete == null) retainedDelete = null },
                 ) {
                     DialogActions(
                         cancelText = stringResource(R.string.action_cancel),
@@ -353,7 +356,6 @@ internal fun ImageGenGalleryScreen(
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }
-                    if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }

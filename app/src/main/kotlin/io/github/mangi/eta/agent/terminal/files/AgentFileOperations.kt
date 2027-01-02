@@ -482,7 +482,7 @@ internal class AgentFileOperations(
     }
 
     private fun base(tool: String): JSONObject = JSONObject().put("ok", true).put("tool", tool)
-        .put("environment", backend.environment).put("identity", backend.identity.wireName)
+        .put("environment", backend.environment).put("identity", backend.identity)
 
     private data class LfReplacement(
         val start: Int,
@@ -519,9 +519,3 @@ internal inline fun fileToolOperation(tool: String, block: () -> JSONObject): St
 } catch (_: IOException) {
     JSONObject().put("ok", false).put("tool", tool).put("code", "FILE_IO_ERROR").put("message", "文件读写失败，请检查当前授权和文件状态").toString()
 }
-
-internal data class TextEditOperation(
-    val oldText: String,
-    val newText: String,
-    val replaceAll: Boolean = false,
-)

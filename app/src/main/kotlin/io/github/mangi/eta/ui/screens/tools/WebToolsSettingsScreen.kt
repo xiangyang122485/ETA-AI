@@ -7,13 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,12 +26,9 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
-import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.WebFetchProviders
-import io.github.mangi.eta.plugin.WebSearchProviders
-import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ListEmptyState
+import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
@@ -55,176 +48,84 @@ import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/**
- * 「联网与搜索」页内嵌的网页工具配置：服务选择、DeepSeek、自定义搜索/抓取与保存。
- *
- * 原本是独立的二级页面，与「联网与搜索」的链接设置重复占两个入口；现在直接并进一页。
- */
-internal fun LazyListScope.webToolsSettingsItems(store: WebToolsSettingsStore) {
+@Composable
+internal fun WebToolsSettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember { WebToolsSettingsStore(context, scope) }
     val settings = store.settings
     val usesDeepSeek = settings.searchBackend == WebToolBackend.DEEPSEEK ||
         settings.fetchBackend == WebToolBackend.DEEPSEEK
+    val usesRemote = settings.searchBackend != WebToolBackend.BUILTIN ||
+        settings.fetchBackend != WebToolBackend.BUILTIN
+    val searchBackendLabels = WebToolBackend.entries.map { it.searchLabel() }
+    val fetchBackendLabels = WebToolBackend.entries.map { it.fetchLabel() }
 
-    if (!store.loaded) {
-        item(key = "web_tools_loading") { WebToolsLoadingState(store.message) }
-        return
-    }
-    item(key = "web_tools_service") {
-        val usesRemote = settings.searchBackend != WebToolBackend.BUILTIN ||
-            settings.fetchBackend != WebToolBackend.BUILTIN
-        val searchBackendLabels = WebToolBackend.entries.map { it.searchLabel() }
-        val fetchBackendLabels = WebToolBackend.entries.map { it.fetchLabel() }
-        Column {
-            SmallTitle(stringResource(R.string.web_tools_group_service))
-            Card(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            ) {
-                val backdrop = currentGlassOverlayBackdrop()
-                GlassDropdownPreference(
-                    title = stringResource(R.string.web_tools_search_service),
-                    items = searchBackendLabels,
-                    selectedIndex = settings.searchBackend.ordinal,
-                    backdrop = backdrop,
-                    onSelectedIndexChange = { index ->
-                        WebToolBackend.entries.getOrNull(index)?.let {
-                            store.edit(settings.copy(searchBackend = it))
-                        }
-                    },
-                )
-                GlassDropdownPreference(
-                    title = stringResource(R.string.web_tools_fetch_service),
-                    items = fetchBackendLabels,
-                    selectedIndex = settings.fetchBackend.ordinal,
-                    backdrop = backdrop,
-                    onSelectedIndexChange = { index ->
-                        WebToolBackend.entries.getOrNull(index)?.let {
-                            store.edit(settings.copy(fetchBackend = it))
-                        }
-                    },
-                )
+    ScaffoldPage(
+        title = stringResource(R.string.web_tools_settings_title),
+        onBack = onBack,
+        modifier = Modifier.imePadding(),
+    ) {
+        if (!store.loaded) {
+            item(key = "loading") { WebToolsLoadingState(store.message) }
+            return@ScaffoldPage
+        }
+        item(key = "service") {
+            Column {
+                SmallTitle(stringResource(R.string.web_tools_group_service))
+                Card(
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    val backdrop = currentGlassOverlayBackdrop()
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.web_tools_search_service),
+                        items = searchBackendLabels,
+                        selectedIndex = settings.searchBackend.ordinal,
+                        backdrop = backdrop,
+                        onSelectedIndexChange = { index ->
+                            WebToolBackend.entries.getOrNull(index)?.let {
+                                store.edit(settings.copy(searchBackend = it))
+                            }
+                        },
+                    )
+                    GlassDropdownPreference(
+                        title = stringResource(R.string.web_tools_fetch_service),
+                        items = fetchBackendLabels,
+                        selectedIndex = settings.fetchBackend.ordinal,
+                        backdrop = backdrop,
+                        onSelectedIndexChange = { index ->
+                            WebToolBackend.entries.getOrNull(index)?.let {
+                                store.edit(settings.copy(fetchBackend = it))
+                            }
+                        },
+                    )
+                }
+                if (usesRemote) {
+                    WebToolsNote(stringResource(R.string.web_tools_overview_remote_note))
+                }
             }
-            if (usesRemote) {
-                WebToolsNote(stringResource(R.string.web_tools_overview_remote_note))
+        }
+        if (usesDeepSeek) {
+            item(key = "deepseek") {
+                DeepSeekWebSection(store)
             }
-            WebToolsSearchPluginSection(store)
-            WebToolsFetchPluginSection(store)
+        }
+        if (settings.searchBackend == WebToolBackend.CUSTOM) {
+            item(key = "custom_search") {
+                CustomSearchSection(store)
+            }
+        }
+        if (settings.fetchBackend == WebToolBackend.CUSTOM) {
+            item(key = "custom_fetch") {
+                CustomFetchSection(store)
+            }
+        }
+        item(key = "save") {
+            WebToolsSaveBlock(store)
         }
     }
-    if (usesDeepSeek) {
-        item(key = "web_tools_deepseek") {
-            DeepSeekWebSection(store)
-        }
-    }
-    if (settings.searchBackend == WebToolBackend.CUSTOM) {
-        item(key = "web_tools_custom_search") {
-            CustomSearchSection(store)
-        }
-    }
-    if (settings.fetchBackend == WebToolBackend.CUSTOM) {
-        item(key = "web_tools_custom_fetch") {
-            CustomFetchSection(store)
-        }
-    }
-    item(key = "web_tools_save") {
-        WebToolsSaveBlock(store)
-    }
-}
-
-@Composable
-private fun WebToolsFetchPluginSection(store: WebToolsSettingsStore) {
-    val settings = store.settings
-    val host = remember { EtaKernel.pluginHost() }
-    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
-    val revision by revisionFlow.collectAsState()
-    val providers = remember(host, revision) { WebFetchProviders.active() }
-    val labels = buildList {
-        add(stringResource(R.string.web_tools_fetch_plugin_none))
-        providers.forEach { add(it.label) }
-    }
-    val selectedIndex = providers.indexOfFirst { it.key == settings.fetchPluginKey }
-        .let { if (it >= 0) it + 1 else 0 }
-    Column {
-        Card(
-            modifier = Modifier
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 12.dp),
-        ) {
-            GlassDropdownPreference(
-                title = stringResource(R.string.web_tools_fetch_plugin),
-                items = labels,
-                selectedIndex = selectedIndex,
-                backdrop = currentGlassOverlayBackdrop(),
-                onSelectedIndexChange = { index ->
-                    if (index == 0) {
-                        store.edit(settings.copy(fetchPluginKey = ""))
-                    } else {
-                        providers.getOrNull(index - 1)?.let { provider ->
-                            store.edit(settings.copy(fetchPluginKey = provider.key))
-                        }
-                    }
-                },
-            )
-        }
-        when {
-            providers.isEmpty() -> WebToolsNote(stringResource(R.string.web_tools_fetch_plugin_empty))
-            settings.fetchPluginKey.isNotBlank() && selectedIndex == 0 ->
-                WebToolsNote(stringResource(R.string.web_tools_fetch_plugin_missing))
-            selectedIndex > 0 -> WebToolsNote(stringResource(R.string.web_tools_fetch_plugin_note))
-        }
-    }
-}
-
-@Composable
-private fun WebToolsSearchPluginSection(store: WebToolsSettingsStore) {
-    val settings = store.settings
-    val host = remember { EtaKernel.pluginHost() }
-    val revisionFlow = remember(host) { host?.surfaceRevision ?: MutableStateFlow(0L) }
-    val revision by revisionFlow.collectAsState()
-    val providers = remember(host, revision) { WebSearchProviders.active() }
-    val labels = buildList {
-        add(stringResource(R.string.web_tools_search_plugin_none))
-        providers.forEach { add(it.label) }
-    }
-    val selectedIndex = providers.indexOfFirst { it.key == settings.searchPluginKey }
-        .let { if (it >= 0) it + 1 else 0 }
-    Column {
-        Card(
-            modifier = Modifier
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 12.dp),
-        ) {
-            GlassDropdownPreference(
-                title = stringResource(R.string.web_tools_search_plugin),
-                items = labels,
-                selectedIndex = selectedIndex,
-                backdrop = currentGlassOverlayBackdrop(),
-                onSelectedIndexChange = { index ->
-                    if (index == 0) {
-                        store.edit(settings.copy(searchPluginKey = ""))
-                    } else {
-                        providers.getOrNull(index - 1)?.let { provider ->
-                            store.edit(settings.copy(searchPluginKey = provider.key))
-                        }
-                    }
-                },
-            )
-        }
-        when {
-            providers.isEmpty() -> WebToolsNote(stringResource(R.string.web_tools_search_plugin_empty))
-            settings.searchPluginKey.isNotBlank() && selectedIndex == 0 ->
-                WebToolsNote(stringResource(R.string.web_tools_search_plugin_missing))
-            selectedIndex > 0 -> WebToolsNote(stringResource(R.string.web_tools_search_plugin_note))
-        }
-    }
-}
-
-@Composable
-internal fun rememberWebToolsSettingsStore(): WebToolsSettingsStore {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    return remember { WebToolsSettingsStore(context, scope) }
 }
 
 @Composable
@@ -478,7 +379,7 @@ private fun ExpandableHeaderRow(
         title = title,
         endActions = {
             Icon(
-                imageVector = Icons.Rounded.ExpandMore,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
                 contentDescription = stringResource(
                     if (expanded) R.string.speech_collapse else R.string.speech_expand,
                 ),

@@ -1,7 +1,5 @@
 package io.github.mangi.eta.agent.terminal
 
-import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.core.DiagnosticFileLog
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -15,19 +13,6 @@ import io.github.mangi.eta.agent.terminal.linux.LinuxLaunchDiagnostics
 import io.github.mangi.eta.agent.terminal.linux.ProotCommandBuilder
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMounts
-import io.github.mangi.eta.plugin.EtaKernel
-import io.github.mangi.eta.plugin.ExecutionSharedMount
-import io.github.mangi.eta.plugin.ExecutionShellRequest
-import io.github.mangi.eta.plugin.TerminalProfileBinding
-
-private const val SHELL_TIMING_LOG_MS = 300L
-
-private fun shellTiming(message: String, totalMs: Long) {
-    if (totalMs >= SHELL_TIMING_LOG_MS) DiagnosticFileLog.append(message, level = "I")
-}
-
-private fun elapsedMillis(sinceNanos: Long): Long =
-    (System.nanoTime() - sinceNanos) / 1_000_000L
 
 /** 负责 Shell 进程的启动接纳、所有权识别、进程树终止与回收。 */
 internal class ShellProcessSupervisor(
@@ -62,7 +47,7 @@ internal class ShellProcessSupervisor(
      * 每个 Shell 优先进入独立 session，并把真实 Shell PID 写入仅本进程使用的临时文件。
      */
     fun startShellProcess(
-        identity: ExecutionIdentity,
+        identity: String,
         command: String?,
         mergeStderr: Boolean,
         environment: TerminalEnvironment = TerminalEnvironment.ANDROID,
@@ -71,62 +56,52 @@ internal class ShellProcessSupervisor(
         pty: Boolean = false,
         ptyCols: Int = DEFAULT_PTY_COLS,
         ptyRows: Int = DEFAULT_PTY_ROWS,
-        terminalProfileId: String? = null,
-        terminalProfileBinding: TerminalProfileBinding? = null,
-        profileRevocationManagedExternally: Boolean = false,
     ): Process? {
         if (isClosing) return null
-        require(identity != ExecutionIdentity.ADB) { "adb 身份不经过本地进程执行器" }
-        require(!environment.isLinux || identity == ExecutionIdentity.ROOT ||
-            LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) {
+        require(identity == "root" || identity == "user") { "identity 仅支持 root/user" }
+        require(!environment.isLinux || identity == "root" || LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) {
             "Linux 工具环境仅支持 root identity"
         }
-        if (environment.isLinux && identity == ExecutionIdentity.ROOT &&
-            LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) return null
-        if (identity == ExecutionIdentity.ROOT && !rootAvailable()) return null
-        val profile = terminalProfileBinding?.let { binding ->
-            ResolvedTerminalProfile(binding, binding.terminalEnvironmentOrNull() ?: return null)
-        } ?: terminalProfileId?.let(::resolveTerminalProfile)
-        if (terminalProfileBinding != null && terminalProfileBinding.profile.id != terminalProfileId) return null
-        if (terminalProfileId != null &&
-            (profile == null || profile.environment != environment || !profile.matchesRootfsBackend(linuxRootfsPath))
-        ) return null
-        val spawnStartedAt = System.nanoTime()
+        if (environment.isLinux && identity == "root" && LinuxEnvironmentPaths.backendOf(linuxRootfsPath) == LinuxExecutionBackend.PROOT) return null
+        if (identity == "root" && !rootAvailable()) return null
         val ownershipFile = runCatching {
             File.createTempFile("eta-terminal-", ".owner")
         }.getOrNull() ?: return null
         val ownershipToken = UUID.randomUUID().toString().replace("-", "")
+        val launcher = try {
+            buildTrackedShellLauncher(
+                ownershipFile = ownershipFile,
+                ownershipToken = ownershipToken,
+                command = command,
+                identity = identity,
+                environment = environment,
+                linuxRootfsPath = linuxRootfsPath,
+                linuxSharedMounts = linuxSharedMounts,
+                pty = pty,
+                ptyCols = ptyCols,
+                ptyRows = ptyRows,
+            )
+        } catch (_: IllegalArgumentException) {
+            ownershipFile.delete()
+            return null
+        } catch (_: java.io.IOException) {
+            ownershipFile.delete()
+            return null
+        }
         val process = runCatching {
             val builder = if (identity == "root") {
                 RootAccess.processBuilder(launcher)
             } else {
                 ProcessBuilder("sh", "-c", launcher)
             }
-            withPayload { payload ->
-                val launcher = buildTrackedShellLauncherWithPayload(
-                    payload,
-                    ownershipFile,
-                    ownershipToken,
-                    identity,
-                    pty,
-                    ptyCols,
-                    ptyRows,
-                )
-                val builder = if (identity == ExecutionIdentity.ROOT) {
-                    ProcessBuilder(RootAccess.suBinary, "-c", launcher)
-                } else {
-                    ProcessBuilder("sh", "-c", launcher)
-                }
-                if (identity == ExecutionIdentity.USER && environment == TerminalEnvironment.ANDROID) {
-                    builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
-                }
-                builder.redirectErrorStream(mergeStderr).start()
+            if (identity == "user" && environment == TerminalEnvironment.ANDROID) {
+                builder.environment()["HOME"] = TerminalRuntime.userWorkspacePath
             }
+            builder.redirectErrorStream(mergeStderr).start()
         }.getOrElse {
             ownershipFile.delete()
             return null
         }
-        val spawnedAt = System.nanoTime()
         val metadata = ProcessMetadata(identity, ownershipFile, ownershipToken)
         val accepted = synchronized(activeProcesses) {
             if (isClosing) {
@@ -143,25 +118,6 @@ internal class ShellProcessSupervisor(
             return null
         }
         val ownership = resolveProcessOwnership(metadata)
-        if (ownership != null && profile != null && !profileRevocationManagedExternally) {
-            val lease = EtaKernel.registerTerminalProfileProcess(profile.binding) {
-                terminateProcessTree(process)
-            }
-            if (lease == null) {
-                terminateAndReap(process, metadata)
-                unregisterProcess(process)
-                return null
-            }
-            metadata.profileLease = lease
-        }
-        val ownershipMs = elapsedMillis(spawnedAt)
-        shellTiming(
-            "Agent shell process action=start identity=${identity.wireName} " +
-                "environment=${environment.wireName} ok=${ownership != null} " +
-                "prepare_spawn_ms=${elapsedMillis(spawnStartedAt) - ownershipMs} " +
-                "ownership_ms=$ownershipMs total_ms=${elapsedMillis(spawnStartedAt)}",
-            elapsedMillis(spawnStartedAt),
-        )
         val stillAccepted = synchronized(activeProcesses) {
             processMetadata[process] === metadata && !isClosing
         }
@@ -217,7 +173,6 @@ internal class ShellProcessSupervisor(
             activeProcesses -= process
             processMetadata.remove(process)
         }
-        metadata?.profileLease?.close()
         metadata?.ownershipFile?.delete()
     }
 
@@ -230,7 +185,7 @@ internal class ShellProcessSupervisor(
         ownershipFile: File,
         ownershipToken: String,
         command: String?,
-        identity: ExecutionIdentity,
+        identity: String,
         environment: TerminalEnvironment,
         linuxRootfsPath: String?,
         linuxSharedMounts: List<SharedFolderMount> = emptyList(),
@@ -258,15 +213,6 @@ internal class ShellProcessSupervisor(
             )
         }
 
-    internal fun buildTrackedShellLauncherWithPayload(
-        payload: String,
-        ownershipFile: File,
-        ownershipToken: String,
-        identity: ExecutionIdentity,
-        pty: Boolean,
-        ptyCols: Int,
-        ptyRows: Int,
-    ): String {
         val path = shellQuote(ownershipFile.absolutePath)
         val exportOwner = "export $ETA_PROCESS_OWNER_ENV=${shellQuote(ownershipToken)}"
         if (pty) {
@@ -314,9 +260,9 @@ internal class ShellProcessSupervisor(
      * 同步窗口尺寸，每次 SIGWINCH 都会多出一行空提示符。命中这些版本时改用系统 sh（与 su 默认 shell 一致），
      * 并把 BusyBox applet 链接追加到 PATH 末尾，系统命令仍然优先。
      */
-    internal fun buildAndroidPayload(identity: ExecutionIdentity, command: String?, interactivePty: Boolean = false): String {
+    internal fun buildAndroidPayload(identity: String, command: String?, interactivePty: Boolean = false): String {
         val shellArgument = command?.let { "-c ${shellQuote(it)}" }.orEmpty()
-        if (identity != ExecutionIdentity.ROOT) {
+        if (identity != "root") {
             return "sh $shellArgument".trimEnd()
         }
         val discovery = AndroidBusyBox.discoveryScript()
@@ -369,9 +315,17 @@ internal class ShellProcessSupervisor(
         }
         val payload = shellQuote(command.orEmpty())
         // name 经 SharedFolderMounts 校验只含 [A-Za-z0-9._-]，可安全拼进双引号路径。
-        val mountsBlock = sharedMounts.joinToString("\n") { mount ->
-            "eta_mount_optional ${shellQuote(mount.sourcePath)} " +
-                "\"\$eta_rootfs${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}\" bind"
+        // /workspace 即宿主 Root 工作区，挂载点若直接建在其中会在宿主留下同名空目录，被误当作共享内容写入；
+        // 先在命名空间内覆盖一层 tmpfs，挂载点只存在于本会话。tmpfs 不可用时退回直接建挂载点。
+        val mountsRoot = "\"\$eta_rootfs${SharedFolderMounts.LINUX_MOUNTS_ROOT}\""
+        val mountsBlock = if (sharedMounts.isEmpty()) "" else buildString {
+            appendLine("\"\$eta_busybox\" mkdir -p $mountsRoot 2>/dev/null && \"\$eta_busybox\" mount -t tmpfs -o mode=0755 eta-mounts $mountsRoot 2>/dev/null")
+            append(
+                sharedMounts.joinToString("\n") { mount ->
+                    "eta_mount_optional ${shellQuote(mount.sourcePath)} " +
+                        "\"\$eta_rootfs${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}\" bind"
+                },
+            )
         }
         val innerScriptHead = buildLinuxChrootMountScript()
         val innerScriptTail = buildLinuxChrootExecScript(effectiveTermType)
@@ -448,17 +402,6 @@ internal class ShellProcessSupervisor(
               fi
             fi
             eta_mount_optional /sys "${'$'}eta_rootfs/sys" rbind
-            # Termux aapt2 是 bionic 可执行文件：chroot 内也要能看到宿主 system 分区与 linker 配置。
-            for eta_system_dir in /system /apex /vendor /product /system_ext; do
-              [ -d "${'$'}eta_system_dir" ] && \
-                eta_mount_optional "${'$'}eta_system_dir" "${'$'}eta_rootfs${'$'}eta_system_dir" rbind
-            done
-            if [ -f /linkerconfig/ld.config.txt ]; then
-              "${'$'}eta_busybox" mkdir -p "${'$'}eta_rootfs/linkerconfig" 2>/dev/null || true
-              { : > "${'$'}eta_rootfs/linkerconfig/ld.config.txt"; } 2>/dev/null || true
-              "${'$'}eta_busybox" mount -o bind /linkerconfig/ld.config.txt \
-                "${'$'}eta_rootfs/linkerconfig/ld.config.txt" 2>/dev/null || true
-            fi
             if [ -d /storage/emulated/0 ]; then
               eta_mount_optional /storage/emulated/0 "${'$'}eta_rootfs/storage/emulated/0" bind
             fi
@@ -580,9 +523,7 @@ internal class ShellProcessSupervisor(
             metadata = metadata,
             ownership = ownership,
             command = script,
-            // 树清理同样先校验 ETA_PROCESS_OWNER：leader 已退出且 PID 被复用时直接放弃，
-            // 避免把无关进程（甚至 root 进程树）一起杀掉。
-            requireOwnershipProof = true,
+            requireOwnershipProof = false,
         )
     }
 
@@ -621,15 +562,12 @@ internal class ShellProcessSupervisor(
     }
 
     private class ProcessMetadata(
-        val identity: ExecutionIdentity,
+        val identity: String,
         val ownershipFile: File,
         val ownershipToken: String,
     ) {
         @Volatile
         var ownership: ProcessOwnership? = null
-
-        @Volatile
-        var profileLease: AutoCloseable? = null
     }
 
     private data class ProcessOwnership(
@@ -666,7 +604,7 @@ internal const val SHELL_STDIN_FAILED_EXIT_CODE = -4
  */
 internal fun runOneShotShell(
     processSupervisor: ShellProcessSupervisor,
-    identity: ExecutionIdentity,
+    identity: String,
     command: String,
     timeoutSeconds: Long,
     stdin: ByteArray? = null,
@@ -676,7 +614,6 @@ internal fun runOneShotShell(
     maxOutputBytes: Int = Int.MAX_VALUE,
     keepTail: Boolean = false,
 ): OneShotShellResult {
-    val startedAt = System.nanoTime()
     val process = processSupervisor.startShellProcess(
         identity = identity,
         command = command,
@@ -684,14 +621,11 @@ internal fun runOneShotShell(
         environment = environment,
         linuxRootfsPath = linuxRootfsPath,
         linuxSharedMounts = linuxSharedMounts,
-        terminalProfileId = terminalProfileId,
-        terminalProfileBinding = terminalProfileBinding,
     ) ?: return OneShotShellResult(
         if (processSupervisor.isClosing) -3 else -1,
         ByteArray(0),
         if (processSupervisor.isClosing) "操作已取消".toByteArray() else "无法启动进程".toByteArray(),
     )
-    val startMs = elapsedMillis(startedAt)
 
     try {
         val output = ByteArrayOutputCollector()
@@ -714,7 +648,6 @@ internal fun runOneShotShell(
             }
         }
 
-        val exitStartedAt = System.nanoTime()
         val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
         if (!finished) {
             processSupervisor.terminateProcessTree(process)
@@ -722,12 +655,6 @@ internal fun runOneShotShell(
             stderrThread.join(500)
             stdinThread.join(500)
             processSupervisor.reapProcess(process)
-            DiagnosticFileLog.append(
-                "Agent shell process action=exec identity=${identity.wireName} outcome=timed_out " +
-                    "start_ms=$startMs wait_ms=${elapsedMillis(exitStartedAt)} " +
-                    "total_ms=${elapsedMillis(startedAt)} commandChars=${command.length}",
-                level = "W",
-            )
             return OneShotShellResult(-2, output.bytes(), "命令执行超时".toByteArray(), output.isTruncated(), stderr.isTruncated())
         }
 
@@ -735,14 +662,6 @@ internal fun runOneShotShell(
         stderrThread.join(500)
         stdinThread.join(500)
         val exitCode = process.exitValue()
-        val waitMs = elapsedMillis(exitStartedAt)
-        val totalMs = elapsedMillis(startedAt)
-        shellTiming(
-            "Agent shell process action=exec identity=${identity.wireName} exit=$exitCode " +
-                "start_ms=$startMs wait_ms=$waitMs drain_ms=${totalMs - startMs - waitMs} total_ms=$totalMs " +
-                "commandChars=${command.length}",
-            totalMs,
-        )
         // 子进程的失败保留原始语义；声称成功但输入传输失败时不能把不完整写入当作成功。
         if (exitCode == 0 && stdin?.isNotEmpty() == true && stdinFailed.get()) {
             return OneShotShellResult(

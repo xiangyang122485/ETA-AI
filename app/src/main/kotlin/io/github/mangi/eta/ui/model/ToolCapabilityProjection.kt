@@ -4,7 +4,6 @@ import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.agent.tool.AgentToolRequirements
 import io.github.mangi.eta.agent.tool.LocalToolRequirement
 import io.github.mangi.eta.agent.tool.RootRequirement
-import io.github.mangi.eta.agent.tool.ToolAccessMap
 
 /** 浏览器的几个说明卡展示同一工具的不同操作，要求仍来自实际执行工具。 */
 internal fun toolCardRequirement(id: String): LocalToolRequirement {
@@ -22,7 +21,8 @@ internal fun visibleOnCurrentDevice(
         return capabilities.appFunctionsAvailable
     }
     val requirement = toolCardRequirement(id)
-    return ToolAccessMap.visible(actualToolName(id), privilegedReady, appReadable) && (colorOs || !requirement.colorOs)
+    return (rootGranted || requirement.rootRequirement != RootRequirement.REQUIRED) &&
+        (colorOs || !requirement.colorOs)
 }
 
 internal fun actualToolName(id: String): String = when (id) {
@@ -50,10 +50,8 @@ internal fun toolCardAction(id: String, capabilities: AgentToolCapabilities): Ag
         null -> when {
             id == "web_search" || id == "fetch_url" -> AgentToolsAction.OpenWebToolsSettings
             id == "generate_image" -> AgentToolsAction.OpenImageGenSettings
-            id == "generate_video" -> AgentToolsAction.OpenVideoGenSettings
-            id == "generate_audio" -> AgentToolsAction.OpenAudioGenSettings
             id.startsWith("browser_") -> AgentToolsAction.OpenBrowser
-            !capabilities.privilegedAvailable && requirement.rootRequirement == RootRequirement.PARTIAL ->
+            !capabilities.rootAvailable && requirement.rootRequirement == RootRequirement.PARTIAL ->
                 AgentToolsAction.OpenEnhancements
             else -> null
         }

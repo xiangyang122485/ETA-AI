@@ -29,9 +29,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -42,10 +44,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -106,10 +104,16 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Copy
-import top.yukonga.miuix.kmp.icon.glass.Reply
+import top.yukonga.miuix.kmp.icon.symbol.Computer
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Prohibit
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.squircle.squircleBackground
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -160,12 +164,13 @@ internal fun UserTerminalScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MiuixTheme.colorScheme.surface)
+            .horizontalCutoutPadding()
             .imePadding()
-            .navigationBarsPadding(),
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
     ) {
         TerminalToolbar(
-            profileId = state.profileId,
-            environmentOptions = state.environmentOptions,
+            environment = state.environment,
+            linuxEnvironment = state.linuxEnvironment,
             onSwitchEnvironment = store::switchEnvironment,
             sessionCount = state.sessions.size,
             daemonRunning = state.daemonTasks.any { it.running },
@@ -314,14 +319,6 @@ private fun BlockList(
                     .padding(bottom = 12.dp),
             )
         }
-        TerminalScrollToBottomButton(
-            visible = autoFollow.showScrollToBottom,
-            backdrop = backdrop,
-            onClick = autoFollow::scrollToBottom,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        )
     }
 }
 
@@ -449,9 +446,10 @@ private fun BlockMenu(
             anchorBounds = anchorBounds,
             backdrop = overlayBackdrop,
         ) {
+            val copyIcon = rememberSymbolVector(MiuixIcons.Symbol.Copy)
             GlassPopupItem(
                 text = copyCommandText,
-                icon = MiuixIcons.Glass.Copy,
+                icon = copyIcon,
                 onClick = {
                     onDismiss()
                     onCopyCommand()
@@ -459,7 +457,7 @@ private fun BlockMenu(
             )
             GlassPopupItem(
                 text = copyOutputText,
-                icon = MiuixIcons.Glass.Copy,
+                icon = copyIcon,
                 enabled = hasOutput,
                 onClick = {
                     onDismiss()
@@ -468,7 +466,7 @@ private fun BlockMenu(
             )
             GlassPopupItem(
                 text = reinputText,
-                icon = MiuixIcons.Glass.Reply,
+                icon = rememberSymbolVector(MiuixIcons.Symbol.Reset),
                 onClick = {
                     onDismiss()
                     onReinput()
@@ -610,7 +608,7 @@ private fun Modifier.fadingTop(visible: () -> Boolean, color: Color): Modifier =
 @Composable
 private fun LinuxGuide(onOpenEnvironment: () -> Unit) {
     TerminalPlaceholder(
-        icon = Icons.Rounded.Terminal,
+        icon = MiuixIcons.Symbol.Computer,
         message = stringResource(R.string.terminal_linux_not_ready),
         actionText = stringResource(R.string.terminal_open_environment),
         onAction = onOpenEnvironment,
@@ -620,7 +618,7 @@ private fun LinuxGuide(onOpenEnvironment: () -> Unit) {
 @Composable
 private fun EmptyHint(message: String? = null) {
     TerminalPlaceholder(
-        icon = Icons.Rounded.Terminal,
+        icon = MiuixIcons.Symbol.Computer,
         message = message ?: stringResource(R.string.terminal_empty_hint),
     )
 }
@@ -628,7 +626,7 @@ private fun EmptyHint(message: String? = null) {
 /** 终端区域的居中占位：空态、环境未就绪与会话断开共用同一种层级与留白。 */
 @Composable
 internal fun TerminalPlaceholder(
-    icon: ImageVector,
+    icon: VariableSymbol,
     message: String,
     modifier: Modifier = Modifier,
     actionText: String? = null,
@@ -652,7 +650,7 @@ internal fun TerminalPlaceholder(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = icon,
+                painter = rememberSymbolPainter(icon),
                 contentDescription = null,
                 modifier = Modifier.size(26.dp),
                 tint = colors.onSurfaceVariantSummary,

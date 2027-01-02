@@ -19,17 +19,10 @@ class PrefsDefaultsTest {
                 Prefs.Keys.DOUBLE_FINGER_CIRCLE_TO_SEARCH to false,
                 Prefs.Keys.AGENT_TERMINAL_TOOLS to true,
                 Prefs.Keys.AGENT_BROWSER_TOOLS to true,
-                Prefs.Keys.AGENT_KNOWLEDGE_TOOLS to true,
-                Prefs.Keys.AGENT_CLOUD_DRIVE_TOOLS to true,
                 Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS to true,
                 Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS to true,
                 Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS to true,
-                Prefs.Keys.AGENT_THINKING_ENABLED to true,
                 Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED to true,
-                // 输入法兜底：默认开着。它今天没有生产调用方（输入不叫键盘），但一旦按
-                // AgentImeGuard 类注释里的条件重新接线，关掉这个默认值就等于兜底静默失效——
-                // 设置页里没有这一项可勾，退回时要靠人手改 prefs。
-                Prefs.Keys.AGENT_IME_ISOLATION to true,
                 Prefs.Keys.AGENT_SUBAGENT_ENABLED to true,
                 Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED to true,
                 Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED to true,
@@ -50,15 +43,10 @@ class PrefsDefaultsTest {
             setOf(
                 Prefs.Keys.AGENT_TERMINAL_TOOLS,
                 Prefs.Keys.AGENT_BROWSER_TOOLS,
-                Prefs.Keys.AGENT_KNOWLEDGE_TOOLS,
-                Prefs.Keys.AGENT_CLOUD_DRIVE_TOOLS,
                 Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS,
                 Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS,
                 Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS,
-                Prefs.Keys.AGENT_THINKING_ENABLED,
                 Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED,
-                // 兜底开关由 App 进程自己裁决（它走 adb + 无障碍，不依赖 Xposed 在线），所以归在本地这一组。
-                Prefs.Keys.AGENT_IME_ISOLATION,
                 Prefs.Keys.AGENT_SUBAGENT_ENABLED,
                 Prefs.Keys.AGENT_VIRTUAL_DISPLAY_ENABLED,
                 Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED,
@@ -71,11 +59,11 @@ class PrefsDefaultsTest {
     }
 
     @Test
-    fun defaultReasoningEffortFallsBackFromMissingOffOrUnknownValues() {
+    fun defaultReasoningEffortParsesOffAndFallsBackFromMissingOrUnknownValues() {
         assertEquals(ReasoningEffort.DEFAULT, Prefs.defaultReasoningEffort(null))
         assertEquals(ReasoningEffort.DEFAULT, Prefs.defaultReasoningEffort(stringPreferences(null)))
-        assertEquals(ReasoningEffort.DEFAULT, Prefs.defaultReasoningEffort(stringPreferences("off")))
-        assertEquals(ReasoningEffort.DEFAULT, Prefs.defaultReasoningEffort(stringPreferences("none")))
+        assertEquals(ReasoningEffort.OFF, Prefs.defaultReasoningEffort(stringPreferences("off")))
+        assertEquals(ReasoningEffort.OFF, Prefs.defaultReasoningEffort(stringPreferences("none")))
         assertEquals(ReasoningEffort.DEFAULT, Prefs.defaultReasoningEffort(stringPreferences("unknown")))
         assertEquals(ReasoningEffort.LOW, Prefs.defaultReasoningEffort(stringPreferences("low")))
         assertEquals(ReasoningEffort.HIGH, Prefs.defaultReasoningEffort(stringPreferences("HIGH")))

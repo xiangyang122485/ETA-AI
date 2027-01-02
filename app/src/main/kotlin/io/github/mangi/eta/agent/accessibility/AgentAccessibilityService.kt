@@ -10,11 +10,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -22,7 +18,6 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
-import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,19 +28,16 @@ import io.github.mangi.eta.agent.device.ScrollDirection
 import io.github.mangi.eta.agent.device.ScrollEvidence
 import io.github.mangi.eta.agent.device.ScrollEvidenceContract
 import io.github.mangi.eta.agent.device.ScrollMovementSource
-import io.github.mangi.eta.agent.display.VirtualScreenCoordinator
 import io.github.mangi.eta.agent.accessibility.AccessibilityScrollHeuristics.exposesOnlyOppositeAxis
 import io.github.mangi.eta.core.AndroidAgentLogger
 import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -53,17 +45,8 @@ import org.json.JSONObject
 
 class AgentAccessibilityService : AccessibilityService() {
 
-    private data class ScreenshotWindow(
-        val id: Int,
-        val layer: Int,
-        val type: Int,
-        val bounds: Rect,
-        val active: Boolean,
-        val focused: Boolean,
-    )
-
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val screenshotExecutor: ExecutorService = SCREENSHOT_EXECUTOR
+    private val screenshotCapturer = AccessibilityScreenshotCapturer(this, SCREENSHOT_EXECUTOR)
     private val windowChangeLock = ReentrantLock()
     private val windowChanged = windowChangeLock.newCondition()
     private val scrollEventLock = ReentrantLock()
@@ -94,19 +77,6 @@ class AgentAccessibilityService : AccessibilityService() {
     @Volatile
     private var serviceToken = SERVICE_TOKENS.incrementAndGet()
 
-    /**
-     * 逐窗口截图这一趟要把系统那道**全局**截图门占住一阵：一次 `observe_screen` 连着发好几扇窗，最长等两秒。
-     *
-     * 记"到什么时候为止"而不是计数器：计数器要在每一条提前返回和异常路径上配对收回，
-     * 漏一次就永久误判成"门一直忙"，映射屏再也不会退回抓屏那条兜底——那正是兜底最不该静默失效的地方。
-     * 时间戳到点自己失效，最坏只是观看页多让一帧。
-     */
-    @Volatile private var windowScreenshotBusyUntilMs = 0L
-
-    /** 无障碍那道截图门此刻是不是被代理那头的合并截图占着；只用来给 [captureDisplayFrame] 分辨超时。 */
-    internal val windowScreenshotBurstActive: Boolean
-        get() = SystemClock.elapsedRealtime() <= windowScreenshotBusyUntilMs
-
     override fun onServiceConnected() {
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         instance = this
@@ -120,7 +90,6 @@ class AgentAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         clearCurrentInstance()
         scrollEventExecutor.shutdownNow()
-        windowPruneExecutor.shutdownNow()
         queryExecutor.close()
         super.onDestroy()
     }
@@ -147,7 +116,6 @@ class AgentAccessibilityService : AccessibilityService() {
                 }
                 uiSettleGate.recordActivity()
                 signalWindowChanged()
-                markSettleChange(event.windowId)
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 bumpWindowContentGeneration(event.windowId)
@@ -163,44 +131,7 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun markSettleChange(windowId: Int) {
-        if (windowId >= 0 && windowId == settleWindowId) contentChangeStamp.incrementAndGet()
-    }
-
     override fun onInterrupt() = Unit
-
-    /**
-     * 代理此刻在操作哪块屏的根。
-     *
-     * 有 adb 建的虚拟屏时只认那块屏的树；那块屏此刻取不到树就返回 null，
-     * **不回落到默认屏**——回落等于把动作打到用户正在看的屏幕上，
-     * 而调用方拿到 null 会按「窗口不可访问」重试或改走截图路径。
-     * 没有虚拟屏时沿用 `rootInActiveWindow`，行为与今天一致。
-     */
-    private fun activeRoot(): AccessibilityNodeInfo? {
-        val display = AgentDisplayTarget.find(this) ?: return rootInActiveWindow
-        return AgentDisplayTarget.rootIn(this, display.displayId)
-    }
-
-    /** 快照校验必须回到取它的那块屏：副屏快照的 windowId 永远对不上默认屏的活动窗口。 */
-    private fun rootForDisplay(displayId: Int): AccessibilityNodeInfo? =
-        if (displayId == Display.DEFAULT_DISPLAY) {
-            rootInActiveWindow
-        } else {
-            AgentDisplayTarget.rootIn(this, displayId)
-        }
-
-    /** 代理此刻的目标屏 id；没有虚拟屏就是默认屏。 */
-    private fun activeDisplayId(): Int {
-        AgentDisplayTarget.find(this)?.let { return it.displayId }
-        if (!VirtualScreenCoordinator.isFeatureEnabled()) return Display.DEFAULT_DISPLAY
-        val tracked = VirtualScreenCoordinator.displayState.value
-        val visible = AgentDisplayTarget.peek(this)
-        if (tracked?.parked == true && visible?.displayId == tracked.displayId) {
-            return Display.DEFAULT_DISPLAY
-        }
-        return -1
-    }
 
     /**
      * 一次观察只查询目标显示屏，窗口、包名与节点来自同一次选窗。
@@ -274,7 +205,7 @@ class AgentAccessibilityService : AccessibilityService() {
 
     fun captureNodeSnapshot(
         maxNodes: Int,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeSnapshot? = observeNodeSnapshot(maxNodes, displayId).snapshot
 
     private fun captureNodeObservationOnce(
@@ -315,12 +246,6 @@ class AgentAccessibilityService : AccessibilityService() {
             ensureActive = queryExecutor::ensureActive,
             screenBounds = screenBounds,
         )
-        // 同一块屏上还可能有别的应用窗口（分屏的另一半、弹窗、浮层）。主窗口没占满额度时把它们也并进来，
-        // 模型才能看到"叠在界面上但不在活动窗口里"的内容。输入法、无障碍浮层与状态栏/导航栏不在此列：
-        // 前者不是任务目标，后者每一屏都在，并进来只会给每次观察加一堆时钟与电量噪音。
-        if (!traversal.truncated && indexedNodes.size < nodeLimit) {
-            mergeOtherWindowNodes(displayId, window.id, indexedNodes, nodeLimit, traversal)
-        }
         val snapshot = NodeSnapshot(
             id = "o${SNAPSHOT_IDS.incrementAndGet()}",
             serviceToken = connectionToken,
@@ -347,54 +272,13 @@ class AgentAccessibilityService : AccessibilityService() {
     /** 临时查询不发布任何全局节点状态，适用于 wait_for_text。 */
     fun queryNodes(
         maxNodes: Int,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): List<UiNode> = captureNodeSnapshot(maxNodes, displayId)?.nodes.orEmpty()
 
-    fun currentPackageName(displayId: Int = activeDisplayId()): String? =
+    fun currentPackageName(displayId: Int = android.view.Display.DEFAULT_DISPLAY): String? =
         observeNodeSnapshot(maxNodes = 1, displayId = displayId, includeNodes = false).window?.packageName
 
-    /** 这一下动作落在哪个窗口上；静默等待只认这个窗口，别的屏动得再欢也不算。 */
-    fun activeWindowIdForSettle(): Int = runCatching { activeRoot()?.windowId ?: -1 }.getOrDefault(-1)
-
-    /**
-     * 等到 [windowId] 的内容先变过、再静默下来，最多等 [maxMillis]（上限与旧的固定睡眠一致）。
-     * 返回是否真看到变化：没看到就按旧定额等满，宁可慢一点，也不能在界面还没动时就交卷。
-     */
-    fun awaitContentQuiet(windowId: Int, maxMillis: Long): Boolean {
-        settleWindowId = windowId
-        try {
-            val startedAt = SystemClock.elapsedRealtime()
-            var lastStamp = contentChangeStamp.get()
-            var lastChangeAt = startedAt
-            var sawChange = false
-            while (true) {
-                val now = SystemClock.elapsedRealtime()
-                if (now - startedAt >= maxMillis) return sawChange
-                val stamp = contentChangeStamp.get()
-                if (stamp != lastStamp) {
-                    lastStamp = stamp
-                    lastChangeAt = now
-                    sawChange = true
-                }
-                if (
-                    sawChange &&
-                    now - startedAt >= SETTLE_MIN_WAIT_MS &&
-                    now - lastChangeAt >= SETTLE_QUIET_GAP_MS
-                ) {
-                    return true
-                }
-                Thread.sleep(SETTLE_POLL_MS)
-            }
-        } finally {
-            settleWindowId = -1
-        }
-    }
-
-    /**
-     * 代理此刻那块屏的像素尺寸。截图与坐标换算都按这块屏来，
-     * 因为虚拟屏的分辨率与默认屏可以不同；没有虚拟屏时就是默认屏，与今天一致。
-     */
-    fun displaySize(displayId: Int = activeDisplayId()): Pair<Int, Int>? = runCatching {
+    fun displaySize(displayId: Int = android.view.Display.DEFAULT_DISPLAY): Pair<Int, Int>? = runCatching {
         if (displayId != android.view.Display.DEFAULT_DISPLAY) {
             val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
             val targetDisplay = dm?.getDisplay(displayId)
@@ -405,13 +289,11 @@ class AgentAccessibilityService : AccessibilityService() {
                 if (point.x > 0 && point.y > 0) return@runCatching point.x to point.y
             }
         }
-        AgentDisplayTarget.find(this)?.let { target -> AgentDisplayTarget.size(target) } ?: run {
-            val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val point = Point()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealSize(point)
-            if (point.x > 0 && point.y > 0) point.x to point.y else null
-        }
+        val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val point = Point()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealSize(point)
+        if (point.x > 0 && point.y > 0) point.x to point.y else null
     }.getOrNull()
 
     private fun candidateWindowsOnDisplay(displayId: Int): List<AccessibilityWindowInfo> {
@@ -444,15 +326,11 @@ class AgentAccessibilityService : AccessibilityService() {
         return window.root
     }
 
-    /**
-     * 只看代理正在操作的那块屏：一次运行不许跨屏，主屏上还有一个同名窗口
-     * 不代表副屏上的那个还活着，反之亦然。
-     */
     internal fun packageWindowVisibility(packageName: String): PackageWindowVisibility =
         runAccessibilityQuery {
             var inspectedRoot = false
             var hasUnknownRelevantWindow = false
-            val displayWindows = windowsOnAllDisplays.get(activeDisplayId()).orEmpty()
+            val displayWindows = windowsOnAllDisplays.get(android.view.Display.DEFAULT_DISPLAY).orEmpty()
             for (window in displayWindows) {
                 queryExecutor.ensureActive()
                 val root = window.root
@@ -611,38 +489,6 @@ class AgentAccessibilityService : AccessibilityService() {
 
     private fun windowContentGeneration(windowId: Int): Long = windowContentGenerations.current(windowId)
 
-    /**
-     * 只保留系统里仍然存在的窗口：窗口号会被复用，留着上一世窗口的代号会让回退截图的稳定 id 命中旧内容。
-     *
-     * 这一步绝不能留在 `onAccessibilityEvent` 里做。无障碍回调跑在 App 主线程上，而取全部窗口是一次
-     * 同步 binder 调用；2026-10-27 23:02 的 `data_app_anr` 里主线程（tid=1）正停在
-     * `pruneWindowContentGenerations → AgentDisplayTarget.allWindows → IPCThreadState::transact`，
-     * 键盘事件等了 5001 ms 没被处理，Input dispatching timed out，进程被系统按错误杀掉，
-     * 正在跑的那轮 Agent 一起没了。窗口状态事件是最高频的几种事件之一，所以这里只把执行挪出主线程，
-     * 触发条件一条不改：有窗口事件就发一次修剪，同一时刻最多排一次队（还没跑完时后来的事件不必各排一遍，
-     * 排队那次看到的已经是最新窗口状态）。不限频、不降级，修剪的覆盖范围与挪线程之前完全一致。
-     */
-    private fun requestWindowContentPrune() {
-        if (windowContentGenerations.isEmpty() || !windowPrunePending.compareAndSet(false, true)) return
-        val submitted =
-            runCatching {
-                windowPruneExecutor.execute {
-                    windowPrunePending.set(false)
-                    pruneWindowContentGenerations()
-                }
-            }.isSuccess
-        if (!submitted) windowPrunePending.set(false)
-    }
-
-    private fun pruneWindowContentGenerations() {
-        val windows = AgentDisplayTarget.allWindows(this)
-        try {
-            windowContentGenerations.retainAll(windows.mapTo(hashSetOf()) { window -> window.id })
-        } finally {
-            windows.forEach { window -> runCatching { window.recycle() } }
-        }
-    }
-
     private fun <T> runAccessibilityQuery(block: () -> T): T? {
         if (instance !== this || Looper.myLooper() == Looper.getMainLooper()) return null
         val connectionToken = serviceToken
@@ -749,12 +595,6 @@ class AgentAccessibilityService : AccessibilityService() {
                     )
                 }
             }
-        }.also { result ->
-            AndroidAgentLogger.info(
-                "Agent node action=tap_element observation=${snapshot.id} index=$index " +
-                    "display=${snapshot.displayId} window=${snapshot.windowId} ok=${result.ok} " +
-                    "method=${result.method.ifBlank { "-" }} code=${result.code.ifBlank { "-" }}",
-            )
         }
 
     fun longClickNode(
@@ -898,7 +738,7 @@ class AgentAccessibilityService : AccessibilityService() {
         direction: ScrollDirection,
         targetIndex: Int?,
         amount: ScrollAmount,
-        displayId: Int = activeDisplayId(),
+        displayId: Int,
         connectionToken: Long,
         onScrollDispatch: ((ScrollVisualHint) -> Unit)? = null,
     ): ScrollActionResult = scrollActionLock.withLock {
@@ -1165,11 +1005,10 @@ class AgentAccessibilityService : AccessibilityService() {
     private fun prepareTextInsertion(text: String, displayId: Int): TextInsertionPreparation {
         val connectionToken = serviceToken
         return runAccessibilityQuery {
-            val node = findFocusedEditableNodeWithRetry(displayId)
+            val node = findFocusedEditableNode(displayId)
                 ?: return@runAccessibilityQuery TextInsertionPreparation.Rejected(
                     NodeActionResult.failure("NO_FOCUSED_EDITABLE", "没有获得输入焦点的可编辑节点"),
                 )
-            if (node.isPassword) return@runAccessibilityQuery TextInsertionPreparation.Rejected(passwordRefusal())
             node.incrementalTextValidationError()?.let { error ->
                 return@runAccessibilityQuery TextInsertionPreparation.Rejected(error)
             }
@@ -1189,61 +1028,18 @@ class AgentAccessibilityService : AccessibilityService() {
 
     fun inputTextFocused(
         text: String,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeActionResult = when (val preparation = prepareTextInsertion(text, displayId)) {
         is TextInsertionPreparation.Rejected -> preparation.result
         is TextInsertionPreparation.Ready ->
             setNodeText(preparation.node, preparation.text, preparation.cursor, preparation.connectionToken, displayId)
     }
 
-    /**
-     * 没有聚焦输入框时的写法：整屏只有一个可编辑节点就直接写进去，多个则要求调用方指定 index。
-     *
-     * 这条路存在的意义是**根本不去点输入框**——不请求焦点，App 就不会去叫软键盘，
-     * 于是主屏不会被弹出用户的输入法，我们也不必为了一次输入去抢他的输入法座位。
-     * 树取自 [captureNodeSnapshot]，它按 eta-vd 屏取，所以不可能误写到用户正在用的那块屏上。
-     */
-    fun inputTextUniqueEditable(
-        text: String,
-        displayId: Int = activeDisplayId(),
-    ): NodeActionResult {
-        val snapshot = captureNodeSnapshot(MAX_UNFOCUSED_NODES, displayId)
-            ?: return NodeActionResult.failure("NO_OBSERVATION", "取不到当前屏的节点树")
-        val editables = snapshot.nodes.filter { it.editable && it.enabled }
-        val candidates = editables.filter { !it.password }
-        val only = candidates.singleOrNull()
-        if (only == null) {
-            return if (candidates.isEmpty() && editables.isNotEmpty()) {
-                passwordRefusal()
-            } else {
-                NodeActionResult.failure(
-                    "AMBIGUOUS_EDITABLE_TARGET",
-                    "屏上有 ${candidates.size} 个可编辑输入框且没有一个处于焦点，请改用 replace_text 指定 index",
-                )
-            }
-        }
-        return setTextNode(snapshot, only.index, text, displayId).let { result ->
-            if (result.ok && result.verified == true) return@let result
-            if (!result.ok && result.code != "ACTION_OUTCOME_UNKNOWN") return@let result
-            // 没聚焦过的 Compose 输入框写完常会换一个新节点对象，setNodeText 手里那个句柄就 refresh 不动了，
-            // 于是把"其实已经写进去"报成未确认。实测无障碍树在 34ms 左右才反映出来，
-            // 所以按内容重取几次树；等不到才如实返回未确认，别把成功说成失败，也别把失败说成成功。
-            repeat(UNFOCUSED_SETTLE_ROUNDS) {
-                Thread.sleep(UNFOCUSED_SETTLE_INTERVAL_MS)
-                val settled = runCatching { captureNodeSnapshot(MAX_UNFOCUSED_NODES, displayId) }.getOrNull()
-                if (settled?.nodes?.any { it.editable && it.text == text } == true) {
-                    return NodeActionResult.success(method = "ACTION_SET_TEXT", verified = true)
-                }
-            }
-            result
-        }
-    }
-
     fun setTextNode(
         snapshot: NodeSnapshot?,
         index: Int?,
         text: String,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeActionResult {
         if (index != null) {
             val requiredSnapshot = snapshot
@@ -1266,7 +1062,7 @@ class AgentAccessibilityService : AccessibilityService() {
     /** 优先直接按选区写入，只有目标拒绝 SET_TEXT 时才回退系统粘贴。 */
     fun pasteText(
         text: String,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeActionResult {
         val preparation = prepareTextInsertion(text, displayId)
         if (preparation is TextInsertionPreparation.Rejected) return preparation.result
@@ -1337,7 +1133,7 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     fun imeEnter(
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeActionResult {
         val connectionToken = serviceToken
         val node = runAccessibilityQuery { findFocusedEditableNode(displayId) }
@@ -1354,13 +1150,8 @@ class AgentAccessibilityService : AccessibilityService() {
         x: Float,
         y: Float,
         durationMs: Long = 50,
-        displayId: Int = activeDisplayId(),
-    ): NodeActionResult {
-        AndroidAgentLogger.info(
-            "Agent gesture action=tap display=$displayId point=${x.toInt()},${y.toInt()}",
-        )
-        return gestureTapOnConnection(x, y, durationMs, displayId, serviceToken)
-    }
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+    ): NodeActionResult = gestureTapOnConnection(x, y, durationMs, displayId, serviceToken)
 
     private fun gestureTapOnConnection(
         x: Float,
@@ -1380,223 +1171,14 @@ class AgentAccessibilityService : AccessibilityService() {
             connectionToken = connectionToken,
         )
 
-    /**
-     * 用户在映射屏画面上点的那一下。
-     *
-     * 与 [gestureTap] 的区别只有一个但很要紧：**屏号是调用方给的，不是此刻算出来的**。
-     * 代理的动作可以跟着"现在有没有代理屏"走，用户这一下不行——他点的时候如果那块屏刚好没了，
-     * 按此刻重算就会退到 0 号屏，等于把用户没点过的东西点在主屏上。宁可派发失败。
-     */
-    fun mirrorTap(displayId: Int, x: Float, y: Float, durationMs: Long): NodeActionResult {
-        AndroidAgentLogger.info(
-            "Mirror touch action=tap display=$displayId point=${x.toInt()},${y.toInt()}",
-        )
-        return dispatchGestureResult(
-            Path().apply {
-                moveTo(x, y)
-                lineTo(x, y)
-            },
-            durationMs.coerceIn(1, 3_000),
-            successMethod = "MIRROR_TAP",
-            displayId = displayId,
-        )
-    }
-
-    /**
-     * 映射屏上开始一次连续拖动：从这一下起到 [MirrorDragSession.end] 为止，手指挪到哪儿，
-     * 这块屏上就跟着滑到哪儿。
-     *
-     * 无障碍手势一次只能交一条**已经画完**的路径，没有"边走边改"的接口。跟手只能靠接力：
-     * 每一小段都带 `willContinue`，下一段用 [GestureDescription.StrokeDescription.continueStroke]
-     * 接着上一段，系统把这一串拼成一次按下→移动→抬起，应用那边看到的是连续的 move 事件，
-     * 而不是"抬手之后凭空划一下"。
-     *
-     * 返回 null 表示这条路在这台设备上不能用（Android 14 以下的无障碍手势不能指定屏号）——
-     * 调用方必须把"没动"如实记下来，不许退回主屏去划。
-     */
-    fun beginMirrorDrag(displayId: Int, x: Float, y: Float): MirrorDragSession? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            displayId != Display.DEFAULT_DISPLAY
-        ) {
-            return null
-        }
-        AndroidAgentLogger.info("Mirror touch action=drag_start display=$displayId point=${x.toInt()},${y.toInt()}")
-        return MirrorDragSession(displayId).also { it.start(x, y) }
-    }
-
-    /**
-     * 一次连续拖动。
-     *
-     * 三条规矩：
-     * 1. 整串手势只认创建时钉住的屏号，中途不重算——重算会把手指没碰过的屏当成目标。
-     * 2. 只在自己的线程上按固定节拍派发：[move] 只写一个最新位置，界面掉一帧不会把这一串弄断，
-     *    界面线程也不会为了派发手势卡一下。
-     * 3. 节拍比段长留出一整段的余量（先排下一段、再由上一段播完），派发偶尔迟一下也不会断链；
-     *    排队超过上限就这一拍不补，免得手指停了之后画面还在补旧路。
-     *
-     * 续段被系统拒收就停手并如实回报：那时这一串已经结束，再补一段就是**另一次按下**，
-     * 应用会看到一次莫名其妙的松手再按下。
-     */
-    inner class MirrorDragSession internal constructor(val displayId: Int) {
-
-        private val thread = HandlerThread("mirror-drag").apply {
-            isDaemon = true
-            start()
-        }
-        private val threadHandler = Handler(thread.looper)
-        private val lock = Any()
-        private var stroke: GestureDescription.StrokeDescription? = null
-        @Volatile private var lastX = 0f
-        @Volatile private var lastY = 0f
-        private var pending: FloatArray? = null
-        @Volatile private var closed = false
-        @Volatile private var finished = false
-        /** 已经排进系统的段播完的时刻。判断"排得太远"用，不拿来对齐墙钟。 */
-        private var scheduledUntil = 0L
-        private var segments = 0
-        private var startedAt = 0L
-        /** 最后一次真的收到手指位置。页面在拖动中途被销毁时，这个时间会一直不动。 */
-        @Volatile private var lastMoveAt = 0L
-
-        /** 收尾回执，在拖动线程上回调。ok=false 时 detail 说明断在哪一步。 */
-        internal var onFinished: ((ok: Boolean, detail: String, segments: Int, durationMs: Long) -> Unit)? = null
-
-        internal fun start(x: Float, y: Float) {
-            threadHandler.post {
-                lastX = x
-                lastY = y
-                startedAt = SystemClock.uptimeMillis()
-                lastMoveAt = startedAt
-                if (!dispatchSegment(x, y, DRAG_SEGMENT_MS, willContinue = true)) {
-                    finish(false, "first_segment_rejected")
-                    return@post
-                }
-                scheduledUntil = startedAt + DRAG_SEGMENT_MS
-                // 立刻补下一段，让系统手里始终排着 1～2 段：续段必须在上一段播完**之前**送到，
-                // 掐着节点送等于每次都压线，抖一下就把这一串断掉。
-                threadHandler.post(tick)
-            }
-        }
-
-        /** 手指挪到了这里（那块屏的真实像素）。只记最新一个点，不排积压。 */
-        fun move(x: Float, y: Float) {
-            synchronized(lock) {
-                if (closed) return
-                pending = floatArrayOf(x, y)
-            }
-            lastMoveAt = SystemClock.uptimeMillis()
-        }
-
-        /** 抬手：补最后一段并收尾。 */
-        fun end() = close("end")
-
-        /** 这一串被界面侧取消了（页面被切走、手指被系统收走）：同样补一个抬手，不把指针留在按下状态。 */
-        fun cancel() = close("cancel")
-
-        private fun close(reason: String) {
-            val target = synchronized(lock) {
-                if (closed) return
-                closed = true
-                val point = pending ?: floatArrayOf(lastX, lastY)
-                pending = null
-                point
-            }
-            threadHandler.removeCallbacks(tick)
-            threadHandler.post {
-                val ok = dispatchSegment(target[0], target[1], DRAG_FINAL_SEGMENT_MS, willContinue = false)
-                finish(ok, if (ok) reason else "final_segment_rejected")
-            }
-        }
-
-        private val tick = object : Runnable {
-            override fun run() {
-                if (closed) return
-                // 兜底闸：界面侧没能来收尾（页面被销毁、进程里那条协程被取消而没回调 onDragCancel），
-                // 这里的接力会一直续下去，等于把一根手指永远按在那块屏上。宁可松手，不能按死。
-                if (SystemClock.uptimeMillis() - lastMoveAt > DRAG_IDLE_TIMEOUT_MS) {
-                    close("idle_timeout")
-                    return
-                }
-                if (scheduledUntil - SystemClock.uptimeMillis() > DRAG_MAX_QUEUE_MS) {
-                    threadHandler.postDelayed(this, DRAG_TICK_MS)
-                    return
-                }
-                val target = synchronized(lock) { pending.also { pending = null } }
-                val ok = if (target != null) {
-                    dispatchSegment(target[0], target[1], DRAG_SEGMENT_MS, willContinue = true)
-                } else {
-                    // 手指停住也得续着：链一断，应用那边就是一次抬手，再动就成了另一次按下。
-                    dispatchSegment(lastX, lastY, DRAG_SEGMENT_MS, willContinue = true)
-                }
-                if (!ok) {
-                    finish(false, "continuation_rejected")
-                    return
-                }
-                if (closed) return
-                scheduledUntil += DRAG_SEGMENT_MS
-                threadHandler.postDelayed(this, DRAG_TICK_MS)
-            }
-        }
-
-        private fun dispatchSegment(x: Float, y: Float, durationMs: Long, willContinue: Boolean): Boolean {
-            val path = Path().apply {
-                moveTo(lastX, lastY)
-                lineTo(x, y)
-            }
-            val next = runCatching {
-                stroke?.continueStroke(path, 0, durationMs, willContinue)
-                    ?: GestureDescription.StrokeDescription(path, 0, durationMs, willContinue)
-            }.getOrNull() ?: return false
-            val gesture = runCatching {
-                GestureDescription.Builder()
-                    // 同上：不设屏号就落在 0 号屏，用户在自己手机上会看到手指没碰过的地方动了一下。
-                    .apply {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            setDisplayId(displayId)
-                        }
-                    }
-                    .addStroke(next)
-                    .build()
-            }.getOrNull() ?: return false
-            val dispatched = try {
-                dispatchGesture(gesture, null, null)
-            } catch (_: Throwable) {
-                false
-            }
-            if (dispatched) {
-                stroke = next
-                lastX = x
-                lastY = y
-                segments += 1
-            }
-            return dispatched
-        }
-
-        private fun finish(ok: Boolean, detail: String) {
-            threadHandler.post {
-                if (finished) return@post
-                finished = true
-                onFinished?.invoke(ok, detail, segments, SystemClock.uptimeMillis() - startedAt)
-                onFinished = null
-                thread.quitSafely()
-            }
-        }
-    }
-
     fun gestureSwipe(
         x1: Float,
         y1: Float,
         x2: Float,
         y2: Float,
         durationMs: Long,
-        displayId: Int = activeDisplayId(),
-    ): NodeActionResult {
-        AndroidAgentLogger.info(
-            "Agent gesture action=swipe display=$displayId " +
-                "from=${x1.toInt()},${y1.toInt()} to=${x2.toInt()},${y2.toInt()}",
-        )
-        return gestureSwipeOnConnection(x1, y1, x2, y2, durationMs, displayId, serviceToken)
-    }
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+    ): NodeActionResult = gestureSwipeOnConnection(x1, y1, x2, y2, durationMs, displayId, serviceToken)
 
     private fun gestureSwipeOnConnection(
         x1: Float,
@@ -1665,64 +1247,8 @@ class AgentAccessibilityService : AccessibilityService() {
      * 截取指定 displayId 的完整画面（用于虚拟屏的无障碍截图回退）。
      * 虚拟屏本身不挂载 Eta 系统浮层，无需逐窗口排除。
      */
-    fun captureDisplayScreenshot(displayId: Int): ScreenshotCaptureResult {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return ScreenshotCaptureResult.unavailable()
-        }
-        val latch = CountDownLatch(1)
-        val taken = arrayOfNulls<Bitmap>(1)
-        val accepting = AtomicBoolean(true)
-        var failureCode: Int? = null
-        runCatching {
-            takeScreenshot(displayId, screenshotExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    try {
-                        val converted = convertToSoftwareBitmap(screenshot)
-                        if (converted != null) {
-                            var retained = false
-                            synchronized(latch) {
-                                if (accepting.get()) {
-                                    taken[0] = converted
-                                    retained = true
-                                }
-                            }
-                            // 等待方两秒到点已经走人，这张迟到的整屏 ARGB_8888 没人接手：当场回收。
-                            if (!retained && !converted.isRecycled) converted.recycle()
-                        }
-                    } finally {
-                        latch.countDown()
-                    }
-                }
-
-                override fun onFailure(errorCode: Int) {
-                    failureCode = errorCode
-                    latch.countDown()
-                }
-            })
-        }.onFailure {
-            failureCode = ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
-            latch.countDown()
-        }
-        val completed = try {
-            latch.await(2, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        // 等没等到都先把门锁上：之后才来的回执看见门是关的，自己把那张图回收掉。
-        synchronized(latch) { accepting.set(false) }
-        val captured = taken[0]
-        return ScreenshotCaptureResult(
-            bitmap = captured,
-            complete = completed && captured != null,
-            expectedWindows = 1,
-            capturedWindows = if (captured != null) 1 else 0,
-            missingWindowIds = if (captured != null) emptyList() else listOf(displayId),
-            failureCodes = failureCode?.let { mapOf(displayId to it) }.orEmpty(),
-            timedOut = !completed,
-            criticalWindowMissing = captured == null,
-        )
-    }
+    fun captureDisplayScreenshot(displayId: Int): ScreenshotCaptureResult =
+        screenshotCapturer.captureDisplayScreenshot(displayId)
 
     /**
      * 截取当前屏幕，排除 TYPE_ACCESSIBILITY_OVERLAY 浮层（glow/orb/bubble/resultCard/GestureIndicator）。
@@ -1730,371 +1256,8 @@ class AgentAccessibilityService : AccessibilityService() {
     fun captureScreenshotExcludingOverlays(
         excludedPackages: Set<String> = emptySet(),
         onWindowsSubmitted: (() -> Unit)? = null,
-    ): ScreenshotCaptureResult {
-        val windowsSubmitted = AtomicBoolean(false)
-        fun signalWindowsSubmitted() {
-            if (windowsSubmitted.compareAndSet(false, true)) {
-                runCatching { onWindowsSubmitted?.invoke() }
-            }
-        }
-        // 旧系统没有逐窗口截图，不能用全屏截图绕过入口包与 Eta 浮层排除合同。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            return ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
-        }
-        val startedAt = SystemClock.elapsedRealtime()
-        // getWindows() 只报 0 号屏，代理在 eta-vd 屏上干活时窗口和尺寸都必须取自那块屏；
-        // 取不到就是取不到，绝不回落到默认屏——那会把用户正在看的主屏当成代理的视野。
-        val targetDisplay = AgentDisplayTarget.find(this)
-        if (targetDisplay == null && VirtualScreenCoordinator.isFeatureEnabled()) {
-            return ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
-        }
-        val allWindows = (if (targetDisplay == null) windows
-            else AgentDisplayTarget.windowsOn(this, targetDisplay.displayId))
-            ?: return ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
-        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-            ?: return ScreenshotCaptureResult.unavailable().also {
-                allWindows.forEach { window -> runCatching { window.recycle() } }
-                signalWindowsSubmitted()
-            }
-        val targetSize = targetDisplay?.let { AgentDisplayTarget.size(it) }
-        val point = Point()
-        if (targetSize == null) {
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealSize(point)
-        }
-        val screenW = targetSize?.first ?: point.x
-        val screenH = targetSize?.second ?: point.y
-        if (screenW <= 0 || screenH <= 0) {
-            allWindows.forEach { window -> runCatching { window.recycle() } }
-            return ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
-        }
-        val screenBounds = Rect(0, 0, screenW, screenH)
-
-        // 只过滤能确认属于 Eta 的无障碍 overlay；第三方 overlay 必须保留，
-        // 否则截图与实际接收坐标手势的窗口会不一致。
-        val windowPackages = allWindows.associate { window ->
-            window.id to window.root?.packageName?.toString()
-        }
-        val windowDecisions = allWindows.associate { window ->
-            window.id to ScreenshotWindowPolicy.decide(
-                isAccessibilityOverlay =
-                    window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY,
-                isApplicationWindow = window.type == AccessibilityWindowInfo.TYPE_APPLICATION,
-                active = window.isActive,
-                focused = window.isFocused,
-                resolvedPackage = windowPackages[window.id],
-                ownPackage = packageName,
-                excludedPackages = excludedPackages,
-            )
-        }
-        val unknownRelevantWindowIds = windowDecisions
-            .filterValues { decision ->
-                decision == ScreenshotWindowPolicy.Decision.BLOCK_UNKNOWN
-            }
-            .keys
-            .toList()
-        if (unknownRelevantWindowIds.isNotEmpty()) {
-            val expectedWindows = allWindows.size
-            allWindows.forEach { window -> runCatching { window.recycle() } }
-            AndroidAgentLogger.warn(
-                "Agent accessibility action=capture_screenshot outcome=failed " +
-                    "reason=unknown_relevant_window_during_exclusion " +
-                    "windows=${unknownRelevantWindowIds.size}"
-            )
-            return ScreenshotCaptureResult.blockedByUnknownWindow(
-                expectedWindows = expectedWindows,
-                windowIds = unknownRelevantWindowIds,
-            ).also { signalWindowsSubmitted() }
-        }
-        val captureWindows = allWindows.mapNotNull { window ->
-            if (windowDecisions[window.id] == ScreenshotWindowPolicy.Decision.EXCLUDE) {
-                return@mapNotNull null
-            }
-            val bounds = Rect().also(window::getBoundsInScreen)
-            if (
-                bounds.width() <= 0 ||
-                bounds.height() <= 0 ||
-                !Rect.intersects(bounds, screenBounds)
-            ) {
-                return@mapNotNull null
-            }
-            ScreenshotWindow(
-                id = window.id,
-                layer = window.layer,
-                type = window.type,
-                bounds = bounds,
-                active = window.isActive,
-                focused = window.isFocused,
-            )
-        }.distinctBy { window -> window.id }.sortedBy { window -> window.layer }
-        if (captureWindows.isEmpty()) {
-            allWindows.forEach { window -> runCatching { window.recycle() } }
-            return ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
-        }
-        val topApplicationWindowId = captureWindows
-            .filter { window -> window.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .maxByOrNull(ScreenshotWindow::layer)
-            ?.id
-            ?: captureWindows.maxByOrNull(ScreenshotWindow::layer)?.id
-        val criticalWindowIds = captureWindows
-            .asSequence()
-            .filter { window ->
-                window.id == topApplicationWindowId || window.active || window.focused
-            }
-            .map(ScreenshotWindow::id)
-            .toSet()
-
-        val latch = CountDownLatch(captureWindows.size)
-        val screenshots = mutableMapOf<Int, Pair<Bitmap, Rect>>()
-        val failures = mutableMapOf<Int, Int>()
-        val lock = Any()
-        val acceptingResults = AtomicBoolean(true)
-
-        // 提交之前先把"这道门我要用一阵"记下来：映射屏取帧只等 1.2 秒，这一趟最长要等 2 秒，
-        // 分不清就会被当成"无障碍这条路坏了"，然后去发 `screencap -d` 抢代理的连接。
-        windowScreenshotBusyUntilMs = SystemClock.elapsedRealtime() + WINDOW_SCREENSHOT_BURST_MS
-
-        for (window in captureWindows) {
-            runCatching {
-                takeScreenshotOfWindow(window.id, screenshotExecutor, object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        try {
-                            val sw = convertToSoftwareBitmap(screenshot)
-                                ?: throw IllegalStateException("screenshot bitmap unavailable")
-                            var retained = false
-                            synchronized(lock) {
-                                if (acceptingResults.get()) {
-                                    screenshots[window.id] = sw to Rect(window.bounds)
-                                    retained = true
-                                }
-                            }
-                            if (!retained && !sw.isRecycled) sw.recycle()
-                        } catch (_: Exception) {
-                            synchronized(lock) {
-                                if (acceptingResults.get()) {
-                                    failures[window.id] = ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
-                                }
-                            }
-                        } finally {
-                            latch.countDown()
-                        }
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        synchronized(lock) {
-                            if (acceptingResults.get()) failures[window.id] = errorCode
-                        }
-                        latch.countDown()
-                    }
-                })
-            }.onFailure {
-                synchronized(lock) {
-                    if (acceptingResults.get()) {
-                        failures[window.id] = ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR
-                    }
-                }
-                latch.countDown()
-            }
-        }
-        // 窗口 ID 已固定并全部提交后即可显示 Eta；后续合并和编码不会再把入口浮层拍进去。
-        signalWindowsSubmitted()
-        val completed = try {
-            latch.await(2, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        acceptingResults.set(false)
-        val captured = synchronized(lock) {
-            screenshots.toMap().also { screenshots.clear() }
-        }
-        val capturedIds = captured.keys
-        val missingIds = captureWindows.map(ScreenshotWindow::id).filterNot(capturedIds::contains)
-        val criticalWindowMissing = missingIds.any(criticalWindowIds::contains)
-        val merged = if (captured.isEmpty() || criticalWindowMissing) {
-            null
-        } else {
-            mergeScreenshots(captured, captureWindows, screenW, screenH)
-        }
-        val failureCodes = synchronized(lock) { failures.toMap() }
-        val complete = completed && missingIds.isEmpty() && merged != null
-        AndroidAgentLogger.debug {
-            "Agent accessibility action=capture_screenshot outcome=merged " +
-                "allWindows=${allWindows.size} validWindows=${captureWindows.size} " +
-                "excludedPackages=${excludedPackages.size} " +
-                "completed=$completed screenshots=${captured.size} " +
-                "complete=$complete criticalMissing=$criticalWindowMissing " +
-                "screen=${screenW}x${screenH} merged=${merged?.width}x${merged?.height} " +
-                "elapsed_ms=${SystemClock.elapsedRealtime() - startedAt}"
-        }
-        captured.values.forEach { (bitmap, _) ->
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
-        allWindows.forEach { window -> runCatching { window.recycle() } }
-        return ScreenshotCaptureResult(
-            bitmap = merged,
-            complete = complete,
-            expectedWindows = captureWindows.size,
-            capturedWindows = captured.size,
-            missingWindowIds = missingIds,
-            failureCodes = failureCodes,
-            timedOut = !completed,
-            criticalWindowMissing = criticalWindowMissing,
-        )
-    }
-
-    /**
-     * 一帧的下场。[throttled] 单独分一类很要紧：系统给截图设了最小间隔，撞上限**不是这条路坏了**，
-     * 而是"这一帧没有"。把它和真失败混在一起，观看页就会退回抓屏那条 adb 命令，等于我们自己的
-     * 取帧节奏去抢代理的连接——那是最不该发生的换路。
-     *
-     * 等不到回执但门正被代理那头占着的那一种，也归进 [throttled]：同一个下场，同一个理由。
-     */
-    internal class DisplayFrame(val bitmap: Bitmap?, val throttled: Boolean)
-
-    /**
-     * 「看代理那块屏」的取帧入口：一次取整屏，走无障碍自己的截图通道。
-     *
-     * 为什么不走 adb 那条 `screencap -d`：一帧要 fork 一条命令，而代理的动作用的是同一条连接——
-     * 用户看得越清楚，代理干活越慢。这一条不占 adb、不 fork，代价是系统对截图设了最小间隔，
-     * 流畅度到不了应用原生跑在主屏上的程度，但代理一点都不挨打。
-     *
-     * 低版本、屏号不对、这一帧失败都返回空帧并照实写日志；调用方只在**真失败**时才退回抓屏那条老路。
-     */
-    internal fun captureDisplayFrame(displayId: Int): DisplayFrame {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return DisplayFrame(null, false)
-        if (Looper.myLooper() == Looper.getMainLooper()) return DisplayFrame(null, false)
-        val startedAt = SystemClock.elapsedRealtime()
-        val latch = CountDownLatch(1)
-        val taken = arrayOfNulls<Bitmap>(1)
-        val accepting = AtomicBoolean(true)
-        var throttled = false
-        var error = ""
-        runCatching {
-            takeScreenshot(
-                displayId,
-                screenshotExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        try {
-                            val converted = convertToSoftwareBitmap(screenshot)
-                            if (converted == null) error = "no_bitmap" else {
-                                var retained = false
-                                synchronized(latch) {
-                                    if (accepting.get()) {
-                                        taken[0] = converted
-                                        retained = true
-                                    }
-                                }
-                                // 我们这边已经超时走人了，回调才送来的这张图没人要：当场回收，
-                                // 否则观看页每掉一帧就漏一张整屏 ARGB_8888。
-                                if (!retained && !converted.isRecycled) converted.recycle()
-                            }
-                        } catch (_: Exception) {
-                            error = "convert_failed"
-                        } finally {
-                            latch.countDown()
-                        }
-                    }
-
-                    override fun onFailure(errorCode: Int) {
-                        throttled = errorCode == SCREENSHOT_ERROR_INTERVAL_TOO_SHORT
-                        error = if (throttled) "throttled" else "rc=$errorCode"
-                        latch.countDown()
-                    }
-                },
-            )
-        }.onFailure {
-            error = it.javaClass.simpleName
-            latch.countDown()
-        }
-        val completed = try {
-            latch.await(DISPLAY_FRAME_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        if (!completed) synchronized(latch) { accepting.set(false) }
-        val bitmap = taken[0]
-        // 超时有两种，必须分开才对得上"绝不抢代理的连接"那一条：
-        // 门被代理那头合并截图占着的（一次 observe 连着发好几扇窗、最长等两秒，比这里的一秒二还长），
-        // 这一次就是"没有帧"，和撞上限同一个下场；只有门空着还超时，才当这条路这一次没用、让调用方退回抓屏。
-        val gateBusy = !completed && bitmap == null && windowScreenshotBurstActive
-        if (!completed && error.isEmpty()) {
-            error = if (gateBusy) "timeout_gate_busy" else "timeout"
-        }
-        AndroidAgentLogger.debug {
-            "Agent accessibility action=display_frame display=$displayId completed=$completed " +
-                "size=${bitmap?.let { "${it.width}x${it.height}" } ?: "-"} error=$error " +
-                "elapsed_ms=${SystemClock.elapsedRealtime() - startedAt}"
-        }
-        // 门被占着的不算"这条路坏了"：调用方（映射屏）据此降拍，一条 adb 都不发。
-        return DisplayFrame(taken[0], throttled || gateBusy)
-    }
-
-    private fun convertToSoftwareBitmap(screenshot: ScreenshotResult): Bitmap? =
-        screenshot.hardwareBuffer.use { hardwareBuffer ->
-            val wrapped = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
-                ?: return@use null
-            try {
-                if (wrapped.config == Bitmap.Config.HARDWARE) {
-                    wrapped.copy(Bitmap.Config.ARGB_8888, false)
-                } else {
-                    wrapped
-                }
-            } finally {
-                if (wrapped.config == Bitmap.Config.HARDWARE && !wrapped.isRecycled) {
-                    wrapped.recycle()
-                }
-            }
-        }
-
-    private fun mergeScreenshots(
-        screenshots: Map<Int, Pair<Bitmap, Rect>>,
-        sortedWindows: List<ScreenshotWindow>,
-        screenWidth: Int,
-        screenHeight: Int
-    ): Bitmap? {
-        var merged: Bitmap? = null
-        return try {
-            val output = Bitmap.createBitmap(screenWidth, screenHeight, Bitmap.Config.ARGB_8888)
-            merged = output
-            val canvas = Canvas(output)
-            canvas.drawColor(Color.BLACK)
-            val occlusionPaint = Paint().apply {
-                color = Color.BLACK
-                style = Paint.Style.FILL
-            }
-            for (window in sortedWindows) {
-                val pair = screenshots[window.id]
-                if (pair == null) {
-                    // 上层窗口抓取失败时必须遮住其区域，不能向模型暴露实际已被遮挡的底层界面。
-                    canvas.drawRect(RectF(window.bounds), occlusionPaint)
-                } else {
-                    val (bmp, bounds) = pair
-                    if (bmp.isRecycled) continue
-                    // 把窗口 bitmap 缩放到其 bounds 尺寸绘制，处理 takeScreenshotOfWindow
-                    // 返回尺寸与 bounds 不一致（逻辑像素 vs 物理像素）的情况。
-                    val src = Rect(0, 0, bmp.width, bmp.height)
-                    canvas.drawBitmap(bmp, src, RectF(bounds), null)
-                }
-            }
-            output
-        } catch (_: Exception) {
-            merged?.takeUnless(Bitmap::isRecycled)?.recycle()
-            null
-        }
-    }
-
-    /**
-     * 输入框的真实内容。空框显示提示文字时 text 返回的是提示语，若当作已有内容，
-     * 追加输入会把提示拼进结果，清空后读回校验也会误报失败。
-     */
-    private fun AccessibilityNodeInfo.realText(): String =
-        if (isShowingHintText) "" else text?.toString().orEmpty()
+    ): ScreenshotCaptureResult =
+        screenshotCapturer.captureScreenshotExcludingOverlays(excludedPackages, onWindowsSubmitted)
 
     private fun setNodeText(
         node: AccessibilityNodeInfo,
@@ -2208,7 +1371,7 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     private fun findFocusedEditableNode(
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): AccessibilityNodeInfo? {
         val windows = candidateWindowsOnDisplay(displayId)
         for (window in windows) {
@@ -2226,31 +1389,9 @@ class AgentAccessibilityService : AccessibilityService() {
         return null
     }
 
-    /**
-     * 焦点查询按 120ms 间隔重试，因为点输入框之后焦点标记与节点树常常比点击动作晚几十到几百毫秒。
-     * 总共约 720ms，仍在一次无障碍查询的 3s 时限内。
-     */
-    private fun findFocusedEditableNodeWithRetry(displayId: Int): AccessibilityNodeInfo? {
-        repeat(INPUT_FOCUS_ATTEMPTS) { attempt ->
-            queryExecutor.ensureActive()
-            findFocusedEditableNode(displayId)?.let { return it }
-            if (attempt < INPUT_FOCUS_ATTEMPTS - 1) Thread.sleep(INPUT_FOCUS_INTERVAL_MS)
-        }
-        return null
-    }
-
-    /**
-     * 密码输入框不接受代理写入：写进去既无法回读校验，也把口令交给了模型。
-     * 遇到它就停下交回用户，与付款、验证码同一类处理。
-     */
-    private fun passwordRefusal(): NodeActionResult = NodeActionResult.failure(
-        "PASSWORD_FIELD_REFUSED",
-        "密码输入框不接受代理写入；请把这一步交回用户",
-    )
-
     private fun clippedNodeBounds(
         node: AccessibilityNodeInfo,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): Rect {
         val bounds = node.boundsInScreenRect()
         val size = displaySize(displayId)
@@ -2340,17 +1481,6 @@ class AgentAccessibilityService : AccessibilityService() {
                 NodeActionResult.failure("IDENTITY_CHANGED", "目标节点内容或身份已经变化，请重新观察屏幕"),
             )
         }
-        if (contentChanged && geometryBypass && !indexed.sameGeometry(node)) {
-            return NodeValidation.Invalid(
-                NodeActionResult.failure("STALE_CONTENT", "窗口内容已经变化且目标已不在原处，请重新观察屏幕"),
-            )
-        }
-        if (contentChanged && geometryBypass) {
-            AndroidAgentLogger.info(
-                "Agent node validation=relocated_by_geometry window=${snapshot.windowId} " +
-                    "class=${indexed.className} bounds=${indexed.bounds}",
-            )
-        }
         if (!node.isVisibleToUser || !node.isEnabled) {
             return NodeValidation.Invalid(
                 NodeActionResult.failure("NODE_NOT_ACTIONABLE", "目标节点当前不可见或不可用"),
@@ -2376,43 +1506,6 @@ class AgentAccessibilityService : AccessibilityService() {
         return NodeValidation.Valid(indexed)
     }
 
-    /**
-     * 把同一块屏上其余应用窗口的节点并进这份快照，index 接着主窗口往下排。
-     *
-     * 只并应用窗口与系统对话框（权限、浮窗）；输入法、无障碍浮层与 status/navigation bar 不并。
-     * 节点总额度与遍历上限都由主窗口先占，剩余的才给这里，所以合并不会挤掉当前界面的可见内容。
-     */
-    private fun mergeOtherWindowNodes(
-        displayId: Int,
-        primaryWindowId: Int,
-        out: MutableList<IndexedNode>,
-        maxNodes: Int,
-        traversal: NodeTraversalState,
-    ) {
-        val windows = runCatching { windowsForDisplay(displayId) }.getOrDefault(emptyList())
-        for (window in windows.sortedByDescending { it.layer }) {
-            queryExecutor.ensureActive()
-            if (out.size >= maxNodes || traversal.visitedNodes >= traversal.maxVisitedNodes) return
-            if (window.id == primaryWindowId) continue
-            if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
-                window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
-            ) {
-                continue
-            }
-            val root = runCatching { window.root }.getOrNull() ?: continue
-            val packageName = root.packageName?.toString().orEmpty()
-            if (packageName.isBlank() || packageName == SYSTEM_UI_PACKAGE) continue
-            AccessibilityNodeTreeCollector.collectNodes(
-                node = root,
-                out = out,
-                maxNodes = maxNodes,
-                depth = 0,
-                traversal = traversal,
-                ensureActive = queryExecutor::ensureActive,
-            )
-        }
-    }
-
     private fun performNodeAction(
         node: AccessibilityNodeInfo,
         action: Int,
@@ -2433,7 +1526,7 @@ class AgentAccessibilityService : AccessibilityService() {
         path: Path,
         durationMs: Long,
         successMethod: String,
-        displayId: Int = activeDisplayId(),
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
         connectionToken: Long = serviceToken,
     ): NodeActionResult {
         if (instance !== this || connectionToken != serviceToken || Thread.currentThread().isInterrupted) {
@@ -2443,17 +1536,6 @@ class AgentAccessibilityService : AccessibilityService() {
             return NodeActionResult.failure(
                 "GESTURE_NOT_DISPATCHED",
                 "不能在无障碍主线程同步等待手势",
-            )
-        }
-        // Android 14 以下 `GestureDescription` 不能指定屏号，手势只会落在 0 号屏——
-        // 代理屏上的坐标会被当成主屏坐标去点。报"未派发"让调用方退回带 `-d <屏号>` 的 adb input：
-        // adb 断了就点不动，也比点到用户正在看的屏幕上强。
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            displayId != Display.DEFAULT_DISPLAY
-        ) {
-            return NodeActionResult.failure(
-                "GESTURE_NOT_DISPATCHED",
-                "Android 14 以下的无障碍手势无法指定屏幕，代理屏上的手势改由 adb input 执行",
             )
         }
         val latch = CountDownLatch(1)
@@ -2471,17 +1553,12 @@ class AgentAccessibilityService : AccessibilityService() {
                 return@post
             }
             val gesture = runCatching {
-                GestureDescription.Builder()
-                    // 不设这一行，手势就落在 0 号屏——也就是用户正在看的那块，
-                    // 代理屏上的坐标会被当成主屏坐标去点。默认值就是 DEFAULT_DISPLAY，
-                    // 所以"手势返回 ok=true"从来不证明它点到了代理屏。
-                    .apply {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            setDisplayId(displayId)
-                        }
+                GestureDescription.Builder().apply {
+                    if (displayId != android.view.Display.DEFAULT_DISPLAY) {
+                        setDisplayId(displayId)
                     }
-                    .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
-                    .build()
+                    addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+                }.build()
             }.getOrElse {
                 outcome.set(GestureDispatch.NOT_DISPATCHED)
                 gate.finish()
@@ -2626,16 +1703,6 @@ class AgentAccessibilityService : AccessibilityService() {
 
             fun failure(code: String, message: String): NodeActionResult =
                 NodeActionResult(ok = false, code = code, message = message)
-
-            /** 动作已被系统受理，但读不回效果：既不能说成功，也不能说失败。 */
-            fun acceptedUnverified(method: String, code: String, message: String): NodeActionResult =
-                NodeActionResult(
-                    ok = true,
-                    code = code,
-                    message = message,
-                    method = method,
-                    verified = false,
-                )
 
             fun outcomeUnknown(): NodeActionResult = failure(
                 code = "ACTION_OUTCOME_UNKNOWN",
@@ -2794,12 +1861,11 @@ class AgentAccessibilityService : AccessibilityService() {
         internal val serviceToken: Long,
         val packageName: String,
         val windowId: Int,
-        /** 快照取自哪块屏；节点动作必须回到同一块屏校验，不许借用默认屏的活动窗口。 */
-        val displayId: Int,
         internal val contentGeneration: Long,
         val capturedAtElapsedMs: Long,
         val truncated: Boolean,
         internal val indexedNodes: List<IndexedNode>,
+        val displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ) {
         val nodes: List<UiNode> = indexedNodes.map(IndexedNode::toUiNode)
 
@@ -2815,25 +1881,6 @@ class AgentAccessibilityService : AccessibilityService() {
                 hasUniqueId = hasUniqueId,
                 snapshotTruncated = truncated,
                 identityMatchCount = matches,
-            )
-        }
-
-        internal fun canRelocateByGeometry(target: IndexedNode): Boolean {
-            val hasStrongIdentity = target.hasStrongIdentity()
-            val matches = if (hasStrongIdentity) {
-                0
-            } else {
-                indexedNodes.count { candidate ->
-                    candidate.windowId == target.windowId &&
-                        candidate.packageName == target.packageName &&
-                        candidate.className == target.className &&
-                        candidate.bounds == target.bounds
-                }
-            }
-            return AccessibilityGeometryFreshnessPolicy.canRelocateByGeometry(
-                hasStrongIdentity = hasStrongIdentity,
-                snapshotTruncated = truncated,
-                geometryMatchCount = matches,
             )
         }
     }
@@ -2916,15 +1963,6 @@ class AgentAccessibilityService : AccessibilityService() {
             }
             return identity().matches(refreshedIdentity)
         }
-
-        /** 几何身份：同窗口、同包、同类、同框且当前仍可见可用，才算还是观察时那个控件。 */
-        fun sameGeometry(refreshed: AccessibilityNodeInfo): Boolean =
-            windowId == refreshed.windowId &&
-                packageName == refreshed.packageName?.toString().orEmpty() &&
-                className == refreshed.className?.toString().orEmpty() &&
-                bounds == Rect().also { refreshed.getBoundsInScreen(it) } &&
-                refreshed.isVisibleToUser &&
-                refreshed.isEnabled
 
         private fun identity(): AccessibilityNodeIdentity = AccessibilityNodeIdentity(
             uniqueId = uniqueId,
@@ -3035,20 +2073,6 @@ class AgentAccessibilityService : AccessibilityService() {
     companion object {
         private const val CLIP_LABEL = "eta_agent"
         private const val WINDOW_POLL_FALLBACK_MS = 80L
-        /** 静默等待：至少等这么久、看到变化后再静默这么久才提前返回。 */
-        private const val SETTLE_MIN_WAIT_MS = 120L
-        private const val SETTLE_QUIET_GAP_MS = 70L
-        private const val SETTLE_POLL_MS = 10L
-        /** 不聚焦直接填字时用来找输入框的节点上限，与 `input_text` 允许的长度无关。 */
-        private const val MAX_UNFOCUSED_NODES = 120
-        /** 写入后按内容复核的次数与间隔：只在系统回了"结果未知"时才付这几百毫秒。 */
-        private const val UNFOCUSED_SETTLE_ROUNDS = 4
-        private const val UNFOCUSED_SETTLE_INTERVAL_MS = 120L
-        /** 刚点完输入框时焦点常常晚到；按 120ms 间隔最多等 6 次（约 720ms）。 */
-        private const val INPUT_FOCUS_ATTEMPTS = 6
-        private const val INPUT_FOCUS_INTERVAL_MS = 120L
-        /** 状态栏、导航栏、通知栏都属于它：每屏都在，合并窗口树时跳过。 */
-        private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private const val MAX_UI_TREE_DEPTH = 24
         private const val UI_TREE_VISIT_MULTIPLIER = 8
         private const val MIN_UI_TREE_VISITED_NODES = 128
@@ -3058,28 +2082,6 @@ class AgentAccessibilityService : AccessibilityService() {
         private const val NODE_SCROLL_VISUAL_MS = 340
         private const val SCROLL_VERIFY_TIMEOUT_MS = 520L
         private const val GESTURE_CALLBACK_GRACE_MS = 1_500L
-
-        /**
-         * 映射屏连续拖动的节拍。
-         *
-         * 8ms = 半格垂直同步。段长与节拍取一样长，靠"先排下一段、再由上一段播完"留出一整段余量：
-         * 派发偶尔迟一下也不会把这一串断在半路。实测 1.5 秒拖动里第一下移动 28ms 就到应用手里
-         * （16ms 那档是 47ms），4 秒长拖 441 段、224 个移动事件铺满 3985ms、没有一次超过 40ms 的断层。
-         * 排队超过 48ms 就这一拍不补——那是系统在忙，继续补只会让手指停下之后画面还在补旧路。
-         */
-        private const val DRAG_TICK_MS = 8L
-        private const val DRAG_SEGMENT_MS = 8L
-        private const val DRAG_FINAL_SEGMENT_MS = 12L
-        private const val DRAG_MAX_QUEUE_MS = 48L
-
-        /**
-         * 15 秒没收到新位置就当这次拖动已经没人管了，自己松手。
-         *
-         * 界面侧正常每帧都在喂位置；不喂只有两种可能——手指真的停着（可能，但十几秒不动一根手指
-         * 已经不像在拖了），或者页面被销毁而那条协程没回调 onDragCancel（真会发生）。后者会让我们
-         * 一直续着这一串，等于把一根手指永远按在那块屏上，所以宁可松手。
-         */
-        private const val DRAG_IDLE_TIMEOUT_MS = 15_000L
         private const val MAIN_SYNC_TIMEOUT_SECONDS = 3L
         private const val SCROLL_EVENT_OBSERVATION_TIMEOUT_MS =
             MAIN_SYNC_TIMEOUT_SECONDS * 1_000L +
@@ -3106,25 +2108,6 @@ class AgentAccessibilityService : AccessibilityService() {
             Executors.newFixedThreadPool(2) { runnable ->
                 Thread(runnable, "agent-screenshot-callback").apply { isDaemon = true }
             }
-
-        /** 一帧取帧的等待上限：观看页连着跑，超时就当这一帧没有，不能把页面卡住。 */
-        private const val DISPLAY_FRAME_TIMEOUT_MS = 1_200L
-
-        /**
-         * 合并截图占门的记时长：那条路自己的等待是 2 秒，这里多给 200ms 覆盖提交与合并的边角。
-         *
-         * 只用来把"观看页那 1.2 秒的超时"分成两种——门被代理占着的（这一帧没有，绝不许发 adb），
-         * 和这条路自己没了的（照旧退回抓屏，观看页宁可慢不能一直瞎）。宁可多记一点：
-         * 多让一帧只是画面慢一点，抢代理的连接才是这档要避免的事。
-         */
-        private const val WINDOW_SCREENSHOT_BURST_MS = 2_200L
-
-        /**
-         * 「截图间隔太短」的错误码。SDK 只把 `ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR` 公开成了名字，
-         * 其余几个（含这个）在桩里是隐藏的，所以只能按框架值写死——AOSP 与 CTS 都用 3。
-         * 认错了也不会瞎：日志把原始 `rc=` 一并留下，且非 3 一律按真失败退回抓屏。
-         */
-        private const val SCREENSHOT_ERROR_INTERVAL_TOO_SHORT = 3
 
         private val SERVICE_TOKENS = AtomicLong(0)
         private val SNAPSHOT_IDS = AtomicLong(0)

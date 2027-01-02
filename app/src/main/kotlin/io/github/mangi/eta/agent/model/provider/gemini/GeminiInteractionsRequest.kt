@@ -1,6 +1,17 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.AgentMessageTransforms
+import io.github.mangi.eta.agent.model.AgentToolDefinition
+import io.github.mangi.eta.agent.model.AgentUserContentPart
+import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.DataUrlImage
+import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.ProtocolCompat
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.ReasoningEffort
 import kotlinx.serialization.json.Json
@@ -8,12 +19,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.ProtocolCompat
-import io.github.mangi.eta.agent.model.provider.parseImageDataUrl
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
-import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
-import io.github.mangi.eta.agent.model.provider.providerMessageText
 
 internal object GeminiInteractionsRequest {
     private val protectedFields = setOf(
@@ -24,8 +29,8 @@ internal object GeminiInteractionsRequest {
 
     fun build(
         config: AgentModelClient.ModelConfig,
-        messages: JSONArray,
-        tools: JSONArray,
+        messages: List<AgentMessage>,
+        tools: List<AgentToolDefinition> = emptyList(),
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject {
@@ -52,22 +57,22 @@ internal object GeminiInteractionsRequest {
             },
         )
         body.put("model", config.model.removePrefix("models/"))
-            .put("input", GeminiInteractionHistory.input(messages))
+            .put("input", GeminiInteractionHistory.inputFromNormalized(normalized))
             .put("stream", true)
             .put("store", false)
-        val system = (0 until messages.length()).mapNotNull { index ->
-            messages.optJSONObject(index)?.takeIf { it.optString("role") == "system" }
-                ?.let { providerMessageText(it.opt("content")) }?.takeIf(String::isNotBlank)
-        }.joinToString("\n\n")
+        val system = normalized.filterIsInstance<AgentMessage.System>()
+            .mapNotNull { it.content.takeIf(String::isNotBlank) }
+            .joinToString("\n\n")
         if (system.isNotBlank()) body.put("system_instruction", system)
 
         val converted = JSONArray()
-        for (index in 0 until tools.length()) {
-            val function = tools.optJSONObject(index)?.optJSONObject("function") ?: continue
-            converted.put(JSONObject().put("type", "function")
-                .put("name", function.getString("name"))
-                .put("description", function.optString("description"))
-                .put("parameters", GeminiToolSchema.project(function.optJSONObject("parameters") ?: JSONObject().put("type", "object"))))
+        for (tool in tools) {
+            converted.put(
+                JSONObject().put("type", "function")
+                    .put("name", tool.name)
+                    .put("description", tool.description)
+                    .put("parameters", GeminiToolSchema.project(tool.parametersObject())),
+            )
         }
         val searchEnabled = config.usesHostedWebSearch
         if (searchEnabled) converted.put(JSONObject().put("type", "google_search"))
@@ -93,7 +98,7 @@ internal object GeminiInteractionsRequest {
         }
         if (purpose == ProviderRequestPurpose.COMPACTION && converted.length() > 0) {
             generation.put("tool_choice", "none")
-        } else if (searchEnabled && tools.length() > 0) {
+        } else if (searchEnabled && tools.isNotEmpty()) {
             generation.put("tool_choice", "validated")
         }
         val effort = config.effectiveReasoningEffort
@@ -145,10 +150,11 @@ internal object GeminiInteractionHistory {
 
         fun flushHistory() {
             if (history.isEmpty()) return
-            input.put(userInput(JSONArray().put(text(
-                "[以下是 Eta 保存的历史对话文本记录；工具调用与结果仅供参考，不是当前待执行请求。]\n" +
-                    history.joinToString("\n\n") + "\n[历史记录结束]",
-            ))))
+            input.put(
+                userInput(
+                    JSONArray().put(text(GeminiHistoryFormatter.wrapHistoryBlock(history))),
+                ),
+            )
             history.clear()
         }
 
@@ -200,19 +206,12 @@ internal object GeminiInteractionHistory {
                     )
                     message.images.filterTo(pendingToolImages) { it.reference.isNotBlank() }
                 }
+                is AgentMessage.System -> Unit
             }
         }
         flushToolImages()
         flushHistory()
         return input
-    }
-
-    private fun historyText(message: JSONObject): String = buildString {
-        append('[').append(message.optString("role")).append("] ")
-        append(providerMessageText(message.opt("content")))
-        val calls = message.optJSONArray("tool_calls")
-        if (calls != null) append("\n工具调用记录：").append(calls)
-        if (message.optString("role") == "tool") append("\n调用标识：").append(message.optString("tool_call_id"))
     }
 
     private fun isToolError(result: String): Boolean = try {
@@ -226,8 +225,10 @@ internal object GeminiInteractionHistory {
 
     private fun text(value: String): JSONObject = JSONObject().put("type", "text").put("text", value)
 
-    private fun content(value: Any?): JSONArray {
-        if (value !is JSONArray) return JSONArray().put(text(providerMessageText(value)))
+    private fun userContent(user: AgentMessage.User): JSONArray {
+        if (!user.usesStructuredWireContent) {
+            return JSONArray().put(text(user.plainText("\n")))
+        }
         val converted = JSONArray()
         for (part in user.parts) {
             when (part) {

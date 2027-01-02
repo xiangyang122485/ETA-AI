@@ -6,8 +6,6 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
-import io.github.mangi.eta.data.model.McpProcessHost
-import io.github.mangi.eta.data.model.McpTransportKind
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import java.util.UUID
@@ -24,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class EtaDatabaseMigrationTest {
     @Test
-    fun migration6ToCurrentPreservesDataAndMovesCompleteConversationContext() {
+    fun migration6To23PreservesDataAndMovesCompleteConversationContext() {
         val context = RuntimeEnvironment.getApplication() as Context
         val databaseName = "migration-${UUID.randomUUID()}.db"
         createVersion6Database(context, databaseName)
@@ -83,7 +81,7 @@ class EtaDatabaseMigrationTest {
             assertEquals("", result.contextSnapshotJson)
             assertEquals("chat", result.operation)
             val archive = runBlocking(Dispatchers.IO) {
-                database.runtimeRunDao().archivedRuns(Int.MAX_VALUE).single().run
+                database.runtimeRunDao().archivedRuns().single().run
             }
             val conversations = runBlocking(Dispatchers.IO) {
                 database.conversationDao().conversations()
@@ -136,15 +134,27 @@ class EtaDatabaseMigrationTest {
             assertEquals("off", conversations.first { it.id == "conv-1" }.reasoningEffort)
             assertEquals(null, conversations.first { it.id == "conv-1" }.modelId)
             assertEquals(false, conversations.first { it.id == "conv-1" }.isPinned)
-            assertEquals("{}", runBlocking(Dispatchers.IO) {
-                database.conversationDao().workflowStatesJson("conv-1")
-            })
+            assertEquals(null, conversations.first { it.id == "conv-1" }.projectId)
+
+            // 验证 v32 项目表与删除项目后仅解绑会话（保留历史对话）。
             runBlocking(Dispatchers.IO) {
-                assertEquals(1, database.conversationDao().updateWorkflowStatesJson("conv-1", "{\"owner/workflow/1\":{\"turn\":2}}"))
-                assertEquals(1, database.conversationDao().mergeWorkflowStatesJson("conv-1", "{\"other/workflow/3\":{\"turn\":4}}"))
-                val merged = org.json.JSONObject(database.conversationDao().workflowStatesJson("conv-1")!!)
-                assertEquals(2, merged.getJSONObject("owner/workflow/1").getInt("turn"))
-                assertEquals(4, merged.getJSONObject("other/workflow/3").getInt("turn"))
+                database.projectDao().upsert(
+                    ProjectEntity(
+                        id = "proj-1",
+                        name = "Eta 研发",
+                        instructions = "遵循仓库规范",
+                        workingDirKind = "workspace",
+                        workingDirPath = "eta",
+                        createdAt = 10L,
+                        updatedAt = 20L,
+                    ),
+                )
+                database.conversationDao().updateConversationProjects(listOf("conv-1"), "proj-1")
+                assertEquals("proj-1", database.conversationDao().conversationProjectId("conv-1"))
+                database.projectDao().deleteAndDetach("proj-1")
+                assertEquals(null, database.projectDao().projectById("proj-1"))
+                assertEquals(null, database.conversationDao().conversationProjectId("conv-1"))
+                assertEquals("conv-1", database.conversationDao().conversation("conv-1")?.id)
             }
             assertEquals("default", conversations.first { it.id == "conv-enabled" }.reasoningEffort)
             assertEquals(null, runBlocking(Dispatchers.IO) { database.conversationDao().state() })
@@ -159,16 +169,6 @@ class EtaDatabaseMigrationTest {
             assertEquals(emptyList<RuntimeInFlightRunWithEvents>(), inFlightRuns)
             assertEquals(listOf("mcp-1"), mcpServers.map { it.id })
             assertEquals(null, mcpServers.single().toolsExpireAt)
-            assertEquals(null, mcpServers.single().lastSyncError)
-            assertEquals(null, mcpServers.single().lastSyncErrorAt)
-            assertEquals(null, mcpServers.single().serverInstructions)
-            assertEquals("[]", mcpServers.single().customHeaderNamesJson)
-            assertEquals(emptyList<String>(), mcpServers.single().toDomain().customHeaderNames)
-            assertEquals(McpTransportKind.HTTP, mcpServers.single().toDomain().transport)
-            assertEquals("", mcpServers.single().toDomain().command)
-            // 裸列钉的是这条 ALTER 的默认值；读回那一条会被"不认识的值按原生处理"的兜底洗平，看不出默认值写错。
-            assertEquals(McpProcessHost.NATIVE, mcpServers.single().processHost)
-            assertEquals(McpProcessHost.NATIVE, mcpServers.single().toDomain().processHost)
             assertEquals(null, mcpServers.single().toolsTruncationReason)
 
             // 验证超大 MCP 工具目录通过分块表存储与恢复，且删除服务器后触发器自动清理分块。
@@ -371,12 +371,6 @@ class EtaDatabaseMigrationTest {
                 assertEquals(null, mindDao.getWatermark("conv:conv-mind-trigger"))
             }
             assertEquals(null, provider.models.first().contextWindowOverride)
-            assertEquals(null, provider.models.first().maxOutputTokens)
-            assertEquals(null, provider.models.first().maxOutputTokensOverride)
-            assertEquals(null, provider.models.first().freeTier)
-            assertEquals(null, provider.models.first().reasoningField)
-            assertEquals(null, provider.models.first().apiProtocolOverride)
-            assertEquals(null, provider.models.first().baseUrlOverride)
             assertEquals(null, provider.models.first().reasoningOverride)
             assertEquals(null, provider.models.first().reasoningCapabilitiesOverride)
             assertEquals(

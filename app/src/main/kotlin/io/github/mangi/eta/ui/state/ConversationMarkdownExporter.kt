@@ -2,7 +2,6 @@ package io.github.mangi.eta.ui.state
 
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
-import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
@@ -41,7 +40,6 @@ internal object ConversationMarkdownExporter {
         val noticeModelRetry: String,
         val noticeRuntimeFailed: String,
         val noticeInterrupted: String,
-        val noticeResumed: String,
         val noticeContextCompaction: String = AppStrings.get(R.string.context_compaction, "上下文压缩"),
     ) {
         fun toolStatus(status: ToolActivityStatusUi): String = when (status) {
@@ -58,7 +56,6 @@ internal object ConversationMarkdownExporter {
             SystemNoticeCode.ModelRetry -> noticeModelRetry
             SystemNoticeCode.RuntimeFailed -> noticeRuntimeFailed
             SystemNoticeCode.Interrupted -> noticeInterrupted
-            SystemNoticeCode.Resumed -> noticeResumed
         }
     }
 
@@ -66,17 +63,15 @@ internal object ConversationMarkdownExporter {
         title: String,
         messages: List<AgentChatMessageUi>,
         labels: Labels,
-    ): String = buildString {
-        append(header(title))
-        messages.forEach { message -> block(message, labels)?.let(::append) }
+    ): String {
+        val blocks = messages.mapNotNull { message -> message.toMarkdownBlock(labels) }
+        return buildString {
+            append("# ").append(title.replace('\n', ' ')).append('\n')
+            blocks.forEach { block ->
+                append('\n').append(block).append('\n')
+            }
+        }
     }
-
-    /** 文档头；流式导出与 [export] 共用，保证两者输出完全一致。 */
-    fun header(title: String): String = "# ${title.replace('\n', ' ')}\n"
-
-    /** 单条消息对应的 Markdown 片段（含前后空行）；无可导出内容时返回 null。 */
-    fun block(message: AgentChatMessageUi, labels: Labels): String? =
-        message.toMarkdownBlock(labels)?.let { content -> "\n$content\n" }
 
     fun defaultFileName(
         title: String,

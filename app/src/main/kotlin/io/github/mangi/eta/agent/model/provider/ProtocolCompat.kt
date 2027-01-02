@@ -19,21 +19,6 @@ internal enum class AnthropicThinkingMode {
     ENABLED,
 }
 
-internal data class ParsedImageDataUrl(
-    val mimeType: String,
-    val data: String,
-)
-
-internal fun parseImageDataUrl(value: String): ParsedImageDataUrl? {
-    if (!value.startsWith("data:image/", ignoreCase = true)) return null
-    val comma = value.indexOf(',')
-    if (comma <= 5) return null
-    val metadata = value.substring(5, comma).split(';')
-    if (metadata.drop(1).none { it.equals("base64", ignoreCase = true) }) return null
-    val mimeType = metadata.first().takeIf { it.startsWith("image/", ignoreCase = true) } ?: return null
-    return ParsedImageDataUrl(mimeType, value.substring(comma + 1))
-}
-
 internal enum class OpenAiChatThinkingFormat {
     OPENAI_EFFORT,
     OPENROUTER_OBJECT,
@@ -184,6 +169,15 @@ internal object ProtocolCompat {
                 baseUrl = config.baseUrl,
                 providerType = config.providerType,
             )
+
+    fun replayOrigin(
+        endpoint: EndpointKind,
+        config: AgentModelClient.ModelConfig,
+    ): ProviderReplayOrigin = ProviderReplayOrigin(
+        endpoint = endpoint,
+        sourceType = sourceType(config),
+        model = config.model.trim(),
+    )
 
     fun anthropic(config: AgentModelClient.ModelConfig): AnthropicProtocolCompat {
         val resolvedSource = sourceType(config)

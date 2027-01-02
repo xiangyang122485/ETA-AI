@@ -2,7 +2,6 @@ package io.github.mangi.eta.data.provider
 
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.data.model.Model
-import io.github.mangi.eta.data.model.ModelMetadataCatalog
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.GeminiProviderSetting
@@ -84,7 +83,7 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_050_000,
             ),
-        ),
+        ).map { it.copy(contextWindowOverride = it.contextWindow) },
         ProviderSourceTypes.GEMINI to listOf(
             officialModel(
                 id = "builtin-gemini-4-carbon",
@@ -130,7 +129,7 @@ internal object OfficialModelCatalog {
                 structuredOutput = true,
                 contextWindow = 1_048_576,
             ),
-        ),
+        ).map { it.copy(contextWindowOverride = it.contextWindow) },
         ProviderSourceTypes.ANTHROPIC to listOf(
             officialModel(
                 id = "builtin-anthropic-claude-fable-5-2",
@@ -294,9 +293,7 @@ internal object OfficialModelCatalog {
                 contextWindow = 1_000_000,
             ),
         ),
-        // Kilo 公共免费池：无 Key 直连，上游可能记录提示词用于改进服务；
-        // 预设只作离线种子，实际名单由 /models 的 isFree 过滤自动刷新。
-        ProviderSourceTypes.KILO to listOf(
+        ProviderSourceTypes.VOLCENGINE to listOf(
             officialModel(
                 id = "builtin-volcengine-doubao-seed-2-2-turbo",
                 modelId = "doubao-seed-2-2-turbo-261215",
@@ -306,8 +303,7 @@ internal object OfficialModelCatalog {
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                supportsTemperature = true,
-                contextWindow = 1_024_000,
+                contextWindow = 1_000_000,
             ),
             officialModel(
                 id = "builtin-volcengine-deepseek-v4-1-flash-261214",
@@ -318,19 +314,19 @@ internal object OfficialModelCatalog {
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                supportsTemperature = true,
-                contextWindow = 1_048_576,
+                contextWindow = 1_000_000,
             ),
+        ),
+        ProviderSourceTypes.ZHIPU to listOf(
             officialModel(
-                id = "builtin-kilo-nemotron-super-vl",
-                modelId = "nvidia/nemotron-3.5-super-vl:free",
-                displayName = "Nemotron 3.5 Super VL",
-                ownedBy = "nvidia",
+                id = "builtin-zhipu-glm-5-4",
+                modelId = "glm-5.4",
+                displayName = "GLM-5.4",
+                ownedBy = "zhipu",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                supportsTemperature = true,
                 contextWindow = 1_000_000,
             ),
             officialModel(
@@ -341,33 +337,21 @@ internal object OfficialModelCatalog {
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
                 toolCall = true,
                 reasoning = true,
-                supportsTemperature = true,
+                structuredOutput = true,
                 contextWindow = 1_000_000,
             ),
         ),
         ProviderSourceTypes.HUNYUAN to listOf(
             officialModel(
-                id = "builtin-kilo-nemotron-nano-omni",
-                modelId = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-                displayName = "Nemotron 3 Nano Omni",
-                ownedBy = "nvidia",
-                inputModalities = listOf(Model.TEXT_MODALITY, "audio", Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                supportsTemperature = true,
-                contextWindow = 256_000,
-            ),
-            officialModel(
-                id = "builtin-kilo-openrouter-free",
-                modelId = "openrouter/free",
-                displayName = "OpenRouter Free Router",
-                ownedBy = "openrouter",
+                id = "builtin-hunyuan-hy4",
+                modelId = "hy4",
+                displayName = "Hunyuan 4",
+                ownedBy = "tencent",
                 inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                supportsTemperature = true,
-                contextWindow = 200_000,
+                contextWindow = 1_000_000,
             ),
             officialModel(
                 id = "builtin-hunyuan-hy4-flash",
@@ -378,30 +362,7 @@ internal object OfficialModelCatalog {
                 toolCall = true,
                 reasoning = true,
                 structuredOutput = true,
-                supportsTemperature = true,
-                contextWindow = 1_048_576,
-            ),
-            officialModel(
-                id = "builtin-kilo-glyph-cluster",
-                modelId = "stealth/glyph-cluster",
-                displayName = "Glyph Cluster",
-                ownedBy = "stealth",
-                toolCall = true,
-                reasoning = true,
-                supportsTemperature = true,
-                contextWindow = 256_000,
-            ),
-        ),
-        // Pollinations 公共免费池：免 Key，模型表由 /openai/models 自动刷新。
-        ProviderSourceTypes.POLLINATIONS to listOf(
-            officialModel(
-                id = "builtin-pollinations-openai-fast",
-                modelId = "openai-fast",
-                displayName = "GPT-OSS 20B",
-                ownedBy = "ovh",
-                toolCall = true,
-                reasoning = true,
-                contextWindow = 131_072,
+                contextWindow = 1_000_000,
             ),
             officialModel(
                 id = "builtin-hunyuan-deepseek-v4-1-flash-1214",
@@ -430,11 +391,7 @@ internal object OfficialModelCatalog {
                 } else models
             }
             .map { it.withCatalogReasoningCapabilities(catalogIdFor(provider)) }
-            .map { ModelMetadataCatalog.enrich(it) }
             .withStableSortOrder()
-
-    fun modelIdsForProvider(provider: ProviderSetting): Set<String> =
-        modelsForProvider(provider).mapTo(mutableSetOf()) { it.modelId.lowercase() }
 
     fun modelsAddedSince(provider: ProviderSetting, revision: Int): List<Model> {
         val catalogId = catalogIdFor(provider) ?: return emptyList()
@@ -450,38 +407,34 @@ internal object OfficialModelCatalog {
         enrich(catalogId = catalogIdFor(provider), models = models)
 
     internal fun enrich(catalogId: String?, models: List<Model>): List<Model> {
-        val officialById = catalogId
-            ?.let { modelsByCatalogId[it] }
+        if (catalogId == null) return models
+        val officialById = modelsByCatalogId[catalogId]
             ?.associateBy { it.modelId.lowercase() }
             .orEmpty()
+        if (officialById.isEmpty()) return models
         return models.map { model ->
-            val official = officialById[model.modelId.lowercase()]
-            val merged = if (official == null) {
-                model
-            } else {
-                model.copy(
-                    displayName = model.displayName
-                        .takeUnless { it.isBlank() || it == model.modelId }
-                        ?: official.displayName,
-                    ownedBy = model.ownedBy ?: official.ownedBy,
-                    contextWindow = model.contextWindow ?: official.contextWindow,
-                    maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
-                    inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
-                    outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
-                    attachment = model.attachment ?: official.attachment,
-                    toolCall = model.toolCall ?: official.toolCall,
-                    reasoning = model.reasoning ?: official.reasoning,
-                    reasoningCapabilities = if (model.reasoning == false) {
-                        null
-                    } else {
-                        model.reasoningCapabilities
-                            ?: official.withCatalogReasoningCapabilities(catalogId).reasoningCapabilities
-                    },
-                    structuredOutput = model.structuredOutput ?: official.structuredOutput,
-                    supportsTemperature = model.supportsTemperature ?: official.supportsTemperature,
-                )
-            }
-            ModelMetadataCatalog.enrich(merged)
+            val official = officialById[model.modelId.lowercase()] ?: return@map model
+            model.copy(
+                displayName = model.displayName
+                    .takeUnless { it.isBlank() || it == model.modelId }
+                    ?: official.displayName,
+                ownedBy = model.ownedBy ?: official.ownedBy,
+                contextWindow = model.contextWindow ?: official.contextWindow,
+                maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
+                inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
+                outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
+                attachment = model.attachment ?: official.attachment,
+                toolCall = model.toolCall ?: official.toolCall,
+                reasoning = model.reasoning ?: official.reasoning,
+                reasoningCapabilities = if (model.reasoning == false) {
+                    null
+                } else {
+                    model.reasoningCapabilities
+                        ?: official.withCatalogReasoningCapabilities(catalogId).reasoningCapabilities
+                },
+                structuredOutput = model.structuredOutput ?: official.structuredOutput,
+                supportsTemperature = model.supportsTemperature ?: official.supportsTemperature,
+            )
         }
     }
 

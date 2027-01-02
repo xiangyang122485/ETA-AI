@@ -26,11 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Remove
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
@@ -81,7 +76,7 @@ internal fun MoveToProjectSheet(
             MoveSheetActionRow(
                 icon = {
                     Icon(
-                        imageVector = Icons.Rounded.CreateNewFolder,
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.AddFolder),
                         contentDescription = null,
                         modifier = Modifier.size(21.dp),
                         tint = colors.primary,
@@ -118,7 +113,7 @@ internal fun MoveToProjectSheet(
                     MoveSheetActionRow(
                         icon = {
                             Icon(
-                                imageVector = Icons.Rounded.Folder,
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp),
                                 tint = if (isCurrent) colors.primary else colors.onSurface.copy(alpha = 0.82f),
@@ -136,7 +131,7 @@ internal fun MoveToProjectSheet(
                         trailing = if (isCurrent) {
                             {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                     tint = colors.primary,

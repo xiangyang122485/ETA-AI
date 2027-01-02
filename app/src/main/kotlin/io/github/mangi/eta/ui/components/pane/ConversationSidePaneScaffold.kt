@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components.pane
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -26,7 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -35,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -42,6 +48,8 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.app.LocalHorizontalCutoutSides
+import io.github.mangi.eta.ui.app.LocalPlatformDensity
 import io.github.mangi.eta.ui.app.LocalTopLayer
 import io.github.mangi.eta.ui.components.TopLayerHost
 import io.github.mangi.eta.ui.components.TopLayerState
@@ -54,6 +62,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private object ConversationPaneMetrics {
     val PaneMaxWidth = 340.dp
     val PaneWidthFraction = 0.84f
+    val DockedPaneMinWidth = 280.dp
+    val DockedPaneMaxWidth = 320.dp
+    const val DockedPaneWidthFraction = 0.28f
+    val DockedDividerWidth = 1.dp
+    const val DockedDividerMaxAlpha = 0.65f
+    const val DockedDampingRatio = 0.94f
+    const val DockedStiffness = 380f
     const val ChatScrimAlpha = 0.16f
     const val ChatScrimDarkAlpha = 0.34f
 }
@@ -65,21 +80,19 @@ fun ConversationSidePaneScaffold(
     backHandlerEnabled: Boolean,
     onSearchChange: (String) -> Unit,
     onNewConversation: () -> Unit = {},
-    onInviteRole: () -> Unit = {},
     onConversationSelected: (String) -> Unit,
     onConversationTogglePin: (ConversationSummaryUi) -> Unit,
     onConversationRename: (ConversationSummaryUi) -> Unit,
     onConversationExport: (ConversationSummaryUi) -> Unit,
     onConversationCopyId: (ConversationSummaryUi) -> Unit = {},
     onConversationDelete: (ConversationSummaryUi) -> Unit,
-    onConversationQuickDelete: (ConversationSummaryUi) -> Unit = onConversationDelete,
     onConversationsDelete: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
     onCreateProject: () -> Unit = {},
     onProjectNewConversation: (String) -> Unit = {},
     onProjectEdit: (String) -> Unit = {},
     onProjectDelete: (String) -> Unit = {},
-    onOpenProjectFiles: (String) -> Unit = {},
-    onOpenProjectTerminal: (String) -> Unit = {},
+    onOpenWorkspaceFiles: () -> Unit = {},
+    onOpenTerminal: () -> Unit = {},
     onConversationMoveToProject: (ConversationSummaryUi) -> Unit = {},
     onConversationRemoveFromProject: (ConversationSummaryUi) -> Unit = {},
     onConversationsMoveToProject: (List<ConversationSummaryUi>, () -> Unit) -> Unit = { _, _ -> },
@@ -89,6 +102,8 @@ fun ConversationSidePaneScaffold(
     onOpenPermissions: () -> Unit,
     modifier: Modifier = Modifier,
     hasPermissionAttention: Boolean = false,
+    dockedExpanded: Boolean = true,
+    onToggleDocked: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     // 直接观察当前场景生命周期状态本身，需在进入 CREATED/STOPPED 时仍能收到变更，故不使用 collectAsStateWithLifecycle。
@@ -97,6 +112,7 @@ fun ConversationSidePaneScaffold(
     val existingTopLayer = LocalTopLayer.current
     val fallbackTopLayer = if (existingTopLayer == null) remember { TopLayerState() } else null
     val activeTopLayer = existingTopLayer ?: fallbackTopLayer!!
+    val parentHorizontalCutoutSides = LocalHorizontalCutoutSides.current
 
     CompositionLocalProvider(LocalTopLayer provides activeTopLayer) {
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {

@@ -1,9 +1,7 @@
 package io.github.mangi.eta.agent.model.provider
 
-import io.github.mangi.eta.agent.model.ProviderHttpErrorClassifier
-import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.R
+import io.github.mangi.eta.core.AppStrings
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -16,18 +14,8 @@ internal class AgentModelFailure(
     val retryable: Boolean,
     message: String,
     cause: Throwable? = null,
-    /** 服务商在 `Retry-After` 里点名要我们等多久；没给才按自己的退避表。 */
-    val retryAfterMs: Long? = null,
-    /**
-     * 只给本机日志看的服务商错误形状，不进入 UI 文案。
-     * 用字段而不是 message 承载，避免正文被界面或事件流原样展示。
-     */
-    val diagnostic: String? = null,
 ) : IllegalStateException(message, cause) {
     companion object {
-        /** 连接级失败码；重试对它有专门的"第一次不等退避"待遇，见 [AgentModelRetry]。 */
-        const val CONNECTION_FAILED = "MODEL_CONNECTION_FAILED"
-
         private val transientStatus = setOf(408, 429, 500, 502, 503, 504, 524, 529)
         private val permanentCodes = setOf(
             "insufficient_quota", "quota_exceeded", "billing_error", "usage_limit_reached",
@@ -114,15 +102,7 @@ internal class AgentModelFailure(
 
         private val invalidApiKeyReasons = setOf("API_KEY_INVALID", "API_KEY_EXPIRED")
 
-        /** 一次等待的最长值：超过它就不认，交给自己的退避表。 */
-        const val MAX_RETRY_AFTER_MS = 300_000L
-
-        fun http(
-            status: Int,
-            body: String,
-            includeParameterDetails: Boolean = false,
-            retryAfterHeader: String? = null,
-        ): AgentModelFailure {
+        fun http(status: Int, body: String, includeParameterDetails: Boolean = false): AgentModelFailure {
             val error = try {
                 JSONObject(body).optJSONObject("error")
             } catch (_: org.json.JSONException) {
@@ -135,24 +115,17 @@ internal class AgentModelFailure(
                 AppStrings.get(R.string.model_err_context_overflow, "模型上下文超过容量限制。"),
             )
             val permanent = isPermanent(error, body)
-            // 旧调用方（未请求参数诊断）保持原有文案；只有显式要求诊断或分类可执行时才带标签。
-            val labeled = classification.labels
-                .takeIf { it.isNotBlank() && (includeParameterDetails || ProviderHttpErrorClassifier.actionable(classification.code)) }
-                ?.let { "；$it" }
-                .orEmpty()
-            // 已知可执行的分类优先于通用参数诊断：否则「思考参数被拒」会被描述成字段名列表。
-            if (!permanent && ProviderHttpErrorClassifier.actionable(classification.code)) {
-                return AgentModelFailure(
-                    code = "HTTP_$status",
-                    retryable = status in transientStatus,
-                    message = "${classification.summary}$labeled",
-                    retryAfterMs = if (status in transientStatus) parseRetryAfterMs(retryAfterHeader) else null,
-                    diagnostic = diagnostic,
-                )
-            }
             if (status == 400 && includeParameterDetails && !permanent) {
                 ProviderParameterDiagnostics.describe(error)?.let { details ->
-                    return AgentModelFailure("HTTP_400", false, "模型请求参数无效（HTTP 400；$details$labeled），请检查模型配置。")
+                    return AgentModelFailure(
+                        "HTTP_400",
+                        false,
+                        AppStrings.get(
+                            R.string.model_err_http_400_details,
+                            "模型请求参数无效（HTTP 400；%1\$s），请检查模型配置。",
+                            details,
+                        ),
+                    )
                 }
             }
             return AgentModelFailure(
@@ -165,55 +138,14 @@ internal class AgentModelFailure(
                         status,
                     )
                 } else when (status) {
-                    400 -> AppStrings.get(R.string.model_err_http_400, "模型请求参数无效（HTTP 400），请检查模型配置。") + labeled
+                    400 -> AppStrings.get(R.string.model_err_http_400, "模型请求参数无效（HTTP 400），请检查模型配置。")
                     401 -> AppStrings.get(R.string.model_err_http_401, "模型接口认证失败（HTTP 401），请检查 API Key。")
                     403 -> AppStrings.get(R.string.model_err_http_403, "模型接口拒绝访问（HTTP 403），请检查账户与模型权限。")
                     404 -> AppStrings.get(R.string.model_err_http_404, "模型接口或模型不存在（HTTP 404），请检查接口地址与模型名称。")
                     429 -> AppStrings.get(R.string.model_err_http_429, "模型接口暂时限流（HTTP 429）。")
                     else -> AppStrings.get(R.string.model_err_http_other, "模型接口返回 HTTP %1\$d", status)
                 },
-                retryAfterMs = if (status in transientStatus) parseRetryAfterMs(retryAfterHeader) else null,
-                diagnostic = diagnostic,
             )
-        }
-
-        /**
-         * `Retry-After` 允许两种写法：秒数，或一个 HTTP 日期。
-         *
-         * 只采信 0 到 [MAX_RETRY_AFTER_MS] 之间的值：服务商偶尔给出离谱的等待，
-         * 让一次对话替他挂在那里五分钟已经是上限，再长就当它没说过。
-         */
-        fun parseRetryAfterMs(header: String?): Long? {
-            val text = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            val seconds = text.toLongOrNull()
-                ?: runCatching {
-                    val date = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
-                        .parse(text) ?: return null
-                    (date.time - System.currentTimeMillis()) / 1_000L
-                }.getOrNull()
-            if (seconds == null) return null
-            val ms = seconds * 1_000L
-            return ms.takeIf { it in 1..MAX_RETRY_AFTER_MS }
-        }
-
-        /**
-         * 固定一句话只能说明流里报过错；补上服务商给出的协议字段（type/code/status），
-         * 配置问题、请求问题与暂时限流才能在用户和模型面前分成三类。
-         *
-         * 不取 message 正文：正文可能整段回显用户提示词，同一条约束由
-         * `GeminiInteractionsTest.streamFailureNeverExposesProviderBody` 钉住。
-         * 转发服务还可能把正文写进 code 这类看着安全的键，因此每个字段先过形状校验，不合形的丢弃。
-         */
-        fun streamWithProviderReason(prefix: String, error: JSONObject): AgentModelFailure =
-            stream(error, "$prefix${providerReasonSuffix(error)}")
-
-        private val providerReasonLabel = Regex("[A-Za-z0-9_.\\-]{1,64}")
-
-        private fun providerReasonSuffix(error: JSONObject): String {
-            val labels = listOf("type", "code", "status").mapNotNull { key ->
-                error.optString(key).trim().takeIf { it.matches(providerReasonLabel) }?.let { "$key=$it" }
-            }
-            return if (labels.isEmpty()) "" else " (${labels.joinToString("; ")})"
         }
 
         fun stream(error: JSONObject, message: String): AgentModelFailure {
@@ -253,19 +185,7 @@ internal class AgentModelFailure(
                 ),
                 failure,
             )
-            // 握手与协议层失败过去直接原样抛出，界面只能拿到服务商的英文句子；这两种失败都指向配置
-            // 而不是网络抖动，重试也不会变好，所以定档成不可重试并给出可核对的类型。
-            // 只取异常类型名，不取异常消息，避免把主机名一类的自由文本带进界面。
-            is SSLException -> AgentModelFailure(
-                "MODEL_TLS_FAILED", false,
-                "模型接口的安全连接（TLS）未能建立（${failure.safeLogType()}），请检查接口地址、本机时间与网络代理。",
-                failure,
-            )
-            is ProtocolException -> AgentModelFailure(
-                "MODEL_PROTOCOL_FAILED", false,
-                "接口地址返回的不是可解析的 HTTP 响应（${failure.safeLogType()}），请确认它指向模型服务接口而不是网页地址。",
-                failure,
-            )
+            is SSLException, is ProtocolException -> null
             is IOException -> AgentModelFailure(
                 "MODEL_CONNECTION_FAILED",
                 true,

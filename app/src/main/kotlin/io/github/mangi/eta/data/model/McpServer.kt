@@ -84,19 +84,9 @@ internal data class McpServerSetting(
     val id: String,
     val name: String,
     val url: String,
-    /** `http` 走远程 Streamable HTTP；`stdio` 通过插件内核选定的运行环境启动子进程。 */
-    val transport: String = McpTransportKind.HTTP,
-    /** `stdio` 传输要执行的命令行，按空白与引号切成 argv 后直接交给内核执行。 */
-    val command: String = "",
-    /** stdio 子进程的运行环境；`http` 传输不用这一项。 */
-    val processHost: String = McpProcessHost.NATIVE,
     val enabled: Boolean = true,
     val protocolMode: String = McpProtocolMode.AUTO,
     val authorizationType: String = McpAuthorizationType.NONE,
-    /** 自定义请求头的名字；头值只保存在 Keystore 密文里，不进数据库。 */
-    val customHeaderNames: List<String> = emptyList(),
-    /** URL_KEY 档拼在查询参数里的名字；值同样只进 Keystore，数据库里的地址保持干净。 */
-    val urlKeyParam: String = "",
     val tools: List<McpToolDefinition> = emptyList(),
     val enabledToolNames: Set<String> = emptySet(),
     val createdAt: Long = System.currentTimeMillis(),
@@ -104,16 +94,8 @@ internal data class McpServerSetting(
     val lastRefreshedAt: Long? = null,
     val lastProtocolVersion: String? = null,
     val toolsExpireAt: Long? = null,
-    /** 最近一次成功同步时服务器在 initialize 里给出的用法说明；运行时注入模型，没有给就是 null。 */
-    val serverInstructions: String? = null,
-    /** 最近一次连服务器同步目录失败的原因；成功同步一次就清空。设置页据此说明"为什么工具没更新"。 */
-    val lastSyncError: String? = null,
-    val lastSyncErrorAt: Long? = null,
     val toolsTruncationReason: McpDiscoveryTruncation? = null,
 ) {
-    val isStdio: Boolean
-        get() = transport == McpTransportKind.STDIO
-
     val activeTools: List<McpToolDefinition>
         get() = if (!enabled) {
             emptyList()

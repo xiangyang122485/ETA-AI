@@ -14,9 +14,6 @@ import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import io.github.mangi.eta.agent.imagegen.ImageGenClient
 import io.github.mangi.eta.agent.imagegen.ImageGenException
 import io.github.mangi.eta.agent.imagegen.ImageGenRequest
-import io.github.mangi.eta.agent.multimodal.MultimodalProviderEngine
-import io.github.mangi.eta.agent.multimodal.MultimodalProviderKeys
-import io.github.mangi.eta.agent.multimodal.MultimodalProviderOption
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
@@ -26,9 +23,6 @@ import io.github.mangi.eta.data.model.ImageGenSettings
 import io.github.mangi.eta.data.repository.ImageGenCredentialsUnavailable
 import io.github.mangi.eta.data.repository.ImageGenSettingsRepository
 import io.github.mangi.eta.data.repository.LinkedImageProviderOption
-import io.github.mangi.eta.plugin.MultimodalProviderException
-import io.github.mangi.eta.plugin.MultimodalProviderKind
-import io.github.mangi.eta.plugin.MultimodalProviderRequest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,8 +42,6 @@ internal class ImageGenSettingsStore(
     var credentials by mutableStateOf(ImageGenCredentials())
         private set
     var linkedProviders by mutableStateOf<Map<ImageGenBackend, List<LinkedImageProviderOption>>>(emptyMap())
-        private set
-    var providerOptions by mutableStateOf<List<MultimodalProviderOption>>(emptyList())
         private set
     var loading by mutableStateOf(true)
         private set
@@ -91,9 +83,6 @@ internal class ImageGenSettingsStore(
                 }
                 linkedProviders = ImageGenBackend.entries.associateWith { backend ->
                     ImageGenSettingsRepository.availableLinkedProviders(backend)
-                }
-                providerOptions = withContext(Dispatchers.IO) {
-                    MultimodalProviderEngine.pluginOptions(MultimodalProviderKind.IMAGE)
                 }
                 refreshGalleryStats()
             } finally {
@@ -288,42 +277,6 @@ internal class ImageGenSettingsStore(
             errorMessage = null
             testPreviewRecord = null
             try {
-                if (draftSettings.providerId.isNotBlank()) {
-                    val providerKey = draftSettings.providerId
-                    val ownerId = MultimodalProviderKeys.parsePlugin(providerKey)?.first
-                    val record = withContext(Dispatchers.IO) {
-                        val outputs = MultimodalProviderEngine.invoke(
-                            kind = MultimodalProviderKind.IMAGE,
-                            providerKey = providerKey,
-                            request = MultimodalProviderRequest(
-                                kind = MultimodalProviderKind.IMAGE,
-                                prompt = "A cute minimal flat illustration of a happy orange cat wearing a blue scarf, clean white background",
-                                aspectRatio = ImageGenAspectRatio.RATIO_1_1.wireValue,
-                                resolution = draftSettings.defaultResolution.wireValue,
-                                count = 1,
-                                runController = controller,
-                            ),
-                            runController = controller,
-                        )
-                        controller.throwIfCancelled()
-                        val first = outputs.first()
-                        val bytes = first.bytes ?: first.tempFile?.readBytes()
-                        runCatching { first.tempFile?.delete() }
-                        if (bytes == null) throw MultimodalProviderException("IMAGE_GEN_EMPTY_RESULT", "服务商没有返回图片内容")
-                        GeneratedImageStore.saveGeneratedImage(
-                            context = context,
-                            bytes = bytes,
-                            mimeType = first.mimeType,
-                            prompt = context.getString(R.string.imagegen_test_saved_prompt),
-                            model = first.model.ifBlank { "plugin" },
-                            backend = "plugin:${ownerId.orEmpty()}",
-                        )
-                    }
-                    testPreviewRecord = record
-                    statusMessage = context.getString(R.string.imagegen_status_test_success, record.width, record.height)
-                    refreshGalleryStats()
-                    return@launch
-                }
                 val resolved = ImageGenSettingsRepository.resolveRuntimeConfig(
                     context = context,
                     settingsOverride = draftSettings,
@@ -367,8 +320,6 @@ internal class ImageGenSettingsStore(
                 // 页面离开或主动取消时不报错。
             } catch (_: CancellationException) {
                 controller.cancel()
-            } catch (e: MultimodalProviderException) {
-                errorMessage = e.message
             } catch (e: ImageGenException) {
                 errorMessage = e.message
             } catch (throwable: Throwable) {

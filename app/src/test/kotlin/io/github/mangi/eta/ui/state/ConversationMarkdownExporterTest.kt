@@ -3,6 +3,9 @@ package io.github.mangi.eta.ui.state
 import io.github.mangi.eta.agent.model.AgentFileReference
 import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.agent.model.AgentFileReferencePromptCodec
+import io.github.mangi.eta.agent.terminal.files.DiffLine
+import io.github.mangi.eta.agent.terminal.files.DiffLineKind
+import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ModelRetryInfoUi
 import io.github.mangi.eta.ui.model.RunTraceMessageUi
@@ -39,7 +42,6 @@ class ConversationMarkdownExporterTest {
         noticeModelRetry = "Retrying",
         noticeRuntimeFailed = "Runtime failed",
         noticeInterrupted = "Interrupted",
-        noticeResumed = "Resumed",
     )
 
     @Test

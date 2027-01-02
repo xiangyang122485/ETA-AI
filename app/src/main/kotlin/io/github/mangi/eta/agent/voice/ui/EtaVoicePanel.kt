@@ -97,7 +97,6 @@ internal fun EtaVoicePanel(
     onSuggestionClick: (String) -> Unit,
     onSubmit: () -> Unit,
     onStop: () -> Unit,
-    onDismissSpeechFeedback: () -> Unit = {},
     onClose: () -> Unit,
     onOpenConversation: () -> Unit,
 ) {

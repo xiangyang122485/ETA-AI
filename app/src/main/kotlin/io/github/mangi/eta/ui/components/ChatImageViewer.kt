@@ -71,7 +71,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -91,6 +90,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.AiWriting
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Share
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Stable
@@ -452,23 +457,6 @@ private fun ChatImageViewerOverlay(
             }
         }
 
-        val currentCaption = request.captions?.getOrNull(previewer.activePage)?.takeIf { it.isNotBlank() }
-        if (currentCaption != null) {
-            Text(
-                text = currentCaption,
-                style = MiuixTheme.textStyles.footnote1,
-                color = Color.White.copy(alpha = 0.9f),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .graphicsLayer {
-                        alpha = ((progress.value - 0.45f) / 0.55f).coerceIn(0f, 1f)
-                    }
-                    .navigationBarsPadding()
-                    .padding(bottom = 74.dp, start = 24.dp, end = 24.dp),
-            )
-        }
         val currentSource = request.images.getOrNull(previewer.activePage)
         if (!currentSource.isNullOrBlank()) {
             val viewerContext = LocalContext.current
@@ -496,7 +484,7 @@ private fun ChatImageViewerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ViewerActionPill(
-                    icon = Icons.Rounded.Download,
+                    icon = MiuixIcons.Symbol.Download,
                     label = stringResource(if (saving) R.string.ui_misc_saving else R.string.action_save),
                     enabled = !saving,
                     onClick = {
@@ -525,7 +513,7 @@ private fun ChatImageViewerOverlay(
                     },
                 )
                 ViewerActionPill(
-                    icon = Icons.Rounded.Share,
+                    icon = MiuixIcons.Symbol.Share,
                     label = stringResource(R.string.ui_misc_share),
                     onClick = {
                         viewerScope.launch {
@@ -560,7 +548,7 @@ private fun ChatImageViewerOverlay(
 
 @Composable
 private fun ViewerActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: VariableSymbol,
     label: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -574,7 +562,7 @@ private fun ViewerActionPill(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = icon,
+            painter = rememberSymbolPainter(icon),
             contentDescription = label,
             tint = Color.White.copy(alpha = if (enabled) 0.94f else 0.45f),
             modifier = Modifier.size(16.dp),

@@ -62,13 +62,9 @@ class DebianEnvironmentInstallerTest {
     }
 
     @Test
-    fun aptMirrorsPutTheVerifiedOfficialSourceFirstWithDomesticFallback() {
-        assertEquals(listOf("official", "tuna"), DebianEnvironmentInstaller.APT_MIRRORS.map { it.id })
-        assertEquals(
-            "https://deb.debian.org/debian",
-            DebianEnvironmentInstaller.APT_MIRRORS.first().archiveBaseUrl,
-        )
-        assertTrue(DebianEnvironmentInstaller.APT_MIRRORS.drop(1).all { it.archiveBaseUrl.startsWith("https://mirrors.") })
+    fun aptMirrorsKeepDomesticCandidatesBeforeOfficialFallback() {
+        assertEquals(listOf("tuna", "official"), DebianEnvironmentInstaller.APT_MIRRORS.map { it.id })
+        assertTrue(DebianEnvironmentInstaller.APT_MIRRORS.dropLast(1).all { it.archiveBaseUrl.startsWith("https://mirrors.") })
         assertEquals(
             "https://security.debian.org/debian-security",
             DebianEnvironmentInstaller.APT_MIRRORS.first().securityBaseUrl,
@@ -82,17 +78,6 @@ class DebianEnvironmentInstallerTest {
         assertTrue(DebianEnvironmentInstaller.APT_NETWORK_CONFIG.contains("Acquire::ForceIPv4 \"true\";"))
         assertFalse(script.contains("mirrors.ustc.edu.cn"))
         assertFalse(script.contains("mirrors.aliyun.com"))
-    }
-
-    @Test
-    fun aptHelperExposesSplitInstallStages() {
-        val script = DebianEnvironmentInstaller.aptMirrorScript()
-
-        assertTrue(script.contains("download) eta_action=download"))
-        assertTrue(script.contains("install-offline) eta_action=install_offline"))
-        assertTrue(script.contains("--download-only install"))
-        assertTrue(script.contains("--no-download install"))
-        assertTrue(script.contains("usage: eta-apt install PACKAGE... | download"))
     }
 
     @Test

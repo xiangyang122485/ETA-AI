@@ -5,43 +5,26 @@ import java.io.IOException
 import java.util.UUID
 
 /**
- * 常驻 shell 会话的状态行协议：命令与状态 printf 拼成**一条** stdin 行，由 shell 在命令退出后
- * 自己输出退出码与执行后的 PWD；marker 含随机 UUID，正常命令输出不会与之混淆。
- *
- * 状态行不能当作独立的一行喂进 stdin——那样交互式命令（`read`、REPL、未闭合引号续行）会把它
- * 吃掉，宿主侧永远等不到结束标志。
+ * 持久 shell 会话的状态行协议：每条命令结束后向同一 stdin 追加一个随机 marker 的 printf，
+ * 输出退出码与执行后的 PWD。宿主侧据此切分输出、跟踪 cwd；marker 含随机 UUID，
+ * 正常命令输出不会与之混淆。
  */
 internal object SessionStatusProtocol {
 
-    /** marker 本身 41 个字符，加上 `%s:%s` 的退出码与 PWD，留 4 KiB 足够装下整行。 */
-    const val MARKER_TAIL_BYTES = 4_096
-
     fun newMarker(): String = "__ETA_STATUS_${UUID.randomUUID().toString().replace("-", "")}"
+
+    fun statusCommand(marker: String): String =
+        "printf '\\n$marker:%s:%s\\n' \"\$?\" \"\$PWD\""
 
     /**
      * 单逻辑行协议：命令经 eval 执行，状态 printf 与命令在同一行，由 shell 在命令退出后自己输出。
-     * 会话运行期间写入 stdin 的用户输入不会被状态行抢占，也完整留给前台进程。
+     * 状态行不作为独立行进入 stdin——交互式命令（read、REPL 等）读 stdin 时不会吃掉标记，
+     * 会话运行期间写入的用户输入也完整留给前台进程。
      */
     fun commandLine(marker: String, command: String): String =
         "eval ${shellQuote(command)}; eta_ec=\$?; printf '\\n$marker:%s:%s\\n' \"\$eta_ec\" \"\$PWD\""
 
     fun isStatusLine(line: String, marker: String): Boolean = line.startsWith("$marker:")
-
-    /**
-     * 在一段输出里找**写完的**状态行：必须以换行收尾，行首要么是换行要么是这段文本的开头。
-     *
-     * 半行不能解析——状态行是 `marker:退出码:PWD`，只到 `marker:0` 就断开会读成退出码 -1
-     * 并把命令的真实输出连同后面的半行一起丢掉。
-     * 允许行首＝串头，是因为按页窗口取尾时正好可能从状态行的第一个字符切起。
-     */
-    fun findStatusLine(text: String, marker: String): Status? {
-        val start = text.indexOf("$marker:")
-        if (start < 0) return null
-        if (start > 0 && text[start - 1] != '\n') return null
-        val end = text.indexOf('\n', start)
-        if (end < 0) return null
-        return parseStatusLine(text.substring(start, end), marker)
-    }
 
     /** 解析状态行；cwd 为空（空行段）时返回 null，由调用方回退到会话当前 cwd。 */
     fun parseStatusLine(line: String, marker: String): Status? {
@@ -61,8 +44,6 @@ internal object SessionStatusProtocol {
 /** 有界输出收集器：读取线程持续排空管道；默认留头截尾，keepTail=true 时滚动保留末尾字节。 */
 internal class ByteArrayOutputCollector {
     private val output = ByteArrayOutputStream()
-    private val tail = ByteArray(tailCapacityBytes.coerceAtLeast(0))
-    private var tailLength = 0
     private var totalBytesRead = 0L
     private var truncated = false
 
@@ -108,11 +89,6 @@ internal class ByteArrayOutputCollector {
                     }
                 }
             }
-            if (keepTail && maxBytes > 0) {
-                synchronized(this) {
-                    if (output.size() > maxBytes) compactTailLocked(maxBytes)
-                }
-            }
         }.onFailure { throwable ->
             if (throwable !is IOException) throw throwable
         }
@@ -146,23 +122,8 @@ internal class ByteArrayOutputCollector {
     fun clear() {
         synchronized(this) {
             output.reset()
-            tailLength = 0
             totalBytesRead = 0
             truncated = false
         }
-    }
-
-    /** 只保留最后 [tailCapacityBytes] 个字节：整段比窗口还长就取它的尾部，否则丢掉最旧的补齐。 */
-    private fun appendTail(source: ByteArray, count: Int) {
-        val capacity = tail.size
-        if (capacity == 0 || count == 0) return
-        if (count >= capacity) {
-            source.copyInto(tail, 0, count - capacity, count)
-        } else {
-            val dropped = (tailLength + count - capacity).coerceAtLeast(0)
-            if (dropped > 0) tail.copyInto(tail, 0, dropped, tailLength)
-            source.copyInto(tail, tailLength - dropped, 0, count)
-        }
-        tailLength = minOf(tailLength + count, capacity)
     }
 }
