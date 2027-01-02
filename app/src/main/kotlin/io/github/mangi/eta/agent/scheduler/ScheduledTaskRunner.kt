@@ -672,6 +672,7 @@ internal object ScheduledTaskRunner {
                 archiveConversationKey = archiveKey,
                 modelLabel = modelLabel,
             ),
+            advanceSchedule = advanceSchedule,
             context = context,
             expectedPluginOwnerId = task.pluginOwnerId,
             expectedPluginActivationGeneration = task.pluginActivationGeneration,

@@ -244,7 +244,7 @@ internal object ScheduledTaskRepository {
                     defaultZone = defaultZone,
                 )
             } else {
-                null
+                current.nextRunAt
             }
             val effectiveEnabled = if (task.schedule.kind == ScheduledTaskTriggerKind.ONCE && task.enabled && nextRunAt == null) {
                 false
@@ -332,6 +332,7 @@ internal object ScheduledTaskRepository {
 
     suspend fun recordRunStarted(
         run: ScheduledTaskRun,
+        advanceSchedule: Boolean = true,
         context: Context? = null,
         expectedPluginOwnerId: String? = null,
         expectedPluginActivationGeneration: Long? = null,
@@ -347,7 +348,7 @@ internal object ScheduledTaskRepository {
             ) return@withTransaction false
             d.upsertRun(run.toEntity())
             // 认领即推进排期：执行期间主闹钟即使再次醒来，也不会把同一个运行中的任务当成新到期任务重复触发。
-            val claimedNextRunAt = if (current.enabled) {
+            val claimedNextRunAt = if (current.enabled && advanceSchedule) {
                 ScheduledTaskScheduleCalculator.computeNextRunAt(
                     schedule = current.schedule,
                     afterMs = maxOf(run.startedAt, run.scheduledForAt ?: run.startedAt),
