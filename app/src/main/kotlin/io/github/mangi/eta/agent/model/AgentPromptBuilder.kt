@@ -167,6 +167,8 @@ internal object AgentPromptBuilder {
 
         val coreOverride = promptOverrides[AgentPromptSegmentIds.CORE]?.takeIf { it.isNotBlank() }
             ?: if (roleplayContext == null) Prefs.devCoreRulesOverride() else null
+        val platformOverride = promptOverrides[AgentPromptSegmentIds.PLATFORM]?.takeIf { it.isNotBlank() }
+        val toolUsageOverride = promptOverrides[AgentPromptSegmentIds.TOOL_USAGE]?.takeIf { it.isNotBlank() }
         add(
             AgentMessage.system(
                 coreOverride ?: buildCoreSystemPrompt(
@@ -180,6 +182,8 @@ internal object AgentPromptBuilder {
                     hasWebOrBrowserTools = hasWebOrBrowserTools,
                     reachableToolNames = reachable,
                     deferredSummary = deferredSummary,
+                    suppressPlatform = platformOverride != null,
+                    suppressGuidelines = toolUsageOverride != null,
                 ),
             ),
         )
@@ -360,7 +364,10 @@ internal object AgentPromptBuilder {
         hasWebOrBrowserTools: Boolean,
         reachableToolNames: Set<String>?,
         deferredSummary: String,
+        suppressPlatform: Boolean = false,
+        suppressGuidelines: Boolean = false,
     ): String = buildString {
+        if (!suppressPlatform) {
         if (roleplayContext != null) {
             appendLine("<roleplay_boundary>")
             appendLine("Stay in the character persona that follows, including when using tools for real-world tasks. Keep fiction distinct from reality: do not treat fictional actions as authorized device operations or rewrite real tool outputs as fiction. (`${AgentConversationToolCatalog.READ_HISTORY}` returns immutable raw history; edited messages in the current context take precedence.)")
@@ -372,7 +379,9 @@ internal object AgentPromptBuilder {
         } else {
             appendLine("Eta is an open-source Android agent harness and personal assistant (created by Mangi-11, https://github.com/Mangi-11/Eta).")
         }
+        }
 
+        if (!suppressGuidelines) {
         appendLine()
         appendLine("<guidelines>")
         buildGuidelines(
@@ -384,6 +393,7 @@ internal object AgentPromptBuilder {
             reachableToolNames = reachableToolNames,
         ).forEach { appendLine("- $it") }
         appendLine("</guidelines>")
+        }
 
         val deviceSummary = deviceProfile?.formatSummary()?.takeIf { it.isNotBlank() } ?: "Android phone"
         val rootSummary = if (rootAvailable) "Root granted" else "Root unconfirmed"
