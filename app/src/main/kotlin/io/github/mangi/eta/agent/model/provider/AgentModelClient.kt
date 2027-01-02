@@ -7,6 +7,7 @@ import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.memory.AgentMemoryContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
@@ -423,6 +424,7 @@ internal object AgentModelClient {
         val supportsTemperature: Boolean? = null,
         val reasoningReplayField: String? = null,
         val systemPrompt: String,
+        val agentPresetId: String = AgentPresetCatalog.DEFAULT_ID,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
         val openAiEndpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
         val geminiEndpointMode: String = GeminiEndpointMode.AI_STUDIO,

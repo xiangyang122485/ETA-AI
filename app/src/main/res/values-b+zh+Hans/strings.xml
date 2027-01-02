@@ -240,9 +240,6 @@
   <plurals name="conversation_batch_delete_action">
     <item quantity="other">删除（%d）</item>
   </plurals>
-  <plurals name="conversation_batch_delete_title">
-    <item quantity="other">删除 %d 条对话？</item>
-  </plurals>
   <plurals name="conversation_batch_delete_body">
     <item quantity="other">选中的 %d 条对话及其中的消息将被永久删除。</item>
   </plurals>

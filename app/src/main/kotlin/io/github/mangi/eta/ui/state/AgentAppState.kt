@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.agent.model.AgentPresetCatalog
 import io.github.mangi.eta.agent.model.AgentContextSnapshot
 
 import android.content.Context
@@ -2771,15 +2772,22 @@ internal class AgentAppState(
                     return@launch
                 }
             }
+            val presetProfile = AgentPresetCatalog.find(state.agentPresetId)
+            fun presetCapability(prefKey: String, override: Boolean?): Boolean = when (override) {
+                false -> false
+                true -> true
+                else -> agentBooleanForUi(prefKey)
+            }
             val config = RuntimeConfigRepository.runtimeConfigFor(runModelId)?.copy(
-                terminalTools = agentBooleanForUi(Prefs.Keys.AGENT_TERMINAL_TOOLS),
-                browserTools = agentBooleanForUi(Prefs.Keys.AGENT_BROWSER_TOOLS),
-                deviceDirectTools = agentBooleanForUi(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
+                terminalTools = presetCapability(Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
+                browserTools = presetCapability(Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
+                deviceDirectTools = presetCapability(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),
                 deviceSensitiveReadTools =
-                    agentBooleanForUi(Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS),
+                    presetCapability(Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS, presetProfile.deviceSensitiveReadTools),
                 deviceSensitiveActionTools =
-                    agentBooleanForUi(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS),
-                subagentTools = agentBooleanForUi(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
+                    presetCapability(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS, presetProfile.deviceSensitiveActionTools),
+                subagentTools = presetCapability(Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools),
+                agentPresetId = presetProfile.id,
                 thinkingEnabled = runReasoningEffort.enablesReasoning,
                 reasoningEffort = runReasoningEffort,
             )

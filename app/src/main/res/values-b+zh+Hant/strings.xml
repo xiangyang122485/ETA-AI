@@ -239,9 +239,6 @@
   <plurals name="conversation_batch_delete_action">
     <item quantity="other">刪除（%d）</item>
   </plurals>
-  <plurals name="conversation_batch_delete_title">
-    <item quantity="other">要刪除 %d 筆對話嗎？</item>
-  </plurals>
   <plurals name="conversation_batch_delete_body">
     <item quantity="other">所選的 %d 筆對話及其中的訊息將永久刪除。</item>
   </plurals>

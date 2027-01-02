@@ -13,6 +13,8 @@ import io.github.mangi.eta.agent.roleplay.RoleplayRunContext
 import io.github.mangi.eta.agent.skill.SkillContext
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
+import io.github.mangi.eta.plugin.AgentPromptSegmentIds
+import io.github.mangi.eta.plugin.EtaKernel
 
 /**
  * 组装每次 run 的系统提示词、历史与当前用户输入。
@@ -123,6 +125,25 @@ internal object AgentPromptBuilder {
         allReachableToolNames: Set<String>? = visibleToolNames,
         deferredSummary: String = "",
     ): List<AgentMessage.System> = buildList {
+        // 会话选中的 Agent 预设可以完整覆盖系统提示词，也可以按声明分段局部覆盖。
+        val agentPreset = AgentPresetCatalog.find(config.agentPresetId)
+        val promptOverrides = agentPreset.promptOverrides
+        val fullSystemPrompt = agentPreset.systemPrompt.takeIf { it.isNotBlank() }
+            ?: promptOverrides[AgentPromptSegmentIds.ALL]?.takeIf { it.isNotBlank() }
+        if (fullSystemPrompt != null) {
+            add(AgentMessage.system(fullSystemPrompt))
+            return@buildList
+        }
+        // 外置插件提示词预设声明 replaceSystemPrompt 时，整段系统提示词由插件接管；
+        // 工具声明、执行、审批与宿主原生安全拦截仍独立存在。
+        val pluginHost = EtaKernel.pluginHost()
+        val pluginPromptPreset = AgentPluginPolicyAccess
+            .promptPreset(roleplayContext != null, pluginHost)
+            ?.takeIf { it.isCurrent() }
+        if (pluginPromptPreset?.preset?.replaceSystemPrompt == true) {
+            add(AgentMessage.system(pluginPromptPreset.preset.text))
+            return@buildList
+        }
         if (roleplayContext == null && config.systemPrompt.isNotBlank()) {
             add(AgentMessage.system(config.systemPrompt))
         }
@@ -139,9 +160,11 @@ internal object AgentPromptBuilder {
         val hasWebOrBrowserTools = config.usesHostedWebSearch ||
             (config.browserTools && (reachable == null || reachable.any { it in WEB_AND_BROWSER_TOOL_NAMES }))
 
+        val coreOverride = promptOverrides[AgentPromptSegmentIds.CORE]?.takeIf { it.isNotBlank() }
+            ?: if (roleplayContext == null) Prefs.devCoreRulesOverride() else null
         add(
             AgentMessage.system(
-                buildCoreSystemPrompt(
+                coreOverride ?: buildCoreSystemPrompt(
                     config = config,
                     rootAvailable = rootAvailable,
                     roleplayContext = roleplayContext,
@@ -168,8 +191,17 @@ internal object AgentPromptBuilder {
         roleplayContext?.personaMessage()?.let(::add)
         buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(::add)
         buildSkillSystemMessage(skillContext, visibleToolNames)?.let(::add)
-        if (extraSystemContext.isNotBlank()) {
-            add(AgentMessage.system(extraSystemContext))
+        val presetGuidance = buildString {
+            pluginPromptPreset?.preset?.text?.takeIf { !pluginPromptPreset.preset.replaceSystemPrompt }?.let {
+                appendLine(it)
+            }
+            if (agentPreset.promptGuidance.isNotBlank()) appendLine(agentPreset.promptGuidance)
+        }.trim()
+        val mergedExtra = listOf(presetGuidance, extraSystemContext)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        if (mergedExtra.isNotBlank()) {
+            add(AgentMessage.system(mergedExtra))
         }
     }
 

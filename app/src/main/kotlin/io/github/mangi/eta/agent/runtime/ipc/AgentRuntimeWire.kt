@@ -142,6 +142,7 @@ internal object AgentRuntimeWire {
     private const val KEY_REASONING_REPLAY_FIELD = "reasoning_replay_field"
     private const val KEY_AUTO_COMPACTION_ENABLED = "auto_compaction_enabled"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
+    private const val KEY_AGENT_PRESET_ID = "agent_preset_id"
     private const val KEY_ANTHROPIC_VERSION = "anthropic_version"
     private const val KEY_OPENAI_ENDPOINT_MODE = "openai_endpoint_mode"
     private const val KEY_GEMINI_ENDPOINT_MODE = "gemini_endpoint_mode"
@@ -392,6 +393,7 @@ internal object AgentRuntimeWire {
         request.config.reasoningReplayField?.let { putString(KEY_REASONING_REPLAY_FIELD, it) }
         putBoolean(KEY_AUTO_COMPACTION_ENABLED, request.config.autoCompactionEnabled)
         AgentWireText.put(this, KEY_SYSTEM_PROMPT, request.config.systemPrompt, payloadDirectory)
+        putString(KEY_AGENT_PRESET_ID, request.config.agentPresetId)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
         putString(KEY_OPENAI_ENDPOINT_MODE, request.config.openAiEndpointMode)
         putString(KEY_GEMINI_ENDPOINT_MODE, request.config.geminiEndpointMode)
@@ -597,6 +599,8 @@ internal object AgentRuntimeWire {
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
                 ),
                 systemPrompt = if (readText) AgentWireText.read(bundle, KEY_SYSTEM_PROMPT).orEmpty() else "",
+                agentPresetId = bundle.getString(KEY_AGENT_PRESET_ID).orEmpty()
+                    .ifBlank { io.github.mangi.eta.agent.model.AgentPresetCatalog.DEFAULT_ID },
                 anthropicVersion = bundle.getString(KEY_ANTHROPIC_VERSION).orEmpty()
                     .ifBlank { io.github.mangi.eta.data.model.AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION },
                 openAiEndpointMode = bundle.getString(KEY_OPENAI_ENDPOINT_MODE).orEmpty()
