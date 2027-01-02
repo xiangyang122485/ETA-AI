@@ -58,6 +58,7 @@ import io.github.mangi.eta.data.mind.PendingActionProposal
 import io.github.mangi.eta.data.mind.ProactiveDispatchStatus
 import io.github.mangi.eta.data.model.ScheduledTaskSessionMode
 import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.agent.subagent.SubagentProfileCatalog
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
@@ -2845,13 +2846,44 @@ internal class AgentAppState(
                     return@launch
                 }
             }
+            // 会话角色只能收窄能力档；角色禁用的档位即使在设置里打开也不生效。
+            val roleProfile = state.roleId?.let(SubagentProfileCatalog::get)
             val presetProfile = AgentPresetCatalog.find(state.agentPresetId)
-            fun presetCapability(prefKey: String, override: Boolean?): Boolean = when (override) {
-                false -> false
-                true -> true
+            val activeControls = AgentControlCatalog.active(state.enabledAgentControlIds)
+            val disableReasoning = activeControls.any { it.disableReasoning }
+            val disableSubagent = activeControls.any { it.disableSubagent }
+            val compactInstructions = activeControls.any { it.compactInstructions }
+            val controlGuidance = activeControls
+                .mapNotNull { it.promptGuidance.takeIf(String::isNotBlank) }
+                .joinToString("\n\n")
+            val goalGuidance = if (activeControls.any { it.goalMode } && state.goal.isNotBlank()) {
+                "当前会话目标（必须持续推进并验证完成）：" + state.goal.trim()
+            } else ""
+            val baseRuntimeConfig = RuntimeConfigRepository.runtimeConfigFor(runModelId)
+            val reasoningCapabilities = baseRuntimeConfig?.reasoningCapabilities
+            val runEffort = when {
+                !disableReasoning -> runReasoningEffort
+                reasoningCapabilities?.mandatory != true -> ReasoningEffort.OFF
+                else -> {
+                    val selectable = reasoningCapabilities.selectableEfforts.filter { it != ReasoningEffort.OFF }
+                    selectable.filter { it != ReasoningEffort.DEFAULT }.minByOrNull { it.rank }
+                        ?: selectable.minByOrNull { it.rank }
+                        ?: runReasoningEffort
+                }
+            }
+            fun presetCapability(prefKey: String, override: Boolean?): Boolean = when {
+                override == false -> false
+                roleProfile?.allowsCapability(prefKey) == false -> false
+                override == true -> true
                 else -> agentBooleanForUi(prefKey)
             }
-            val config = RuntimeConfigRepository.runtimeConfigFor(runModelId)?.copy(
+            val roleIdentityName = roleProfile?.takeUnless { it.builtin }?.displayName
+            val activeControlIds = activeControls.mapTo(mutableSetOf()) { it.id }
+            val superAgentControl = AgentControlCatalog.SUPER_AGENT_CONTROL_ID in activeControlIds
+            val teamControl = superAgentControl || AgentControlCatalog.TEAM_CONTROL_ID in activeControlIds
+            val config = baseRuntimeConfig?.copy(
+                teamTools = teamControl && presetProfile.subagentTools != false && !disableSubagent,
+                superAgentMode = superAgentControl,
                 terminalTools = presetCapability(Prefs.Keys.AGENT_TERMINAL_TOOLS, presetProfile.terminalTools),
                 browserTools = presetCapability(Prefs.Keys.AGENT_BROWSER_TOOLS, presetProfile.browserTools),
                 deviceDirectTools = presetCapability(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS, presetProfile.deviceDirectTools),
@@ -2859,10 +2891,16 @@ internal class AgentAppState(
                     presetCapability(Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS, presetProfile.deviceSensitiveReadTools),
                 deviceSensitiveActionTools =
                     presetCapability(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS, presetProfile.deviceSensitiveActionTools),
-                subagentTools = presetCapability(Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools),
+                subagentTools = presetCapability(Prefs.Keys.AGENT_SUBAGENT_ENABLED, presetProfile.subagentTools) && !disableSubagent,
                 agentPresetId = presetProfile.id,
-                thinkingEnabled = runReasoningEffort.enablesReasoning,
-                reasoningEffort = runReasoningEffort,
+                thinkingEnabled = runEffort.enablesReasoning,
+                reasoningEffort = runEffort,
+                assistantName = roleIdentityName ?: Prefs.assistantName(),
+                userAppellation = Prefs.userAppellation(),
+                compactInstructions = compactInstructions,
+                userInstructions = listOf(Prefs.userInstructions(), controlGuidance, goalGuidance)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n"),
             )
             if (config == null) {
                 withContext(Dispatchers.Main) {

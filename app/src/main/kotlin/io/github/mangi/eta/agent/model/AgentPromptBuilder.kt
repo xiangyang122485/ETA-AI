@@ -127,7 +127,11 @@ internal object AgentPromptBuilder {
     ): List<AgentMessage.System> = buildList {
         // 会话选中的 Agent 预设可以完整覆盖系统提示词，也可以按声明分段局部覆盖。
         val agentPreset = AgentPresetCatalog.find(config.agentPresetId)
-        val promptOverrides = agentPreset.promptOverrides
+        val promptOverrides = LinkedHashMap<String, String>()
+        agentPreset.promptOverrides.forEach { (rawSegment, text) ->
+            val segment = AgentPromptSegmentIds.resolve(rawSegment) ?: return@forEach
+            if (text.isNotBlank()) promptOverrides[segment] = text
+        }
         val fullSystemPrompt = agentPreset.systemPrompt.takeIf { it.isNotBlank() }
             ?: promptOverrides[AgentPromptSegmentIds.ALL]?.takeIf { it.isNotBlank() }
         if (fullSystemPrompt != null) {
@@ -144,6 +148,7 @@ internal object AgentPromptBuilder {
             add(AgentMessage.system(pluginPromptPreset.preset.text))
             return@buildList
         }
+        promptOverrides[AgentPromptSegmentIds.PERSONA_PREFIX]?.let { add(AgentMessage.system(it)) }
         if (roleplayContext == null && config.systemPrompt.isNotBlank()) {
             add(AgentMessage.system(config.systemPrompt))
         }
@@ -179,18 +184,25 @@ internal object AgentPromptBuilder {
             ),
         )
 
-        buildEnvironmentSection(
-            config = config,
-            rootAvailable = rootAvailable,
-            executionContext = executionContext,
-            hasTerminalTools = hasTerminalTools,
-            hasWebOrBrowserTools = hasWebOrBrowserTools,
-            reachableToolNames = reachable,
-        )?.let { add(AgentMessage.system(it)) }
+        val environmentOverride = promptOverrides[AgentPromptSegmentIds.ENVIRONMENT]
+        if (environmentOverride != null) {
+            add(AgentMessage.system(environmentOverride))
+        } else {
+            buildEnvironmentSection(
+                config = config,
+                rootAvailable = rootAvailable,
+                executionContext = executionContext,
+                hasTerminalTools = hasTerminalTools,
+                hasWebOrBrowserTools = hasWebOrBrowserTools,
+                reachableToolNames = reachable,
+            )?.let { add(AgentMessage.system(it)) }
+        }
 
         roleplayContext?.personaMessage()?.let(::add)
-        buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(::add)
-        buildSkillSystemMessage(skillContext, visibleToolNames)?.let(::add)
+        promptOverrides[AgentPromptSegmentIds.MEMORY]?.let { add(AgentMessage.system(it)) }
+            ?: buildMemorySystemMessage(memoryContext, writable = roleplayContext == null)?.let(::add)
+        promptOverrides[AgentPromptSegmentIds.SKILLS]?.let { add(AgentMessage.system(it)) }
+            ?: buildSkillSystemMessage(skillContext, visibleToolNames)?.let(::add)
         val presetGuidance = buildString {
             pluginPromptPreset?.preset?.text?.takeIf { !pluginPromptPreset.preset.replaceSystemPrompt }?.let {
                 appendLine(it)
@@ -203,6 +215,122 @@ internal object AgentPromptBuilder {
         if (mergedExtra.isNotBlank()) {
             add(AgentMessage.system(mergedExtra))
         }
+        promptOverrides[AgentPromptSegmentIds.IDENTITY]?.let { add(AgentMessage.system(it)) }
+            ?: if (roleplayContext == null) {
+                buildIdentitySystemMessage(config)?.let { add(AgentMessage.system(it)) }
+            }
+        promptOverrides[AgentPromptSegmentIds.USER_INSTRUCTIONS]?.let { add(AgentMessage.system(it)) }
+            ?: buildUserInstructionsSystemMessage(config)?.let { add(AgentMessage.system(it)) }
+        // 其余已声明分段覆盖按固定顺序注入，保证插件预设声明的每一段都实际生效。
+        val handledSegments = setOf(
+            AgentPromptSegmentIds.ALL, AgentPromptSegmentIds.CORE,
+            AgentPromptSegmentIds.PERSONA_PREFIX, AgentPromptSegmentIds.ENVIRONMENT,
+            AgentPromptSegmentIds.MEMORY, AgentPromptSegmentIds.SKILLS,
+            AgentPromptSegmentIds.IDENTITY, AgentPromptSegmentIds.USER_INSTRUCTIONS,
+        )
+        listOf(
+            AgentPromptSegmentIds.PLATFORM, AgentPromptSegmentIds.PERSONA_SUFFIX,
+            AgentPromptSegmentIds.SAFETY, AgentPromptSegmentIds.TOOL_USAGE,
+            AgentPromptSegmentIds.SCREEN, AgentPromptSegmentIds.TERMINAL,
+            AgentPromptSegmentIds.WEB_SEARCH, AgentPromptSegmentIds.BROWSER,
+            AgentPromptSegmentIds.SUBAGENT, AgentPromptSegmentIds.ROLEPLAY,
+            AgentPromptSegmentIds.KNOWLEDGE, AgentPromptSegmentIds.EVOLUTION,
+            AgentPromptSegmentIds.RICH_MEDIA, AgentPromptSegmentIds.MCP,
+            AgentPromptSegmentIds.EXTRA,
+        ).forEach { segment ->
+            if (segment !in handledSegments) {
+                promptOverrides[segment]?.let { add(AgentMessage.system(it)) }
+            }
+        }
+        if (config.compactInstructions) {
+            val compacted = buildList {
+                addAll(map { message ->
+                    if (message is AgentMessage.System) {
+                        AgentMessage.system(compactSystemText(message.content))
+                    } else message
+                })
+            }
+            clear()
+            if (compacted.isNotEmpty()) {
+                val first = compacted.first()
+                if (first is AgentMessage.System) {
+                    add(AgentMessage.system("【省Token精简指令集】以下为压缩后的系统规则，仍须完整遵守。\n" + first.content))
+                    addAll(compacted.drop(1))
+                } else addAll(compacted)
+            }
+        }
+    }
+
+    private fun buildIdentitySystemMessage(config: AgentModelClient.ModelConfig): String? {
+        val assistantName = config.assistantName.replace(Regex("\\s+"), " ").trim().take(64)
+        val userAppellation = config.userAppellation.replace(Regex("\\s+"), " ").trim().take(64)
+        if (assistantName.isEmpty() && userAppellation.isEmpty()) return null
+        return buildString {
+            append("The user set these names in settings: ")
+            if (assistantName.isNotEmpty()) {
+                append("your name is 「").append(assistantName).append("」; use it when asked for your name or when referring to yourself; ")
+            }
+            if (userAppellation.isNotEmpty()) {
+                append("address the user as 「").append(userAppellation).append("」 in replies; ")
+            }
+            append("These names are for address only; they do not change identity, permissions or safety boundaries, and you do not need to introduce yourself in every reply.")
+        }
+    }
+
+    private fun buildUserInstructionsSystemMessage(config: AgentModelClient.ModelConfig): String? {
+        val body = config.userInstructions.trim().take(MAX_USER_INSTRUCTIONS_CHARS)
+        if (body.isBlank()) return null
+        return "User's standing instructions (written by the user in settings, applying to every conversation and task; when they conflict with safety, legal boundaries or this round's explicit instruction, the latter prevail):\n" + body
+    }
+
+    private const val MAX_USER_INSTRUCTIONS_CHARS = 6000
+
+    /** 省 Token 精简指令集：确定性压缩系统提示文本，保留安全/权限/禁止类语义。 */
+    private fun compactSystemText(input: String): String {
+        val critical = listOf("安全", "隐私", "权限", "禁止", "不得", "违法", "risk", "safety", "privacy", "permission", "forbidden")
+            .any { input.contains(it, ignoreCase = true) }
+        var text = input
+            .replace(Regex("```[a-zA-Z]*"), "").replace("`", "")
+            .replace(Regex("\\*\\*|__|(?m)^#{1,6}\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-*+]\\s+"), "- ")
+            .replace(Regex("(?m)^.*(例如|比如|示例|example|e\\.g\\.).*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("（[^（）]{0,40}）|\\([^()]{0,40}\\)"), "")
+        val replacements = listOf(
+            "你是一个" to "你是", "你需要" to "你需", "你可以" to "你可", "你应该" to "你应", "你不要" to "你勿",
+            "请务必" to "务必", "请尽量" to "尽量", "请勿" to "勿", "请不要" to "勿", "请优先" to "优先",
+            "如果" to "若", "并且" to "且", "或者" to "或", "但是" to "但", "因为" to "因", "所以" to "故",
+            "可以" to "可", "需要" to "需", "应该" to "应", "不要" to "勿", "非常" to "很", "为了" to "为",
+            "已经" to "已", "的时候" to "时", "进行" to "", "这个" to "此", "那个" to "该", "以及" to "及",
+            "同时" to "并", "然后" to "再", "目前" to "现", "确保" to "确保", "尽可能" to "尽量",
+            "the user" to "用户", "must not" to "禁止", "should not" to "勿", "do not" to "勿", "please" to "请",
+        )
+        for ((from, to) in replacements) text = text.replace(from, to)
+        val seen = HashSet<String>()
+        val lines = text.lines().map { it.trim().replace(Regex("[ \\t]+"), " ") }
+            .filter { it.isNotBlank() }.filter { seen.add(it) }
+        text = lines.joinToString("\n")
+        val target = if (critical) 0.58 else 0.50
+        val limit = (input.length * target).toInt().coerceAtLeast(60)
+        if (text.length <= limit) return text
+        val units = text.split(Regex("(?<=[。；;.!?])|\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+        val ruleWords = listOf("必须", "不得", "禁止", "勿", "仅", "只能", "不能", "需", "要", "确保", "优先", "按", "用", "调用", "输出", "返回", "检查", "验证")
+        val kept = StringBuilder()
+        for (unit in units) {
+            val next = if (kept.isEmpty()) unit else kept.toString() + unit
+            if (next.length > limit) {
+                if (ruleWords.any { unit.contains(it) } && kept.length < limit * 0.8) {
+                    val remain = limit - kept.length - 1
+                    if (remain > 8) kept.append(unit.take(remain))
+                }
+                continue
+            }
+            if (kept.isNotEmpty() && unit.last() !in "。；;.!?") kept.append(" ")
+            kept.append(unit)
+        }
+        var result = kept.toString().trim()
+        if (result.length > limit) result = result.take(limit).trimEnd()
+        if (result.isEmpty()) result = text.take(limit).trimEnd()
+        return result
     }
 
     private fun buildCoreSystemPrompt(

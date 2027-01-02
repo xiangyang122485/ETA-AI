@@ -936,7 +936,6 @@ fun AgentAppRoot(
                         AgentSkillsAction.CancelZipReplacement -> skills.cancelSkillZipReplacement()
                         AgentSkillsAction.DismissNotice -> skills.dismissSkillNotice()
                         AgentSkillsAction.OpenSkillMarket -> onPush(AppRoute.SkillMarket)
-                        else -> Unit
                         is AgentSkillsAction.ToggleSkill -> skills.toggleSkill(action.skillId, action.enabled)
                         is AgentSkillsAction.DeleteSkill -> skills.deleteSkill(action.skillId)
                         is AgentSkillsAction.ReinstallBuiltin -> skills.reinstallBuiltin(action.skillId)

@@ -39,6 +39,12 @@ import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolExecutor
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
+import io.github.mangi.eta.agent.team.AgentTeamToolCatalog
+import io.github.mangi.eta.agent.team.SuperAgentToolCatalog
+import io.github.mangi.eta.agent.team.SuperAgentRepository
+import io.github.mangi.eta.agent.team.TeamBoardRepository
+import io.github.mangi.eta.agent.team.TeamNativeToolBridge
+import io.github.mangi.eta.plugin.EtaKernel
 import io.github.mangi.eta.agent.subagent.SubagentExecutor
 import io.github.mangi.eta.agent.subagent.SubagentSessionStore
 import io.github.mangi.eta.agent.mcp.McpRunSnapshot
@@ -243,6 +249,29 @@ internal class AgentRuntimeRunExecutor(
             }
             val mcpTools = JSONArray().also(mcpSnapshot::appendModelTools)
             val browserKey = AgentConversationIdentity.fromHandoff(request.handoff, request.runId)
+            val launchedBySuperAgentPrompt = request.prompt.startsWith(SuperAgentRepository.PROMPT_PREFIX)
+            val superAgentMode = request.config.superAgentMode || launchedBySuperAgentPrompt
+            val teamToolsEnabled = (request.config.teamTools || superAgentMode) &&
+                request.config.subagentTools && currentPermissions().subagentTools
+            if (superAgentMode) {
+                runCatching {
+                    SuperAgentRepository.bindPendingLaunch(appContext, conversationId, browserKey, System.currentTimeMillis())
+                    SuperAgentRepository.ensureForConversation(
+                        context = appContext,
+                        conversationId = conversationId,
+                        scopeKey = browserKey,
+                        objective = if (launchedBySuperAgentPrompt) {
+                            request.prompt.removePrefix(SuperAgentRepository.PROMPT_PREFIX).trim()
+                        } else {
+                            request.prompt
+                        },
+                        now = System.currentTimeMillis(),
+                    )
+                }
+            }
+            if (teamToolsEnabled) {
+                runCatching { TeamBoardRepository.bindConversation(appContext, browserKey, conversationId, System.currentTimeMillis()) }
+            }
             val targetBrowserSession = if (isMindPulseRun) {
                 lateinit var proactiveSession: AgentBrowserSession
                 proactiveSession = AgentBrowserSession(
@@ -442,6 +471,19 @@ internal class AgentRuntimeRunExecutor(
                 includeScheduledSelfRunTools = !isMindPulseRun && scheduledRunContext != null,
                 includeImageGenTool = imageGenEnabled,
             )
+            val pluginBindings = EtaKernel.agentToolBindings()
+                .filter { EtaKernel.isAgentToolAuthorized(it) }
+                .filter { binding ->
+                    when (binding.contribution.name) {
+                        AgentTeamToolCatalog.NAME -> teamToolsEnabled || superAgentMode
+                        SuperAgentToolCatalog.NAME -> superAgentMode
+                        else -> true
+                    }
+                }
+                .associateBy { it.modelName }
+            pluginBindings.values.forEach { binding ->
+                runTools.put(EtaKernel.agentToolSchema(binding))
+            }
             val scheduledToolFilter: ((JSONArray) -> JSONArray)? =
                 when {
                     pulseGate != null -> pulseGate::filterTools
@@ -507,7 +549,29 @@ internal class AgentRuntimeRunExecutor(
                     )
                     resourceScope.attachCloseable(childRouting)
                     AgentModelClient.ToolExecutor { subCall ->
-                        if (scheduledRunContext != null &&
+                        val subPluginBinding = pluginBindings[subCall.name]
+                        if (subPluginBinding != null) {
+                            runCatching {
+                                TeamNativeToolBridge.withSession(
+                                    TeamNativeToolBridge.SessionContext(
+                                        appContext = appContext,
+                                        scopeKey = browserKey,
+                                        conversationId = conversationId,
+                                        teamToolsEnabled = teamToolsEnabled || superAgentMode,
+                                        superAgentMode = false,
+                                    ),
+                                ) {
+                                    EtaKernel.executeAgentTool(
+                                        call = subCall,
+                                        binding = subPluginBinding,
+                                        isCancelled = { runController.isCancelled },
+                                    )
+                                }
+                            }.getOrNull() ?: AgentModelClient.ToolResult(
+                                JSONObject().put("ok", false).put("code", "PLUGIN_TOOL_UNAVAILABLE")
+                                    .put("message", "插件工具 ${subCall.name} 当前不可用").toString(),
+                            )
+                        } else if (scheduledRunContext != null &&
                             !scheduledRunContext.capabilities.guiTools &&
                             AgentToolRequirements.requiresGuiControl(subCall.name)
                         ) {
@@ -565,7 +629,30 @@ internal class AgentRuntimeRunExecutor(
                 },
             )
             val baseRunToolExecutor = AgentModelClient.ToolExecutor { call ->
-                if (call.name in ImageGenToolCatalog.names) {
+                val pluginBinding = pluginBindings[call.name]
+                if (pluginBinding != null) {
+                    val result = runCatching {
+                        TeamNativeToolBridge.withSession(
+                            TeamNativeToolBridge.SessionContext(
+                                appContext = appContext,
+                                scopeKey = browserKey,
+                                conversationId = conversationId,
+                                teamToolsEnabled = teamToolsEnabled || superAgentMode,
+                                superAgentMode = superAgentMode,
+                            ),
+                        ) {
+                            EtaKernel.executeAgentTool(
+                                call = call,
+                                binding = pluginBinding,
+                                isCancelled = { runController.isCancelled },
+                            )
+                        }
+                    }.getOrNull()
+                    result ?: AgentModelClient.ToolResult(
+                        JSONObject().put("ok", false).put("code", "PLUGIN_TOOL_UNAVAILABLE")
+                            .put("message", "插件工具 ${call.name} 当前不可用，可能已停用或权限已撤回").toString(),
+                    )
+                } else if (call.name in ImageGenToolCatalog.names) {
                     if (!Prefs.isToolEnabled(call.name)) {
                         AgentModelClient.ToolResult(
                             JSONObject()

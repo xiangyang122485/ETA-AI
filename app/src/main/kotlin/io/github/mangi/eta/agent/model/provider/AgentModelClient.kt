@@ -424,6 +424,9 @@ internal object AgentModelClient {
         val supportsTemperature: Boolean? = null,
         val reasoningReplayField: String? = null,
         val systemPrompt: String,
+        val assistantName: String = "",
+        val userAppellation: String = "",
+        val userInstructions: String = "",
         val agentPresetId: String = AgentPresetCatalog.DEFAULT_ID,
         val anthropicVersion: String = AnthropicProviderSetting.DEFAULT_ANTHROPIC_VERSION,
         val openAiEndpointMode: String = OpenAiEndpointMode.CHAT_COMPLETIONS,
@@ -444,6 +447,9 @@ internal object AgentModelClient {
         val customBody: List<CustomBody> = emptyList(),
         val autoCompactionEnabled: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
         val subagentTools: Boolean = Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_SUBAGENT_ENABLED),
+        val teamTools: Boolean = false,
+        val superAgentMode: Boolean = false,
+        val compactInstructions: Boolean = false,
         val authMode: String = ProviderAuthModes.API_KEY,
     ) {
         val usesHostedWebSearch: Boolean
