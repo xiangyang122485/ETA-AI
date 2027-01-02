@@ -16,7 +16,8 @@ internal enum class McpExposureTier(val wireValue: String, val defaultEnabled: B
     CREDENTIALS("credentials", defaultEnabled = false, requiresConfirmation = true),
     SYSTEM_MODIFY("system_modify", defaultEnabled = false, requiresConfirmation = true),
     TERMINAL("terminal", defaultEnabled = false, requiresConfirmation = false),
-    WEB("web", defaultEnabled = false, requiresConfirmation = false);
+    WEB("web", defaultEnabled = false, requiresConfirmation = false),
+    MEDIA("media", defaultEnabled = false, requiresConfirmation = false);
 
     companion object {
         val defaults: Set<McpExposureTier> = entries.filterTo(linkedSetOf()) { it.defaultEnabled }
@@ -26,7 +27,7 @@ internal enum class McpExposureTier(val wireValue: String, val defaultEnabled: B
 }
 
 /**
- * 本地工具到对外分级的唯一映射。未登记的工具（记忆、心智书房 mind_*、Skills、Subagent、定时任务、生图、远程 MCP 等）
+ * 本地工具到对外分级的唯一映射。未登记的工具（记忆、Skills、Subagent、定时任务、生图、远程 MCP 等）
  * 一律不对外：新增工具必须在这里显式归类后才会出现在 Eta MCP 服务中。
  */
 internal object McpServerToolPolicy {
@@ -69,6 +70,7 @@ internal object McpServerToolPolicy {
         )
         assign(McpExposureTier.TERMINAL, AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image")
         assign(McpExposureTier.WEB, listOf("web_search", "fetch_url", "browser_use"))
+        assign(McpExposureTier.MEDIA, listOf("generate_image", "generate_video", "generate_audio"))
         assign(
             McpExposureTier.PERSONAL,
             (

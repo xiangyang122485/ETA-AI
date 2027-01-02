@@ -7,18 +7,18 @@ internal object AgentWorkflowBinding {
     data class Instance(val ownerId: String, val workflowId: String)
 
     fun key(ownerId: String, workflowId: String): String {
-        require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(workflowId)) {
+        require(AgentPluginContextReference.acceptsId(ownerId) && AgentPluginContextReference.acceptsId(workflowId)) {
             "Invalid workflow instance"
         }
         return "$ownerId/$workflowId"
     }
 
     fun acceptsWireSelection(selection: String): Boolean {
-        if (AgentContextReference.acceptsId(selection)) return true
+        if (AgentPluginContextReference.acceptsId(selection)) return true
         val slash = selection.indexOf('/')
         return slash > 0 && slash == selection.lastIndexOf('/') && slash < selection.lastIndex &&
-            AgentContextReference.acceptsId(selection.substring(0, slash)) &&
-            AgentContextReference.acceptsId(selection.substring(slash + 1))
+            AgentPluginContextReference.acceptsId(selection.substring(0, slash)) &&
+            AgentPluginContextReference.acceptsId(selection.substring(slash + 1))
     }
 
     /** Resolves canonical identities exactly; legacy unqualified IDs are accepted only uniquely. */
@@ -31,12 +31,12 @@ internal object AgentWorkflowBinding {
                 "Invalid workflow instance"
             }
             val instance = Instance(selection.substring(0, slash), selection.substring(slash + 1))
-            require(AgentContextReference.acceptsId(instance.ownerId) && AgentContextReference.acceptsId(instance.workflowId)) {
+            require(AgentPluginContextReference.acceptsId(instance.ownerId) && AgentPluginContextReference.acceptsId(instance.workflowId)) {
                 "Invalid workflow instance"
             }
             active.filter { it.ownerId == instance.ownerId && it.workflowId == instance.workflowId }
         } else {
-            require(AgentContextReference.acceptsId(selection)) { "Invalid workflow id" }
+            require(AgentPluginContextReference.acceptsId(selection)) { "Invalid workflow id" }
             active.filter { it.workflowId == selection }
         }
         require(matches.size == 1) {
@@ -55,12 +55,12 @@ internal object AgentWorkflowBinding {
             }
             val ownerId = selection.substring(0, slash)
             val workflowId = selection.substring(slash + 1)
-            require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(workflowId)) {
+            require(AgentPluginContextReference.acceptsId(ownerId) && AgentPluginContextReference.acceptsId(workflowId)) {
                 "Invalid workflow instance"
             }
             return key(ownerId, workflowId)
         }
-        require(AgentContextReference.acceptsId(selection)) { "Invalid workflow id" }
+        require(AgentPluginContextReference.acceptsId(selection)) { "Invalid workflow id" }
         val matches = active.filter { it.workflowId == selection }
         require(matches.size <= 1) { "Selected workflow id is ambiguous" }
         return matches.singleOrNull()?.let { key(it.ownerId, it.workflowId) } ?: selection

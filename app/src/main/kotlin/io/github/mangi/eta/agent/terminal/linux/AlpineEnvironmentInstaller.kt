@@ -1,5 +1,8 @@
 package io.github.mangi.eta.agent.terminal.linux
 
+internal const val INSTALLER_EXIT_NOT_STARTED = -1
+internal const val INSTALLER_EXIT_TIMEOUT = -2
+
 import android.content.Context
 import android.os.Build
 import io.github.mangi.eta.R

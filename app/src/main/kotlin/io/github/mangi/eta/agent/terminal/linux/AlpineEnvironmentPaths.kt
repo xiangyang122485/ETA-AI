@@ -6,6 +6,10 @@ import io.github.mangi.eta.agent.terminal.LinuxDistribution
 
 /** Eta 管理的 Linux 工具环境路径；内部历史包名不参与对外展示。 */
 internal object AlpineEnvironmentPaths {
+    const val KIMI_TOOLS_MARKER = ".eta-kimi-tools-ready"
+    const val TOOLCHAIN_TOOLS_MARKER = ".eta-toolchain-ready"
+    const val KIMI_TOOLS_REVISION = 1
+    const val TOOLCHAIN_TOOLS_REVISION = 1
     const val READY_MARKER = LinuxEnvironmentPaths.READY_MARKER
     const val COMMON_TOOLS_MARKER = ".eta-common-tools-ready"
     const val APK_ANALYSIS_MARKER = ".eta-apk-analysis-ready"

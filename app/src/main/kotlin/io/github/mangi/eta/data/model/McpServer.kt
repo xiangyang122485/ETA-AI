@@ -11,47 +11,12 @@ internal object McpProtocolMode {
 internal object McpAuthorizationType {
     const val NONE = "none"
     const val BEARER = "bearer"
-    const val OAUTH = "oauth"
-}
-
-/** 单个 MCP 服务器的 OAuth 2.1 加密凭据快照；仅保存于 Android Keystore 密文存储中。 */
-@Serializable
-internal data class McpOAuthCredential(
-    val accessToken: String = "",
-    val refreshToken: String = "",
-    val expiresAt: Long? = null,
-    val scope: String = "",
-    val clientId: String = "",
-    val clientSecret: String = "",
-    val tokenEndpointAuthMethod: String = "none",
-    val issuer: String = "",
-    val authorizationEndpoint: String = "",
-    val tokenEndpoint: String = "",
-    val revocationEndpoint: String? = null,
-    val resource: String = "",
-    val customClientId: String = "",
-    val customClientSecret: String = "",
-    val customScope: String = "",
-    val needsReauthorization: Boolean = false,
-) {
-    val isAuthorized: Boolean
-        get() = !needsReauthorization && accessToken.isNotBlank()
-
-    fun isExpiredOrExpiring(nowMillis: Long, marginMillis: Long = 60_000L): Boolean {
-        val expiry = expiresAt ?: return false
-        return expiry <= nowMillis + marginMillis
-    }
-
-    fun withoutTokens(needsReauth: Boolean = true): McpOAuthCredential = copy(
-        accessToken = "",
-        refreshToken = "",
-        expiresAt = null,
-        needsReauthorization = needsReauth,
-    )
-
-    override fun toString(): String =
-        "McpOAuthCredential(authorized=$isAuthorized, hasRefresh=${refreshToken.isNotBlank()}, " +
-            "needsReauthorization=$needsReauthorization)"
+    /** 自定义请求头（如腾讯文档的原始 Authorization、飞书的 X-Lark-MCP-*）。 */
+    const val CUSTOM_HEADERS = "headers"
+    /** 浏览器授权换到的可刷新令牌；与静态 Bearer 分开，过期时要先刷新再连。 */
+    const val OAUTH2 = "oauth2"
+    /** 密钥拼在 URL 查询参数里（如 `?key=`）；库里只存参数名，值进 Keystore。 */
+    const val URL_KEY = "url_key"
 }
 
 internal object McpTransportKind {
