@@ -190,6 +190,7 @@ internal fun AgentChatInputBar(
     val keyboard = LocalSoftwareKeyboardController.current
     val hapticFeedback = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
+    var showAgentModes by remember { mutableStateOf(false) }
     val textFieldState = rememberTextFieldState(initialText = input)
     val speechSettings by remember { SpeechSettingsRepository.settingsFlow() }.collectAsStateWithLifecycle(initialValue = null)
     val recognitionEnabled = speechSettings?.recognitionEnabled == true
@@ -550,6 +551,7 @@ internal fun AgentChatInputBar(
                                 onAttachFilePath = onAttachFilePath,
                                 onTriggerReference = { triggerFromShortcut(ComposerTriggerKind.AT) },
                                 onTriggerCommand = { triggerFromShortcut(ComposerTriggerKind.SLASH) },
+                                onOpenAgentModes = { showAgentModes = true },
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))
@@ -713,6 +715,8 @@ internal fun AgentChatInputBar(
             }
         }
     }
+
+    AgentModesDialog(show = showAgentModes, onDismissRequest = { showAgentModes = false }, backdrop = glassBackdrop)
 
 }
 

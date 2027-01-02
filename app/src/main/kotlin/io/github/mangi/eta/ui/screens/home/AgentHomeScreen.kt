@@ -12,6 +12,8 @@ import io.github.mangi.eta.ui.components.chat.AgentChatBody
 import io.github.mangi.eta.ui.components.chat.AgentConversationLoadState
 import io.github.mangi.eta.ui.components.chat.LocalCompactionHistorySummaries
 import io.github.mangi.eta.ui.components.chat.extractCompactionHistoryIndex
+import io.github.mangi.eta.ui.components.chat.AgentModeUi
+import io.github.mangi.eta.ui.components.chat.LocalAgentModeUi
 import io.github.mangi.eta.ui.components.LocalRoleplayChat
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
@@ -34,6 +36,8 @@ internal fun AgentHomeScreen(
     modelPickerState: AgentModelPickerUiState,
     conversationKey: String?,
     onAction: (AgentHomeAction) -> Unit,
+    onSelectAgentPreset: (String) -> Unit = {},
+    onToggleAgentControl: (String, Boolean) -> Unit = { _, _ -> },
     isLoadingConversation: Boolean = false,
     conversationLoadFailed: Boolean = false,
     historyLoadState: ConversationHistoryLoadState = ConversationHistoryLoadState.Idle,
@@ -70,6 +74,12 @@ internal fun AgentHomeScreen(
             LocalRoleplayChat provides state.roleplayChatUi(),
             LocalAgentBrowserSession provides browser,
             LocalCompactionHistorySummaries provides compactionHistorySummaries,
+            LocalAgentModeUi provides AgentModeUi(
+                selectedPresetId = state.agentPresetId,
+                enabledControlIds = state.enabledAgentControlIds,
+                onSelectPreset = onSelectAgentPreset,
+                onToggleControl = onToggleAgentControl,
+            ),
         ) {
             AgentChatBody(
                 conversationKey = conversationKey,

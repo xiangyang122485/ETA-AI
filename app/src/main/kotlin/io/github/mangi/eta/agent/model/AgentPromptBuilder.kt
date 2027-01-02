@@ -215,12 +215,18 @@ internal object AgentPromptBuilder {
         if (mergedExtra.isNotBlank()) {
             add(AgentMessage.system(mergedExtra))
         }
-        promptOverrides[AgentPromptSegmentIds.IDENTITY]?.let { add(AgentMessage.system(it)) }
-            ?: if (roleplayContext == null) {
-                buildIdentitySystemMessage(config)?.let { add(AgentMessage.system(it)) }
-            }
-        promptOverrides[AgentPromptSegmentIds.USER_INSTRUCTIONS]?.let { add(AgentMessage.system(it)) }
-            ?: buildUserInstructionsSystemMessage(config)?.let { add(AgentMessage.system(it)) }
+        val identityOverride = promptOverrides[AgentPromptSegmentIds.IDENTITY]
+        if (identityOverride != null) {
+            add(AgentMessage.system(identityOverride))
+        } else if (roleplayContext == null) {
+            buildIdentitySystemMessage(config)?.let { add(AgentMessage.system(it)) }
+        }
+        val userInstructionsOverride = promptOverrides[AgentPromptSegmentIds.USER_INSTRUCTIONS]
+        if (userInstructionsOverride != null) {
+            add(AgentMessage.system(userInstructionsOverride))
+        } else {
+            buildUserInstructionsSystemMessage(config)?.let { add(AgentMessage.system(it)) }
+        }
         // 其余已声明分段覆盖按固定顺序注入，保证插件预设声明的每一段都实际生效。
         val handledSegments = setOf(
             AgentPromptSegmentIds.ALL, AgentPromptSegmentIds.CORE,
@@ -243,12 +249,11 @@ internal object AgentPromptBuilder {
             }
         }
         if (config.compactInstructions) {
-            val compacted = buildList {
-                addAll(map { message ->
-                    if (message is AgentMessage.System) {
-                        AgentMessage.system(compactSystemText(message.content))
-                    } else message
-                })
+            val original: List<AgentMessage> = toList()
+            val compacted = original.map { message: AgentMessage ->
+                if (message is AgentMessage.System) {
+                    AgentMessage.System(compactSystemText(message.content), message.messageId, message.isCharacterPersona)
+                } else message
             }
             clear()
             if (compacted.isNotEmpty()) {

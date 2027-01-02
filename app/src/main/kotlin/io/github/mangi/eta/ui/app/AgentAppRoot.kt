@@ -1695,6 +1695,8 @@ fun AgentAppRoot(
                                     conversationKey = agentState.conversationPaneState.selectedConversationId,
                                     topInset = shellPadding.calculateTopPadding(),
                                     onAction = handleChatAction,
+                                    onSelectAgentPreset = agentState::selectAgentPreset,
+                                    onToggleAgentControl = agentState::toggleAgentControl,
                                     isLoadingConversation = agentState.isLoadingConversation,
                                     conversationLoadFailed = agentState.conversationLoadFailed,
                                     historyLoadState = agentState.historyLoadState,

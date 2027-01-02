@@ -235,6 +235,7 @@ internal fun AgentAttachmentPickerButton(
     onAttachFilePath: (String) -> Unit,
     onTriggerReference: (() -> Unit)? = null,
     onTriggerCommand: (() -> Unit)? = null,
+    onOpenAgentModes: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -439,6 +440,25 @@ internal fun AgentAttachmentPickerButton(
                                 showPopup = false
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onTriggerCommand()
+                            },
+                        )
+                    }
+                    if (onOpenAgentModes != null) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(
+                                horizontal = GlassPopupDefaults.DividerPaddingHorizontal,
+                                vertical = GlassPopupDefaults.DividerPaddingVertical,
+                            ),
+                            thickness = GlassPopupDefaults.DividerThickness,
+                            color = MiuixTheme.colorScheme.dividerLine,
+                        )
+                        GlassPopupItem(
+                            text = "Agent 模式",
+                            icon = commandIcon,
+                            onClick = {
+                                showPopup = false
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenAgentModes()
                             },
                         )
                     }

@@ -1634,6 +1634,14 @@ internal class AgentAppState(
         }
     }
 
+    fun selectAgentPreset(presetId: String) {
+        if (!homeState.isConversationLoaded || homeState.isStreaming || homeState.roleplay != null) return
+        val resolved = AgentPresetCatalog.find(presetId)
+        if (homeState.agentPresetId == resolved.id) return
+        updateCurrentConversation(homeState.copy(agentPresetId = resolved.id))
+        if (selectedConversationId != null) persistConversations()
+    }
+
     fun toggleAgentControl(controlId: String, enabled: Boolean) {
         if (!homeState.isConversationLoaded || homeState.isStreaming) return
         val current = homeState.enabledAgentControlIds
@@ -2231,6 +2239,12 @@ internal class AgentAppState(
             !resolved.hasDirectives
         ) {
             return
+        }
+        if (!homeState.isStreaming && homeState.messageEdit == null && prompt.isNotBlank() &&
+            homeState.goal.isBlank() &&
+            AgentControlCatalog.active(homeState.enabledAgentControlIds).any { it.goalMode }
+        ) {
+            updateCurrentConversation(homeState.copy(goal = prompt), updateTimestamp = false)
         }
         if (!homeState.isStreaming) {
             homeState.messageEdit?.takeIf { it.preserveFollowingMessages }?.let { edit ->
