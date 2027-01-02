@@ -244,7 +244,7 @@ internal object ScheduledTaskRepository {
                     defaultZone = defaultZone,
                 )
             } else {
-                current.nextRunAt
+                null
             }
             val effectiveEnabled = if (task.schedule.kind == ScheduledTaskTriggerKind.ONCE && task.enabled && nextRunAt == null) {
                 false
@@ -356,7 +356,7 @@ internal object ScheduledTaskRepository {
                     defaultZone = ZoneId.systemDefault(),
                 )
             } else {
-                null
+                current.nextRunAt
             }
             d.upsertTask(
                 current.copy(
