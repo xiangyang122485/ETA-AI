@@ -78,6 +78,7 @@ internal data class ConversationIdentity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     @ColumnInfo(name = "is_pinned") val isPinned: Boolean = false,
     @ColumnInfo(name = "project_id") val projectId: String? = null,
+    @ColumnInfo(name = "workflow_states_json", defaultValue = "{}") val workflowStatesJson: String = "{}",
 )
 
 internal data class ConversationMessageContent(val id: String, val content: String)

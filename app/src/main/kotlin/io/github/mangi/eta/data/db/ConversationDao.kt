@@ -23,7 +23,7 @@ internal interface ConversationDao : ChunkedTextDao {
     )
     suspend fun conversationIndex(): List<ConversationIndexRow>
 
-    @Query("SELECT id, title, created_at, updated_at, is_pinned, project_id FROM conversations")
+    @Query("SELECT id, title, created_at, updated_at, is_pinned, project_id, workflow_states_json FROM conversations")
     suspend fun conversationIdentities(): List<ConversationIdentity>
 
     @Query("SELECT project_id FROM conversations WHERE id = :conversationId")

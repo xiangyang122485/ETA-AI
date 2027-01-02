@@ -1820,6 +1820,7 @@ internal class AgentAppState(
         if (homeState.messageEdit != null) cancelMessageEdit()
         attachmentController.invalidatePendingOwner()
         composerController.reset()
+        contextSourceSelection.select(null, emptyList())
         currentDraftReasoningCustomized = false
         selectedConversationId = null
         draftProjectId = validProjectId
