@@ -11,9 +11,16 @@ data class AgentFileReference(
     val kind: AgentFileReferenceKind,
 )
 
+data class AgentPromptReference(
+    val kind: String,
+    val id: String,
+    val name: String,
+)
+
 internal data class AgentFileReferencePrompt(
     val request: String,
     val references: List<AgentFileReference>,
+    val promptReferences: List<AgentPromptReference> = emptyList(),
 )
 
 internal object AgentFileReferencePolicy {
@@ -31,29 +38,53 @@ internal object AgentFileReferencePolicy {
 /** 生成并解析 Eta 自己写入用户消息的本地路径上下文。 */
 internal object AgentFileReferencePromptCodec {
     private const val FILES_HEADER = "# Files mentioned by the user:"
+    private const val CAPABILITIES_HEADER = "# Referenced skills and plugins:"
     private const val REQUEST_HEADER = "## My request:"
     private const val ENTRY_PREFIX = "## "
 
     fun format(
         request: String,
         references: List<AgentFileReference>,
+        promptReferences: List<AgentPromptReference> = emptyList(),
     ): String {
         val uniqueReferences = references.distinctBy { it.absolutePath }
-        if (uniqueReferences.isEmpty()) return request
+        val uniquePromptReferences = promptReferences
+            .filter { it.kind.isNotBlank() && it.id.isNotBlank() }
+            .distinctBy { it.kind to it.id }
+        if (uniqueReferences.isEmpty() && uniquePromptReferences.isEmpty()) return request
 
         return buildString {
-            appendLine(FILES_HEADER)
-            appendLine()
-            uniqueReferences.forEachIndexed { index, reference ->
-                if (index > 0) appendLine()
-                append(ENTRY_PREFIX)
-                append(reference.displayLabel)
-                append(": ")
-                appendLine(reference.absolutePath)
+            if (uniqueReferences.isNotEmpty()) {
+                appendLine(FILES_HEADER)
+                appendLine()
+                uniqueReferences.forEachIndexed { index, reference ->
+                    if (index > 0) appendLine()
+                    append(ENTRY_PREFIX)
+                    append(reference.displayLabel)
+                    append(": ")
+                    appendLine(reference.absolutePath)
+                }
+            }
+            if (uniquePromptReferences.isNotEmpty()) {
+                if (uniqueReferences.isNotEmpty()) appendLine()
+                appendLine(CAPABILITIES_HEADER)
+                appendLine()
+                uniquePromptReferences.forEachIndexed { index, reference ->
+                    if (index > 0) appendLine()
+                    append(ENTRY_PREFIX)
+                    append(if (reference.kind == "skill") "Skill" else "Plugin")
+                    append(": ")
+                    append(reference.name.replace('\n', ' ').replace('\r', ' ').trim().ifBlank { reference.id })
+                    append(" [id=")
+                    append(reference.id.replace('\n', ' ').replace('\r', ' ').trim())
+                    append("]")
+                    appendLine()
+                }
             }
             appendLine()
             append(REQUEST_HEADER)
             if (request.isNotEmpty()) {
+                appendLine()
                 appendLine()
                 append(request)
             }
@@ -61,34 +92,63 @@ internal object AgentFileReferencePromptCodec {
     }
 
     fun parse(content: String): AgentFileReferencePrompt {
-        val prefix = "$FILES_HEADER\n\n"
-        if (!content.startsWith(prefix)) {
-            return AgentFileReferencePrompt(request = content, references = emptyList())
-        }
-        val requestDelimiter = "\n\n$REQUEST_HEADER"
-        val requestHeaderIndex = content.indexOf(requestDelimiter, startIndex = prefix.length)
-        if (requestHeaderIndex < 0) {
-            return AgentFileReferencePrompt(request = content, references = emptyList())
+        val raw = AgentFileReferencePrompt(request = content, references = emptyList())
+        var cursor = 0
+        var references = emptyList<AgentFileReference>()
+
+        val filesPrefix = "$FILES_HEADER\n\n"
+        if (content.startsWith(filesPrefix)) {
+            val entriesStart = filesPrefix.length
+            val capsDelimiter = "\n\n$CAPABILITIES_HEADER"
+            val requestDelimiter = "\n\n$REQUEST_HEADER"
+            val capsIndex = content.indexOf(capsDelimiter, entriesStart)
+            val requestIndex = content.indexOf(requestDelimiter, entriesStart)
+            val delimiterIndex = listOf(capsIndex, requestIndex).filter { it >= 0 }.minOrNull()
+                ?: return raw
+            val entriesText = content.substring(entriesStart, delimiterIndex)
+            val parsed = parseEntries(entriesText, ::parseReference) ?: return raw
+            references = parsed.distinctBy { it.absolutePath }
+            cursor = delimiterIndex + 2
         }
 
-        val entriesText = content.substring(prefix.length, requestHeaderIndex)
-        val references = entriesText
-            .split("\n\n")
-            .mapNotNull(::parseReference)
-        if (references.isEmpty() || references.size != entriesText.split("\n\n").size) {
-            return AgentFileReferencePrompt(request = content, references = emptyList())
+        var promptReferences = emptyList<AgentPromptReference>()
+        if (content.startsWith(CAPABILITIES_HEADER, cursor)) {
+            val capsPrefix = "$CAPABILITIES_HEADER\n\n"
+            if (!content.startsWith(capsPrefix, cursor)) return raw
+            val entriesStart = cursor + capsPrefix.length
+            val requestIndex = content.indexOf("\n\n$REQUEST_HEADER", entriesStart)
+            if (requestIndex < 0) return raw
+            val entriesText = content.substring(entriesStart, requestIndex)
+            val parsed = parseEntries(entriesText, ::parsePromptReference) ?: return raw
+            promptReferences = parsed.distinctBy { it.kind to it.id }
+            cursor = requestIndex + 2
         }
 
-        val requestStart = requestHeaderIndex + requestDelimiter.length
+        if (cursor == 0 || !content.startsWith(REQUEST_HEADER, cursor)) return raw
+        val requestStart = cursor + REQUEST_HEADER.length
         val request = when {
             requestStart == content.length -> ""
-            content.getOrNull(requestStart) == '\n' -> content.substring(requestStart + 1)
-            else -> return AgentFileReferencePrompt(request = content, references = emptyList())
+            content.getOrNull(requestStart) == '\n' -> {
+                val textStart = requestStart + 1
+                when {
+                    textStart == content.length -> ""
+                    content.getOrNull(textStart) == '\n' -> content.substring(textStart + 1)
+                    else -> content.substring(textStart)
+                }
+            }
+            else -> return raw
         }
         return AgentFileReferencePrompt(
             request = request,
-            references = references.distinctBy { it.absolutePath },
+            references = references,
+            promptReferences = promptReferences,
         )
+    }
+
+    private fun <T> parseEntries(text: String, parser: (String) -> T?): List<T>? {
+        val chunks = text.split("\n\n")
+        val result = chunks.map { parser(it) ?: return null }
+        return result
     }
 
     private fun parseReference(line: String): AgentFileReference? {
@@ -113,6 +173,24 @@ internal object AgentFileReferencePromptCodec {
             absolutePath = absolutePath,
             kind = if (isDirectory) AgentFileReferenceKind.Directory else AgentFileReferenceKind.File,
         )
+    }
+
+    private fun parsePromptReference(line: String): AgentPromptReference? {
+        if (!line.startsWith(ENTRY_PREFIX) || line.contains('\n')) return null
+        val body = line.removePrefix(ENTRY_PREFIX)
+        val kind = when {
+            body.startsWith("Skill: ") -> "skill"
+            body.startsWith("Plugin: ") -> "plugin"
+            else -> return null
+        }
+        val rest = body.substringAfter(": ")
+        val idStart = rest.lastIndexOf(" [id=")
+        if (idStart <= 0 || !rest.endsWith("]")) return null
+        val name = rest.substring(0, idStart).trim()
+        val id = rest.substring(idStart + 5, rest.length - 1).trim()
+        if (name.isBlank() || id.isBlank()) return null
+        if (name.hasUnsupportedControlCharacter() || id.hasUnsupportedControlCharacter()) return null
+        return AgentPromptReference(kind = kind, id = id, name = name)
     }
 
     private val AgentFileReference.displayLabel: String

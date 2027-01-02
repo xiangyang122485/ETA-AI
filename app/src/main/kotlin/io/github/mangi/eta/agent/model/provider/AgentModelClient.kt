@@ -130,6 +130,11 @@ internal object AgentModelClient {
         roleplayContext: RoleplayRunContext? = null,
         rewriteReply: Boolean = false,
         assistantScreenContext: String = "",
+        explicitContextReference: Pair<String, String>? = null,
+        workflowDecision: ((String, () -> Boolean) -> io.github.mangi.eta.plugin.AgentWorkflowDecision?)? = null,
+        workflowId: String? = null,
+        initialWorkflowStateJson: String = "{}",
+        onWorkflowStateChanged: (String) -> Unit = {},
         extraSystemContext: String = "",
         deviceProfile: AgentDeviceProfile? = null,
         toolFilter: ((JSONArray) -> JSONArray)? = null,
@@ -317,6 +322,19 @@ internal object AgentModelClient {
             subagentsDigestProvider = subagentsDigestProvider,
             initialToolResultImages = restoredHistory.toolResultImages,
             sessionCache = if (rewriteReply) null else sessionCache,
+            explicitContextReference = explicitContextReference,
+            contextReferenceAccess = io.github.mangi.eta.plugin.EtaKernel.contextReferenceAccess,
+            workflowDecision = if (rewriteReply || compactOnly) null else { payload ->
+                (workflowDecision ?: { json, isCancelled ->
+                    io.github.mangi.eta.plugin.EtaKernel.agentWorkflowDecision(
+                        json,
+                        workflowId = workflowId,
+                        isCancelled = isCancelled,
+                    )
+                })(payload) { runController.isCancelled }
+            },
+            initialWorkflowStateJson = initialWorkflowStateJson,
+            onWorkflowStateChanged = onWorkflowStateChanged,
         )
         onForkHistoryProviderReady?.invoke(loop::completedHistoryForFork)
         val result = try {

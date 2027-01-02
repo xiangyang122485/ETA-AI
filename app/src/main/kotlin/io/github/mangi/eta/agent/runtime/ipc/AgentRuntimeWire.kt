@@ -125,6 +125,9 @@ internal object AgentRuntimeWire {
     private const val KEY_ASSISTANT_SCREEN_CONTEXT = "assistant_screen_context"
     private const val KEY_EXPLICIT_SKILL_IDS_JSON = "explicit_skill_ids_json"
     private const val KEY_CONTEXT_REFERENCES_JSON = "context_references_json"
+    private const val KEY_CONTEXT_OWNER_ID = "context_owner_id"
+    private const val KEY_CONTEXT_SOURCE_ID = "context_source_id"
+    private const val KEY_WORKFLOW_ID = "workflow_id"
     private const val KEY_MODEL_SESSION_ID = "model_session_id"
     private const val KEY_PROVIDER_ID = "provider_id"
     private const val KEY_PROVIDER_NAME = "provider_name"
@@ -216,6 +219,8 @@ internal object AgentRuntimeWire {
         val assistantScreenContext: String = "",
         val explicitSkillIds: List<String> = emptyList(),
         val contextReferences: List<AgentContextReference> = emptyList(),
+        val explicitContextReference: Pair<String, String>? = null,
+        val workflowId: String? = null,
     ) {
         // 旧入口沿用会话 handoff；无持久会话的入口以首个 run 为会话起点。
         val effectiveModelSessionId: String
@@ -374,6 +379,19 @@ internal object AgentRuntimeWire {
                 "显式上下文引用超过容量预算"
             }
             putString(KEY_CONTEXT_REFERENCES_JSON, encodedReferences)
+        }
+        request.explicitContextReference?.let { (ownerId, sourceId) ->
+            require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(sourceId)) {
+                "Invalid explicit context reference"
+            }
+            putString(KEY_CONTEXT_OWNER_ID, ownerId)
+            putString(KEY_CONTEXT_SOURCE_ID, sourceId)
+        }
+        request.workflowId?.let {
+            require(io.github.mangi.eta.agent.model.AgentWorkflowBinding.acceptsWireSelection(it)) {
+                "Invalid workflow id"
+            }
+            putString(KEY_WORKFLOW_ID, it)
         }
         putString(KEY_MODEL_SESSION_ID, request.modelSessionId)
         putString(KEY_PROVIDER_ID, request.config.providerId)
@@ -551,6 +569,19 @@ internal object AgentRuntimeWire {
             )
         }
 
+    private fun explicitContextReferenceFromBundle(bundle: Bundle): Pair<String, String>? {
+        val hasOwner = bundle.containsKey(KEY_CONTEXT_OWNER_ID)
+        val hasSource = bundle.containsKey(KEY_CONTEXT_SOURCE_ID)
+        require(hasOwner == hasSource) { "Incomplete explicit context reference" }
+        if (!hasOwner) return null
+        val ownerId = requireNotNull(bundle.getString(KEY_CONTEXT_OWNER_ID)) { "Invalid context owner id" }
+        val sourceId = requireNotNull(bundle.getString(KEY_CONTEXT_SOURCE_ID)) { "Invalid context source id" }
+        require(AgentContextReference.acceptsId(ownerId) && AgentContextReference.acceptsId(sourceId)) {
+            "Invalid explicit context reference"
+        }
+        return ownerId to sourceId
+    }
+
     private fun requestFromBundle(
         bundle: Bundle,
         images: List<AgentModelClient.ModelImage>,
@@ -573,7 +604,13 @@ internal object AgentRuntimeWire {
             rewriteTargetMessageId = bundle.getString("rewrite_target_message_id")?.also {
                 require(it.isNotBlank() && it.length <= 256) { "Invalid rewrite target" }
             },
+            explicitContextReference = explicitContextReferenceFromBundle(bundle),
             modelSessionId = bundle.getString(KEY_MODEL_SESSION_ID).orEmpty(),
+            workflowId = bundle.getString(KEY_WORKFLOW_ID)?.also {
+                require(io.github.mangi.eta.agent.model.AgentWorkflowBinding.acceptsWireSelection(it)) {
+                    "Invalid workflow id"
+                }
+            },
             config = AgentModelClient.ModelConfig(
                 providerId = bundle.getString(KEY_PROVIDER_ID).orEmpty(),
                 providerName = bundle.getString(KEY_PROVIDER_NAME).orEmpty(),

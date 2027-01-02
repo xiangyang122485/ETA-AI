@@ -761,6 +761,14 @@ internal class AgentRuntimeRunExecutor(
                 sessionId = request.effectiveModelSessionId,
                 sessionCache = AgentSessionContextCache.shared,
                 operationId = request.runId,
+                initialWorkflowStateJson = conversationId?.let { id ->
+                    runBlocking { EtaDatabase.get(appContext).conversationDao().workflowStatesJson(id) }
+                } ?: "{}",
+                onWorkflowStateChanged = { stateJson ->
+                    conversationId?.let { id ->
+                        runBlocking { EtaDatabase.get(appContext).conversationDao().mergeWorkflowStatesJson(id, stateJson) }
+                    }
+                },
                 initialUserMessageId = uiPayload?.promptMessageId(request.runId) ?: "user-${request.runId}",
                 initialSupplementIndex = uiPayload?.lastSupplementIndex ?: 0,
                 roleplayContext = roleplayContext,
@@ -780,6 +788,8 @@ internal class AgentRuntimeRunExecutor(
                 capabilitiesProvider = { AgentToolCapabilities.capture(appContext) },
                 prompt = effectivePrompt,
                 assistantScreenContext = request.assistantScreenContext,
+                explicitContextReference = request.explicitContextReference,
+                workflowId = request.workflowId,
                 extraSystemContext = extraSystemContext,
                 deviceProfile = deviceProfile,
                 toolFilter = scheduledToolFilter,

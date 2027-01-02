@@ -9,6 +9,7 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.db.EtaDatabase
 import io.github.mangi.eta.data.repository.ConversationBranchRepository
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
+import io.github.mangi.eta.ui.model.ComposerReferenceUi
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -105,6 +106,11 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         val roleplayMessages: RoleplayMessageState,
         val modelId: String?,
         val roleId: String?,
+        val workflowId: String?,
+        val agentPresetId: String,
+        val enabledAgentControlIds: Set<String>,
+        val goal: String,
+        val composerReferences: List<ComposerReferenceUi>,
         val messages: List<AgentChatMessageUi>,
         val history: List<AgentModelClient.ConversationMessage>,
         val journal: List<AgentModelClient.ConversationMessage>,
@@ -120,7 +126,8 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
         ) : this(
             title, updatedAt, isPinned, projectId, state.reasoningEffort, state.appliedRuntimeRunIds,
             state.roleplay, if (state.roleplay == null) RoleplayMessageState() else state.roleplayMessages,
-            state.modelId, state.roleId, state.messages, state.history, state.journal.ifEmpty { state.history },
+            state.modelId, state.roleId, state.workflowId, state.agentPresetId, state.enabledAgentControlIds, state.goal,
+            state.composerReferences, state.messages, state.history, state.journal.ifEmpty { state.history },
             state.isConversationLoaded, state.messageStartIndex,
         )
 
@@ -130,6 +137,8 @@ internal class AgentConversationPersistence(initial: AgentConversationStore.Snap
                 reasoningEffort == other.reasoningEffort &&
                 appliedRuntimeRunIds == other.appliedRuntimeRunIds && roleplay == other.roleplay &&
                 roleplayMessages == other.roleplayMessages && modelId == other.modelId &&
-                roleId == other.roleId
+                roleId == other.roleId && workflowId == other.workflowId && agentPresetId == other.agentPresetId &&
+                enabledAgentControlIds == other.enabledAgentControlIds && goal == other.goal &&
+                composerReferences == other.composerReferences
     }
 }

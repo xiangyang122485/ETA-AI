@@ -118,6 +118,14 @@ internal object AgentConversationStore {
         previous: Map<String, AgentConversationPersistence.Content>,
     ) {
         val appContext = context.applicationContext
+        current.forEach { (id, content) ->
+            if (content.isConversationLoaded) {
+                AgentPresetStore.set(appContext, id, content.agentPresetId)
+                AgentControlStore.set(appContext, id, content.enabledAgentControlIds)
+                AgentSessionExtrasStore.setGoal(appContext, id, content.goal)
+                AgentSessionExtrasStore.setReferences(appContext, id, content.composerReferences)
+            }
+        }
         saveMutex.withLock {
             withContext(Dispatchers.IO) {
                 var phase = "read_metadata"
@@ -158,6 +166,8 @@ internal object AgentConversationStore {
                                     isPinned = state.isPinned,
                                     projectId = state.projectId,
                                     roleId = state.roleId,
+                                    workflowId = state.workflowId,
+                                    workflowStatesJson = stored[id]?.workflowStatesJson ?: "{}",
                                 )
                                 phase = "write_metadata"
                                 dao.insertConversations(listOf(row))
@@ -267,6 +277,10 @@ internal object AgentConversationStore {
                 }),
                 input = "", isStreaming = false, thinkingEnabled = effort.enablesReasoning,
                 reasoningEffort = effort, modelId = conversation.modelId, isConversationLoaded = false,
+                agentPresetId = AgentPresetStore.get(context, conversation.id),
+                enabledAgentControlIds = AgentControlStore.get(context, conversation.id),
+                goal = AgentSessionExtrasStore.getGoal(context, conversation.id),
+                composerReferences = AgentSessionExtrasStore.getReferences(context, conversation.id),
                 conversationCharacterId = character?.id,
                 conversationCharacterName = character?.name, conversationCharacterAvatarPath = character?.avatarPath,
             )
@@ -334,6 +348,10 @@ internal object AgentConversationStore {
                 reasoningEffort = conversation.reasoningEffortValue,
                 modelId = conversation.modelId,
                 roleId = conversation.roleId,
+                agentPresetId = AgentPresetStore.get(context, conversationId),
+                enabledAgentControlIds = AgentControlStore.get(context, conversationId),
+                goal = AgentSessionExtrasStore.getGoal(context, conversationId),
+                composerReferences = AgentSessionExtrasStore.getReferences(context, conversationId),
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
                 earlierStatsPrefix = page.earlierStatsPrefix,

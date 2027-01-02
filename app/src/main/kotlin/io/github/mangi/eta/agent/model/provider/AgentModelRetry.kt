@@ -20,11 +20,13 @@ internal class AgentModelRetry(
         onEvent: (AgentEvent) -> Unit,
         onProviderEvent: (Int, ProviderEvent) -> Unit,
         discardAttemptReasoning: () -> Unit,
+        beforeAttempt: () -> Unit = {},
     ): Result {
         var round = initialRound
         var retries = 0
         while (true) {
             controller.throwIfCancelled()
+            beforeAttempt()
             onEvent(AgentEvent.RoundStarted(round, request.messages.size))
             var hostedToolStarted = false
             var callbackFailed = false
